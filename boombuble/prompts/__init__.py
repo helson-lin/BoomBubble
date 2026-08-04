@@ -1,0 +1,17 @@
+from boombuble.prompts.templates import (
+    COMPLIANCE_SYSTEM,
+    COMPLIANCE_USER,
+    SCRIPT_SYSTEM,
+    SCRIPT_USER,
+    STORYBOARD_SYSTEM,
+    STORYBOARD_USER,
+)
+
+__all__ = [
+    "COMPLIANCE_SYSTEM",
+    "COMPLIANCE_USER",
+    "SCRIPT_SYSTEM",
+    "SCRIPT_USER",
+    "STORYBOARD_SYSTEM",
+    "STORYBOARD_USER",
+]

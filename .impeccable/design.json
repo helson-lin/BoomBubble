@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-08-04T02:56:30.923219+00:00",
+  "title": "Design System: BoomBuble — Obsidian Studio",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Champagne Metal",
+        "canonical": "oklch(0.86 0.04 95)"
+      },
+      "background": {
+        "role": "neutral",
+        "displayName": "Studio Black",
+        "canonical": "oklch(0.14 0.008 280)"
+      },
+      "foreground": {
+        "role": "neutral",
+        "displayName": "Porcelain",
+        "canonical": "oklch(0.96 0.005 95)"
+      },
+      "card-glass": {
+        "role": "neutral",
+        "displayName": "Frost Panel",
+        "canonical": "oklch(0.22 0.012 280 / 0.55)"
+      }
+    },
+    "shadows": [
+      {
+        "name": "elevated",
+        "value": "0 1px 0 oklch(1 0 0 / 0.06) inset, 0 12px 40px oklch(0 0 0 / 0.4)",
+        "purpose": "Glass chrome"
+      },
+      {
+        "name": "deep",
+        "value": "0 20px 56px oklch(0 0 0 / 0.5)",
+        "purpose": "Composer / modal"
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Panel and hover"
+      },
+      {
+        "name": "duration-fast",
+        "value": "160ms",
+        "purpose": "Default UI"
+      }
+    ],
+    "glass": [
+      {
+        "name": "soft",
+        "blur": "14px",
+        "purpose": "Nodes"
+      },
+      {
+        "name": "standard",
+        "blur": "20px",
+        "purpose": "Sidebar, header"
+      },
+      {
+        "name": "deep",
+        "blur": "32px",
+        "purpose": "Composer, inspector"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Champagne fill, dark label — main CTA",
+      "html": "<button class=\"ds-btn-primary\">发送生成</button>",
+      "css": ".ds-btn-primary{background:oklch(0.86 0.04 95);color:oklch(0.16 0.01 280);padding:8px 16px;height:36px;border:none;border-radius:12px;font:500 13px DM Sans,system-ui,sans-serif;cursor:pointer;transition:background .15s ease-out}.ds-btn-primary:hover{background:oklch(0.9 0.035 95)}.ds-btn-primary:focus-visible{outline:2px solid oklch(0.86 0.04 95 / 0.55);outline-offset:2px}"
+    },
+    {
+      "name": "Glass Panel",
+      "kind": "card",
+      "refersTo": "card-glass",
+      "description": "Frosted chrome for floating UI",
+      "html": "<div class=\"ds-glass\">侧栏 / Composer</div>",
+      "css": ".ds-glass{background:oklch(0.22 0.012 280 / 0.55);border:1px solid oklch(1 0 0 / 0.1);border-radius:16px;padding:16px 20px;color:oklch(0.96 0.005 95);font:400 13px DM Sans,system-ui,sans-serif;backdrop-filter:blur(20px) saturate(1.2);box-shadow:0 1px 0 oklch(1 0 0 / 0.06) inset,0 12px 40px oklch(0 0 0 / 0.4)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Obsidian Studio",
+    "overview": "Near-black editing bay; champagne accent; frosted glass only on floating chrome so 9:16 media leads.",
+    "keyCharacteristics": [
+      "Studio black field",
+      "Champagne primary ≤10%",
+      "Functional glass tiers",
+      "Status colors only for pipeline"
+    ],
+    "rules": [
+      {
+        "name": "The One Voice Rule",
+        "body": "Only champagne as brand accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The Functional Glass Rule",
+        "body": "Glass only for floating chrome.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Media Leads Rule",
+        "body": "Covers and final video own the eye.",
+        "section": "layout"
+      }
+    ],
+    "dos": [
+      "Do use Studio Black under media",
+      "Do reserve champagne for primary actions",
+      "Do apply .glass to sidebar/composer/inspector"
+    ],
+    "donts": [
+      "Don't use light SaaS purple-blue defaults",
+      "Don't neon glow borders",
+      "Don't blur every list row"
+    ]
+  }
+}

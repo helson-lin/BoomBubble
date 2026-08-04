@@ -1,0 +1,204 @@
+@import "tailwindcss";
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap");
+
+/*
+  BoomBuble Design System — Obsidian Studio
+  See /DESIGN.md for full UI design specification.
+  Dark field + restrained champagne accent + functional glass.
+*/
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 8px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+:root {
+  --radius: 0.75rem;
+
+  /* Core — near-black studio */
+  --background: oklch(0.14 0.008 280);
+  --foreground: oklch(0.96 0.005 95);
+
+  --card: oklch(0.2 0.012 280);
+  --card-foreground: oklch(0.96 0.005 95);
+  --card-glass: oklch(0.22 0.012 280 / 0.55);
+
+  --popover: oklch(0.18 0.012 280 / 0.88);
+  --popover-foreground: oklch(0.96 0.005 95);
+
+  /* Champagne metal accent */
+  --primary: oklch(0.86 0.04 95);
+  --primary-foreground: oklch(0.16 0.01 280);
+
+  --secondary: oklch(0.24 0.012 280);
+  --secondary-foreground: oklch(0.92 0.01 95);
+
+  --muted: oklch(0.24 0.01 280);
+  --muted-foreground: oklch(0.68 0.015 280);
+
+  --accent: oklch(0.28 0.018 280);
+  --accent-foreground: oklch(0.96 0.005 95);
+
+  --destructive: oklch(0.62 0.18 25);
+
+  --border: oklch(1 0 0 / 0.1);
+  --input: oklch(1 0 0 / 0.1);
+  --ring: oklch(0.86 0.04 95 / 0.55);
+
+  --success: oklch(0.72 0.12 155);
+  --warning: oklch(0.78 0.12 85);
+
+  --canvas-bg: oklch(0.11 0.01 280);
+  --canvas-dot: oklch(1 0 0 / 0.055);
+
+  --glass-blur: 20px;
+  --glass-blur-soft: 14px;
+  --glass-blur-deep: 32px;
+  --shadow-elevated: 0 1px 0 oklch(1 0 0 / 0.06) inset,
+    0 12px 40px oklch(0 0 0 / 0.4);
+}
+
+* {
+  border-color: var(--border);
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  height: 100%;
+  background: var(--background);
+  color: var(--foreground);
+  font-family:
+    "DM Sans",
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01" on, "cv11" on;
+}
+
+#root {
+  min-height: 100vh;
+  height: 100%;
+  background: var(--background);
+}
+
+/* —— Glass system —— */
+.glass {
+  background: var(--card-glass);
+  border: 1px solid oklch(1 0 0 / 0.1);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
+  box-shadow: var(--shadow-elevated);
+}
+
+.glass-soft {
+  background: oklch(0.2 0.012 280 / 0.65);
+  border: 1px solid oklch(1 0 0 / 0.08);
+  backdrop-filter: blur(var(--glass-blur-soft)) saturate(1.15);
+  -webkit-backdrop-filter: blur(var(--glass-blur-soft)) saturate(1.15);
+  box-shadow:
+    0 1px 0 oklch(1 0 0 / 0.05) inset,
+    0 8px 24px oklch(0 0 0 / 0.28);
+}
+
+.glass-deep {
+  background: oklch(0.18 0.012 280 / 0.72);
+  border: 1px solid oklch(1 0 0 / 0.12);
+  backdrop-filter: blur(var(--glass-blur-deep)) saturate(1.25);
+  -webkit-backdrop-filter: blur(var(--glass-blur-deep)) saturate(1.25);
+  box-shadow:
+    0 1px 0 oklch(1 0 0 / 0.07) inset,
+    0 20px 56px oklch(0 0 0 / 0.5);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-soft,
+  .glass-deep {
+    background: var(--card);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* —— App shell ambient (frosted overall atmosphere) —— */
+.app-shell {
+  background: var(--background);
+}
+
+.app-ambient {
+  background:
+    radial-gradient(
+      900px 520px at 12% 8%,
+      oklch(0.32 0.03 280 / 0.45),
+      transparent 58%
+    ),
+    radial-gradient(
+      720px 480px at 88% 18%,
+      oklch(0.4 0.04 95 / 0.12),
+      transparent 55%
+    ),
+    radial-gradient(
+      640px 420px at 70% 90%,
+      oklch(0.28 0.035 250 / 0.35),
+      transparent 50%
+    ),
+    var(--background);
+}
+
+/* —— Canvas —— */
+.canvas-dot-grid {
+  background-color: transparent;
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    var(--canvas-dot) 1px,
+    transparent 0
+  );
+  background-size: 22px 22px;
+}
+
+/* Selection / focus polish for dark */
+::selection {
+  background: oklch(0.86 0.04 95 / 0.28);
+  color: var(--foreground);
+}
+
+/* Scrollbar (WebKit) */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: oklch(1 0 0 / 0.12);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: oklch(1 0 0 / 0.2);
+}

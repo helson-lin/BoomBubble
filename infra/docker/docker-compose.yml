@@ -1,0 +1,62 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: boombuble-postgres
+    environment:
+      POSTGRES_USER: boombuble
+      POSTGRES_PASSWORD: boombuble
+      POSTGRES_DB: boombuble
+    ports:
+      # Host 15432 to avoid clashing with a local Postgres on 5432
+      - "15432:5432"
+    volumes:
+      - boombuble_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boombuble -d boombuble"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: boombuble-redis
+    ports:
+      # Host 16379 to avoid clashing with a local Redis on 6379
+      - "16379:6379"
+    volumes:
+      - boombuble_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    container_name: boombuble-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - boombuble_minio:/data
+  minio-init:
+    image: minio/mc:latest
+    container_name: boombuble-minio-init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 3;
+      mc alias set local http://minio:9000 minioadmin minioadmin;
+      mc mb -p local/boombuble || true;
+      exit 0;
+      "
+
+volumes:
+  boombuble_pg:
+  boombuble_redis:
+  boombuble_minio:

@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.env
+.env.local
+*.egg
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.DS_Store
+
+# Runtime data
+data/
+storage/
+*.mp4
+*.mp3
+*.wav
+*.srt
+!docs/**
+
+# IDE
+.idea/
+.vscode/
+*.swp

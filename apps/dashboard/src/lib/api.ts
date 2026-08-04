@@ -1,0 +1,335 @@
+export type JobStatus =
+  | "CREATED"
+  | "PLANNING"
+  | "PLANNED"
+  | "VALIDATING"
+  | "SCRIPTING"
+  | "STORYBOARDING"
+  | "ASSET_PROCESSING"
+  | "VOICE_SYNTHESIS"
+  | "VIDEO_RENDERING"
+  | "QA_CHECKING"
+  | "EXPERIMENTING"
+  | "READY"
+  | "PUBLISHED"
+  | "FAILED_RETRYABLE"
+  | "FAILED_MANUAL_REVIEW"
+
+export type TaskStatus = "pending" | "running" | "success" | "failed" | "skipped"
+
+export interface TaskSummary {
+  task_name: string
+  agent_name: string
+  status: TaskStatus
+  retry_count: number
+  version: number
+  error: string | null
+  message?: string | null
+  output?: Record<string, unknown>
+  started_at?: string | null
+  ended_at?: string | null
+}
+
+export interface JobStatusResponse {
+  job_id: string
+  status: JobStatus
+  product_id: string
+  platform: string
+  style: string
+  duration_sec: number
+  variant_count: number
+  current_version: number
+  error_message: string | null
+  tasks: TaskSummary[]
+  created_at: string
+  updated_at: string
+  metadata: Record<string, unknown>
+}
+
+export interface ArtifactOut {
+  id: string
+  artifact_type: string
+  uri: string
+  version: number
+  variant_index: number
+  metadata: Record<string, unknown>
+}
+
+export interface CreateJobPayload {
+  product?: {
+    product_id: string
+    product_name: string
+    category?: string
+    price?: number
+    currency?: string
+    target_audience?: string[]
+    pain_points?: string[]
+    selling_points?: string[]
+    evidence_points?: string[]
+    promo?: { discount_text?: string; cta?: string }
+    assets?: { images?: string[]; logo?: string }
+    brand?: { tone?: string; colors?: string[]; name?: string }
+    platform?: string
+    duration_sec?: number
+    style?: string
+    /** UGC template id (storyboard-first) */
+    template_id?: string
+    hook_type?: string
+    image_model?: string
+    video_model?: string
+  }
+  platform?: string
+  duration_sec?: number
+  style?: string
+  template_id?: string
+  hook_type?: string
+  image_model?: string
+  video_model?: string
+  variant_count?: number
+  /** false = skip TTS, use Seedance native audio; true = external TTS mix */
+  tts_enabled?: boolean
+  /** Natural-language intake submitted to the Planner Agent. */
+  agent_message?: string
+  /** agent = planner-directed smart canvas; legacy modes remain API-compatible */
+  work_mode?: "agent" | "pipeline" | "free"
+}
+
+export interface TemplateItem {
+  id: string
+  label: string
+  best_use: string
+  mvp_mode: string
+  shot_count: number
+  script_beats: string[]
+  compliance_flags: string[]
+}
+
+export interface HookItem {
+  id: string
+  zh: string
+  en: string
+}
+
+export interface TemplatesResponse {
+  version: string
+  aspect_ratio: string
+  default_template_id: string
+  hooks: HookItem[]
+  templates: TemplateItem[]
+}
+
+export function listTemplates() {
+  return request<TemplatesResponse>("/api/v1/templates")
+}
+
+export interface MediaModelItem {
+  id: string
+  label: string
+  family?: string
+  tier?: string
+  best_for?: string
+  is_default?: boolean
+  duration_min?: number
+  duration_max?: number
+}
+
+export interface MediaModelsResponse {
+  image_models: MediaModelItem[]
+  video_models: MediaModelItem[]
+  defaults: {
+    image_model: string
+    video_model: string
+  }
+}
+
+export function listMediaModels() {
+  return request<MediaModelsResponse>("/api/v1/media-models")
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(text || `${res.status} ${res.statusText}`)
+  }
+  return res.json() as Promise<T>
+}
+
+export interface ProjectSummary {
+  job_id: string
+  name: string
+  product_id: string
+  status: JobStatus
+  duration_sec: number
+  platform: string
+  cover_uri: string | null
+  cover_url: string | null
+  image_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AssetItem {
+  id?: string
+  uri: string
+  url: string
+  name: string
+  kind: string
+  size_bytes: number
+  created_at?: string | null
+  source?: string
+  job_id?: string | null
+  project_name?: string | null
+  label?: string | null
+  artifact_id?: string | null
+}
+
+export function createVideoJob(body: CreateJobPayload) {
+  return request<{ job_id: string; status: JobStatus }>("/api/v1/video-jobs", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export function sendAgentMessage(jobId: string, message: string) {
+  return request<JobStatusResponse>(
+    `/api/v1/video-jobs/${jobId}/agent-messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    },
+  )
+}
+
+export function listProjects(limit = 50, offset = 0) {
+  return request<{ projects: ProjectSummary[]; total: number }>(
+    `/api/v1/video-jobs?limit=${limit}&offset=${offset}`,
+  )
+}
+
+export function listAssets(limit = 120, kind: "all" | "image" | "video" = "all") {
+  const q = new URLSearchParams({ limit: String(limit) })
+  if (kind !== "all") q.set("kind", kind)
+  return request<{
+    assets: AssetItem[]
+    total: number
+    video_count?: number
+    image_count?: number
+  }>(`/api/v1/assets?${q}`)
+}
+
+export function getVideoJob(jobId: string) {
+  return request<JobStatusResponse>(`/api/v1/video-jobs/${jobId}`)
+}
+
+export function getJobArtifacts(jobId: string) {
+  return request<{ job_id: string; artifacts: ArtifactOut[] }>(
+    `/api/v1/video-jobs/${jobId}/artifacts`,
+  )
+}
+
+/** Stream URL for local storage artifact preview (image / video / audio). */
+export function artifactContentUrl(jobId: string, artifactId: string) {
+  return `/api/v1/video-jobs/${jobId}/artifacts/${artifactId}/content`
+}
+
+/** Fallback: serve by storage URI (file:// or relative key). */
+export function mediaUriUrl(uri: string) {
+  return `/api/v1/media?uri=${encodeURIComponent(uri)}`
+}
+
+export function isPreviewableMedia(
+  art: ArtifactOut,
+): "video" | "audio" | "image" | null {
+  const uri = (art.uri || "").toLowerCase()
+  const ext = uri.split("?")[0].split(".").pop() || ""
+  // Prefer file extension so timeline/cover/manifest image paths still preview
+  if (["mp4", "webm", "mov"].includes(ext)) return "video"
+  if (["wav", "mp3", "m4a", "aac", "ogg"].includes(ext)) return "audio"
+  if (["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) return "image"
+  return null
+}
+
+export function rerunVideoJob(
+  jobId: string,
+  body: {
+    note?: string
+    from_status?: JobStatus
+    script?: Record<string, unknown>
+    image_prompt?: string
+    image_prompts?: Record<string, string>
+    video_prompt?: string
+    video_prompts?: Record<string, string>
+  } = {},
+) {
+  return request<JobStatusResponse>(`/api/v1/video-jobs/${jobId}/rerun`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export function runFreeNode(
+  jobId: string,
+  body: {
+    node_id: string
+    kind: "gen_image" | "gen_video"
+    prompt?: string
+    parent_uris?: string[]
+    parent_artifact_ids?: string[]
+    image_model?: string
+    video_model?: string
+    duration_sec?: number
+    aspect_ratio?: string
+    image_size?: string
+  },
+) {
+  return request<{
+    job_id: string
+    node_id: string
+    kind: string
+    ok: boolean
+    message: string
+    output: Record<string, unknown>
+    artifact_ids: string[]
+  }>(`/api/v1/video-jobs/${jobId}/free-nodes/run`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export function saveFreeGraph(
+  jobId: string,
+  graph: { nodes: unknown[]; edges: unknown[] },
+) {
+  return request<{ ok: boolean }>(`/api/v1/video-jobs/${jobId}/free-graph`, {
+    method: "PUT",
+    body: JSON.stringify({ graph }),
+  })
+}
+
+export function healthz() {
+  return request<{ status: string; version: string }>("/healthz")
+}
+
+export async function uploadProductImages(files: FileList | File[]) {
+  const form = new FormData()
+  const list = Array.from(files)
+  for (const f of list) {
+    form.append("files", f)
+  }
+  const res = await fetch("/api/v1/uploads/images", {
+    method: "POST",
+    body: form,
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(text || `${res.status} ${res.statusText}`)
+  }
+  return res.json() as Promise<{ uris: string[]; count: number }>
+}

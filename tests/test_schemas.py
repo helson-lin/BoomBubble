@@ -1,0 +1,50 @@
+from boombuble.schemas.product import ProductBrief
+from boombuble.schemas.script import ScriptPackage, ScriptSegment
+from boombuble.schemas.storyboard import StoryboardShot, StoryboardTimeline
+
+
+def test_product_brief_roundtrip():
+    brief = ProductBrief(
+        product_id="sku_001",
+        product_name="SonicBrush Pro",
+        price=199,
+        selling_points=["声波清洁", "90天续航"],
+        pain_points=["刷不干净"],
+        assets={"images": ["file:///tmp/p1.jpg", "file:///tmp/p2.jpg", "file:///tmp/p3.jpg"]},
+    )
+    data = brief.model_dump(mode="json")
+    restored = ProductBrief.model_validate(data)
+    assert restored.product_name == "SonicBrush Pro"
+    assert len(restored.assets.images) == 3
+
+
+def test_script_package_structure():
+    pkg = ScriptPackage(
+        job_id="job_1",
+        hooks=["还在用刷不干净的牙刷吗？"],
+        main_script=[
+            ScriptSegment(start=0.0, end=2.8, text="还在用刷不干净的牙刷吗？"),
+            ScriptSegment(start=2.8, end=7.5, text="这支声波电动牙刷，高频震动。"),
+        ],
+        cta="点下方链接",
+        cover_titles=["学生党电动牙刷别瞎买"],
+    )
+    assert pkg.main_script[0].text.startswith("还在用")
+
+
+def test_storyboard_timeline():
+    tl = StoryboardTimeline(
+        job_id="job_1",
+        shots=[
+            StoryboardShot(
+                shot_id="s1",
+                start=0.0,
+                end=2.8,
+                visual_type="product_closeup",
+                asset_ref="p1.jpg",
+                subtitle="钩子",
+                motion="slow_zoom_in",
+            )
+        ],
+    )
+    assert tl.shots[0].shot_id == "s1"
