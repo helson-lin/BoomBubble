@@ -10,6 +10,9 @@ from boombuble.schemas.product import ProductBrief
 
 
 class CreateVideoJobRequest(BaseModel):
+    # Optional when adding another execution to an existing workspace.
+    project_id: str | None = None
+    project_name: str | None = Field(default=None, min_length=1, max_length=120)
     # Optional for the general Agent entrypoint; the Planner can ask for
     # context before a domain-specific brief exists.
     product: ProductBrief | None = None
@@ -26,19 +29,24 @@ class CreateVideoJobRequest(BaseModel):
     priority: int = Field(default=0, ge=0)
     # None = use server TTS_ENABLED; false = skip TTS (Seedance native audio)
     tts_enabled: bool | None = None
-    # Natural-language intake submitted to the Planner Agent
+    # Natural-language intake submitted to the creative Agent
     agent_message: str | None = None
+    # A simple Agent request can invoke one real capability without Planner.
+    agent_action: str | None = Field(default=None, pattern="^(gen_image)$")
+    # react = synchronous integration runtime with SSE trace events.
+    agent_runtime: str = Field(default="react", pattern="^(react|planner)$")
     # agent = planner-directed canvas; pipeline/free are legacy compatibility modes
     work_mode: str = Field(default="agent", pattern="^(agent|pipeline|free)$")
 
 
 class AgentMessageRequest(BaseModel):
-    """A follow-up turn after the Planner asks for clarification."""
+    """A follow-up turn in the same Agent project."""
 
     message: str = Field(min_length=1, max_length=8000)
 
 
 class CreateVideoJobResponse(BaseModel):
+    project_id: str
     job_id: str
     status: JobStatus
 
@@ -47,10 +55,22 @@ class FreeNodeRunRequest(BaseModel):
     """Run one free-canvas node; parent_uris are upstream artifact content/file URIs."""
 
     node_id: str
-    kind: str = Field(pattern="^(gen_image|gen_video)$")
+    kind: str = Field(pattern="^(gen_image|gen_video|tts|text)$")
     prompt: str = ""
+    # Text nodes use content for the actual readable body. prompt remains a
+    # backward-compatible input/instruction field for older nodes.
+    content: str | None = None
+    # Manual rerun / explicit user request may bypass server idempotency.
+    force: bool = False
+    # Number of candidates to create in this run. One is the default; the
+    # client may request a small batch from the node inspector.
+    variant_count: int = Field(default=1, ge=1, le=8)
+    # Present when this node execution is the Agent's direct response to a turn.
+    agent_message: str | None = Field(default=None, max_length=8000)
     parent_uris: list[str] = Field(default_factory=list)
     parent_artifact_ids: list[str] = Field(default_factory=list)
+    # Extra image references uploaded from the node inspector.
+    reference_uris: list[str] = Field(default_factory=list, max_length=9)
     image_model: str | None = None
     video_model: str | None = None
     duration_sec: int | None = Field(default=None, ge=4, le=15)
@@ -58,6 +78,15 @@ class FreeNodeRunRequest(BaseModel):
     aspect_ratio: str | None = None
     # Override pixel size e.g. "1440x2560" (takes precedence over aspect_ratio for images)
     image_size: str | None = None
+    style_lock: str | None = Field(default=None, max_length=1000)
+    # Video resolution e.g. "720p" | "1080p" (per model support from model catalog)
+    video_resolution: str | None = None
+    # i2v mode e.g. "first_frame" | "last_frame" (per model support from model catalog)
+    video_mode: str | None = None
+    camera_control: dict[str, Any] | None = None
+    # TTS node: provider + voice override (falls back to env defaults)
+    provider: str | None = None
+    voice: str | None = None
 
 
 class FreeNodeRunResponse(BaseModel):
@@ -70,9 +99,72 @@ class FreeNodeRunResponse(BaseModel):
     artifact_ids: list[str] = Field(default_factory=list)
 
 
-class ProjectSummary(BaseModel):
-    """Dashboard project card (= one video job)."""
+class FreeGraphNodeIn(BaseModel):
+    """Create/update one canvas node (model node or skill node)."""
 
+    id: str | None = None
+    # Optional on update (merge patch); defaults to text on create.
+    kind: str | None = Field(default=None, pattern="^(gen_image|gen_video|tts|text)$")
+    title: str | None = None
+    prompt: str = ""
+    # Actual text-node body; do not put a generation instruction here.
+    content: str | None = None
+    x: float = 0
+    y: float = 0
+    model: str | None = None
+    aspect_ratio: str | None = None
+    image_size: str | None = None
+    video_resolution: str | None = None
+    video_mode: str | None = None
+    camera_control: dict[str, Any] | None = None
+    variant_count: int | None = Field(default=None, ge=1, le=8)
+    selected_variant_id: str | None = None
+    variants: list[dict[str, Any]] | None = None
+    duration_sec: int | None = Field(default=None, ge=4, le=15)
+    provider: str | None = None
+    voice: str | None = None
+    reference_uris: list[str] = Field(default_factory=list, max_length=9)
+    style_lock: str | None = Field(default=None, max_length=1000)
+    reference_role: str | None = Field(default=None, max_length=40)
+    status: str | None = None
+    message: str | None = None
+
+
+class FreeGraphEdgeIn(BaseModel):
+    """Connect two canvas nodes: from (upstream) → to (downstream)."""
+
+    from_: str = Field(alias="from")
+    to: str
+    id: str | None = None
+
+    model_config = {"populate_by_name": True}
+
+
+class FreeGraphResponse(BaseModel):
+    job_id: str
+    nodes: list[dict[str, Any]] = Field(default_factory=list)
+    edges: list[dict[str, Any]] = Field(default_factory=list)
+    style_lock: str | None = Field(default=None, alias="styleLock")
+
+    model_config = {"populate_by_name": True}
+
+
+class FreeGraphMutationResponse(BaseModel):
+    ok: bool = True
+    job_id: str
+    nodes: list[dict[str, Any]] = Field(default_factory=list)
+    edges: list[dict[str, Any]] = Field(default_factory=list)
+    style_lock: str | None = Field(default=None, alias="styleLock")
+    message: str | None = None
+
+    model_config = {"populate_by_name": True}
+
+
+class ProjectSummary(BaseModel):
+    """Dashboard project card backed by a Project and its latest job."""
+
+    project_id: str
+    # Legacy execution id used by existing canvas routes and client navigation.
     job_id: str
     name: str
     product_id: str
@@ -131,7 +223,9 @@ class TaskSummary(BaseModel):
 
 
 class JobStatusResponse(BaseModel):
+    project_id: str
     job_id: str
+    project_name: str = "未命名项目"
     status: JobStatus
     product_id: str
     platform: str
@@ -158,6 +252,12 @@ class ArtifactOut(BaseModel):
 class JobArtifactsResponse(BaseModel):
     job_id: str
     artifacts: list[ArtifactOut]
+
+
+class RenameJobRequest(BaseModel):
+    """Rename a project (stored on product_brief.product_name)."""
+
+    name: str = Field(min_length=1, max_length=100)
 
 
 class RerunJobRequest(BaseModel):

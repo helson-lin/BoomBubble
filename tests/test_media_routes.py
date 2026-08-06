@@ -1,0 +1,40 @@
+"""Media routing helpers: public CDN URL mapping for object storage."""
+
+from boombuble.media import uri_resolver
+
+
+def _settings_with(public_base: str):
+    from boombuble.config import Settings
+
+    return Settings(storage_public_base_url=public_base)
+
+
+def test_public_url_r2_custom_domain(monkeypatch):
+    monkeypatch.setattr(
+        uri_resolver, "get_settings", lambda: _settings_with("https://media.example.com")
+    )
+    url = uri_resolver.public_url("s3://boombuble/jobs/j1/x/1.jpg")
+    assert url == "https://media.example.com/jobs/j1/x/1.jpg"
+
+
+def test_public_url_http_uri_passthrough(monkeypatch):
+    monkeypatch.setattr(uri_resolver, "get_settings", lambda: _settings_with(""))
+    assert (
+        uri_resolver.public_url("https://cdn.other/j.jpg")
+        == "https://cdn.other/j.jpg"
+    )
+
+
+def test_public_url_unconfigured_returns_none(monkeypatch):
+    monkeypatch.setattr(uri_resolver, "get_settings", lambda: _settings_with(""))
+    assert uri_resolver.public_url("s3://boombuble/jobs/j1/x/1.jpg") is None
+
+
+def test_consume_url_falls_back_to_api_proxy(monkeypatch):
+    monkeypatch.setattr(uri_resolver, "get_settings", lambda: _settings_with(""))
+    assert uri_resolver.consume_url("file:///data/storage/a.jpg").startswith(
+        "/api/v1/media?uri="
+    )
+    assert uri_resolver.consume_url(
+        "s3://b/k.jpg", request_base="https://app.example.com"
+    ) == "https://app.example.com/api/v1/media?uri=s3%3A%2F%2Fb%2Fk.jpg"

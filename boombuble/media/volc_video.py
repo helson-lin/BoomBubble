@@ -108,8 +108,9 @@ class VolcArkVideoClient:
     async def create_i2v_task(
         self,
         *,
-        image_url: str,
         prompt: str,
+        image_url: str | None = None,
+        image_urls: list[str] | None = None,
         duration: int = 5,
         ratio: str = "9:16",
         resolution: str | None = "720p",
@@ -117,6 +118,7 @@ class VolcArkVideoClient:
         camera_fixed: bool | None = None,
         generate_audio: bool | None = None,
         model: str | None = None,
+        mode: str | None = None,
         extra: dict[str, Any] | None = None,
     ) -> str:
         """Create image-to-video task; returns task id.
@@ -126,7 +128,10 @@ class VolcArkVideoClient:
         """
         if not self.api_key:
             raise RuntimeError("Volc Ark video API key missing")
-        if not image_url:
+        urls = [url for url in (image_urls or []) if url]
+        if image_url and image_url not in urls:
+            urls.insert(0, image_url)
+        if not urls:
             raise ValueError("image_url required for i2v")
 
         use_model = (model or self.model or "").strip() or self.model
@@ -138,12 +143,42 @@ class VolcArkVideoClient:
 
         content: list[dict[str, Any]] = [
             {"type": "text", "text": text},
-            {"type": "image_url", "image_url": {"url": image_url}},
         ]
+        # Seedance 2.0 requires a role on every image content: first_frame /
+        # last_frame anchor one image; everything else (including the
+        # multi-image "reference" mode) is a free reference image.
+        is_v2 = "2-0" in use_model
+        if is_v2:
+            for i, url in enumerate(urls):
+                item: dict[str, Any] = {
+                    "type": "image_url",
+                    "image_url": {"url": url},
+                }
+                if mode == "first_frame":
+                    item["role"] = (
+                        "first_frame" if i == 0 else "reference_image"
+                    )
+                elif mode == "last_frame":
+                    item["role"] = (
+                        "last_frame" if i == len(urls) - 1 else "reference_image"
+                    )
+                else:
+                    # "reference" (or no mode): all images are free reference
+                    # images (role enum: first_frame / last_frame / reference_image)
+                    item["role"] = "reference_image"
+                content.append(item)
+        else:
+            # Seedance 1.x: plain image contents; mode is a top-level field
+            content.extend(
+                {"type": "image_url", "image_url": {"url": url}}
+                for url in urls
+            )
         body: dict[str, Any] = {
             "model": use_model,
             "content": content,
         }
+        if not is_v2 and mode:
+            body["mode"] = mode
         if resolution:
             body["resolution"] = resolution
         if duration:
@@ -250,21 +285,27 @@ class VolcArkVideoClient:
     async def generate_i2v(
         self,
         *,
-        image_url: str,
         prompt: str,
+        image_url: str | None = None,
+        image_urls: list[str] | None = None,
         duration: int = 5,
         ratio: str = "9:16",
         resolution: str | None = "720p",
         generate_audio: bool | None = None,
         model: str | None = None,
+        mode: str | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> VideoTaskResult:
         task_id = await self.create_i2v_task(
-            image_url=image_url,
             prompt=prompt,
+            image_url=image_url,
+            image_urls=image_urls,
             duration=duration,
             ratio=ratio,
             resolution=resolution,
             generate_audio=generate_audio,
             model=model,
+            mode=mode,
+            extra=extra,
         )
         return await self.wait_task(task_id)

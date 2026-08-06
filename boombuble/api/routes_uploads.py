@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import io
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from PIL import Image, UnidentifiedImageError
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from boombuble.api.auth import UserOut, current_user
+from boombuble.api.authorization import audit, ensure_project_access
 from boombuble.api.deps import session_dep
+from boombuble.assets import asset_kind, checksum_bytes, register_asset
 from boombuble.config import get_settings
-from boombuble.db.models import Artifact, VideoJob
+from boombuble.db.models import Artifact, Asset, ProjectMember, VideoJob
+from boombuble.media.uri_resolver import consume_url
 from boombuble.schemas.api import AssetItem, AssetListResponse
 from boombuble.storage import get_storage
 
@@ -67,92 +72,57 @@ def _video_label(uri: str, summary: str = "") -> str:
     return "视频"
 
 
-@router.get("/assets", response_model=AssetListResponse)
+@router.get(
+    "/assets",
+    response_model=AssetListResponse,
+    summary="列出素材库",
+    description="合并返回用户上传素材和各项目生成的图片、视频产物。",
+    response_description="按时间倒序排列的素材列表及分类统计",
+)
 async def list_assets(
     session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
     limit: int = Query(default=120, ge=1, le=300),
     kind: str | None = Query(default=None, description="image | video | all"),
 ) -> AssetListResponse:
     """List upload library + generated job media (videos linked to projects)."""
-    settings = get_settings()
-    root = Path(settings.storage_local_root).resolve()
     items: list[AssetItem] = []
     kind_filter = (kind or "all").lower()
 
-    # 1) Global uploads/
-    uploads = root / "uploads"
-    if uploads.is_dir():
-        files = sorted(
-            [p for p in uploads.iterdir() if p.is_file()],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        for p in files:
-            ext = p.suffix.lower()
-            if ext in _IMG_EXT:
-                k = "image"
-            elif ext in _VID_EXT:
-                k = "video"
-            else:
-                continue
-            if kind_filter in ("image", "video") and k != kind_filter:
-                continue
-            uri = f"file://{p.resolve()}"
-            st = p.stat()
-            items.append(
-                AssetItem(
-                    id=f"upload:{p.name}",
-                    uri=uri,
-                    url=_media_url(uri),
-                    name=p.name,
-                    kind=k,
-                    size_bytes=int(st.st_size),
-                    created_at=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc),
-                    source="upload",
-                    job_id=None,
-                    project_name=None,
-                    label="上传",
-                    artifact_id=None,
-                )
-            )
-
-    # 2) Generated artifacts from jobs (video + cover images)
-    stmt = (
-        select(Artifact)
-        .options(selectinload(Artifact.job))
-        .order_by(Artifact.created_at.desc())
-        .limit(400)
+    user_id = uuid.UUID(user.id)
+    stmt = select(Asset).options(
+        selectinload(Asset.artifact).selectinload(Artifact.job).selectinload(VideoJob.project),
+        selectinload(Asset.project),
     )
-    result = await session.execute(stmt)
-    arts = list(result.scalars().all())
-
-    seen_uris: set[str] = {i.uri for i in items}
-    for art in arts:
-        uri = art.uri or ""
-        if not uri or uri in seen_uris:
-            continue
-        k = _kind_from_uri(uri)
-        # Skip non-media (json placeholders registered as video type)
-        if k == "other":
-            continue
-        if art.artifact_type == "video" and k != "video":
-            continue
-        if kind_filter in ("image", "video") and k != kind_filter:
-            continue
-        # Prefer real media types: cover/timeline images ok if image ext
-        if art.artifact_type not in ("video", "cover", "audio") and k != "video":
-            # still allow generated images under images/ path
-            if "/images/" not in uri and "/refs/" not in uri and "/video/" not in uri:
-                continue
-
-        job = art.job
-        job_id = str(job.id) if job else None
-        brief = job.product_brief if job and isinstance(job.product_brief, dict) else {}
-        project_name = (
-            str(brief.get("product_name") or (job.product_id if job else "") or "未命名项目")
-            if job
-            else None
+    if user.role != "admin":
+        stmt = stmt.outerjoin(
+            ProjectMember,
+            (ProjectMember.project_id == Asset.project_id)
+            & (ProjectMember.user_id == user_id)
+            & (ProjectMember.status == "active"),
+        ).where(
+            Asset.deleted_at.is_(None),
+            or_(Asset.owner_user_id == user_id, ProjectMember.user_id.is_not(None)),
         )
+    else:
+        stmt = stmt.where(Asset.deleted_at.is_(None))
+    if kind_filter in ("image", "video", "audio"):
+        stmt = stmt.where(Asset.kind == kind_filter)
+    stmt = stmt.order_by(Asset.created_at.desc()).limit(1000)
+    result = await session.execute(stmt)
+    assets = list(result.scalars().unique().all())
+
+    for asset in assets:
+        uri = asset.uri or ""
+        if not uri:
+            continue
+        art = asset.artifact
+        job = art.job if art is not None else None
+        project_name = asset.project.name if asset.project is not None else None
+        if not project_name and job is not None:
+            brief = job.product_brief if isinstance(job.product_brief, dict) else {}
+            project_name = str(brief.get("product_name") or job.product_id or "未命名项目")
+        k = asset.kind or asset_kind(uri, art.artifact_type if art else None)
         meta = art.meta if isinstance(art.meta, dict) else {}
         summary = str(meta.get("summary") or "")
         fname = Path(uri.split("?")[0]).name
@@ -164,27 +134,33 @@ async def list_assets(
         elif "/refs/" in uri:
             label = "参考图"
             name = f"{project_name or '项目'} · 参考图"
+        elif asset.source == "upload":
+            label = "上传"
+            name = asset.name
         else:
             label = "生图"
             name = summary[:40] if summary else fname
 
         items.append(
             AssetItem(
-                id=f"art:{art.id}",
+                id=str(asset.id),
                 uri=uri,
-                url=_media_url(uri, job_id=job_id, artifact_id=str(art.id)),
+                url=_media_url(
+                    uri,
+                    job_id=str(job.id) if job else None,
+                    artifact_id=str(art.id) if art else None,
+                ),
                 name=name,
                 kind=k,
-                size_bytes=_file_size(uri),
-                created_at=art.created_at,
-                source="generated",
-                job_id=job_id,
+                size_bytes=asset.size_bytes or _file_size(uri),
+                created_at=asset.created_at,
+                source=asset.source,
+                job_id=str(job.id) if job else None,
                 project_name=project_name,
                 label=label,
-                artifact_id=str(art.id),
+                artifact_id=str(art.id) if art else None,
             )
         )
-        seen_uris.add(uri)
 
     # Sort: newest first; final videos slightly preferred when same second
     def _sort_key(a: AssetItem) -> tuple:
@@ -204,13 +180,38 @@ async def list_assets(
     )
 
 
-@router.post("/uploads/images")
-async def upload_images(files: list[UploadFile] = File(...)) -> dict:
+@router.post(
+    "/uploads/images",
+    summary="上传参考图片",
+    description=(
+        "一次最多处理 10 张 JPEG、PNG 或 WebP 图片；单个文件最大 8 MiB。"
+        "返回持久化 URI 和可供 Agent/模型消费的 URL。"
+    ),
+    response_description="上传后的 URI、URL、数量和存储后端",
+    responses={
+        400: {"description": "文件为空、类型不支持或超过大小限制"},
+    },
+)
+async def upload_images(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+    files: list[UploadFile] = File(...),
+    project_id: str | None = Form(default=None),
+) -> dict:
     if not files:
         raise HTTPException(status_code=400, detail="no files")
     storage = get_storage()
     settings = get_settings()
     uris: list[str] = []
+    target_project = None
+    if project_id:
+        try:
+            target_project = await ensure_project_access(
+                session, uuid.UUID(project_id), user, write=True
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid project_id") from exc
 
     for f in files[:10]:
         ctype = (f.content_type or "").lower()
@@ -223,18 +224,57 @@ async def upload_images(files: list[UploadFile] = File(...)) -> dict:
             continue
         if len(raw) > _MAX:
             raise HTTPException(status_code=400, detail=f"file too large: {f.filename}")
+        try:
+            with Image.open(io.BytesIO(raw)) as image:
+                image.verify()
+                actual_format = (image.format or "").upper()
+        except (UnidentifiedImageError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=f"invalid image: {f.filename}") from exc
+        if actual_format not in {"JPEG", "PNG", "WEBP"}:
+            raise HTTPException(
+                status_code=400,
+                detail=f"unsupported image format: {actual_format}",
+            )
         ext = Path(f.filename or "img.jpg").suffix.lower() or ".jpg"
         if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
             ext = ".jpg"
         key = f"uploads/{uuid.uuid4().hex}{ext}"
         uri = await storage.put_bytes(key, raw, content_type=ctype or "image/jpeg")
+        asset = register_asset(
+            session,
+            uri=uri,
+            name=f.filename or key.rsplit("/", 1)[-1],
+            source="upload",
+            owner_user_id=uuid.UUID(user.id),
+            project_id=target_project.id if target_project else None,
+            original_filename=f.filename,
+            mime_type=ctype or "image/jpeg",
+            size_bytes=len(raw),
+            checksum=checksum_bytes(raw),
+        )
+        await session.flush()
+        await audit(
+            session,
+            action="asset.upload",
+            user=user,
+            resource_type="asset",
+            resource_id=asset.id,
+            detail={"project_id": str(target_project.id) if target_project else None},
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
         uris.append(uri)
 
     if not uris:
         raise HTTPException(status_code=400, detail="empty uploads")
 
+    await session.commit()
+
     return {
         "uris": uris,
+        # Consumable URLs for LLM / Agent / external APIs (CDN URL preferred,
+        # same-origin API proxy otherwise).
+        "urls": [consume_url(uri, request_base=str(request.base_url)) for uri in uris],
         "count": len(uris),
         "storage": settings.storage_backend,
     }

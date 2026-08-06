@@ -1,7 +1,9 @@
-"""UGC video templates (storyboard-first)."""
+"""UGC video templates — free-canvas prompt presets (Path B) + optional storyboard recipes."""
 
 from boombuble.templates.resolve import (
     camera_preset,
+    fill_template,
+    instantiate_master_prompt,
     instantiate_storyboard_shots,
     list_hooks,
     list_templates,
@@ -15,6 +17,8 @@ from boombuble.templates.resolve import (
 
 __all__ = [
     "camera_preset",
+    "fill_template",
+    "instantiate_master_prompt",
     "instantiate_storyboard_shots",
     "list_hooks",
     "list_templates",

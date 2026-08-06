@@ -41,6 +41,44 @@ def is_transient_llm_error(exc: BaseException) -> bool:
     return any(m in s for m in markers)
 
 
+def _schema_contract(schema: type[BaseModel]) -> str:
+    """Build a compact, schema-specific contract for JSON-only gateways.
+
+    The OpenAI-compatible client currently requests JSON object mode rather
+    than provider-specific JSON Schema mode. The model therefore still needs
+    an explicit contract in the prompt. Keep this summary small enough for
+    nested script/storyboard schemas while preserving required fields and
+    enum values such as ReactDecision.action.
+    """
+
+    try:
+        schema_json = schema.model_json_schema()
+    except Exception:  # noqa: BLE001
+        return f"schema={schema.__name__}; 必须输出该模型可解析的 JSON 对象。"
+
+    properties = schema_json.get("properties") or {}
+    required = [str(item) for item in schema_json.get("required") or []]
+    fields: list[str] = []
+    for name, spec in properties.items():
+        if not isinstance(spec, dict):
+            fields.append(str(name))
+            continue
+        descriptor = str(name)
+        enum = spec.get("enum")
+        if isinstance(enum, list) and enum:
+            descriptor += "=" + "|".join(str(item) for item in enum)
+        elif spec.get("type"):
+            descriptor += f":{spec['type']}"
+        fields.append(descriptor)
+
+    required_text = ", ".join(required) or "无（使用模型默认值）"
+    fields_text = ", ".join(fields) or "见模型定义"
+    return (
+        f"schema={schema.__name__}; 必填顶层字段: {required_text}; "
+        f"允许/可用顶层字段: {fields_text}"
+    )
+
+
 async def chat_structured(
     *,
     system: str,
@@ -55,9 +93,17 @@ async def chat_structured(
     llm = client or get_llm_client()
     retries = settings.llm_max_retries if max_retries is None else max_retries
     temp = settings.llm_temperature if temperature is None else temperature
+    contract = _schema_contract(schema)
+    structured_system = (
+        f"{system.rstrip()}\n\n"
+        "【结构化输出硬约束】\n"
+        f"当前任务只要求 schema={schema.__name__}。{contract}\n"
+        "只输出一个 JSON 对象；不要输出其他任务的字段，不要输出 markdown，"
+        "不要把合规、脚本、分镜或其他 Agent 的结果当作当前 schema。"
+    )
 
     messages = [
-        ChatMessage(role="system", content=system),
+        ChatMessage(role="system", content=structured_system),
         ChatMessage(role="user", content=user),
     ]
     last_error: Exception | None = None
@@ -127,16 +173,15 @@ async def chat_structured(
             )
             # Repair turn — keep payload small
             messages = [
-                ChatMessage(role="system", content=system),
+                ChatMessage(role="system", content=structured_system),
                 ChatMessage(role="user", content=user),
                 ChatMessage(role="assistant", content=(resp.content or "")[:2000]),
                 ChatMessage(
                     role="user",
                     content=(
-                        "上一次输出无法通过 schema 校验。请只输出合法 JSON 对象，不要 markdown。"
-                        f"\n错误: {exc}\n"
-                        "必需字段: risk_level, issues, approved, approved_script, summary "
-                        "（若是脚本任务则 hooks/main_script/cta/cover_titles）"
+                        "上一次输出无法通过当前 schema 校验。请重新生成，"
+                        "只输出一个合法 JSON 对象，不要 markdown，不要沿用其他任务的字段。"
+                        f"\n当前契约: {contract}\n错误: {exc}"
                     ),
                 ),
             ]

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "boombuble"
 version = "0.1.0"
-description = "商品营销视频 Agent — MVP"
+description = "通用 AI 视频与图片制作平台"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
+  Check,
   ExternalLink,
   Film,
   FolderOpen,
+  ImagePlus,
   ImageIcon,
   LayoutGrid,
   Loader2,
   Maximize,
   RefreshCw,
+  Upload,
   X,
   ZoomIn,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
-import type { AssetItem } from "@/lib/api"
+import { uploadProductImages, type AssetItem } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 /** Columns-per-row options; default 6 */
@@ -86,6 +89,10 @@ export function AssetsPanel({
 }) {
   const [filter, setFilter] = useState<Filter>("all")
   const [preview, setPreview] = useState<AssetItem | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const [cols, setCols] = useState<(typeof COL_OPTIONS)[number]>(() => {
     try {
       const raw = localStorage.getItem(COLS_STORAGE_KEY)
@@ -112,8 +119,35 @@ export function AssetsPanel({
     return assets.filter((a) => a.kind === filter)
   }, [assets, filter])
 
+  function openFilePicker() {
+    fileInputRef.current?.click()
+  }
+
+  function acceptFiles(files: FileList | null) {
+    if (!files?.length || uploading) return
+    setUploading(true)
+    setUploadError(null)
+    void uploadProductImages(files)
+      .then(() => onRefresh())
+      .catch((error) => {
+        setUploadError(error instanceof Error ? error.message : String(error))
+      })
+      .finally(() => setUploading(false))
+    if (fileInputRef.current) fileInputRef.current.value = ""
+  }
+
+  const firstUse = total === 0 && filter === "all"
+
   return (
     <div className="flex h-full flex-col">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        multiple
+        className="sr-only"
+        onChange={(event) => acceptFiles(event.target.files)}
+      />
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/8 px-4 py-3 sm:px-6">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold tracking-tight">资产</h2>
@@ -126,7 +160,27 @@ export function AssetsPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <div className="glass-soft flex rounded-full p-0.5">
+          {!firstUse && (
+            <button
+              type="button"
+              onClick={openFilePicker}
+              disabled={uploading}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold transition",
+                "bg-primary text-primary-foreground shadow-[0_4px_18px_oklch(0.86_0.04_95/0.16)]",
+                "hover:brightness-105 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "disabled:pointer-events-none disabled:opacity-50",
+              )}
+            >
+              {uploading ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Upload className="size-3.5" />
+              )}
+              {uploading ? "上传中" : "导入图片"}
+            </button>
+          )}
+          <div className="glass-soft flex rounded-lg p-0.5">
             {(
               [
                 ["all", "全部"],
@@ -167,7 +221,7 @@ export function AssetsPanel({
                 aria-pressed={cols === n}
                 onClick={() => setCols(n)}
                 className={cn(
-                  "flex size-7 items-center justify-center rounded-full text-[11px] font-semibold transition",
+                  "flex size-7 items-center justify-center rounded-md text-[11px] font-semibold transition",
                   cols === n
                     ? "bg-primary text-primary-foreground"
                     : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
@@ -189,18 +243,56 @@ export function AssetsPanel({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-6">
+        {uploadError && (
+          <div className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground" role="alert">
+            <span>{uploadError}</span>
+            <button
+              type="button"
+              className="shrink-0 text-[11px] underline underline-offset-2"
+              onClick={() => setUploadError(null)}
+            >
+              关闭
+            </button>
+          </div>
+        )}
         {loading && assets.length === 0 ? (
           <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
             <Loader2 className="mr-2 size-4 animate-spin" />
             加载资产…
           </div>
+        ) : firstUse ? (
+          <AssetOnboarding
+            dragging={dragging}
+            uploading={uploading}
+            onChoose={openFilePicker}
+            onDragEnter={(event) => {
+              event.preventDefault()
+              setDragging(true)
+            }}
+            onDragLeave={(event) => {
+              if (event.currentTarget === event.target) setDragging(false)
+            }}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault()
+              setDragging(false)
+              acceptFiles(event.dataTransfer.files)
+            }}
+          />
         ) : filtered.length === 0 ? (
-          <div className="glass-soft mx-auto flex max-w-sm flex-col items-center justify-center rounded-2xl px-6 py-10 text-center">
+          <div className="mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl border border-dashed border-white/12 px-6 py-12 text-center">
             <ImageIcon className="size-7 text-muted-foreground/60" />
-            <p className="mt-3 text-sm font-medium">暂无资产</p>
+            <p className="mt-3 text-sm font-medium">没有匹配的{filter === "video" ? "视频" : "图片"}</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              上传商品图或完成视频合成后会出现在这里
+              换一个筛选，或导入新的参考图
             </p>
+            <button
+              type="button"
+              onClick={() => setFilter("all")}
+              className="mt-4 text-xs font-medium text-primary underline-offset-4 hover:underline"
+            >
+              查看全部资产
+            </button>
           </div>
         ) : (
           <div className={cn("grid gap-2.5", COL_CLASS[cols])}>
@@ -231,6 +323,88 @@ export function AssetsPanel({
           }
         />
       )}
+    </div>
+  )
+}
+
+function AssetOnboarding({
+  dragging,
+  uploading,
+  onChoose,
+  onDragEnter,
+  onDragLeave,
+  onDragOver,
+  onDrop,
+}: {
+  dragging: boolean
+  uploading: boolean
+  onChoose: () => void
+  onDragEnter: (event: React.DragEvent<HTMLButtonElement>) => void
+  onDragLeave: (event: React.DragEvent<HTMLButtonElement>) => void
+  onDragOver: (event: React.DragEvent<HTMLButtonElement>) => void
+  onDrop: (event: React.DragEvent<HTMLButtonElement>) => void
+}) {
+  return (
+    <div className="mx-auto flex max-w-4xl flex-col gap-8 py-8 sm:py-14 lg:flex-row lg:items-center lg:gap-12 lg:px-8">
+      <div className="min-w-0 flex-1">
+        <h3 className="max-w-md text-2xl font-semibold tracking-[-0.035em] text-foreground sm:text-3xl">
+          先放一张参考图，
+          <br />
+          让创作有一个起点
+        </h3>
+        <p className="mt-4 max-w-md text-sm leading-6 text-muted-foreground">
+          商品图、角色设定或风格参考都可以。上传后，它们会进入统一资产库，在项目和画布里随时复用。
+        </p>
+
+        <div className="mt-7 grid max-w-md gap-3 sm:grid-cols-3">
+          {[
+            "支持 JPG / PNG / WebP",
+            "一次最多上传 10 张",
+            "项目和画布均可引用",
+          ].map((item) => (
+            <div key={item} className="flex items-start gap-2 text-[11px] leading-4 text-muted-foreground">
+              <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
+              <span>{item}</span>
+            </div>
+          ))}
+        </div>
+
+      </div>
+
+      <button
+        type="button"
+        aria-label="拖放图片到这里，或选择本地图片"
+        aria-busy={uploading}
+        onClick={onChoose}
+        onDragEnter={onDragEnter}
+        onDragLeave={onDragLeave}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        className={cn(
+          "group relative flex min-h-[260px] flex-1 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed px-6 py-10 text-center transition",
+          "bg-white/[0.025] hover:border-primary/55 hover:bg-primary/[0.045]",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          dragging && "border-primary bg-primary/[0.08]",
+        )}
+      >
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_28%,oklch(0.86_0.04_95/0.1),transparent_48%)] opacity-70 transition group-hover:opacity-100" />
+        <div className="relative flex items-center gap-2.5">
+          <span className="flex size-14 items-center justify-center rounded-xl border border-white/12 bg-white/[0.06] text-primary shadow-[0_12px_32px_oklch(0_0_0/0.22)]">
+            {uploading ? <Loader2 className="size-6 animate-spin" /> : <Upload className="size-6" />}
+          </span>
+          <span className="flex size-11 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-muted-foreground transition group-hover:-translate-y-1">
+            <Film className="size-5" />
+          </span>
+        </div>
+        <p className="relative mt-6 text-sm font-semibold text-foreground">
+          {uploading ? "正在整理你的图片…" : dragging ? "松开即可导入" : "拖放图片到这里"}
+        </p>
+        <p className="relative mt-2 text-xs text-muted-foreground">或点击选择本地文件</p>
+        <span className="relative mt-6 inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground transition group-hover:brightness-105 group-active:translate-y-px">
+          <ImagePlus className="size-3.5" />
+          选择图片
+        </span>
+      </button>
     </div>
   )
 }

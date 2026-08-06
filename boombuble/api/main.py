@@ -2,10 +2,14 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from boombuble import __version__
+from boombuble.api.auth import current_user
+from boombuble.api.auth import router as auth_router
+from boombuble.api.csrf import require_csrf_origin
+from boombuble.api.openapi import configure_openapi_routes
 from boombuble.api.routes_jobs import router as jobs_router
 from boombuble.api.routes_media import router as media_router
 from boombuble.api.routes_templates import router as templates_router
@@ -26,38 +30,84 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="BoomBuble General Agent",
+    title="BoomBuble API",
+    summary="通用 AI 图片与视频创作平台 API",
     version=__version__,
-    description="通用 Agent 与受约束节点编排 API（商品视频为当前能力域）",
+    description="""
+BoomBuble 是一个通用 AI 图片与视频创作平台。
+
+## API 能力
+
+- **video-jobs**：项目、Agent 对话、自由画布节点、连线、任务和产物
+- **catalog**：模型目录、模板和模板参数填充
+- **uploads**：图片上传和统一素材库
+- **media**：媒体预览和存储 URI 代理
+- **system**：健康检查
+
+所有接口的请求体和响应体都会从 Pydantic 模型自动生成 OpenAPI Schema。
+生成媒体通常是同步返回当前节点产物；Agent 流式接口使用 `text/event-stream`，
+事件类型包括 `trace`、`tool.call`、`tool.result`、`message.delta`、`question` 和 `done`。
+""",
+    contact={"name": "BoomBuble API Team"},
+    license_info={"name": "Internal API"},
+    openapi_tags=[
+        {
+            "name": "video-jobs",
+            "description": "项目生命周期、Agent 会话、自由画布节点和产物。",
+        },
+        {
+            "name": "catalog",
+            "description": "模型目录、UGC 模板和模板应用。",
+        },
+        {
+            "name": "uploads",
+            "description": "上传图片并读取统一素材库。",
+        },
+        {
+            "name": "media",
+            "description": "读取生成产物和存储媒体 URI。",
+        },
+        {
+            "name": "system",
+            "description": "服务运行状态和版本信息。",
+        },
+        {
+            "name": "auth",
+            "description": "登录会话和当前用户身份。",
+        },
+    ],
     lifespan=lifespan,
 )
 
-# Local dashboard (Vite default 5173) + common alt ports
+settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5180",
-        "http://127.0.0.1:5180",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=[item.strip() for item in settings.cors_origins.split(",") if item.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(jobs_router)
-app.include_router(uploads_router)
-app.include_router(media_router)
-app.include_router(templates_router)
+auth_dependency = [Depends(current_user), Depends(require_csrf_origin)]
+app.include_router(jobs_router, dependencies=auth_dependency)
+app.include_router(uploads_router, dependencies=auth_dependency)
+app.include_router(media_router, dependencies=auth_dependency)
+app.include_router(templates_router, dependencies=auth_dependency)
+app.include_router(auth_router)
 
 
-@app.get("/healthz")
+@app.get(
+    "/healthz",
+    tags=["system"],
+    summary="检查服务健康状态",
+    description="返回 API 服务是否可用以及当前 BoomBuble 版本。",
+    responses={200: {"description": "服务正常"}},
+)
 async def healthz() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
+
+
+# Routers must be mounted before applying the centralized operation metadata.
+configure_openapi_routes(app)
 
 
 def run() -> None:

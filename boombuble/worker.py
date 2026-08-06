@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from arq import cron
 from arq.connections import RedisSettings
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from boombuble.agents.base import AgentContext
 from boombuble.agents.registry import build_agent_registry
+from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.base import get_session_factory
-from boombuble.db.models import Artifact, JobTask
+from boombuble.db.models import Artifact, JobTask, JobTaskAttempt, VideoJob
 from boombuble.logging_setup import configure_logging, get_logger
 from boombuble.orchestrator.service import OrchestratorService
+from boombuble.outbox import (
+    dispatch_pending_events,
+    record_task_dispatch,
+    record_task_dispatches,
+)
 from boombuble.schemas.enums import TaskName, TaskStatus
 
 log = get_logger(__name__)
@@ -83,6 +92,74 @@ def _build_input_data(tname: TaskName, prior: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+async def _expand_drama_plan(
+    session, job_id: uuid.UUID, output: dict[str, Any]
+) -> None:
+    """Insert breakdown sub-nodes (scene breakdowns + prop breakdown) between
+    breakdown_script and generate_storyboard so the canvas shows the expanded
+    drama orchestration. Sub-nodes are concept steps: no worker, just data —
+    the orchestrator treats their dependencies as satisfied."""
+
+    job = await session.get(VideoJob, job_id)
+    if job is None:
+        return
+    meta = dict(job.meta or {})
+    plan = meta.get("workflow_plan")
+    if not isinstance(plan, dict) or not isinstance(plan.get("nodes"), list):
+        return
+    nodes = list(plan["nodes"])
+    idx = next(
+        (
+            i
+            for i, n in enumerate(nodes)
+            if isinstance(n, dict)
+            and n.get("task_name") == TaskName.BREAKDOWN_SCRIPT.value
+        ),
+        None,
+    )
+    if idx is None:
+        return
+
+    inserted: list[dict[str, Any]] = []
+    for sc in output.get("scene_nodes") or []:
+        nid = str(sc.get("node_id") or TaskName.SCENE_BREAKDOWN.value)
+        inserted.append(
+            {
+                "task_name": nid,
+                "depends_on": [TaskName.BREAKDOWN_SCRIPT.value],
+                "reason": f"场景拆解 · {sc.get('title') or ''}",
+            }
+        )
+    props = output.get("props") or []
+    if props:
+        inserted.append(
+            {
+                "task_name": TaskName.PROP_BREAKDOWN.value,
+                "depends_on": [TaskName.BREAKDOWN_SCRIPT.value],
+                "reason": f"道具拆解 · {len(props)} 项",
+            }
+        )
+    if not inserted:
+        return
+
+    insert_at = idx + 1
+    nodes[insert_at:insert_at] = inserted
+    last = inserted[-1]["task_name"]
+    for n in nodes:
+        if isinstance(n, dict) and n.get("task_name") == TaskName.GENERATE_STORYBOARD.value:
+            deps = [
+                d
+                for d in (n.get("depends_on") or [])
+                if d != TaskName.BREAKDOWN_SCRIPT.value
+            ]
+            deps.append(last)
+            n["depends_on"] = deps
+    plan["nodes"] = nodes
+    meta["workflow_plan"] = plan
+    job.meta = meta
+    await session.commit()
+
+
 async def run_pipeline_task(
     ctx: dict[str, Any],
     job_id: str,
@@ -105,11 +182,6 @@ async def run_pipeline_task(
         product_brief = dict(job.product_brief or {})
         job_meta = dict(job.meta or {})
         trace_id = job.trace_id
-
-        agent = _AGENTS.get(tname)
-        if agent is None:
-            await orch.mark_task_failed(jid, tname, f"unknown task {task_name}", retryable=False)
-            return {"ok": False, "error": "unknown task"}
 
         prior = await _load_prior_outputs(session, jid, version)
         input_data = _build_input_data(tname, prior)
@@ -144,7 +216,28 @@ async def run_pipeline_task(
             if job_meta.get(key) is not None:
                 input_data[key] = job_meta[key]
 
-        await orch.mark_task_running(jid, tname, version=version)
+        try:
+            claimed_task = await orch.mark_task_running(jid, tname, version=version)
+        except ValueError as exc:
+            # Arq may deliver a duplicate message after a connection retry.
+            # A logical task is claimed once in the database, so never run the
+            # provider again when another worker owns the lease.
+            log.info("task_claim_skipped", job_id=job_id, task=task_name, reason=str(exc))
+            return {"ok": True, "skipped": True, "reason": str(exc)}
+        if claimed_task.status == TaskStatus.SUCCESS.value:
+            return {"ok": True, "skipped": True, "reason": "already_success"}
+        lease_token = claimed_task.lease_token
+        agent = _AGENTS.get(tname)
+        if agent is None:
+            await orch.mark_task_failed(
+                jid,
+                tname,
+                f"unknown task {task_name}",
+                retryable=False,
+                version=version,
+                lease_token=lease_token,
+            )
+            return {"ok": False, "error": "unknown task"}
         agent_ctx = AgentContext(
             job_id=jid,
             task_name=task_name,
@@ -153,14 +246,30 @@ async def run_pipeline_task(
             input_data=input_data,
             trace_id=trace_id,
         )
+        heartbeat_stop = asyncio.Event()
+        heartbeat_worker = asyncio.create_task(
+            _heartbeat_loop(claimed_task.id, lease_token, heartbeat_stop)
+        )
         try:
             result = await agent.run(agent_ctx)
         except Exception as exc:  # noqa: BLE001
             log.exception("agent_crash", job_id=job_id, task=task_name)
             await orch.mark_task_failed(
-                jid, tname, f"agent exception: {exc}", retryable=True, version=version
+                jid,
+                tname,
+                f"agent exception: {exc}",
+                retryable=True,
+                version=version,
+                lease_token=lease_token,
             )
             return {"ok": False, "error": str(exc)}
+        finally:
+            heartbeat_stop.set()
+            heartbeat_worker.cancel()
+            try:
+                await heartbeat_worker
+            except asyncio.CancelledError:
+                pass
 
         if not result.success:
             await orch.mark_task_failed(
@@ -169,35 +278,89 @@ async def run_pipeline_task(
                 result.error or "agent failed",
                 retryable=result.retryable,
                 version=version,
+                lease_token=lease_token,
             )
             return {"ok": False, "error": result.error}
 
-        for art in result.artifacts:
-            session.add(
-                Artifact(
+        try:
+            for art in result.artifacts:
+                dedupe_key = (
+                    f"pipeline:{jid}:{tname.value}:{version}:"
+                    f"{art.get('variant_index', 0)}:{art['uri']}"
+                )
+                existing = await session.scalar(
+                    select(Artifact).where(Artifact.dedupe_key == dedupe_key)
+                )
+                if existing is not None:
+                    continue
+                row = Artifact(
                     job_id=jid,
+                    task_id=claimed_task.id,
+                    dedupe_key=dedupe_key,
                     artifact_type=art["artifact_type"],
                     uri=art["uri"],
                     version=version,
                     variant_index=art.get("variant_index", 0),
                     meta=art.get("metadata") or {},
                 )
-            )
-        await session.commit()
+                session.add(row)
+                await session.flush()
+                await register_artifact_asset(session, row, job)
+            await session.commit()
 
-        next_tasks = await orch.mark_task_success(
-            jid, tname, output=result.output, version=version
-        )
+            # Drama orchestration: expand the breakdown into scene/prop sub-nodes
+            # on the canvas right after 剧本拆解 succeeds.
+            if (
+                tname == TaskName.BREAKDOWN_SCRIPT
+                and (result.output or {}).get("scene_nodes")
+            ):
+                await _expand_drama_plan(session, jid, result.output)
+
+            next_tasks = await orch.mark_task_success(
+                jid,
+                tname,
+                output=result.output,
+                version=version,
+                lease_token=lease_token,
+            )
+            await record_task_dispatches(
+                session, jid, [task.value for task in next_tasks], version
+            )
+            await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            # A failure after the agent produced output (artifact commit or
+            # orchestrator advance) must never leave the task stuck in
+            # "running": roll back and mark it retryable so arq retries or the
+            # operator can rerun the job instead of a permanently dangling row.
+            log.exception(
+                "mark_success_crash",
+                job_id=job_id,
+                task=task_name,
+                version=version,
+            )
+            try:
+                await session.rollback()
+                await orch.mark_task_failed(
+                    jid,
+                    tname,
+                    f"orchestrator advance failed: {exc}",
+                    retryable=True,
+                    version=version,
+                    lease_token=lease_token,
+                )
+            except Exception:  # noqa: BLE001
+                log.exception(
+                    "mark_failed_crash",
+                    job_id=job_id,
+                    task=task_name,
+                    version=version,
+                )
+                await session.rollback()
+            return {"ok": False, "error": str(exc)}
 
         redis = ctx.get("redis")
         if redis is not None and next_tasks:
-            for nxt in next_tasks:
-                await redis.enqueue_job(
-                    "run_pipeline_task",
-                    job_id,
-                    nxt.value,
-                    version,
-                )
+            await dispatch_pending_events(session, redis, limit=len(next_tasks))
 
         log.info(
             "task_done",
@@ -207,6 +370,113 @@ async def run_pipeline_task(
             next=[t.value for t in next_tasks],
         )
         return {"ok": True, "next": [t.value for t in next_tasks]}
+
+
+# A task whose lease has expired on worker startup is a crashed worker's
+# leftover: arq never re-delivers in-progress jobs, so without this the DB row
+# would stay ``running`` forever and the canvas would wedge on its input
+# placeholder. Healthy long-running media jobs extend this lease by heartbeat.
+STALE_RUNNING_SECONDS = 120
+
+
+async def _heartbeat_loop(
+    task_id: uuid.UUID,
+    lease_token: str,
+    stop: asyncio.Event,
+    *,
+    interval_seconds: int = 30,
+) -> None:
+    """Keep a provider call alive without sharing the worker's DB session."""
+
+    factory = get_session_factory()
+    while True:
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval_seconds)
+            return
+        except TimeoutError:
+            pass
+        try:
+            async with factory() as heartbeat_session:
+                alive = await OrchestratorService(heartbeat_session).heartbeat_task(
+                    task_id, lease_token
+                )
+            if not alive:
+                log.warning("task_heartbeat_lost", task_id=str(task_id))
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            # A transient heartbeat failure must be visible, but should not
+            # cancel the provider call. Recovery still has the lease timeout as
+            # a safe fallback if the worker actually died.
+            log.exception("task_heartbeat_failed", task_id=str(task_id))
+
+
+async def _recover_stale_tasks(ctx: dict[str, Any]) -> None:
+    """Re-enqueue tasks left dangling in ``running`` by a crashed worker."""
+    threshold = datetime.now(UTC) - timedelta(seconds=STALE_RUNNING_SECONDS)
+    factory = get_session_factory()
+    async with factory() as session:
+        now = datetime.now(UTC)
+        stmt = (
+            select(JobTask)
+            .outerjoin(
+                JobTaskAttempt,
+                (JobTaskAttempt.task_id == JobTask.id)
+                & (JobTaskAttempt.status == "running"),
+            )
+            .where(
+                JobTask.status == TaskStatus.RUNNING.value,
+                or_(
+                    JobTaskAttempt.lease_expires_at <= now,
+                    JobTaskAttempt.id.is_(None) & (JobTask.started_at < threshold),
+                ),
+            )
+            .order_by(JobTask.started_at)
+        )
+        stale = (await session.execute(stmt)).scalars().all()
+
+    for task in stale:
+        log.warning(
+            "recover_stale_task",
+            job_id=str(task.job_id),
+            task=task.task_name,
+            version=task.version,
+            started_at=str(task.started_at),
+        )
+        try:
+            async with factory() as release_session:
+                orch = OrchestratorService(release_session)
+                released = await orch.release_expired_task(task.id)
+                if released:
+                    await record_task_dispatch(
+                        release_session,
+                        task.job_id,
+                        task.task_name,
+                        task.version,
+                        redelivery=True,
+                    )
+                    await release_session.commit()
+            if not released:
+                continue
+        except Exception:  # noqa: BLE001
+            log.exception("recover_enqueue_failed", job_id=str(task.job_id))
+
+    redis = ctx.get("redis")
+    if redis is not None:
+        async with factory() as dispatch_session:
+            await dispatch_pending_events(dispatch_session, redis)
+
+
+async def _dispatch_outbox(ctx: dict[str, Any]) -> None:
+    redis = ctx.get("redis")
+    if redis is None:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        delivered = await dispatch_pending_events(session, redis)
+        if delivered:
+            log.info("outbox_dispatched", count=delivered)
 
 
 async def startup(ctx: dict[str, Any]) -> None:
@@ -229,6 +499,8 @@ async def startup(ctx: dict[str, Any]) -> None:
         else None,
         agents=[t.value for t in _AGENTS],
     )
+    await _recover_stale_tasks(ctx)
+    await _dispatch_outbox(ctx)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
@@ -239,6 +511,12 @@ class WorkerSettings:
     functions = [run_pipeline_task]
     on_startup = startup
     on_shutdown = shutdown
+    # Poll transactional dispatch intents while the worker is alive. The
+    # polling job is deliberately separate from provider tasks so an outbox
+    # retry never depends on a model task being available.
+    cron_jobs = [
+        cron(_dispatch_outbox, second={0, 10, 20, 30, 40, 50}, run_at_startup=True)
+    ]
     redis_settings = _redis_settings()
     # Seedance 2.0 mini often needs 2–4+ minutes per clip
     job_timeout = 1200

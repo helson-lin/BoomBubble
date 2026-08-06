@@ -1,0 +1,153 @@
+"""Transactional task dispatch intents and safe Redis delivery."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from boombuble.db.models import OutboxEvent
+
+
+def task_dedupe_key(job_id: uuid.UUID, task_name: str, version: int) -> str:
+    return f"pipeline.task:{job_id}:{task_name}:{version}"
+
+
+async def record_task_dispatch(
+    session: AsyncSession,
+    job_id: uuid.UUID,
+    task_name: str,
+    version: int,
+    *,
+    redelivery: bool = False,
+) -> OutboxEvent:
+    """Insert a task dispatch intent idempotently within the current transaction."""
+
+    dedupe_key = task_dedupe_key(job_id, task_name, version)
+    await session.execute(
+        pg_insert(OutboxEvent)
+        .values(
+            aggregate_type="video_job",
+            aggregate_id=job_id,
+            event_type="pipeline.task",
+            dedupe_key=dedupe_key,
+            payload={"task_name": task_name, "version": version},
+            status="pending",
+        )
+        .on_conflict_do_nothing(index_elements=["dedupe_key"])
+    )
+    event = await session.scalar(select(OutboxEvent).where(OutboxEvent.dedupe_key == dedupe_key))
+    if event is None:
+        event = OutboxEvent(
+            aggregate_type="video_job",
+            aggregate_id=job_id,
+            event_type="pipeline.task",
+            dedupe_key=dedupe_key,
+            payload={"task_name": task_name, "version": version},
+            status="pending",
+        )
+        session.add(event)
+    elif event.status in {"sent", "processing"} and not redelivery:
+        return event
+    else:
+        event.status = "pending"
+        event.error_message = None
+        event.processed_at = None
+        event.available_at = datetime.now(UTC)
+    return event
+
+
+async def record_task_dispatches(
+    session: AsyncSession,
+    job_id: uuid.UUID,
+    task_names: list[str],
+    version: int,
+) -> list[OutboxEvent]:
+    events: list[OutboxEvent] = []
+    for task_name in dict.fromkeys(task_names):
+        events.append(await record_task_dispatch(session, job_id, task_name, version))
+    return events
+
+
+async def dispatch_pending_events(
+    session: AsyncSession,
+    redis: Any,
+    *,
+    limit: int = 50,
+) -> int:
+    """Claim and send pending events.
+
+    The database state is the source of truth. A crash after Redis accepts a
+    job but before marking the event sent can cause a duplicate delivery; the
+    worker's task claim is idempotent and prevents a second model execution.
+    """
+
+    now = datetime.now(UTC)
+    stmt = (
+        select(OutboxEvent)
+        .where(
+            or_(
+                OutboxEvent.status == "pending",
+                OutboxEvent.status == "processing",
+            ),
+            OutboxEvent.available_at <= now,
+        )
+        .order_by(OutboxEvent.created_at)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    events = list((await session.execute(stmt)).scalars().all())
+    if not events:
+        return 0
+    # ``expire_on_commit=True`` is intentional for worker concurrency. Snapshot
+    # every value needed for delivery before committing the claim transaction;
+    # reading ORM attributes after that commit would trigger an implicit async
+    # refresh and fail with MissingGreenlet.
+    deliveries = [
+        (
+            event.id,
+            event.aggregate_id,
+            event.payload if isinstance(event.payload, dict) else {},
+        )
+        for event in events
+    ]
+    for event_id, aggregate_id, payload in deliveries:
+        event = next(row for row in events if row.id == event_id)
+        event.status = "processing"
+        event.available_at = datetime.now(UTC) + timedelta(seconds=60)
+    await session.commit()
+
+    delivered = 0
+    for event_id, aggregate_id, payload in deliveries:
+        try:
+            await redis.enqueue_job(
+                "run_pipeline_task",
+                str(aggregate_id),
+                str(payload["task_name"]),
+                int(payload["version"]),
+            )
+        except Exception as exc:  # noqa: BLE001
+            await session.execute(
+                update(OutboxEvent)
+                .where(OutboxEvent.id == event_id)
+                .values(
+                    status="pending",
+                    retry_count=OutboxEvent.retry_count + 1,
+                    error_message=str(exc)[:2000],
+                    available_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+            continue
+        await session.execute(
+            update(OutboxEvent)
+            .where(OutboxEvent.id == event_id)
+            .values(status="sent", processed_at=datetime.now(UTC), error_message=None)
+        )
+        await session.commit()
+        delivered += 1
+    return delivered

@@ -34,6 +34,9 @@ class TaskName(StrEnum):
     VALIDATE_PRODUCT = "validate_product"
     GENERATE_SCRIPT = "generate_script"
     COMPLIANCE_REVIEW = "compliance_review"
+    BREAKDOWN_SCRIPT = "breakdown_script"
+    SCENE_BREAKDOWN = "scene_breakdown"
+    PROP_BREAKDOWN = "prop_breakdown"
     GENERATE_STORYBOARD = "generate_storyboard"
     PROCESS_ASSETS = "process_assets"
     SYNTHESIZE_VOICE = "synthesize_voice"
@@ -45,6 +48,7 @@ class TaskName(StrEnum):
 class ArtifactType(StrEnum):
     WORKFLOW_PLAN = "workflow_plan"
     SCRIPT = "script"
+    BREAKDOWN = "breakdown"
     STORYBOARD = "storyboard"
     SUBTITLE = "subtitle"
     AUDIO = "audio"

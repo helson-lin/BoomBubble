@@ -6,6 +6,7 @@ from boombuble.agents.asset_agent import VolcAssetAgent
 from boombuble.agents.base import BaseAgent
 from boombuble.agents.demo import build_demo_registry
 from boombuble.agents.llm_agents import (
+    LLMBreakdownAgent,
     LLMComplianceAgent,
     LLMScriptAgent,
     LLMStoryboardAgent,
@@ -29,6 +30,7 @@ def build_agent_registry() -> dict[TaskName, BaseAgent]:
     agents[TaskName.PLAN_WORKFLOW] = WorkflowPlannerAgent()
     agents[TaskName.GENERATE_SCRIPT] = LLMScriptAgent()
     agents[TaskName.COMPLIANCE_REVIEW] = LLMComplianceAgent()
+    agents[TaskName.BREAKDOWN_SCRIPT] = LLMBreakdownAgent()
     agents[TaskName.GENERATE_STORYBOARD] = LLMStoryboardAgent()
     agents[TaskName.SYNTHESIZE_VOICE] = TencentVoiceAgent()
     agents[TaskName.PROCESS_ASSETS] = VolcAssetAgent()

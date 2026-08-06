@@ -13,6 +13,7 @@ from boombuble.config import get_settings
 Kind = Literal["image", "video"]
 
 # Curated list — keep in sync with models activated on the Ark console.
+# resolutions: pixel sizes supported per model (drives the free-node picker).
 IMAGE_MODELS: list[dict[str, Any]] = [
     {
         "id": "doubao-seedream-5-0-lite-260128",
@@ -20,6 +21,15 @@ IMAGE_MODELS: list[dict[str, Any]] = [
         "family": "seedream",
         "tier": "lite",
         "best_for": "性价比 / 默认商品图",
+        "supports_reference_images": True,
+        "max_reference_images": 4,
+        "resolutions": [
+            "1440x2560",
+            "1728x2304",
+            "2048x2048",
+            "2304x1728",
+            "2560x1440",
+        ],
     },
     {
         "id": "doubao-seedream-5-0-260128",
@@ -27,6 +37,15 @@ IMAGE_MODELS: list[dict[str, Any]] = [
         "family": "seedream",
         "tier": "standard",
         "best_for": "更高画质商品图",
+        "supports_reference_images": True,
+        "max_reference_images": 4,
+        "resolutions": [
+            "1440x2560",
+            "1728x2304",
+            "2048x2048",
+            "2304x1728",
+            "2560x1440",
+        ],
     },
     {
         "id": "doubao-seedream-4-0-250828",
@@ -34,6 +53,9 @@ IMAGE_MODELS: list[dict[str, Any]] = [
         "family": "seedream",
         "tier": "legacy",
         "best_for": "旧版兼容",
+        "supports_reference_images": True,
+        "max_reference_images": 4,
+        "resolutions": ["1440x2560", "2048x2048", "2560x1440"],
     },
     {
         "id": "doubao-seedream-3-0-t2i-250415",
@@ -41,6 +63,7 @@ IMAGE_MODELS: list[dict[str, Any]] = [
         "family": "seedream",
         "tier": "legacy",
         "best_for": "纯文生图兜底",
+        "resolutions": ["1440x2560", "2048x2048", "2560x1440"],
     },
 ]
 
@@ -53,6 +76,10 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "best_for": "默认图生视频 · 4–15s",
         "duration_min": 4,
         "duration_max": 15,
+        "resolutions": ["720p", "1080p"],
+        "modes": ["first_frame", "last_frame", "reference"],
+        "supports_reference_images": True,
+        "max_reference_images": 9,
     },
     {
         "id": "doubao-seedance-1-5-pro-251215",
@@ -62,6 +89,10 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "best_for": "更高画质（需控制台已开通）",
         "duration_min": 4,
         "duration_max": 12,
+        "resolutions": ["720p", "1080p"],
+        "modes": ["first_frame", "last_frame", "reference"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
     },
     {
         "id": "doubao-seedance-1-0-pro-250528",
@@ -71,6 +102,10 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "best_for": "旧版兼容",
         "duration_min": 5,
         "duration_max": 10,
+        "resolutions": ["720p"],
+        "modes": ["first_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
     },
 ]
 
@@ -117,6 +152,8 @@ def list_video_models() -> list[dict[str, Any]]:
                 "is_default": True,
                 "duration_min": 4,
                 "duration_max": 15,
+                "supports_reference_images": True,
+                "max_reference_images": 1,
             },
         )
     return out

@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from boombuble.agents.demo import _artifact, _put_json
+from boombuble.agents.demo import _artifact
 from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
+from boombuble.media.camera_control import (
+    apply_camera_control,
+    camera_control_from_node,
+)
 from boombuble.media.compose import ken_burns_from_image
 from boombuble.media.download import download_bytes
 from boombuble.media.factory import get_image_client, get_video_client
 from boombuble.media.product_images import fit_product_to_portrait, parse_size
+from boombuble.media.uri_resolver import public_url
+from boombuble.media.visual_style import apply_style_lock, has_explicit_style_lock
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 from boombuble.schemas.enums import ArtifactType
 from boombuble.storage import get_storage
@@ -29,6 +36,45 @@ _ASPECT_TO_SIZE: dict[str, str] = {
     "2:3": "1536x2304",
     "3:2": "2304x1536",
 }
+
+
+def _is_public_http_url(uri: str) -> bool:
+    """Return whether an HTTP URL is safe to hand to a third-party API.
+
+    The dashboard exposes local uploads through a same-origin media proxy.  A
+    URL such as ``http://127.0.0.1:8000/api/v1/media?...`` works from this API
+    process, but 127.0.0.1 means the *provider's* machine once it reaches Ark.
+    Keep those URLs as bytes and send a data URI instead.
+    """
+    try:
+        parsed = urlparse(uri)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        hostname = parsed.hostname.rstrip(".").lower()
+        if hostname == "localhost" or hostname.endswith(".localhost"):
+            return False
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            return not hostname.endswith(".local")
+        return bool(address.is_global)
+    except ValueError:
+        return False
+
+
+def _image_data_url(data: bytes) -> str:
+    """Encode image bytes with a MIME type matching their file signature."""
+    import base64
+
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime = "image/png"
+    elif data.startswith((b"GIF87a", b"GIF89a")):
+        mime = "image/gif"
+    elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        mime = "image/webp"
+    else:
+        mime = "image/jpeg"
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
 def _resolve_image_size(
@@ -49,7 +95,10 @@ def _resolve_image_size(
 async def _load_parent_image_bytes(
     parent_uris: list[str],
 ) -> list[tuple[bytes, str | None]]:
-    """Resolve parent image URIs (file:// or http) to bytes + optional public URL."""
+    """Resolve parent image URIs (file:// / s3:// / http) to bytes + public URL.
+
+    Priority: http(s) as-is → CDN URL (R2 custom domain) → local bytes → data URL.
+    """
     storage = get_storage()
     out: list[tuple[bytes, str | None]] = []
     for uri in parent_uris:
@@ -57,16 +106,28 @@ async def _load_parent_image_bytes(
             continue
         public: str | None = None
         if uri.startswith("http"):
-            public = uri
+            public = uri if _is_public_http_url(uri) else None
             try:
                 data = await download_bytes(uri, timeout=120.0, retries=2)
                 out.append((data, public))
             except Exception as exc:  # noqa: BLE001
                 log.warning("parent_image_download_failed", uri=uri[:80], error=repr(exc))
             continue
+        cdn = public_url(uri)
+        if cdn:
+            # Public CDN URL: hand the URL straight to the model API (bytes unused).
+            out.append((b"", cdn))
+            continue
         path = storage.resolve_local_path(uri)
         if path and path.is_file():
             out.append((path.read_bytes(), None))
+            continue
+        # Object storage without a public domain: pull bytes (→ data URL).
+        try:
+            data = await storage.get_bytes(uri)
+            out.append((data, None))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("parent_image_storage_failed", uri=uri[:80], error=repr(exc))
     return out
 
 
@@ -81,8 +142,16 @@ async def run_gen_image(
     image_model: str | None = None,
     aspect_ratio: str | None = None,
     image_size: str | None = None,
+    style_lock: str | None = None,
+    camera_control: dict[str, Any] | None = None,
+    variant_count: int = 1,
 ) -> dict[str, Any]:
     settings = get_settings()
+    effective_style_lock = str(
+        style_lock or product_brief.get("style_lock") or ""
+    ).strip()
+    if not has_explicit_style_lock(effective_style_lock):
+        raise RuntimeError("生成前需要先确定项目统一画风")
     model = image_model or resolve_image_model(product_brief=product_brief)
     parents = await _load_parent_image_bytes(parent_uris)
     client = get_image_client()
@@ -98,91 +167,96 @@ async def run_gen_image(
     image_arg: str | list[str] | None = None
     if parents:
         # Use data URI of first parent(s)
-        import base64
-
         refs: list[str] = []
         for data, public in parents[:4]:
             if public:
                 refs.append(public)
             else:
-                b64 = base64.b64encode(data).decode("ascii")
-                refs.append(f"data:image/jpeg;base64,{b64}")
+                refs.append(_image_data_url(data))
         image_arg = refs[0] if len(refs) == 1 else refs
 
     text = (prompt or "").strip() or "电商商品竖屏展示，9:16，主体清晰，无水印"
+    text = apply_style_lock(text, effective_style_lock)
+    camera = camera_control_from_node(camera_control)
+    text = apply_camera_control(text, camera)
     if image_arg:
         text = (
             "【产品一致性】以参考图为同一商品，仅调整构图/背景/光影，禁止改外形。\n"
             + text
         )
 
+    count = max(1, min(8, int(variant_count or 1)))
     result = await client.generate(
         text,
         size=size,
-        n=1,
+        n=count,
         watermark=False,
         response_format="url",
         image=image_arg,
         model=model,
     )
-    remote_url = result.urls[0] if result.urls else None
-    if remote_url:
-        image_bytes = await download_bytes(remote_url, timeout=180.0, retries=3)
-    elif result.b64_list:
-        import base64
-
-        image_bytes = base64.b64decode(result.b64_list[0])
-    else:
+    if not result.urls and not result.b64_list:
         raise RuntimeError("gen_image empty result")
 
-    # Fit to target canvas only when portrait-ish (avoid squashing landscape)
-    if size_h >= size_w:
-        try:
-            image_bytes = fit_product_to_portrait(
-                image_bytes, width=size_w, height=size_h
-            )
-        except Exception:  # noqa: BLE001
-            pass
-
-    # Unique path per run — never overwrite another node's file
+    import base64
     import uuid as _uuid
 
-    run_token = _uuid.uuid4().hex[:12]
-    rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.jpg"
-    uri = await storage.put_bytes(rel, image_bytes, content_type="image/jpeg")
-    item = {
-        "node_id": node_id,
-        "kind": "gen_image",
-        "prompt": text,
-        "local_uri": uri,
-        "remote_url": remote_url,
-        "model": result.model or model,
-        "parent_uris": parent_uris,
-        "size": size,
-        "aspect_ratio": aspect_ratio,
-    }
-    art = _artifact(
-        ArtifactType.COVER.value,
-        uri,
-        summary=f"自由画布生图 · {node_id}",
-        preview={
+    images: list[dict[str, Any]] = []
+    artifacts: list[dict[str, Any]] = []
+    total = max(len(result.urls), len(result.b64_list))
+    for index in range(total):
+        remote_url = result.urls[index] if index < len(result.urls) else None
+        if remote_url:
+            image_bytes = await download_bytes(remote_url, timeout=180.0, retries=3)
+        elif index < len(result.b64_list):
+            image_bytes = base64.b64decode(result.b64_list[index])
+        else:
+            continue
+        if size_h >= size_w:
+            try:
+                image_bytes = fit_product_to_portrait(
+                    image_bytes, width=size_w, height=size_h
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        run_token = _uuid.uuid4().hex[:12]
+        rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.jpg"
+        uri = await storage.put_bytes(rel, image_bytes, content_type="image/jpeg")
+        item = {
+            "id": f"{node_id}_variant_{index + 1}_{run_token}",
             "node_id": node_id,
             "kind": "gen_image",
             "prompt": text,
+            "local_uri": uri,
             "remote_url": remote_url,
-            "model": item["model"],
+            "model": result.model or model,
+            "parent_uris": parent_uris,
             "size": size,
             "aspect_ratio": aspect_ratio,
-        },
-    )
+            "camera_control": camera,
+        }
+        images.append(item)
+        artifacts.append(
+            _artifact(
+                ArtifactType.COVER.value,
+                uri,
+                summary=f"自由画布生图 · {node_id} · 候选 {index + 1}",
+                preview={**item, "uri": uri},
+                variant_index=index,
+            )
+        )
+    if not images:
+        raise RuntimeError("gen_image empty result")
     return {
         "ok": True,
         "node_id": node_id,
         "kind": "gen_image",
-        "image": item,
-        "images": [item],
-        "artifacts": [art],
-        "message": f"生图完成 · {model} · {size}",
+        "image": images[0],
+        "images": images,
+        "variants": images,
+        "selected_variant_id": images[0]["id"],
+        "artifacts": artifacts,
+        "message": f"生图完成 · {model} · {size} · {len(images)} 张候选",
     }
 
 
@@ -197,22 +271,56 @@ async def run_gen_video(
     video_model: str | None = None,
     duration_sec: int | None = None,
     aspect_ratio: str | None = None,
+    resolution: str | None = None,
+    mode: str | None = None,
+    style_lock: str | None = None,
+    required_reference_count: int = 0,
+    camera_control: dict[str, Any] | None = None,
+    variant_count: int = 1,
 ) -> dict[str, Any]:
     settings = get_settings()
+    effective_style_lock = str(
+        style_lock or product_brief.get("style_lock") or ""
+    ).strip()
+    if not has_explicit_style_lock(effective_style_lock):
+        raise RuntimeError("生成前需要先确定项目统一画风")
     model = video_model or resolve_video_model(product_brief=product_brief)
     text = (prompt or "").strip() or "电商竖屏短视频，商品主体清晰，缓慢推进，无字幕水印"
-    parents = await _load_parent_image_bytes(parent_uris)
+    text = apply_style_lock(text, effective_style_lock)
+    camera = camera_control_from_node(camera_control)
+    text = apply_camera_control(text, camera)
+    from boombuble.media.model_catalog import VIDEO_MODELS
+
+    model_spec = next((item for item in VIDEO_MODELS if item["id"] == model), None)
+    max_references = int((model_spec or {}).get("max_reference_images") or 1)
+    unique_uris = list(dict.fromkeys(uri for uri in parent_uris if uri))
+    if required_reference_count > max_references:
+        raise RuntimeError(
+            f"当前视频模型最多支持 {max_references} 张参考图，无法同时锁定 "
+            f"{required_reference_count} 个角色，请切换支持多参考图的视频模型"
+        )
+    if len(unique_uris) > max_references:
+        raise RuntimeError(
+            f"当前视频模型最多支持 {max_references} 张参考图，但当前节点需要 "
+            f"{len(unique_uris)} 张。请切换支持更多参考图的视频模型，或减少参考图"
+        )
+    selected_uris = unique_uris
+    parents = await _load_parent_image_bytes(selected_uris)
     if not parents:
         raise RuntimeError("gen_video 需要上游生图节点输出作为参考图（请先连线生图节点并运行）")
 
-    # Prefer public URL for Seedance
-    image_url: str | None = None
+    # Prefer public URLs for Seedance. Local uploads are converted to data URLs
+    # so an extra reference can still participate when the local storage backend
+    # is used; public object storage URLs remain the preferred path.
+    image_urls: list[str] = []
     local_bytes: bytes | None = None
     for data, public in parents:
-        local_bytes = data
         if public and public.startswith("http"):
-            image_url = public
-            break
+            image_urls.append(public)
+        else:
+            if local_bytes is None:
+                local_bytes = data
+            image_urls.append(_image_data_url(data))
 
     storage = get_storage()
     ratio = (aspect_ratio or settings.volc_video_ratio or "9:16").strip().replace(
@@ -224,60 +332,61 @@ async def run_gen_video(
     artifacts: list[dict[str, Any]] = []
     clips: list[dict[str, Any]] = []
 
-    if image_url:
+    count = max(1, min(8, int(variant_count or 1)))
+    if image_urls:
         client = get_video_client()
-        result = await client.generate_i2v(
-            image_url=image_url,
-            prompt=text,
-            duration=dur,
-            ratio=ratio,
-            resolution=settings.volc_video_resolution,
-            generate_audio=True,
-            model=model,
-        )
-        if not result.video_url:
-            raise RuntimeError("video task no url")
-        video_bytes = await download_bytes(result.video_url, timeout=180.0)
         import uuid as _uuid
-
-        run_token = _uuid.uuid4().hex[:12]
-        rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4"
-        uri = await storage.put_bytes(rel, video_bytes, content_type="video/mp4")
-        clip = {
-            "node_id": node_id,
-            "kind": "gen_video",
-            "prompt": text,
-            "local_uri": uri,
-            "remote_url": result.video_url,
-            "image_url": image_url,
-            "model": result.model or model,
-            "duration_sec": dur,
-            "aspect_ratio": ratio,
-            "method": "seedance_i2v",
-        }
-        clips.append(clip)
-        artifacts.append(
-            _artifact(
-                ArtifactType.VIDEO.value,
-                uri,
-                summary=f"自由画布视频 · {node_id}",
-                preview={
-                    "node_id": node_id,
-                    "kind": "gen_video",
-                    "prompt": text,
-                    "model": clip["model"],
-                    "method": "seedance_i2v",
-                    "aspect_ratio": ratio,
-                    "duration_sec": dur,
-                },
+        for index in range(count):
+            result = await client.generate_i2v(
+                image_urls=image_urls,
+                prompt=text,
+                duration=dur,
+                ratio=ratio,
+                resolution=resolution or settings.volc_video_resolution,
+                generate_audio=True,
+                model=model,
+                mode=mode,
             )
-        )
+            if not result.video_url:
+                continue
+            video_bytes = await download_bytes(result.video_url, timeout=180.0)
+            run_token = _uuid.uuid4().hex[:12]
+            rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4"
+            uri = await storage.put_bytes(rel, video_bytes, content_type="video/mp4")
+            clip = {
+                "id": f"{node_id}_variant_{index + 1}_{run_token}",
+                "node_id": node_id,
+                "kind": "gen_video",
+                "prompt": text,
+                "local_uri": uri,
+                "remote_url": result.video_url,
+                "image_urls": image_urls,
+                "model": result.model or model,
+                "duration_sec": dur,
+                "aspect_ratio": ratio,
+                "camera_control": camera,
+                "method": "seedance_i2v",
+            }
+            clips.append(clip)
+            artifacts.append(
+                _artifact(
+                    ArtifactType.VIDEO.value,
+                    uri,
+                    summary=f"自由画布视频 · {node_id} · 候选 {index + 1}",
+                    preview=clip,
+                    variant_index=index,
+                )
+            )
+        if not clips:
+            raise RuntimeError("video task no url")
         return {
             "ok": True,
             "node_id": node_id,
             "kind": "gen_video",
             "clips": clips,
-            "primary_video_uri": uri,
+            "variants": clips,
+            "selected_variant_id": clips[0]["id"],
+            "primary_video_uri": clips[0]["local_uri"],
             "artifacts": artifacts,
             "message": f"视频完成 · {model} · {ratio} · {dur}s",
         }
@@ -286,49 +395,136 @@ async def run_gen_video(
     if not local_bytes:
         raise RuntimeError("no parent image bytes for video")
     import tempfile
-
-    tmp_dir = Path(tempfile.mkdtemp(prefix="bb_free_"))
-    img_path = tmp_dir / "src.jpg"
-    img_path.write_bytes(local_bytes)
-    out_path = tmp_dir / "out.mp4"
-    await ken_burns_from_image(img_path, out_path, duration_sec=float(dur))
     import uuid as _uuid
 
-    run_token = _uuid.uuid4().hex[:12]
-    rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4"
-    uri = await storage.put_bytes(
-        rel, out_path.read_bytes(), content_type="video/mp4"
-    )
-    clip = {
-        "node_id": node_id,
-        "kind": "gen_video",
-        "prompt": text,
-        "local_uri": uri,
-        "method": "ken_burns",
-        "model": "ffmpeg_ken_burns",
-        "duration_sec": dur,
-        "note": "parent image had no public URL; used Ken Burns",
-    }
-    clips.append(clip)
-    artifacts.append(
-        _artifact(
-            ArtifactType.VIDEO.value,
-            uri,
-            summary=f"自由画布视频(Ken Burns) · {node_id}",
-            preview={
-                "node_id": node_id,
-                "kind": "gen_video",
-                "prompt": text,
-                "method": "ken_burns",
-            },
+    for index in range(count):
+        tmp_dir = Path(tempfile.mkdtemp(prefix="bb_free_"))
+        img_path = tmp_dir / "src.jpg"
+        img_path.write_bytes(local_bytes)
+        out_path = tmp_dir / "out.mp4"
+        await ken_burns_from_image(img_path, out_path, duration_sec=float(dur))
+        run_token = _uuid.uuid4().hex[:12]
+        rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4"
+        uri = await storage.put_bytes(
+            rel, out_path.read_bytes(), content_type="video/mp4"
         )
-    )
+        clip = {
+            "id": f"{node_id}_variant_{index + 1}_{run_token}",
+            "node_id": node_id,
+            "kind": "gen_video",
+            "prompt": text,
+            "local_uri": uri,
+            "method": "ken_burns",
+            "model": "ffmpeg_ken_burns",
+            "duration_sec": dur,
+            "note": "parent image had no public URL; used Ken Burns",
+        }
+        clips.append(clip)
+        artifacts.append(
+            _artifact(
+                ArtifactType.VIDEO.value,
+                uri,
+                summary=f"自由画布视频(Ken Burns) · {node_id} · 候选 {index + 1}",
+                preview=clip,
+                variant_index=index,
+            )
+        )
     return {
         "ok": True,
         "node_id": node_id,
         "kind": "gen_video",
         "clips": clips,
-        "primary_video_uri": uri,
+        "variants": clips,
+        "selected_variant_id": clips[0]["id"],
+        "primary_video_uri": clips[0]["local_uri"],
         "artifacts": artifacts,
         "message": "视频完成 · Ken Burns（上游无公网图 URL）",
+    }
+
+
+async def run_text(
+    *,
+    job_id: str,
+    version: int,
+    node_id: str,
+    prompt: str,
+) -> dict[str, Any]:
+    """Commit a text free-node (no media generation).
+
+    Text nodes hold scripts / prompts for downstream TTS or generation.
+    Running them validates non-empty content and marks the node ready.
+    """
+    _ = job_id, version  # kept for signature parity with other runners
+    text = (prompt or "").strip()
+    if not text:
+        raise RuntimeError("文本节点内容为空，请先填写文案")
+    preview = text if len(text) <= 120 else text[:117] + "…"
+    return {
+        "ok": True,
+        "node_id": node_id,
+        "kind": "text",
+        "text": text,
+        "message": f"文本已就绪（{len(text)} 字）",
+        "preview": preview,
+        "artifacts": [],
+    }
+
+
+async def run_gen_tts(
+    *,
+    job_id: str,
+    version: int,
+    node_id: str,
+    prompt: str,
+    provider: str | None = None,
+    voice: str | None = None,
+) -> dict[str, Any]:
+    """Synthesize speech for a TTS free node → audio artifact."""
+    import uuid as _uuid
+
+    from boombuble.tts.factory import get_tts_provider
+
+    text = (prompt or "").strip()
+    if not text:
+        raise RuntimeError("TTS 文案为空，请先填写配音文案")
+    provider_obj = get_tts_provider()
+    result = await provider_obj.synthesize(text, voice_id=voice or None)
+    storage = get_storage()
+    run_token = _uuid.uuid4().hex[:12]
+    rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.{result.extension}"
+    uri = await storage.put_bytes(
+        rel, result.audio_bytes, content_type=result.content_type
+    )
+    audio = {
+        "node_id": node_id,
+        "kind": "tts",
+        "text": text,
+        "local_uri": uri,
+        "provider": result.provider,
+        "voice": result.voice_id,
+        "duration_sec": result.duration_sec,
+        "content_type": result.content_type,
+        "extension": result.extension,
+    }
+    artifacts = [
+        _artifact(
+            ArtifactType.AUDIO.value,
+            uri,
+            summary=f"自由画布配音 · {node_id}",
+            preview={
+                "node_id": node_id,
+                "kind": "tts",
+                "provider": result.provider,
+                "voice": result.voice_id,
+                "text": text[:120],
+            },
+        )
+    ]
+    return {
+        "ok": True,
+        "node_id": node_id,
+        "kind": "tts",
+        "audio": audio,
+        "artifacts": artifacts,
+        "message": f"配音完成 · {result.provider} · {result.voice_id}",
     }

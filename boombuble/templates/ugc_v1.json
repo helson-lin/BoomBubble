@@ -1,7 +1,7 @@
 {
   "meta": {
     "version": "ugc_v1",
-    "framework": "creator + setting + product + hook + demo + proof + camera + lighting + captions + cta + aspect_ratio",
+    "framework": "master_prompt_en as free-canvas gen_video preset; script_beats/shots reserved for optional multi-shot path",
     "aspect_ratio": "9:16",
     "default_template_id": "faceless_ugc",
     "category_defaults": {
@@ -17,7 +17,8 @@
       "fitness": "fitness_product",
       "app": "app_saas_walkthrough",
       "saas": "app_saas_walkthrough"
-    }
+    },
+    "free_canvas_mode": "prompt_preset"
   },
   "hooks": {
     "problem": {
@@ -81,171 +82,561 @@
       "label": "口播种草（无脸降级）",
       "best_use": "讲解型种草；MVP 不出真人人脸，用手持产品+口播",
       "mvp_mode": "faceless_review",
-      "script_beats": ["hook", "why_useful", "hold_product", "soft_cta"],
+      "script_beats": [
+        "hook",
+        "why_useful",
+        "hold_product",
+        "soft_cta"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "hook", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "hold", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 5},
-        {"role": "react", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "handheld_soft", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "hook",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "hold",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 5
+        },
+        {
+          "role": "react",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "handheld_soft",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a vertical UGC-style talking-head video of a [creator type] reviewing [product name] in a [setting]. Start with the hook: 'I didn't expect [product benefit] to be this easy.' Show the creator holding the product, using it naturally, and reacting in a casual, believable way. Use handheld phone footage, natural indoor lighting, slight framing imperfections, friendly tone, captions under 8 words, and end with the CTA: 'Try it if you want [main benefit].' 9:16."
     },
     {
       "id": "problem_solution",
       "label": "痛点-解决",
       "best_use": "产品解决明确日常痛点",
       "mvp_mode": "product_ugc",
-      "script_beats": ["problem_hook", "intro_product", "quick_demo", "result", "soft_cta"],
+      "script_beats": [
+        "problem_hook",
+        "intro_product",
+        "quick_demo",
+        "result",
+        "soft_cta"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "problem", "visual_type": "ugc_talking", "fidelity": "hybrid", "camera": "handheld_soft", "weight": 3},
-        {"role": "intro", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "demo", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 6},
-        {"role": "proof", "visual_type": "evidence", "fidelity": "lock_original", "camera": "slow_zoom", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "problem",
+          "visual_type": "ugc_talking",
+          "fidelity": "hybrid",
+          "camera": "handheld_soft",
+          "weight": 3
+        },
+        {
+          "role": "intro",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "demo",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 6
+        },
+        {
+          "role": "proof",
+          "visual_type": "evidence",
+          "fidelity": "lock_original",
+          "camera": "slow_zoom",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a UGC-style video for [product name] solving [pain point]. First shot: creator looks frustrated with [problem]. Second shot: creator introduces the product and says, 'This is what finally helped me with [problem].' Show a quick demo, close-up product moment, and simple result scene. Use casual home lighting, phone camera look, natural movement, short captions, and a soft CTA. 9:16."
     },
     {
       "id": "unboxing",
       "label": "开箱 UGC",
       "best_use": "包装/质感/配件/第一印象",
       "mvp_mode": "product_ugc",
-      "script_beats": ["first_look", "texture", "feature", "would_you_try"],
+      "script_beats": [
+        "first_look",
+        "texture",
+        "feature",
+        "would_you_try"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "open", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "reveal", "weight": 4},
-        {"role": "texture", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "texture", "weight": 4},
-        {"role": "demo", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 5},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "open",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "reveal",
+          "weight": 4
+        },
+        {
+          "role": "texture",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "texture",
+          "weight": 4
+        },
+        {
+          "role": "demo",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 5
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a handheld unboxing video for [product name]. Show hands opening the package on a desk, close-up of the product texture, quick reaction moment, and one practical feature demo. Use natural daylight, real creator desk setup, small camera shake, authentic TikTok pacing, captions like 'First impression' and 'Actually useful,' and end with 'Would you try this?' 9:16."
     },
     {
       "id": "beauty_skincare",
       "label": "美妆护肤演示",
       "best_use": "护肤/个护/浴室 routine",
       "mvp_mode": "product_ugc",
-      "script_beats": ["routine_hook", "texture", "apply", "calm_react", "soft_cta"],
-      "compliance_flags": ["no_before_after", "no_medical_claim"],
+      "script_beats": [
+        "routine_hook",
+        "texture",
+        "apply",
+        "calm_react",
+        "soft_cta"
+      ],
+      "compliance_flags": [
+        "no_before_after",
+        "no_medical_claim"
+      ],
       "shots": [
-        {"role": "hook", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "texture", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "texture", "weight": 4},
-        {"role": "apply", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 6},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "hook",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "texture",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "texture",
+          "weight": 4
+        },
+        {
+          "role": "apply",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 6
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a skincare UGC video featuring [product name]. Film in a bathroom mirror setting with soft morning light. Start with the hook: 'My skin routine needed one simple upgrade.' Show product close-up, texture application on hand, creator applying it naturally, and a calm reaction. Use realistic phone footage, no exaggerated before-after claims, clean captions, and CTA: 'Check it out if you're building a simple routine.' 9:16."
     },
     {
       "id": "fashion_try_on",
       "label": "穿搭试穿",
       "best_use": "服饰/鞋包/运动穿搭",
       "mvp_mode": "product_ugc",
-      "script_beats": ["outfit_reveal", "angles", "style_tip", "soft_cta"],
+      "script_beats": [
+        "outfit_reveal",
+        "angles",
+        "style_tip",
+        "soft_cta"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "reveal", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "front", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "orbit_soft", "weight": 5},
-        {"role": "detail", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "texture", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "reveal",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "front",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "orbit_soft",
+          "weight": 5
+        },
+        {
+          "role": "detail",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "texture",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a UGC-style fashion try-on video for [product name]. Show a creator from neck-down only trying the item in a bedroom mirror. Start with a quick outfit reveal, then show three angles: front, side, walking movement. Use casual lighting, mirror selfie framing, fast jump cuts, captions like 'fit check' and 'easy to style,' and end with a soft shopping CTA. 9:16."
     },
     {
       "id": "app_saas_walkthrough",
       "label": "App/工具演示",
       "best_use": "数字产品/效率工具（需屏幕素材更佳）",
       "mvp_mode": "product_ugc",
-      "script_beats": ["faster_way", "step1", "step2", "step3", "cta"],
+      "script_beats": [
+        "faster_way",
+        "step1",
+        "step2",
+        "step3",
+        "cta"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "hook", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "step", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 6},
-        {"role": "proof", "visual_type": "evidence", "fidelity": "lock_original", "camera": "slow_zoom", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "hook",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "step",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 6
+        },
+        {
+          "role": "proof",
+          "visual_type": "evidence",
+          "fidelity": "lock_original",
+          "camera": "slow_zoom",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a UGC-style app walkthrough for [app name]. Show a creator holding a phone and saying, 'I found a faster way to [task].' Cut to close-up phone screen-style shots showing three simple steps. Use clean desk setup, soft natural light, handheld phone footage, simple captions, friendly voiceover, and CTA: 'Try it for your next [use case].' 9:16."
     },
     {
       "id": "gadget_demo",
       "label": "数码/小工具演示",
       "best_use": "桌面/厨房/配件/小电器 — 主推荐路径",
       "mvp_mode": "product_ugc",
-      "script_beats": ["tiny_fix", "pick_up", "use", "clear_result", "worth_checking"],
+      "script_beats": [
+        "tiny_fix",
+        "pick_up",
+        "use",
+        "clear_result",
+        "worth_checking"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "hook", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "pickup", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 4},
-        {"role": "demo", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 6},
-        {"role": "proof", "visual_type": "evidence", "fidelity": "lock_original", "camera": "slow_zoom", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "hook",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "pickup",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 4
+        },
+        {
+          "role": "demo",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 6
+        },
+        {
+          "role": "proof",
+          "visual_type": "evidence",
+          "fidelity": "lock_original",
+          "camera": "slow_zoom",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a vertical UGC product demo for [gadget name]. First shot: creator says, 'This tiny thing fixed my [problem].' Show the gadget being picked up, plugged in or used, then show one clear result. Use kitchen/desk/home setting, close-up hands-on footage, natural lighting, believable reaction, fast proof shots, and CTA: 'Worth checking out.' 9:16."
     },
     {
       "id": "food_beverage",
       "label": "食品饮料 UGC",
       "best_use": "零食/饮品/轻食",
       "mvp_mode": "product_ugc",
-      "script_beats": ["closeup_pour", "why_try", "texture", "react", "save_cta"],
-      "compliance_flags": ["no_medical_claim"],
+      "script_beats": [
+        "closeup_pour",
+        "why_try",
+        "texture",
+        "react",
+        "save_cta"
+      ],
+      "compliance_flags": [
+        "no_medical_claim"
+      ],
       "shots": [
-        {"role": "pour", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "texture", "weight": 4},
-        {"role": "serve", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 5},
-        {"role": "react", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "handheld_soft", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "pour",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "texture",
+          "weight": 4
+        },
+        {
+          "role": "serve",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 5
+        },
+        {
+          "role": "react",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "handheld_soft",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a UGC-style food video for [product name]. Start with a close-up pour, bite, or preparation shot. Add a casual voiceover: 'I tried this because I wanted something [benefit].' Show texture, serving moment, creator reaction, and simple lifestyle scene. Use warm kitchen lighting, phone camera movement, quick captions, and CTA: 'Save this for your next snack run.' 9:16."
     },
     {
       "id": "fitness_product",
       "label": "健身配件 UGC",
       "best_use": "居家健身/训练配件",
       "mvp_mode": "product_ugc",
-      "script_beats": ["goal_hook", "use", "detail", "motivation_cta"],
-      "compliance_flags": ["no_body_claim"],
+      "script_beats": [
+        "goal_hook",
+        "use",
+        "detail",
+        "motivation_cta"
+      ],
+      "compliance_flags": [
+        "no_body_claim"
+      ],
       "shots": [
-        {"role": "hook", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "use", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "handheld_soft", "weight": 7},
-        {"role": "detail", "visual_type": "evidence", "fidelity": "lock_original", "camera": "texture", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "hook",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "use",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "handheld_soft",
+          "weight": 7
+        },
+        {
+          "role": "detail",
+          "visual_type": "evidence",
+          "fidelity": "lock_original",
+          "camera": "texture",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a fitness UGC video for [product name]. Start with the hook: 'I needed something simple for [fitness goal].' Show the creator using the product in a home gym or outdoor setting, include close-up detail shots, natural effort, no unrealistic body claims, motivational captions, and CTA: 'Try it in your next routine.' 9:16."
     },
     {
       "id": "faceless_ugc",
       "label": "无脸 UGC（默认）",
       "best_use": "不出镜人脸，手部+产品+场景 — 与真机锚点最贴",
       "mvp_mode": "faceless",
-      "script_beats": ["wish_found_earlier", "problem", "demo", "benefit", "final_product"],
+      "script_beats": [
+        "wish_found_earlier",
+        "problem",
+        "demo",
+        "benefit",
+        "final_product"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "hook", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "problem", "visual_type": "ugc_talking", "fidelity": "hybrid", "camera": "handheld_soft", "weight": 3},
-        {"role": "demo", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 6},
-        {"role": "benefit", "visual_type": "evidence", "fidelity": "lock_original", "camera": "slow_zoom", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "hook",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "problem",
+          "visual_type": "ugc_talking",
+          "fidelity": "hybrid",
+          "camera": "handheld_soft",
+          "weight": 3
+        },
+        {
+          "role": "demo",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 6
+        },
+        {
+          "role": "benefit",
+          "visual_type": "evidence",
+          "fidelity": "lock_original",
+          "camera": "slow_zoom",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a faceless UGC video for [product name]. Show only hands, product close-ups, phone screen shots, and lifestyle moments. Start with text overlay: 'I wish I found this earlier.' Show a quick problem, product demo, benefit moment, and final product shot. Use handheld phone footage, natural lighting, casual pacing, no face visible, captions under 8 words, and CTA: 'See how it works.' 9:16."
     },
     {
       "id": "testimonial",
       "label": "体验证言（无脸）",
       "best_use": "强调使用感受；画面仍无脸+产品",
       "mvp_mode": "faceless_review",
-      "script_beats": ["been_using", "noticed", "demo", "might_be_worth"],
+      "script_beats": [
+        "been_using",
+        "noticed",
+        "demo",
+        "might_be_worth"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "hook", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "story", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 5},
-        {"role": "proof", "visual_type": "evidence", "fidelity": "lock_original", "camera": "slow_zoom", "weight": 5},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "hook",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "story",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 5
+        },
+        {
+          "role": "proof",
+          "visual_type": "evidence",
+          "fidelity": "lock_original",
+          "camera": "slow_zoom",
+          "weight": 5
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create a testimonial-style UGC video for [product name]. A creator speaks casually in a bedroom or living room setting and says, 'I've been using this for [time period], and here's what I noticed.' Show product close-up, simple demo, personal experience wording, realistic tone, natural lighting, captions, and CTA: 'Might be worth trying if you need [benefit].' 9:16."
     },
     {
       "id": "hook_variation_test",
       "label": "Hook 变体测试",
       "best_use": "固定演示结构，只换开头钩子做 A/B",
       "mvp_mode": "product_ugc",
-      "script_beats": ["hook_only_varies", "same_demo", "same_cta"],
+      "script_beats": [
+        "hook_only_varies",
+        "same_demo",
+        "same_cta"
+      ],
       "compliance_flags": [],
       "shots": [
-        {"role": "hook", "visual_type": "product_closeup", "fidelity": "lock_original", "camera": "static_push", "weight": 3},
-        {"role": "demo", "visual_type": "usage_demo", "fidelity": "hybrid", "camera": "hands_closeup", "weight": 8},
-        {"role": "proof", "visual_type": "evidence", "fidelity": "lock_original", "camera": "slow_zoom", "weight": 4},
-        {"role": "cta", "visual_type": "cta_card", "fidelity": "lock_original", "camera": "static", "weight": 3}
-      ]
+        {
+          "role": "hook",
+          "visual_type": "product_closeup",
+          "fidelity": "lock_original",
+          "camera": "static_push",
+          "weight": 3
+        },
+        {
+          "role": "demo",
+          "visual_type": "usage_demo",
+          "fidelity": "hybrid",
+          "camera": "hands_closeup",
+          "weight": 8
+        },
+        {
+          "role": "proof",
+          "visual_type": "evidence",
+          "fidelity": "lock_original",
+          "camera": "slow_zoom",
+          "weight": 4
+        },
+        {
+          "role": "cta",
+          "visual_type": "cta_card",
+          "fidelity": "lock_original",
+          "camera": "static",
+          "weight": 3
+        }
+      ],
+      "master_prompt_en": "Create three UGC ad hook variations for [product name]. Keep the same product demo but change the opening line: 1) problem hook, 2) curiosity hook, 3) result hook. Use phone camera style, casual creator energy, product clearly visible, natural room lighting, fast TikTok pacing, and CTA text at the end. 9:16."
     }
   ]
 }

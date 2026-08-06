@@ -1,0 +1,57 @@
+import pytest
+
+from boombuble.agents import free_node
+from boombuble.schemas.api import FreeGraphNodeIn, FreeNodeRunRequest
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://127.0.0.1:8000/api/v1/media", False),
+        ("http://localhost:8000/api/v1/media", False),
+        ("http://192.168.1.8/image.png", False),
+        ("https://cdn.example.com/image.png", True),
+    ],
+)
+def test_public_http_url_detection(url: str, expected: bool):
+    assert free_node._is_public_http_url(url) is expected
+
+
+async def test_local_media_proxy_is_materialized_as_bytes(monkeypatch):
+    png = b"\x89PNG\r\n\x1a\ncontent"
+
+    async def fake_download(_uri: str, **_kwargs):
+        return png
+
+    monkeypatch.setattr(free_node, "download_bytes", fake_download)
+    parents = await free_node._load_parent_image_bytes(
+        ["http://127.0.0.1:8000/api/v1/media?uri=file%3A%2F%2Fupload.png"]
+    )
+
+    assert parents == [(png, None)]
+    assert free_node._image_data_url(png).startswith("data:image/png;base64,")
+
+
+async def test_video_rejects_more_character_references_than_model_supports():
+    with pytest.raises(RuntimeError, match="最多支持 1 张参考图"):
+        await free_node.run_gen_video(
+            job_id="job",
+            version=1,
+            node_id="video",
+            prompt="两个人对话",
+            parent_uris=["file:///one.jpg", "file:///two.jpg"],
+            product_brief={},
+            video_model="doubao-seedance-1-5-pro-251215",
+            style_lock="写实电影感统一风格",
+            required_reference_count=2,
+        )
+
+
+def test_free_node_run_defaults_to_one_variant():
+    request = FreeNodeRunRequest(node_id="image", kind="gen_image")
+    assert request.variant_count == 1
+
+
+def test_free_graph_node_defaults_variant_count_to_one_when_created():
+    node = FreeGraphNodeIn(kind="gen_image", prompt="一张图")
+    assert node.variant_count is None

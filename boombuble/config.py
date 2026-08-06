@@ -22,18 +22,56 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
+    # Initial dashboard admin only. After the first user is created, authentication
+    # reads users from the database and these values are no longer used for login.
+    auth_username: str = "admin"
+    auth_password: str = "boombuble-dev"
+    auth_secret: str = "boombuble-local-session-secret-change-me"
+    auth_session_ttl_sec: int = Field(default=60 * 60 * 24 * 7, ge=300, le=60 * 60 * 24 * 30)
+    auth_login_window_sec: int = Field(default=15 * 60, ge=60, le=24 * 60 * 60)
+    auth_login_max_failures: int = Field(default=10, ge=3, le=100)
+    cors_origins: str = (
+        "http://localhost:5180,http://127.0.0.1:5180,"
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:5174,http://127.0.0.1:5174,"
+        "http://localhost:3000,http://127.0.0.1:3000"
+    )
+
     database_url: str = (
         "postgresql+asyncpg://boombuble:boombuble@localhost:15432/boombuble"
     )
     redis_url: str = "redis://localhost:16379/0"
 
-    storage_backend: Literal["local", "s3"] = "local"
+    storage_backend: Literal["local", "s3", "r2"] = "local"
     storage_local_root: str = "./data/storage"
     s3_endpoint_url: str | None = "http://localhost:9000"
     s3_access_key: str = "minioadmin"
     s3_secret_key: str = "minioadmin"
     s3_bucket: str = "boombuble"
     s3_region: str = "us-east-1"
+
+    # Cloudflare R2 (S3-compatible; switch vendor by changing storage_backend +
+    # the matching credentials block — no code change needed).
+    r2_account_id: str = ""
+    r2_endpoint_url: str | None = None
+    r2_access_key: str = ""
+    r2_secret_key: str = ""
+    r2_bucket: str = "boombuble"
+
+    # Public access base URL for object storage (e.g. R2 custom domain
+    # "https://media.example.com"). When set, s3://bucket/key URIs are served
+    # directly from the CDN instead of proxied through the API.
+    storage_public_base_url: str = ""
+
+    @property
+    def r2_endpoint(self) -> str:
+        if self.r2_endpoint_url:
+            return self.r2_endpoint_url
+        return (
+            f"https://{self.r2_account_id}.r2.cloudflarestorage.com"
+            if self.r2_account_id
+            else ""
+        )
 
     # LLM: volcengine (default) | openai_compatible
     llm_provider: Literal["volcengine", "openai_compatible"] = "volcengine"
@@ -45,6 +83,9 @@ class Settings(BaseSettings):
     llm_timeout_sec: float = 180.0
     llm_temperature: float = 0.4
     llm_max_retries: int = Field(default=3, ge=0)
+    # ReAct safety ceiling. Normal runs should stop by task completion or a
+    # loop guard; this is only a last-resort cost/runaway protection.
+    react_max_steps: int = Field(default=32, ge=8, le=64)
     # HTTP-layer retries inside OpenAI-compatible client (524/502/timeout)
     llm_http_retries: int = Field(default=3, ge=1, le=6)
 
@@ -125,6 +166,11 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _resolve_llm_for_provider(self) -> "Settings":
         """When provider is volcengine, prefer VOLC_LLM_* then fall back to LLM_*."""
+        if self.app_env.lower() in {"prod", "production"}:
+            if self.auth_password == "boombuble-dev":
+                raise ValueError("AUTH_PASSWORD must be changed in production")
+            if self.auth_secret == "boombuble-local-session-secret-change-me":
+                raise ValueError("AUTH_SECRET must be changed in production")
         if self.llm_provider == "volcengine":
             if self.volc_llm_api_key:
                 self.llm_api_key = self.volc_llm_api_key

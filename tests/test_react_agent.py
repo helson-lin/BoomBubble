@@ -1,0 +1,860 @@
+import json
+import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from boombuble.agents import react_agent
+from boombuble.agents.react_agent import ReactAgentRuntime, ReactDecision
+from boombuble.orchestrator.canvas import CanvasService
+
+
+class _FakeResult:
+    def __init__(self, row):
+        self._row = row
+
+    def scalar_one_or_none(self):
+        return self._row
+
+
+class _FakeSession:
+    def __init__(self, job):
+        self.job = job
+
+    async def execute(self, *_args, **_kwargs):
+        return _FakeResult(self.job)
+
+    async def commit(self):
+        return None
+
+    async def get(self, *_args, **_kwargs):
+        return None
+
+
+def _canvas_job(nodes):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        meta={
+            "work_mode": "agent",
+            "free_graph": {"nodes": nodes, "edges": []},
+        },
+    )
+
+
+async def test_react_runtime_observes_tool_result_before_responding(monkeypatch):
+    decisions = iter(
+        [
+            ReactDecision(
+                action="tool",
+                summary="先在画布添加生图节点",
+                tool_name="canvas_add_node",
+                tool_input={
+                    "kind": "gen_image",
+                    "prompt": "雨夜街头的年轻角色",
+                },
+            ),
+            ReactDecision(
+                action="respond",
+                summary="画布编排完成，可以交付",
+                message="画布节点已就绪，可以继续调整。",
+            ),
+        ]
+    )
+
+    async def fake_chat_structured(**_kwargs):
+        return next(decisions), {"model": "test"}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat_structured)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-test",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成一张雨夜角色图"}],
+        job_meta={},
+    )
+    runtime._execute = AsyncMock(  # type: ignore[method-assign]
+        return_value=(
+            {"message": "节点已添加", "nodes": []},
+            [{"artifact_type": "cover", "uri": "file:///tmp/test.jpg"}],
+        )
+    )
+
+    events = [event async for event in runtime.run()]
+    types = [event["type"] for event in events]
+
+    assert types.index("tool.call") < types.index("tool.result")
+    assert types.index("tool.result") < types.index("message.done")
+    assert any(
+        event.get("type") == "tool.result" and event.get("status") == "success"
+        for event in events
+    )
+    assert "".join(
+        str(event.get("delta") or "")
+        for event in events
+        if event.get("type") == "message.delta"
+    ) == "画布节点已就绪，可以继续调整。"
+
+
+async def test_canvas_add_node_returns_authoritative_node_id():
+    job = _canvas_job([])
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-authoritative-node-id",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=session,
+    )
+
+    output, _artifacts = await runtime._execute(
+        "canvas_add_node",
+        {"kind": "gen_image", "title": "角色图", "prompt": "一位角色"},
+    )
+
+    assert output["node_id"]
+    assert output["node"]["id"] == output["node_id"]
+    assert output["node_id"] == output["nodes"][0]["id"]
+
+
+async def test_missing_run_node_returns_available_nodes_instead_of_crashing():
+    existing_id = "real_node"
+    job = _canvas_job(
+        [
+            {
+                "id": existing_id,
+                "kind": "gen_image",
+                "title": "真实节点",
+                "status": "idle",
+            }
+        ]
+    )
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-missing-node",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=session,
+    )
+
+    output, artifacts = await runtime._execute(
+        "canvas_run_node", {"node_id": "fn_cfd1be7e"}
+    )
+
+    assert output["ok"] is False
+    assert output["error"] == "node_not_found"
+    assert output["requested_node_id"] == "fn_cfd1be7e"
+    assert output["available_nodes"] == [
+        {
+            "node_id": existing_id,
+            "kind": "gen_image",
+            "title": "真实节点",
+            "status": "idle",
+        }
+    ]
+    assert artifacts == []
+
+
+async def test_react_runtime_exposes_limit_and_continuation_context(monkeypatch):
+    first_decision = ReactDecision(
+        action="tool",
+        summary="先查询画布状态",
+        tool_name="canvas_query",
+        tool_input={},
+    )
+
+    async def first_chat(**_kwargs):
+        return first_decision, {"model": "test"}
+
+    monkeypatch.setattr(react_agent, "chat_structured", first_chat)
+    first_runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-limit",
+        product_brief={},
+        conversation=[{"role": "user", "content": "继续搭建画布"}],
+        job_meta={},
+        max_steps=1,
+    )
+    first_runtime._execute = AsyncMock(  # type: ignore[method-assign]
+        return_value=({"message": "画布状态已读取"}, [])
+    )
+
+    limited_events = [event async for event in first_runtime.run()]
+
+    assert limited_events[-1] == {"type": "done", "status": "limit"}
+    assert {
+        "type": "question",
+        "message": "本轮行动次数已用完，是否继续执行剩余步骤？",
+        "options": ["继续执行"],
+    } in limited_events
+
+    captured_payloads: list[dict] = []
+
+    async def continuation_chat(**kwargs):
+        captured_payloads.append(json.loads(kwargs["user"]))
+        return (
+            ReactDecision(
+                action="respond",
+                summary="继续检查后完成",
+                message="剩余步骤已继续处理。",
+            ),
+            {"model": "test"},
+        )
+
+    monkeypatch.setattr(react_agent, "chat_structured", continuation_chat)
+    continuation_runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=2,
+        trace_id="trace-continuation",
+        product_brief={},
+        conversation=[
+            {"role": "user", "content": "继续搭建画布"},
+            {
+                "role": "assistant",
+                "content": "本轮行动次数已用完，是否继续执行剩余步骤？",
+            },
+            {"role": "user", "content": "继续执行"},
+        ],
+        job_meta={
+            "agent_continuation": True,
+            "agent_trace": [
+                {"type": "tool.result", "name": "canvas_query", "status": "success"}
+            ],
+        },
+    )
+
+    continuation_events = [event async for event in continuation_runtime.run()]
+
+    assert continuation_events[-1] == {"type": "done", "status": "complete"}
+    assert captured_payloads[0]["continuation"] is True
+    assert captured_payloads[0]["previous_trace"] == [
+        {"type": "tool.result", "name": "canvas_query", "status": "success"}
+    ]
+
+
+async def test_react_runtime_sends_completed_nodes_to_next_decision(monkeypatch):
+    node_id = "done_image"
+    job = _canvas_job(
+        [
+            {
+                "id": node_id,
+                "kind": "gen_image",
+                "title": "已完成角色图",
+                "status": "success",
+                "outputUri": "jobs/j1/done.jpg",
+                "artifactIds": ["artifact-1"],
+            }
+        ]
+    )
+    session = _FakeSession(job)
+    payloads: list[dict] = []
+
+    async def fake_chat(**kwargs):
+        payloads.append(json.loads(kwargs["user"]))
+        return (
+            ReactDecision(
+                action="respond",
+                summary="没有未完成节点",
+                message="已完成节点无需重复生成。",
+            ),
+            {},
+        )
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-completed-nodes",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=session,
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1] == {"type": "done", "status": "complete"}
+    assert payloads[0]["completed_nodes"] == [
+        {
+            "node_id": node_id,
+            "kind": "gen_image",
+            "title": "已完成角色图",
+            "status": "success",
+            "output_uri": "jobs/j1/done.jpg",
+            "artifact_ids": ["artifact-1"],
+        }
+    ]
+
+
+async def test_react_runtime_deduplicates_unchanged_canvas_queries_without_completing_task(
+    monkeypatch,
+):
+    decision = ReactDecision(
+        action="tool",
+        summary="查询当前画布",
+        tool_name="canvas_query",
+        tool_input={},
+    )
+
+    async def fake_chat(**_kwargs):
+        return decision, {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    job = _canvas_job(
+        [
+            {
+                "id": "image_1",
+                "kind": "gen_image",
+                "title": "角色图",
+                "status": "success",
+                "outputUri": "jobs/j1/character.jpg",
+            }
+        ]
+    )
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-query-dedupe",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        max_steps=4,
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1] == {"type": "done", "status": "limit"}
+    assert any(event.get("status") == "skipped" for event in events)
+    assert not any("停止重复查询" in str(event.get("message") or "") for event in events)
+    assert any(
+        event.get("type") == "tool.result"
+        and event.get("output", {}).get("has_pending_work") is False
+        for event in events
+    )
+
+
+async def test_repeated_query_does_not_stop_when_nodes_are_unfinished(monkeypatch):
+    decision = ReactDecision(
+        action="tool",
+        summary="等待未完成的视频节点",
+        tool_name="canvas_query",
+        tool_input={},
+    )
+
+    async def fake_chat(**_kwargs):
+        return decision, {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    job = _canvas_job(
+        [
+            {
+                "id": "video_1",
+                "kind": "gen_video",
+                "title": "镜头视频",
+                "status": "running",
+            }
+        ]
+    )
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-query-pending",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        max_steps=4,
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1] == {"type": "done", "status": "limit"}
+    assert not any(
+        "停止重复查询" in str(event.get("message") or "") for event in events
+    )
+    query_results = [
+        event
+        for event in events
+        if event.get("type") == "tool.result" and event.get("name") == "canvas_query"
+    ]
+    assert query_results[-1]["output"]["has_pending_work"] is True
+    assert query_results[-1]["output"]["pending_node_ids"] == ["video_1"]
+
+
+async def test_canvas_query_fingerprint_keeps_node_scope_distinct():
+    job = _canvas_job(
+        [
+            {"id": "image_1", "kind": "gen_image", "title": "第一张"},
+            {"id": "image_2", "kind": "gen_image", "title": "第二张"},
+        ]
+    )
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-query-node-scope",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    first, _ = await runtime._execute("canvas_query", {"node_id": "image_1"})
+    second, _ = await runtime._execute("canvas_query", {"node_id": "image_2"})
+
+    assert first.get("skipped") is not True
+    assert second.get("skipped") is not True
+    assert first["node"]["id"] == "image_1"
+    assert second["node"]["id"] == "image_2"
+
+
+async def test_mutation_resets_canvas_query_deduplication(monkeypatch):
+    decisions = iter(
+        [
+            ReactDecision(
+                action="tool",
+                summary="读取画布",
+                tool_name="canvas_query",
+                tool_input={},
+            ),
+            ReactDecision(
+                action="tool",
+                summary="添加节点",
+                tool_name="canvas_add_node",
+                tool_input={"kind": "text", "content": "新的文本"},
+            ),
+            ReactDecision(
+                action="tool",
+                summary="重新读取变化后的画布",
+                tool_name="canvas_query",
+                tool_input={},
+            ),
+            ReactDecision(
+                action="respond",
+                summary="完成",
+                message="画布已更新。",
+            ),
+        ]
+    )
+
+    async def fake_chat(**_kwargs):
+        return next(decisions), {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    job = _canvas_job([])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-query-reset",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    events = [event async for event in runtime.run()]
+    query_results = [
+        event
+        for event in events
+        if event.get("type") == "tool.result" and event.get("name") == "canvas_query"
+    ]
+
+    assert len(query_results) == 2
+    assert all(event.get("status") == "success" for event in query_results)
+    assert len(query_results[-1]["output"]["nodes"]) == 1
+
+
+async def test_react_runtime_skips_successful_node_without_running_generator(monkeypatch):
+    node_id = "already_done"
+    job = _canvas_job(
+        [
+            {
+                "id": node_id,
+                "kind": "gen_image",
+                "status": "success",
+                "outputUri": "jobs/j1/already_done.jpg",
+            }
+        ]
+    )
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-idempotent-node",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=session,
+    )
+    generate = AsyncMock()
+    monkeypatch.setattr(react_agent, "run_gen_image", generate)
+
+    output, artifacts = await runtime._run_canvas_node(
+        CanvasService(session), node_id
+    )
+
+    assert output["skipped"] is True
+    assert output["message"] == "节点已完成，已跳过重复执行"
+    assert artifacts == []
+    generate.assert_not_awaited()
+
+
+async def test_react_runtime_stops_repeated_mutations_without_progress(monkeypatch):
+    decision = ReactDecision(
+        action="tool",
+        summary="重复添加",
+        tool_name="canvas_add_node",
+        tool_input={},
+    )
+
+    async def fake_chat(**_kwargs):
+        return decision, {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-loop-guard",
+        product_brief={},
+        conversation=[],
+        job_meta={},
+        max_steps=32,
+    )
+    runtime._execute = AsyncMock(return_value=({"message": "无变化"}, []))  # type: ignore[method-assign]
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1] == {"type": "done", "status": "complete"}
+    assert sum(event.get("type") == "tool.call" for event in events) == 4
+    assert any("没有带来新的画布变化" in str(event.get("message") or "") for event in events)
+
+
+async def test_react_runtime_does_not_count_repeated_queries_as_loop(monkeypatch):
+    decision = ReactDecision(
+        action="tool",
+        summary="查询画布",
+        tool_name="canvas_query",
+        tool_input={},
+    )
+
+    async def fake_chat(**_kwargs):
+        return decision, {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-query-observation",
+        product_brief={},
+        conversation=[],
+        job_meta={},
+        max_steps=4,
+    )
+    runtime._execute = AsyncMock(
+        return_value=({"message": "画布状态", "nodes": [], "edges": []}, [])
+    )  # type: ignore[method-assign]
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1] == {"type": "done", "status": "limit"}
+    assert not any("没有带来新的画布变化" in str(event.get("message") or "") for event in events)
+
+
+async def test_canvas_run_node_writes_media_back_to_agent_node(monkeypatch):
+    node_id = "agent_image_1"
+    job = _canvas_job(
+        [
+            {
+                "id": node_id,
+                "kind": "gen_image",
+                "title": "产品关键帧",
+                "x": 120,
+                "y": 80,
+                "prompt": "产品放在木桌上",
+            }
+        ]
+    )
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-test",
+        product_brief={},
+        conversation=[],
+        job_meta={},
+        session=session,
+    )
+    monkeypatch.setattr(
+        react_agent,
+        "run_gen_image",
+        AsyncMock(
+            return_value={
+                "ok": True,
+                "node_id": node_id,
+                "kind": "gen_image",
+                "image": {
+                    "local_uri": "jobs/j1/keyframe.jpg",
+                    "remote_url": "https://cdn.example/keyframe.jpg",
+                },
+                "message": "生图完成",
+                "artifacts": [],
+            }
+        ),
+    )
+
+    graph, _artifacts = await runtime._run_canvas_node(
+        CanvasService(session), node_id
+    )
+
+    assert [node["id"] for node in graph["nodes"]] == [node_id]
+    updated = graph["nodes"][0]
+    assert updated["title"] == "产品关键帧"
+    assert updated["status"] == "success"
+    assert updated["outputUri"] == "jobs/j1/keyframe.jpg"
+    assert updated["remoteUrl"] == "https://cdn.example/keyframe.jpg"
+
+
+async def test_canvas_run_node_accepts_text_nodes(monkeypatch):
+    node_id = "agent_text_1"
+    job = _canvas_job(
+        [
+            {
+                "id": node_id,
+                "kind": "text",
+                "title": "视频文案",
+                "x": 120,
+                "y": 80,
+                "prompt": "镜头缓慢推进，突出产品细节。",
+            }
+        ]
+    )
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-text",
+        product_brief={},
+        conversation=[],
+        job_meta={},
+        session=session,
+    )
+    monkeypatch.setattr(
+        react_agent,
+        "run_text",
+        AsyncMock(
+            return_value={
+                "ok": True,
+                "node_id": node_id,
+                "kind": "text",
+                "text": "镜头缓慢推进，突出产品细节。",
+                "message": "文本已就绪（15 字）",
+                "artifacts": [],
+            }
+        ),
+    )
+
+    graph, artifacts = await runtime._run_canvas_node(
+        CanvasService(session), node_id
+    )
+
+    assert artifacts == []
+    assert [node["id"] for node in graph["nodes"]] == [node_id]
+    updated = graph["nodes"][0]
+    assert updated["kind"] == "text"
+    assert updated["status"] == "success"
+    assert updated["message"] == "文本已就绪（15 字）"
+    assert updated["prompt"] == "镜头缓慢推进，突出产品细节。"
+
+
+async def test_text_node_uses_content_instead_of_breakdown_prompt(monkeypatch):
+    node_id = "agent_breakdown_text"
+    breakdown = "场景一：老人坐在木屋中。\n场景二：老人起身走向窗边。"
+    job = _canvas_job(
+        [
+            {
+                "id": node_id,
+                "kind": "text",
+                "title": "剧本拆解结果",
+                "prompt": "请将剧本拆解为场景、动作和对白",
+                "content": breakdown,
+            }
+        ]
+    )
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-breakdown-content",
+        product_brief={},
+        conversation=[],
+        job_meta={},
+        session=session,
+    )
+    run_text_mock = AsyncMock(
+        return_value={
+            "ok": True,
+            "node_id": node_id,
+            "kind": "text",
+            "text": breakdown,
+            "message": f"文本已就绪（{len(breakdown)} 字）",
+            "artifacts": [],
+        }
+    )
+    monkeypatch.setattr(react_agent, "run_text", run_text_mock)
+
+    graph, _artifacts = await runtime._run_canvas_node(
+        CanvasService(session), node_id
+    )
+
+    run_text_mock.assert_awaited_once()
+    assert run_text_mock.await_args.kwargs["prompt"] == breakdown
+    updated = graph["nodes"][0]
+    assert updated["prompt"] == "请将剧本拆解为场景、动作和对白"
+    assert updated["content"] == breakdown
+
+
+async def test_agent_asks_for_style_before_running_image_node(monkeypatch):
+    node_id = "agent_image_style_gate"
+    job = _canvas_job(
+        [
+            {
+                "id": node_id,
+                "kind": "gen_image",
+                "title": "产品关键帧",
+                "prompt": "产品放在木桌上",
+            }
+        ]
+    )
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-style-gate",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成产品关键帧"}],
+        job_meta=job.meta,
+        session=session,
+    )
+    monkeypatch.setattr(
+        react_agent,
+        "chat_structured",
+        AsyncMock(
+            return_value=(
+                ReactDecision(
+                    action="tool",
+                    summary="执行生图节点",
+                    tool_name="canvas_run_node",
+                    tool_input={"node_id": node_id},
+                ),
+                {},
+            )
+        ),
+    )
+    generate = AsyncMock()
+    monkeypatch.setattr(react_agent, "run_gen_image", generate)
+
+    events = [event async for event in runtime.run()]
+
+    assert any(event.get("type") == "question" for event in events)
+    assert {event.get("type") for event in events} >= {"question", "done"}
+    assert events[-1] == {"type": "done", "status": "waiting"}
+    assert not any(event.get("type") == "tool.call" for event in events)
+    generate.assert_not_awaited()
+
+
+async def test_style_confirmation_is_persisted_to_graph():
+    node_id = "agent_image_style_confirmed"
+    job = _canvas_job(
+        [
+            {
+                "id": node_id,
+                "kind": "gen_image",
+                "title": "产品关键帧",
+                "prompt": "产品放在木桌上",
+            }
+        ]
+    )
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-style-confirmed",
+        product_brief={},
+        conversation=[{"role": "user", "content": "使用写实电影感"}],
+        job_meta=job.meta,
+        session=session,
+    )
+
+    assert await runtime._ensure_style_lock(node_id) is None
+    graph = job.meta["free_graph"]
+    assert graph["styleLock"]
+    assert "写实" in graph["styleLock"]
+    assert graph["nodes"][0]["styleLock"] == graph["styleLock"]
+
+
+async def test_multiple_character_nodes_are_connected_to_video(monkeypatch):
+    video_id = "agent_video_two_roles"
+    job = _canvas_job(
+        [
+            {
+                "id": "role_xiaomi",
+                "kind": "gen_image",
+                "title": "角色设定图 | 小米",
+                "prompt": "角色小米，服务器机房，正面全身",
+                "remoteUrl": "https://cdn.example/xiaomi.jpg",
+            },
+            {
+                "id": "role_ajie",
+                "kind": "gen_image",
+                "title": "角色设定图 | 阿杰",
+                "prompt": "角色阿杰，服务器机房，正面全身",
+                "remoteUrl": "https://cdn.example/ajie.jpg",
+            },
+            {
+                "id": video_id,
+                "kind": "gen_video",
+                "title": "分镜视频",
+                "prompt": "小米和阿杰在机房交谈，两个人同框",
+            },
+        ]
+    )
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-two-roles",
+        product_brief={"style_lock": "写实电影感"},
+        conversation=[],
+        job_meta={},
+        session=session,
+    )
+    generate = AsyncMock(
+        return_value={
+            "ok": True,
+            "node_id": video_id,
+            "kind": "gen_video",
+            "clips": [{"local_uri": "jobs/j1/two_roles.mp4", "remote_url": "https://cdn.example/video.mp4"}],
+            "message": "视频完成",
+            "artifacts": [],
+        }
+    )
+    monkeypatch.setattr(react_agent, "run_gen_video", generate)
+
+    output, _ = await runtime._run_canvas_node(CanvasService(session), video_id)
+
+    assert {(edge["from"], edge["to"]) for edge in output["edges"]} == {
+        ("role_xiaomi", video_id),
+        ("role_ajie", video_id),
+    }
+    kwargs = generate.await_args.kwargs
+    assert kwargs["parent_uris"] == [
+        "https://cdn.example/xiaomi.jpg",
+        "https://cdn.example/ajie.jpg",
+    ]
+    assert kwargs["required_reference_count"] == 2
+    assert kwargs["mode"] == "reference"
