@@ -185,7 +185,7 @@ export function ProviderSettingsPanel({
         {loading ? (
           <div className="flex h-40 items-center justify-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" /> 正在读取配置</div>
         ) : (
-          <div className="mx-auto grid max-w-5xl gap-3">
+          <div className="grid items-start gap-4 2xl:grid-cols-2">
             {visibleItems.map((item) => {
               const key = `${item.capability}:${item.provider}`
               const draft = getDraft(item)
@@ -193,7 +193,7 @@ export function ProviderSettingsPanel({
               const secretVisible = visibleSecrets[key]
               const noticeForItem = notice?.key === key ? notice : null
               return (
-                <section key={key} className="rounded-2xl border border-white/9 bg-white/[0.025] p-4 shadow-[0_12px_40px_oklch(0_0_0/0.18)] sm:p-5">
+                <section key={key} className="min-w-0 rounded-lg border border-white/9 bg-white/[0.025] p-4 sm:p-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="flex min-w-0 items-start gap-3">
                       <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-primary"><KeyRound className="size-4" /></div>
