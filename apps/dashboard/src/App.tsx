@@ -3688,6 +3688,17 @@ function DashboardShell() {
             })()}
           {/* Free-node wiring — edges rendered under the cards, click to select, click again to delete */}
           <svg className="pointer-events-none absolute inset-0 size-full overflow-visible">
+            <style>{`
+              @keyframes free-pipeline-flow {
+                to { stroke-dashoffset: -32; }
+              }
+              .free-pipeline-flow {
+                animation: free-pipeline-flow 1.8s linear infinite;
+              }
+              @media (prefers-reduced-motion: reduce) {
+                .free-pipeline-flow { animation: none; }
+              }
+            `}</style>
             {freeEdges.map((edge) => {
               const a = freeNodes.find((n) => n.id === edge.from);
               const b = freeNodes.find((n) => n.id === edge.to);
@@ -3726,6 +3737,16 @@ function DashboardShell() {
                       }
                     }}
                   />
+                  {relatedToSelectedNode && !selected && (
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="oklch(0.86 0.04 95 / 0.12)"
+                      strokeWidth={7}
+                      strokeLinecap="round"
+                      className="pointer-events-none"
+                    />
+                  )}
                   <path
                     d={d}
                     fill="none"
@@ -3736,9 +3757,10 @@ function DashboardShell() {
                           ? "oklch(0.86 0.04 95 / 0.95)"
                           : "oklch(0.86 0.04 95 / 0.5)"
                     }
-                    strokeWidth={selected || relatedToSelectedNode ? 2.5 : 2}
+                    strokeWidth={selected ? 2.5 : relatedToSelectedNode ? 2 : 1.5}
+                    strokeLinecap="round"
                     className={cn(
-                      "pointer-events-none transition-opacity duration-150",
+                      "pointer-events-none transition-[opacity,stroke,stroke-width] duration-200 ease-out",
                       selected || relatedToSelectedNode
                         ? "opacity-100"
                         : dimmedByNodeSelection
@@ -3746,6 +3768,17 @@ function DashboardShell() {
                           : "opacity-75 group-hover:opacity-100",
                     )}
                   />
+                  {relatedToSelectedNode && !selected && (
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="oklch(0.92 0.045 95 / 0.92)"
+                      strokeWidth={1.75}
+                      strokeDasharray="2 14"
+                      strokeLinecap="round"
+                      className="free-pipeline-flow pointer-events-none"
+                    />
+                  )}
                 </g>
               );
             })}
