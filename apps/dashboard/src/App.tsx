@@ -17,6 +17,7 @@ import {
   Film,
   Image as ImageIcon,
   Loader2,
+  Lock,
   LogOut,
   Map as MapIcon,
   Minus,
@@ -59,6 +60,10 @@ import {
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
 import {
+  CanvasExecutionConfirm,
+  CanvasP0Controls,
+} from "@/components/canvas/CanvasP0Controls";
+import {
   FreeNodeInspector,
   type FreeNodeReference,
 } from "@/components/canvas/FreeNodeInspector";
@@ -84,6 +89,7 @@ import {
   deleteAsset,
   deleteVideoJob,
   getJobArtifacts,
+  getFreeGraph,
   getVideoJob,
   healthz,
   getCurrentUser,
@@ -93,12 +99,15 @@ import {
   listAssets,
   listProjects,
   listMediaModels,
+  listFreeGraphVersions,
   listProviderConfigs,
   listTemplates,
   mediaUriUrl,
   renameVideoJob,
+  restoreFreeGraphVersion,
   rerunVideoJob,
   runFreeNode,
+  estimateFreeNodes,
   saveFreeGraph,
   streamAgentMessage,
   uploadProductImages,
@@ -112,7 +121,22 @@ import {
   type ProjectSummary,
   type TaskSummary,
   type TemplateItem,
+  type CanvasGraphVersion,
 } from "@/lib/api";
+import { message } from "@/lib/message";
+import {
+  createEditableSnapshot,
+  executionOrder,
+  readLocalSnapshot,
+  restoreEditableSnapshot,
+  unknownEstimate,
+  writeLocalSnapshot,
+  type CanvasEditableSnapshot,
+  type CanvasEstimate,
+  type CanvasP0Node,
+  type CanvasQueueItem,
+  type FreeNodeRunRecord,
+} from "@/lib/canvasP0";
 import {
   CANVAS_NODES,
   type CanvasNodeDef,
@@ -743,12 +767,40 @@ function DashboardShell() {
     loadNodeTitles(layoutKey),
   );
   // Free canvas nodes + wiring, restored after layoutKey (persisted per project).
-  const [freeNodes, setFreeNodes] = useState<FreeNode[]>(
-    () => loadFreeGraph(layoutKey).nodes,
+  const [freeNodes, setFreeNodes] = useState<CanvasP0Node[]>(
+    () => (readLocalSnapshot(layoutKey)?.graph || loadFreeGraph(layoutKey)).nodes,
   );
   const [freeEdges, setFreeEdges] = useState<FreeEdge[]>(
-    () => loadFreeGraph(layoutKey).edges,
+    () => (readLocalSnapshot(layoutKey)?.graph || loadFreeGraph(layoutKey)).edges,
   );
+  const [canvasRevision, setCanvasRevision] = useState(
+    () => readLocalSnapshot(layoutKey)?.revision || 1,
+  );
+  const canvasRevisionRef = useRef(1);
+  canvasRevisionRef.current = canvasRevision;
+  const freeNodesRef = useRef(freeNodes);
+  const freeEdgesRef = useRef(freeEdges);
+  freeNodesRef.current = freeNodes;
+  freeEdgesRef.current = freeEdges;
+  const undoStackRef = useRef<CanvasEditableSnapshot[]>([]);
+  const redoStackRef = useRef<CanvasEditableSnapshot[]>([]);
+  const lastHistoryEditRef = useRef<{ key: string; at: number } | null>(null);
+  const localRecoveryNoticeRef = useRef<string | null>(null);
+  const canvasEditSeqRef = useRef(0);
+  const [historyTick, setHistoryTick] = useState(0);
+  const [canvasQueue, setCanvasQueue] = useState<CanvasQueueItem[]>([]);
+  const canvasQueueRef = useRef(canvasQueue);
+  canvasQueueRef.current = canvasQueue;
+  const [queuePaused, setQueuePaused] = useState(false);
+  const queuePausedRef = useRef(queuePaused);
+  queuePausedRef.current = queuePaused;
+  const queueProcessingRef = useRef(false);
+  const queueForceRef = useRef(new Map<string, boolean>());
+  const [canvasVersions, setCanvasVersions] = useState<CanvasGraphVersion[]>([]);
+  const [pendingCanvasRun, setPendingCanvasRun] = useState<{
+    nodeIds: string[];
+    estimate: CanvasEstimate;
+  } | null>(null);
   // A new canvas is intentionally usable before a Project/Job exists. The
   // first node run materializes the draft as a free-canvas job; the promise
   // guard prevents two fast clicks from creating duplicate projects.
@@ -759,14 +811,92 @@ function DashboardShell() {
   useEffect(() => {
     if (!userEditedCanvasRef.current || !jobId) return;
     const t = window.setTimeout(() => {
-      void saveFreeGraph(jobId, {
-        nodes: freeNodes,
-        edges: freeEdges,
-        styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
-      }).catch(() => {});
+      const savingEditSeq = canvasEditSeqRef.current;
+      const persist = async () => {
+        try {
+          const saved = await saveFreeGraph(
+            jobId,
+            {
+              nodes: freeNodes,
+              edges: freeEdges,
+              styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
+            },
+            canvasRevisionRef.current,
+          );
+          setCanvasRevision(saved.revision);
+          if (canvasEditSeqRef.current === savingEditSeq) {
+            userEditedCanvasRef.current = false;
+            try {
+              writeLocalSnapshot({
+                schemaVersion: 1,
+                projectKey: layoutKey,
+                revision: saved.revision,
+                savedAt: Date.now(),
+                dirty: false,
+                graph: {
+                  nodes: freeNodes,
+                  edges: freeEdges,
+                  styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
+                },
+              });
+            } catch {
+              /* ignore unavailable local storage */
+            }
+          }
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error);
+          if (!text.includes("canvas_revision_conflict")) {
+            message.error(`画布保存失败：${text}`);
+            return;
+          }
+          try {
+            const authoritative = await getFreeGraph(jobId);
+            const serverGraph = normalizeFreeGraph(authoritative);
+            setFreeNodes(serverGraph.nodes);
+            setFreeEdges(serverGraph.edges);
+            setCanvasRevision(authoritative.revision);
+            userEditedCanvasRef.current = false;
+            writeLocalSnapshot({
+              schemaVersion: 1,
+              projectKey: layoutKey,
+              revision: authoritative.revision,
+              savedAt: Date.now(),
+              dirty: false,
+              graph: serverGraph,
+            });
+            message.warning("服务器画布已有更新，本次过期编辑未保存，请重新操作");
+          } catch (rebaseError) {
+            message.error(
+              `画布存在并发更新，请刷新后重试：${
+                rebaseError instanceof Error ? rebaseError.message : String(rebaseError)
+              }`,
+            );
+          }
+        }
+      };
+      void persist();
     }, 600);
     return () => window.clearTimeout(t);
-  }, [freeNodes, freeEdges, jobId]);
+  }, [freeNodes, freeEdges, jobId, layoutKey]);
+
+  useEffect(() => {
+    try {
+      writeLocalSnapshot({
+        schemaVersion: 1,
+        projectKey: layoutKey,
+        revision: canvasRevision,
+        savedAt: Date.now(),
+        dirty: userEditedCanvasRef.current,
+        graph: {
+          nodes: freeNodes,
+          edges: freeEdges,
+          styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
+        },
+      });
+    } catch {
+      /* storage can be unavailable in private mode */
+    }
+  }, [layoutKey, canvasRevision, freeNodes, freeEdges]);
   // Measured card heights so the inspector anchors below the right card.
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
   // Full-screen media preview opened from a free node's result.
@@ -1122,9 +1252,16 @@ function DashboardShell() {
     } catch {
       /* ignore */
     }
-    const g = loadFreeGraph(layoutKey);
+    const recovery = readLocalSnapshot(layoutKey);
+    const g = recovery?.graph || loadFreeGraph(layoutKey);
+    userEditedCanvasRef.current = Boolean(recovery?.dirty);
+    canvasEditSeqRef.current = recovery?.dirty ? 1 : 0;
     setFreeNodes(g.nodes);
     setFreeEdges(g.edges);
+    setCanvasRevision(recovery?.revision || 1);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    setHistoryTick((value) => value + 1);
     setHiddenNodes(loadHiddenNodes(layoutKey));
     setNodeTitles(loadNodeTitles(layoutKey));
     setLayout(loadLayout(layoutKey));
@@ -1181,6 +1318,76 @@ function DashboardShell() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [marqueeIds]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.matches("input, textarea, select") ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (event.shiftKey) redoCanvasEdit();
+      else undoCanvasEdit();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  function rememberCanvasEdit(key: string, coalesceMs = 0) {
+    const now = Date.now();
+    canvasEditSeqRef.current += 1;
+    userEditedCanvasRef.current = true;
+    const previous = lastHistoryEditRef.current;
+    if (coalesceMs > 0 && previous?.key === key && now - previous.at < coalesceMs) {
+      lastHistoryEditRef.current = { key, at: now };
+      return;
+    }
+    undoStackRef.current = [
+      ...undoStackRef.current.slice(-49),
+      createEditableSnapshot(freeNodesRef.current, freeEdgesRef.current),
+    ];
+    redoStackRef.current = [];
+    lastHistoryEditRef.current = { key, at: now };
+    setHistoryTick((value) => value + 1);
+  }
+
+  function undoCanvasEdit() {
+    const snapshot = undoStackRef.current.pop();
+    if (!snapshot) return;
+    redoStackRef.current.push(
+      createEditableSnapshot(freeNodesRef.current, freeEdgesRef.current),
+    );
+    const restored = restoreEditableSnapshot(snapshot, freeNodesRef.current);
+    userEditedCanvasRef.current = true;
+    canvasEditSeqRef.current += 1;
+    setFreeNodes(restored.nodes);
+    setFreeEdges(restored.edges);
+    setSelectedFreeNode(null);
+    setSelectedEdge(null);
+    lastHistoryEditRef.current = null;
+    setHistoryTick((value) => value + 1);
+  }
+
+  function redoCanvasEdit() {
+    const snapshot = redoStackRef.current.pop();
+    if (!snapshot) return;
+    undoStackRef.current.push(
+      createEditableSnapshot(freeNodesRef.current, freeEdgesRef.current),
+    );
+    const restored = restoreEditableSnapshot(snapshot, freeNodesRef.current);
+    userEditedCanvasRef.current = true;
+    canvasEditSeqRef.current += 1;
+    setFreeNodes(restored.nodes);
+    setFreeEdges(restored.edges);
+    setSelectedFreeNode(null);
+    setSelectedEdge(null);
+    lastHistoryEditRef.current = null;
+    setHistoryTick((value) => value + 1);
+  }
 
   function clampZoom(z: number) {
     return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
@@ -1377,9 +1584,25 @@ function DashboardShell() {
   /** Batch-delete every node captured by the marquee. */
   function deleteMarqueeSelection() {
     const agentIds = new Set(visibleCanvasNodes.map((n) => n.id));
+    const freeIds = marqueeIds.filter((id) => !agentIds.has(id));
+    const lockedIds = new Set(
+      freeNodesRef.current.filter((node) => node.locked).map((node) => node.id),
+    );
+    const deletableIds = freeIds.filter((id) => !lockedIds.has(id));
+    if (deletableIds.length) {
+      rememberCanvasEdit("delete-selection");
+      userEditedCanvasRef.current = true;
+      const deleting = new Set(deletableIds);
+      setFreeNodes((nodes) => nodes.filter((node) => !deleting.has(node.id)));
+      setFreeEdges((edges) =>
+        edges.filter((edge) => !deleting.has(edge.from) && !deleting.has(edge.to)),
+      );
+    }
     for (const id of marqueeIds) {
       if (agentIds.has(id)) hideNode(id);
-      else deleteFreeNode(id);
+    }
+    if (freeIds.some((id) => lockedIds.has(id))) {
+      message.warning("已跳过锁定节点，请先解锁再删除");
     }
     setMarqueeIds([]);
     setSelectedNode(null);
@@ -1388,6 +1611,7 @@ function DashboardShell() {
 
   /** Add a free node from the bottom palette, centered under the viewport. */
   function addFreeNode(kind: FreeNodeKind) {
+    rememberCanvasEdit("add-node");
     userEditedCanvasRef.current = true;
     const n = createFreeNode(
       kind,
@@ -1414,10 +1638,45 @@ function DashboardShell() {
     setSelectedFreeNode(null);
   }
 
-  function updateFreeNode(id: string, patch: Partial<FreeNode>) {
-    userEditedCanvasRef.current = true;
-    setFreeNodes((prev) =>
-      prev.map((node) => {
+  function updateFreeNode(
+    id: string,
+    patch: Partial<CanvasP0Node>,
+    options: { runtime?: boolean; historyKey?: string } = {},
+  ) {
+    const current = freeNodesRef.current.find((node) => node.id === id);
+    const keys = Object.keys(patch);
+    const runtimeOnly =
+      options.runtime ||
+      keys.every((key) =>
+        [
+          "status",
+          "message",
+          "artifactIds",
+          "previewUrl",
+          "previewKind",
+          "outputUri",
+          "remoteUrl",
+          "variants",
+          "selectedVariantId",
+          "inputFingerprint",
+          "cacheHit",
+          "runHistory",
+        ].includes(key),
+      );
+    if (
+      current?.locked &&
+      keys.some((key) => !["x", "y", "locked"].includes(key)) &&
+      !runtimeOnly
+    ) {
+      message.warning("节点已锁定，请先解锁再修改配置");
+      return;
+    }
+    if (!runtimeOnly) {
+      rememberCanvasEdit(options.historyKey || `node:${id}`, 700);
+      userEditedCanvasRef.current = true;
+    }
+    setFreeNodes((prev) => {
+      const updated = prev.map((node) => {
         if (node.id !== id) return node;
         const next = { ...node, ...patch };
         if (patch.selectedVariantId && next.variants?.length) {
@@ -1439,11 +1698,19 @@ function DashboardShell() {
           }
         }
         return next;
-      }),
-    );
+      });
+      freeNodesRef.current = updated;
+      return updated;
+    });
   }
 
   function deleteFreeNode(id: string) {
+    const target = freeNodesRef.current.find((node) => node.id === id);
+    if (target?.locked) {
+      message.warning("节点已锁定，请先解锁再删除");
+      return;
+    }
+    rememberCanvasEdit(`delete-node:${id}`);
     userEditedCanvasRef.current = true;
     setFreeNodes((prev) => prev.filter((node) => node.id !== id));
     setFreeEdges((prev) => prev.filter((e) => e.from !== id && e.to !== id));
@@ -1453,6 +1720,14 @@ function DashboardShell() {
 
   /** Wire two free nodes, respecting canvas rules (e.g. video needs image upstream). */
   function connectFreeNodes(from: string, to: string) {
+    const lockedEndpoint = freeNodesRef.current.find(
+      (node) => (node.id === from || node.id === to) && node.locked,
+    );
+    if (lockedEndpoint) {
+      message.warning("节点已锁定，请先解锁再修改连线");
+      return;
+    }
+    rememberCanvasEdit(`connect:${from}:${to}`);
     userEditedCanvasRef.current = true;
     setFreeEdges((prev) => {
       const graph: FreeGraph = {
@@ -1467,6 +1742,15 @@ function DashboardShell() {
   }
 
   function deleteFreeEdge(id: string) {
+    const edge = freeEdgesRef.current.find((item) => item.id === id);
+    const lockedIds = new Set(
+      freeNodesRef.current.filter((node) => node.locked).map((node) => node.id),
+    );
+    if (edge && (lockedIds.has(edge.from) || lockedIds.has(edge.to))) {
+      message.warning("节点已锁定，请先解锁再修改连线");
+      return;
+    }
+    rememberCanvasEdit(`delete-edge:${id}`);
     userEditedCanvasRef.current = true;
     setFreeEdges((prev) => prev.filter((e) => e.id !== id));
     setSelectedEdge(null);
@@ -1475,6 +1759,12 @@ function DashboardShell() {
   /** Pick a node type from the wire-drop menu; create + wire it in one step. */
   function spawnFromMenu(kind: FreeNodeKind) {
     if (!spawnMenu) return;
+    if (freeNodesRef.current.find((node) => node.id === spawnMenu.from)?.locked) {
+      message.warning("节点已锁定，请先解锁再修改连线");
+      setSpawnMenu(null);
+      return;
+    }
+    rememberCanvasEdit("spawn-node");
     const from = spawnMenu.from;
     const n = createFreeNode(
       kind,
@@ -1570,7 +1860,8 @@ function DashboardShell() {
         edges: freeEdges,
         styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
       };
-      await saveFreeGraph(targetJobId, graph);
+      const saved = await saveFreeGraph(targetJobId, graph);
+      setCanvasRevision(saved.revision);
       try {
         localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
       } catch {
@@ -1590,13 +1881,20 @@ function DashboardShell() {
   }
 
   /** Run a free node; wired upstream artifacts flow in as parent media. */
-  async function runFreeNodeForNode(id: string) {
-    const node = freeNodes.find((n) => n.id === id);
-    if (!node || node.kind === "task" || node.status === "running") return;
-    const parents = freeEdges
+  async function runFreeNodeForNode(
+    id: string,
+    force = true,
+  ): Promise<"success" | "cached" | "failed"> {
+    const node = freeNodesRef.current.find((n) => n.id === id);
+    if (!node || node.kind === "task" || node.status === "running") return "failed";
+    if (node.locked) {
+      message.warning("节点已锁定，请先解锁再运行");
+      return "failed";
+    }
+    const parents = freeEdgesRef.current
       .filter((e) => e.to === id)
-      .map((e) => freeNodes.find((n) => n.id === e.from))
-      .filter(Boolean) as FreeNode[];
+      .map((e) => freeNodesRef.current.find((n) => n.id === e.from))
+      .filter(Boolean) as CanvasP0Node[];
     const parent_uris: string[] = [];
     const parent_artifact_ids: string[] = [];
     for (const p of parents) {
@@ -1613,16 +1911,17 @@ function DashboardShell() {
         for (const aid of p.artifactIds || []) parent_artifact_ids.push(aid);
       }
     }
-    updateFreeNode(id, { status: "running", message: "运行中…" });
+    updateFreeNode(id, { status: "running", message: "运行中…", cacheHit: false }, { runtime: true });
+    let targetJobId = jobId;
     try {
-      const targetJobId = await ensureCanvasJob();
+      targetJobId = await ensureCanvasJob();
       const res = await runFreeNode(targetJobId, {
         node_id: id,
         kind: node.kind,
         prompt:
           node.kind === "text" ? node.content || node.prompt : node.prompt,
         content: node.kind === "text" ? node.content || node.prompt : undefined,
-        force: true,
+        force,
         variant_count: Math.max(1, Math.min(8, node.variantCount || 1)),
         parent_uris,
         parent_artifact_ids,
@@ -1639,7 +1938,7 @@ function DashboardShell() {
         aspect_ratio: node.aspectRatio || "9:16",
         image_size: node.imageSize,
         style_lock:
-          node.styleLock || freeNodes.find((item) => item.styleLock)?.styleLock,
+          node.styleLock || freeNodesRef.current.find((item) => item.styleLock)?.styleLock,
         video_resolution: node.videoResolution,
         video_mode: node.videoMode,
         camera_control: node.cameraControl
@@ -1654,6 +1953,14 @@ function DashboardShell() {
         voice: node.voice,
       });
       const out = (res.output || {}) as Record<string, unknown>;
+      if (out.cache_hit || out.skipped) {
+        updateFreeNode(
+          id,
+          { status: "success", message: res.message, cacheHit: true },
+          { runtime: true },
+        );
+        return "cached";
+      }
       const outputVariants =
         ((out.variants || out.images || out.clips) as
           | Array<Record<string, unknown>>
@@ -1730,12 +2037,282 @@ function DashboardShell() {
           artifactId: res.artifact_ids[index] || null,
         })),
         selectedVariantId: selectedVariantId || undefined,
-      });
+        cacheHit: false,
+      }, { runtime: true });
+      try {
+        const authoritative = await getFreeGraph(targetJobId);
+        const stored = (authoritative.nodes as CanvasP0Node[]).find(
+          (item) => item.id === id,
+        );
+        if (stored) {
+          updateFreeNode(
+            id,
+            {
+              inputFingerprint: stored.inputFingerprint,
+              runHistory: stored.runHistory,
+            },
+            { runtime: true },
+          );
+        }
+        setCanvasRevision(authoritative.revision);
+      } catch {
+        /* the visible result is already available; polling can reconcile metadata */
+      }
+      return "success";
     } catch (e) {
       updateFreeNode(id, {
         status: "failed",
         message: e instanceof Error ? e.message : String(e),
-      });
+      }, { runtime: true });
+      message.error(e instanceof Error ? e.message : String(e));
+      if (targetJobId) {
+        try {
+          const authoritative = await getFreeGraph(targetJobId);
+          const stored = (authoritative.nodes as CanvasP0Node[]).find(
+            (item) => item.id === id,
+          );
+          if (stored) {
+            updateFreeNode(
+              id,
+              {
+                runHistory: stored.runHistory,
+                inputFingerprint: stored.inputFingerprint,
+              },
+              { runtime: true },
+            );
+          }
+          setCanvasRevision(authoritative.revision);
+        } catch {
+          /* keep the visible failure; history can be reconciled on reload */
+        }
+      }
+      return "failed";
+    }
+  }
+
+  function updateCanvasQueue(
+    updater: (items: CanvasQueueItem[]) => CanvasQueueItem[],
+  ) {
+    const next = updater(canvasQueueRef.current);
+    canvasQueueRef.current = next;
+    setCanvasQueue(next);
+  }
+
+  async function refreshCanvasVersions() {
+    if (!jobId) return;
+    try {
+      const result = await listFreeGraphVersions(jobId);
+      setCanvasVersions(result.versions);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "版本列表加载失败");
+    }
+  }
+
+  async function prepareCanvasRun(
+    scope: "all" | "downstream" | "selected",
+  ) {
+    const roots =
+      scope === "downstream"
+        ? selectedFreeNode
+          ? [selectedFreeNode]
+          : []
+        : scope === "selected"
+          ? marqueeIds
+          : [];
+    const ordered = executionOrder(
+      { nodes: freeNodesRef.current, edges: freeEdgesRef.current },
+      scope,
+      roots,
+    );
+    if (ordered.blocked) {
+      message.warning(ordered.blocked);
+      return;
+    }
+    if (ordered.nodeIds.length === 0) {
+      message.info("当前范围没有需要运行的未锁定节点");
+      return;
+    }
+    let estimate = unknownEstimate(ordered.nodeIds.length);
+    if (jobId) {
+      try {
+        estimate = await estimateFreeNodes(
+          jobId,
+          ordered.nodeIds,
+          freeNodesRef.current.filter((node) => ordered.nodeIds.includes(node.id)),
+        );
+      } catch {
+        message.info("渠道未配置估算费率，本次将显示未知费用和耗时");
+      }
+    }
+    setPendingCanvasRun({ nodeIds: ordered.nodeIds, estimate });
+  }
+
+  function enqueueCanvasRun(nodeIds: string[], force = false) {
+    const nodes = freeNodesRef.current;
+    const activeIds = new Set(
+      canvasQueueRef.current
+        .filter((item) => item.status === "queued" || item.status === "running")
+        .map((item) => item.nodeId),
+    );
+    const uniqueIds = nodeIds.filter((nodeId) => !activeIds.has(nodeId));
+    if (uniqueIds.length === 0) {
+      message.info("所选节点已经在运行队列中");
+      return;
+    }
+    const items: CanvasQueueItem[] = uniqueIds.map((nodeId) => ({
+      nodeId,
+      title: nodes.find((node) => node.id === nodeId)?.title || nodeId,
+      status: "queued",
+    }));
+    for (const id of uniqueIds) queueForceRef.current.set(id, force);
+    updateCanvasQueue((current) =>
+      current.some((item) => item.status === "queued" || item.status === "running")
+        ? [
+            ...current.filter((item) => !uniqueIds.includes(item.nodeId)),
+            ...items,
+          ]
+        : items,
+    );
+    queuePausedRef.current = false;
+    setQueuePaused(false);
+    void processCanvasQueue();
+  }
+
+  async function processCanvasQueue() {
+    if (queueProcessingRef.current || queuePausedRef.current) return;
+    queueProcessingRef.current = true;
+    try {
+      while (!queuePausedRef.current) {
+        const next = canvasQueueRef.current.find((item) => item.status === "queued");
+        if (!next) break;
+        updateCanvasQueue((items) =>
+          items.map((item) =>
+            item.nodeId === next.nodeId ? { ...item, status: "running" } : item,
+          ),
+        );
+        const result = await runFreeNodeForNode(
+          next.nodeId,
+          queueForceRef.current.get(next.nodeId) || false,
+        );
+        updateCanvasQueue((items) =>
+          items.map((item) =>
+            item.nodeId === next.nodeId
+              ? {
+                  ...item,
+                  status:
+                    result === "success"
+                      ? "success"
+                      : result === "cached"
+                        ? "cached"
+                        : "failed",
+                }
+              : item,
+          ),
+        );
+        if (result === "failed") {
+          updateCanvasQueue((items) =>
+            items.map((item) =>
+              item.status === "queued"
+                ? { ...item, status: "cancelled", message: "上游运行失败" }
+                : item,
+            ),
+          );
+          message.error("批量运行已停止，请修复失败节点后重试");
+          break;
+        }
+      }
+      const completed = canvasQueueRef.current;
+      if (
+        completed.length > 0 &&
+        completed.every((item) =>
+          ["success", "cached", "cancelled"].includes(item.status),
+        )
+      ) {
+        const succeeded = completed.filter((item) =>
+          ["success", "cached"].includes(item.status),
+        ).length;
+        message.success(`批量运行完成：${succeeded}/${completed.length} 个节点可用`);
+      }
+    } finally {
+      queueProcessingRef.current = false;
+    }
+  }
+
+  function toggleCanvasQueuePause() {
+    const next = !queuePausedRef.current;
+    queuePausedRef.current = next;
+    setQueuePaused(next);
+    message.info(next ? "队列将在当前节点完成后暂停" : "运行队列已继续");
+    if (!next) void processCanvasQueue();
+  }
+
+  function cancelQueuedCanvasRuns(nodeId?: string) {
+    updateCanvasQueue((items) =>
+      items.map((item) =>
+        item.status === "queued" && (!nodeId || item.nodeId === nodeId)
+          ? { ...item, status: "cancelled" }
+          : item,
+      ),
+    );
+    message.info(nodeId ? "已取消该待运行节点" : "已取消全部待运行节点");
+  }
+
+  function toggleSelectedNodeLock() {
+    if (!selectedFreeNode) return;
+    const node = freeNodesRef.current.find((item) => item.id === selectedFreeNode);
+    if (!node) return;
+    updateFreeNode(node.id, { locked: !node.locked }, { historyKey: `lock:${node.id}` });
+    message.success(node.locked ? "节点已解锁" : "节点已锁定");
+  }
+
+  function restoreNodeRun(record: FreeNodeRunRecord) {
+    if (!selectedFreeNode || record.status !== "success") return;
+    const selected =
+      record.variants?.find((variant) => variant.id === record.selectedVariantId) ||
+      record.variants?.[0];
+    const restoredArtifactId = selected?.artifactId || record.artifactIds?.[0];
+    updateFreeNode(
+      selectedFreeNode,
+      {
+        status: "success",
+        variants: record.variants,
+        selectedVariantId: selected?.id || record.selectedVariantId || undefined,
+        artifactIds: record.artifactIds,
+        outputUri: selected?.outputUri || record.outputUri || null,
+        remoteUrl: selected?.remoteUrl || record.remoteUrl || null,
+        previewUrl:
+          selected?.remoteUrl ||
+          record.remoteUrl ||
+          (restoredArtifactId && jobId
+            ? artifactContentUrl(jobId, restoredArtifactId)
+            : selected?.outputUri || record.outputUri || null),
+        previewKind: selected?.previewKind || record.previewKind || null,
+        content: record.content ?? undefined,
+        inputFingerprint: undefined,
+        cacheHit: false,
+        message: "已恢复历史结果",
+      },
+      { runtime: true },
+    );
+    userEditedCanvasRef.current = true;
+    canvasEditSeqRef.current += 1;
+    message.success("已恢复历史结果，较新的生成记录仍会保留");
+  }
+
+  async function restoreCanvasVersion(version: number) {
+    if (!jobId) return;
+    try {
+      rememberCanvasEdit(`restore-version:${version}`);
+      const restored = await restoreFreeGraphVersion(jobId, version);
+      const graph = normalizeFreeGraph(restored);
+      userEditedCanvasRef.current = false;
+      setFreeNodes(graph.nodes);
+      setFreeEdges(graph.edges);
+      setCanvasRevision(restored.revision);
+      message.success(`已将画布版本 v${version} 恢复为新的当前版本`);
+      void refreshCanvasVersions();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "版本恢复失败");
     }
   }
 
@@ -1755,13 +2332,14 @@ function DashboardShell() {
       if (!freeDrag.current) return;
       const d = freeDrag.current;
       if (Math.abs(ev.clientX - d.ox) + Math.abs(ev.clientY - d.oy) > 3) {
+        if (!d.moved) rememberCanvasEdit(`drag-node:${d.id}`);
         d.moved = true;
       }
       const z = zoomRef.current || 1;
       updateFreeNode(d.id, {
         x: d.nx + (ev.clientX - d.ox) / z,
         y: d.ny + (ev.clientY - d.oy) / z,
-      });
+      }, { runtime: true });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -1791,7 +2369,7 @@ function DashboardShell() {
   }, []);
 
   const applyServerFreeGraph = useCallback(
-    (targetJobId: string, raw: unknown): boolean => {
+    (targetJobId: string, raw: unknown, revision?: number): boolean => {
       if (
         !raw ||
         typeof raw !== "object" ||
@@ -1799,11 +2377,40 @@ function DashboardShell() {
       )
         return false;
       const graph = normalizeFreeGraph(raw);
+      const serverRevision = Math.max(1, Number(revision) || 1);
+      if (serverRevision < canvasRevisionRef.current) {
+        if (localRecoveryNoticeRef.current !== targetJobId) {
+          localRecoveryNoticeRef.current = targetJobId;
+          message.info("检测到更新的本地画布草稿，已保留本地版本而未覆盖");
+        }
+        return false;
+      }
+      if (
+        userEditedCanvasRef.current &&
+        serverRevision > canvasRevisionRef.current
+      ) {
+        userEditedCanvasRef.current = false;
+        setFreeNodes(graph.nodes);
+        setFreeEdges(graph.edges);
+        setCanvasRevision(serverRevision);
+        message.warning("服务器画布版本更新，已忽略过期的本地草稿");
+        return true;
+      }
       // This state came from the Agent/server and must not trigger the
       // user-edit debounce that writes a possibly stale graph back.
-      userEditedCanvasRef.current = false;
-      setFreeNodes(graph.nodes);
-      setFreeEdges(graph.edges);
+      if (userEditedCanvasRef.current) {
+        const localEditable = createEditableSnapshot(
+          freeNodesRef.current,
+          freeEdgesRef.current,
+        );
+        const rebased = restoreEditableSnapshot(localEditable, graph.nodes);
+        setFreeNodes(rebased.nodes);
+        setFreeEdges(rebased.edges);
+      } else {
+        setFreeNodes(graph.nodes);
+        setFreeEdges(graph.edges);
+      }
+      setCanvasRevision(serverRevision);
       try {
         localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
       } catch {
@@ -1827,7 +2434,11 @@ function DashboardShell() {
         setArtifacts(a.artifacts);
         setJobId(j.job_id);
         const metadata = j.metadata || {};
-        applyServerFreeGraph(j.job_id, metadata.free_graph);
+        applyServerFreeGraph(
+          j.job_id,
+          metadata.free_graph,
+          Number(metadata.free_graph_revision || 1),
+        );
         const plan = metadata.workflow_plan;
         const questions = Array.isArray(metadata.agent_questions)
           ? metadata.agent_questions.map(String).filter(Boolean)
@@ -2760,6 +3371,28 @@ function DashboardShell() {
           className="canvas-dot-grid absolute inset-0 opacity-80"
           aria-hidden
         />
+        <CanvasP0Controls
+          canUndo={historyTick >= 0 && undoStackRef.current.length > 0}
+          canRedo={historyTick >= 0 && redoStackRef.current.length > 0}
+          selectedNode={freeNodes.find((node) => node.id === selectedFreeNode)}
+          selectedCount={marqueeIds.filter((id) =>
+            freeNodes.some((node) => node.id === id),
+          ).length}
+          queue={canvasQueue}
+          paused={queuePaused}
+          versions={canvasVersions}
+          onUndo={undoCanvasEdit}
+          onRedo={redoCanvasEdit}
+          onRunAll={() => void prepareCanvasRun("all")}
+          onRunDownstream={() => void prepareCanvasRun("downstream")}
+          onRunSelected={() => void prepareCanvasRun("selected")}
+          onTogglePause={toggleCanvasQueuePause}
+          onCancelQueued={cancelQueuedCanvasRuns}
+          onToggleLock={toggleSelectedNodeLock}
+          onRestoreRun={restoreNodeRun}
+          onRestoreVersion={(version) => void restoreCanvasVersion(version)}
+          onRefreshVersions={() => void refreshCanvasVersions()}
+        />
         <div
           ref={canvasLayerRef}
           className="absolute origin-top-left will-change-transform"
@@ -3059,6 +3692,19 @@ function DashboardShell() {
               onRename={(title) => updateFreeNode(node.id, { title })}
             />
           ))}
+          {freeNodes
+            .filter((node) => node.locked || node.cacheHit)
+            .map((node) => (
+              <div
+                key={`p0-state-${node.id}`}
+                aria-label={node.locked ? "节点已锁定" : "已复用缓存结果"}
+                className="pointer-events-none absolute z-20 flex items-center gap-1 rounded-full border border-white/12 bg-[oklch(0.13_0.012_280/0.92)] px-1.5 py-0.5 text-[8px] font-medium text-primary shadow-lg backdrop-blur"
+                style={{ left: node.x + FREE_NODE_W - 46, top: node.y - 8 }}
+              >
+                {node.locked && <Lock className="size-2.5" />}
+                {node.locked ? "已锁" : "缓存"}
+              </div>
+            ))}
           {/* Free-node config inspector — anchored under the selected card */}
           {selectedFreeNode &&
             (() => {
@@ -3166,7 +3812,7 @@ function DashboardShell() {
                   onRemoveReference={(reference) => {
                     if (reference.id.startsWith("upstream:")) {
                       const parentId = reference.id.slice("upstream:".length);
-                      userEditedCanvasRef.current = true;
+                      rememberCanvasEdit(`remove-reference:${parentId}:${node.id}`);
                       setFreeEdges((edges) =>
                         edges.filter(
                           (edge) =>
@@ -3184,7 +3830,7 @@ function DashboardShell() {
                       );
                     }
                   }}
-                  onRun={(id) => void runFreeNodeForNode(id)}
+                  onRun={(id) => enqueueCanvasRun([id], true)}
                   onClose={() => setSelectedFreeNode(null)}
                 />
               );
@@ -3294,41 +3940,57 @@ function DashboardShell() {
                 onClick={() => addFreeNode("gen_image")}
                 className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
                 title="添加生图节点"
+                aria-label="添加生图节点"
               >
                 <ImageIcon className="size-3.5 text-primary" />
-                生图
+                <span className="hidden sm:inline">生图</span>
               </button>
               <button
                 type="button"
                 onClick={() => addFreeNode("gen_video")}
                 className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
                 title="添加生视频节点"
+                aria-label="添加生视频节点"
               >
                 <Film className="size-3.5 text-primary" />
-                生视频
+                <span className="hidden sm:inline">生视频</span>
               </button>
               <button
                 type="button"
                 onClick={() => addFreeNode("tts")}
                 className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
                 title="添加 TTS 配音节点"
+                aria-label="添加 TTS 配音节点"
               >
                 <AudioLines className="size-3.5 text-primary" />
-                TTS
+                <span className="hidden sm:inline">TTS</span>
               </button>
               <button
                 type="button"
                 onClick={() => addFreeNode("text")}
                 className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
                 title="添加文本节点"
+                aria-label="添加文本节点"
               >
                 <FileText className="size-3.5 text-primary" />
-                文本
+                <span className="hidden sm:inline">文本</span>
               </button>
             </div>
           </div>
         )}
       </div>
+
+      {pendingCanvasRun && (
+        <CanvasExecutionConfirm
+          estimate={pendingCanvasRun.estimate}
+          onCancel={() => setPendingCanvasRun(null)}
+          onConfirm={() => {
+            const nodeIds = pendingCanvasRun.nodeIds;
+            setPendingCanvasRun(null);
+            enqueueCanvasRun(nodeIds, false);
+          }}
+        />
+      )}
 
       {showComposer && (
         <ComposerBar

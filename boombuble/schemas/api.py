@@ -68,6 +68,8 @@ class FreeNodeRunRequest(BaseModel):
     content: str | None = None
     # Manual rerun / explicit user request may bypass server idempotency.
     force: bool = False
+    # Deterministic hash of editable inputs + selected upstream outputs.
+    input_fingerprint: str | None = Field(default=None, min_length=16, max_length=128)
     # Number of candidates to create in this run. One is the default; the
     # client may request a small batch from the node inspector.
     variant_count: int = Field(default=1, ge=1, le=8)
@@ -160,6 +162,7 @@ class FreeGraphResponse(BaseModel):
     nodes: list[dict[str, Any]] = Field(default_factory=list)
     edges: list[dict[str, Any]] = Field(default_factory=list)
     style_lock: str | None = Field(default=None, alias="styleLock")
+    revision: int = 1
 
     model_config = {"populate_by_name": True}
 
@@ -171,6 +174,7 @@ class FreeGraphMutationResponse(BaseModel):
     edges: list[dict[str, Any]] = Field(default_factory=list)
     style_lock: str | None = Field(default=None, alias="styleLock")
     message: str | None = None
+    revision: int = 1
 
     model_config = {"populate_by_name": True}
 

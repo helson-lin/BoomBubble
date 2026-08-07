@@ -439,6 +439,7 @@ export function runFreeNode(
     provider?: string
     voice?: string
   },
+  options: { signal?: AbortSignal } = {},
 ) {
   return request<{
     job_id: string
@@ -451,16 +452,71 @@ export function runFreeNode(
   }>(`/api/v1/video-jobs/${jobId}/free-nodes/run`, {
     method: "POST",
     body: JSON.stringify(body),
+    signal: options.signal,
   })
 }
 
 export function saveFreeGraph(
   jobId: string,
-  graph: { nodes: unknown[]; edges: unknown[] },
+  graph: { nodes: unknown[]; edges: unknown[]; styleLock?: string },
+  baseRevision?: number,
 ) {
-  return request<{ ok: boolean }>(`/api/v1/video-jobs/${jobId}/free-graph`, {
+  return request<{ ok: boolean; revision: number }>(`/api/v1/video-jobs/${jobId}/free-graph`, {
     method: "PUT",
-    body: JSON.stringify({ graph }),
+    body: JSON.stringify({ graph, base_revision: baseRevision }),
+  })
+}
+
+export type CanvasGraphVersion = {
+  version: number
+  created_at: string
+  node_count: number
+  edge_count: number
+  is_head: boolean
+}
+
+export function getFreeGraph(jobId: string) {
+  return request<{
+    job_id: string
+    nodes: unknown[]
+    edges: unknown[]
+    styleLock?: string
+    revision: number
+  }>(`/api/v1/video-jobs/${jobId}/free-graph`)
+}
+
+export function listFreeGraphVersions(jobId: string) {
+  return request<{ job_id: string; versions: CanvasGraphVersion[] }>(
+    `/api/v1/video-jobs/${jobId}/free-graph/versions`,
+  )
+}
+
+export function restoreFreeGraphVersion(jobId: string, version: number) {
+  return request<{
+    ok: boolean
+    job_id: string
+    nodes: unknown[]
+    edges: unknown[]
+    styleLock?: string
+    revision: number
+  }>(`/api/v1/video-jobs/${jobId}/free-graph/versions/${version}/restore`, {
+    method: "POST",
+  })
+}
+
+export function estimateFreeNodes(jobId: string, nodeIds: string[], nodes?: unknown[]) {
+  return request<{
+    node_count: number
+    cost_cny: number | null
+    known_cost_cny: number
+    seconds: number | null
+    known_seconds: number
+    unknown_cost_nodes: number
+    unknown_time_nodes: number
+    approximate: true
+  }>(`/api/v1/video-jobs/${jobId}/free-nodes/estimate`, {
+    method: "POST",
+    body: JSON.stringify({ node_ids: nodeIds, nodes }),
   })
 }
 

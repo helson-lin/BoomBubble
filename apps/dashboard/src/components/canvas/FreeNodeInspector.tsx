@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Loader2,
+  Lock,
   Play,
   Check,
   Sparkles,
@@ -27,6 +28,7 @@ import {
 } from "@/components/ui/prompt-editor";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { mediaUriUrl } from "@/lib/api";
+import type { CanvasP0Node } from "@/lib/canvasP0";
 import {
   ASPECT_OPTIONS,
   CAMERA_PRESETS,
@@ -143,7 +145,7 @@ export function FreeNodeInspector({
   onRun,
   onClose,
 }: {
-  node: FreeNode;
+  node: CanvasP0Node;
   imageModels?: ModelOption[];
   videoModels?: ModelOption[];
   imageChannels?: ChannelOption[];
@@ -612,6 +614,7 @@ export function FreeNodeInspector({
   const runDisabled =
     !(node.kind === "text" ? (node.content ?? node.prompt) : node.prompt).trim() ||
     node.status === "running" ||
+    node.locked ||
     missingVideoReference;
 
   return (
@@ -637,6 +640,11 @@ export function FreeNodeInspector({
             {icon}
           </span>
           <span className="truncate">{node.title} 配置</span>
+          {node.locked && (
+            <span className="flex items-center gap-1 rounded-full bg-primary/12 px-1.5 py-0.5 text-[9px] font-normal text-primary">
+              <Lock className="size-2.5" /> 已锁定
+            </span>
+          )}
         </span>
         <Button
           type="button"
@@ -649,6 +657,11 @@ export function FreeNodeInspector({
           <X className="size-3.5" />
         </Button>
       </header>
+
+      <fieldset
+        disabled={node.locked}
+        className={cn(node.locked && "opacity-65")}
+      >
 
       {/* Custom node name — distinguish nodes by role / card label */}
       <div className="border-b border-white/6 px-3 py-2">
@@ -1133,6 +1146,7 @@ export function FreeNodeInspector({
           )}
         </footer>
       )}
+      </fieldset>
     </aside>
   );
 }

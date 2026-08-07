@@ -14,9 +14,11 @@ log = get_logger(__name__)
 
 
 @lru_cache
-def get_tts_provider() -> TTSProvider:
+def get_tts_provider(requested_provider: str | None = None) -> TTSProvider:
     settings = get_settings()
-    provider = get_default_provider("tts", settings.tts_provider)
+    provider = (requested_provider or "").strip().lower() or get_default_provider(
+        "tts", settings.tts_provider
+    )
     config = effective_config(provider, "tts")
     ensure_enabled(provider, "tts")
     log.info("tts_provider_init", provider=provider)

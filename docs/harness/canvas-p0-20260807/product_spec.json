@@ -1,0 +1,42 @@
+{
+  "id": "canvas-p0-20260807",
+  "title": "Canvas P0 production controls",
+  "objective": "Make the manual canvas safe and predictable for real creation work without depending on Agent chat.",
+  "mustHave": [
+    "Undo and redo graph edits, with autosaved snapshots and restorable versions",
+    "Run all nodes, downstream nodes, or selected nodes in dependency order",
+    "Show active and queued runs and allow queued work to be paused or cancelled",
+    "Allow nodes to be locked and reuse successful unchanged outputs instead of regenerating",
+    "Keep bounded per-node generation history and allow comparing or restoring prior results",
+    "Show an explicit approximate time and cost estimate before multi-node execution"
+  ],
+  "shouldHave": [
+    "Keyboard shortcuts for undo and redo",
+    "Project-scoped local recovery when the browser reloads before a server save",
+    "Clear visual distinction between queued, running, cached, cancelled, successful, and failed work",
+    "Estimates labeled as approximate and calculated deterministically"
+  ],
+  "outOfScope": [
+    "Realtime multi-user collaboration",
+    "Timeline editing",
+    "Subgraphs and reusable graph templates",
+    "Provider-side hard cancellation when a third-party API does not expose cancellation"
+  ],
+  "constraints": [
+    "The canvas must remain fully usable without Agent chat or an Agent-created job",
+    "Manual execution must use the existing real server execution path",
+    "Preserve existing dirty worktree changes and avoid destructive schema migrations",
+    "No secret provider configuration may be exposed to the browser",
+    "Existing graph payloads and saved projects must remain readable"
+  ],
+  "risks": [
+    "A browser abort can stop waiting for a synchronous provider request but cannot guarantee third-party compute cancellation",
+    "Frequent graph persistence can create excessive snapshots unless versions are bounded and deduplicated",
+    "Provider pricing and latency change, so estimates must be presented as configurable approximations"
+  ],
+  "verification": [
+    "Backend tests for graph versions, restore, execution selection, caching, history, and estimates",
+    "Frontend typecheck/build for canvas controls and state transitions",
+    "Manual interaction check for undo/redo, expansion without layout jumps, run queue, and history restore"
+  ]
+}

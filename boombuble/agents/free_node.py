@@ -545,7 +545,7 @@ async def run_gen_tts(
     text = (prompt or "").strip()
     if not text:
         raise RuntimeError("TTS 文案为空，请先填写配音文案")
-    provider_obj = get_tts_provider()
+    provider_obj = get_tts_provider(provider)
     result = await provider_obj.synthesize(text, voice_id=voice or None)
     storage = get_storage()
     run_token = _uuid.uuid4().hex[:12]

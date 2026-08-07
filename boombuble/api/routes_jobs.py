@@ -28,14 +28,25 @@ from boombuble.db.models import (
     Conversation,
     Message,
     ProjectMember,
+    ProviderConfig,
     VideoJob,
 )
 from boombuble.logging_setup import get_logger
-from boombuble.orchestrator.canvas import CanvasService
+from boombuble.orchestrator.canvas import CanvasRevisionConflict, CanvasService
+from boombuble.orchestrator.canvas_estimates import estimate_nodes
+from boombuble.orchestrator.canvas_runtime import (
+    append_run_history,
+    execution_payload,
+    node_input_fingerprint,
+)
 from boombuble.orchestrator.dag import parallel_siblings
 from boombuble.orchestrator.service import OrchestratorService
 from boombuble.outbox import dispatch_pending_events, record_task_dispatches
-from boombuble.provider_config import provider_runtime_snapshot, refresh_provider_overrides
+from boombuble.provider_config import (
+    get_provider_override,
+    provider_runtime_snapshot,
+    refresh_provider_overrides,
+)
 from boombuble.schemas.api import (
     AgentMessageRequest,
     ArtifactOut,
@@ -374,13 +385,9 @@ async def stream_agent_message(
 
     async def event_stream():
         nonlocal job, meta
-        history = list(meta.get("agent_messages") or [])
         message = body.message.strip()
-        if not history or history[-1].get("content") != message:
-            history.append({"role": "user", "content": message})
-            job.current_version += 1
-        version = int(job.current_version or 1)
         trace_id = str(job.trace_id or "")
+        project_id = job.project_id
         product_brief = dict(job.product_brief or {})
         # Hand real URLs (CDN / API proxy) to the LLM instead of storage keys.
         assets = dict(product_brief.get("assets") or {})
@@ -397,37 +404,45 @@ async def stream_agent_message(
         final_message = ""
         question_options: list[str] = []
         final_status = ""
-        was_limit_reached = bool(meta.get("agent_limit_reached"))
-        previous_question_options = [
-            str(item)
-            for item in (meta.get("agent_question_options") or [])
-            if str(item).strip()
-        ]
-        job.status = JobStatus.PLANNING.value
-        next_meta = {
-            **meta,
-            "agent_runtime": "react",
-            "agent_messages": history[-20:],
-            "agent_response": "",
-            "agent_questions": [],
-            # Keep the previous choices available to the runtime so a reply
-            # like “第一个” can resolve to the style option shown last turn.
-            # The final persisted metadata is overwritten below with the new
-            # turn's question state.
-            "agent_question_options": previous_question_options,
-            # A new request after a step-limit is an explicit continuation.
-            # Keep the previous trace in metadata for the runtime, but clear
-            # the persisted marker while this turn is running.
-            "agent_limit_reached": False,
-            "agent_continuation": was_limit_reached,
-            "workflow_plan": None,
-        }
-        job.meta = next_meta
+        start_state: dict[str, Any] = {}
+
+        def begin_turn(current: dict[str, Any]) -> dict[str, Any]:
+            history = list(current.get("agent_messages") or [])
+            appended = not history or history[-1].get("content") != message
+            if appended:
+                history.append({"role": "user", "content": message})
+            previous_question_options = [
+                str(item)
+                for item in (current.get("agent_question_options") or [])
+                if str(item).strip()
+            ]
+            start_state["history"] = history[-20:]
+            start_state["increment_version"] = appended
+            return {
+                **current,
+                "agent_runtime": "react",
+                "agent_messages": history[-20:],
+                "agent_response": "",
+                "agent_questions": [],
+                "agent_question_options": previous_question_options,
+                "agent_limit_reached": False,
+                "agent_continuation": bool(current.get("agent_limit_reached")),
+                "workflow_plan": None,
+            }
+
+        next_meta, version = await CanvasService(session).merge_job_meta(
+            jid,
+            begin_turn,
+            status=JobStatus.PLANNING.value,
+            increment_version=lambda: bool(start_state.get("increment_version")),
+        )
+        history = list(start_state.get("history") or [])
+        meta = next_meta
         conversation = await session.scalar(
-            select(Conversation).where(Conversation.project_id == job.project_id).limit(1)
+            select(Conversation).where(Conversation.project_id == project_id).limit(1)
         )
         if conversation is None:
-            conversation = Conversation(project_id=job.project_id)
+            conversation = Conversation(project_id=project_id)
             session.add(conversation)
             await session.flush()
         next_sequence = int(
@@ -450,7 +465,7 @@ async def stream_agent_message(
         await session.flush()
         llm_snapshot = provider_runtime_snapshot()["llm"]
         agent_run = AgentRun(
-            project_id=job.project_id,
+            project_id=project_id,
             conversation_id=conversation.id,
             message_id=user_message.id,
             status="running",
@@ -529,27 +544,6 @@ async def stream_agent_message(
                 await asyncio.sleep(0)
 
             history.append({"role": "assistant", "content": final_message})
-            await session.refresh(job)
-            current_meta = dict(job.meta or {})
-            job.status = JobStatus.READY.value
-            job.meta = {
-                **current_meta,
-                "agent_runtime": "react",
-                "agent_interaction": (
-                    "continue"
-                    if final_status == "limit"
-                    else "clarify"
-                    if question_options
-                    else "respond"
-                ),
-                "agent_response": final_message,
-                "agent_questions": [final_message] if question_options else [],
-                "agent_question_options": question_options,
-                "agent_messages": history[-20:],
-                "agent_trace": trace[-40:],
-                "agent_limit_reached": final_status == "limit",
-                "agent_continuation": False,
-            }
             assistant_sequence = next_sequence + 1
             session.add(
                 Message(
@@ -566,7 +560,32 @@ async def stream_agent_message(
                 .where(AgentRun.id == agent_run_id)
                 .values(status="success", finished_at=datetime.now(UTC))
             )
-            await session.commit()
+
+            def finish_turn(current: dict[str, Any]) -> dict[str, Any]:
+                return {
+                    **current,
+                    "agent_runtime": "react",
+                    "agent_interaction": (
+                        "continue"
+                        if final_status == "limit"
+                        else "clarify"
+                        if question_options
+                        else "respond"
+                    ),
+                    "agent_response": final_message,
+                    "agent_questions": [final_message] if question_options else [],
+                    "agent_question_options": question_options,
+                    "agent_messages": history[-20:],
+                    "agent_trace": trace[-40:],
+                    "agent_limit_reached": final_status == "limit",
+                    "agent_continuation": False,
+                }
+
+            await CanvasService(session).merge_job_meta(
+                jid,
+                finish_turn,
+                status=JobStatus.READY.value,
+            )
         except Exception as exc:  # noqa: BLE001
             await session.rollback()
             failed = await orch.get_job(jid, with_details=False)
@@ -632,6 +651,8 @@ async def run_free_node(
         (item for item in graph["nodes"] if item.get("id") == body.node_id),
         None,
     )
+    if target_node and target_node.get("locked"):
+        raise HTTPException(status_code=409, detail="节点已锁定，请先解锁再运行")
     # The dashboard may submit a newly-created node before its debounced graph
     # save reaches the server; the runner still validates the supplied kind
     # and style lock, so do not turn that harmless race into a false 404.
@@ -664,6 +685,59 @@ async def run_free_node(
         if art and art.job_id == jid and art.uri:
             parent_uris.append(art.uri)
 
+    capability = {
+        "gen_image": "image",
+        "gen_video": "video",
+        "tts": "tts",
+        "text": "llm",
+    }[body.kind]
+    runtime_provider = provider_runtime_snapshot()[capability]
+    effective_model = (
+        body.image_model or (target_node or {}).get("model") or meta.get("image_model")
+        if body.kind == "gen_image"
+        else body.video_model or (target_node or {}).get("model") or meta.get("video_model")
+        if body.kind == "gen_video"
+        else body.voice or (target_node or {}).get("voice")
+        if body.kind == "tts"
+        else None
+    ) or runtime_provider.get("model")
+    effective_provider = (
+        body.model_provider or (target_node or {}).get("modelProvider")
+        if body.kind in ("gen_image", "gen_video")
+        else body.provider or (target_node or {}).get("provider")
+    ) or runtime_provider.get("provider")
+    effective_duration = body.duration_sec or int(
+        (target_node or {}).get("durationSec") or job.duration_sec
+    )
+    config_version = int(
+        (get_provider_override(str(effective_provider or ""), capability) or {}).get("version")
+        or runtime_provider.get("config_version")
+        or 0
+    )
+    fingerprint = node_input_fingerprint(
+        execution_payload(
+            kind=body.kind,
+            prompt=body.prompt,
+            content=body.content,
+            model_provider=effective_provider,
+            model=effective_model,
+            variant_count=body.variant_count,
+            parent_uris=parent_uris,
+            parent_artifact_ids=body.parent_artifact_ids,
+            reference_uris=body.reference_uris,
+            style_lock=effective_style_lock,
+            settings={
+                "durationSec": effective_duration if body.kind == "gen_video" else None,
+                "aspectRatio": body.aspect_ratio,
+                "imageSize": body.image_size,
+                "videoResolution": body.video_resolution,
+                "videoMode": body.video_mode,
+                "cameraControl": body.camera_control,
+                "providerConfigVersion": config_version,
+            },
+        )
+    )
+
     brief = job.product_brief if isinstance(job.product_brief, dict) else {}
     version = int(job.current_version or 1)
     try:
@@ -691,15 +765,20 @@ async def run_free_node(
             target_node
             and target_node.get("status") == "success"
             and has_output
+            and target_node.get("inputFingerprint") == fingerprint
             and not body.force
         ):
+            await CanvasService(session).upsert_node(
+                jid,
+                {"id": body.node_id, "cacheHit": True, "message": "输入未变化，已复用上次结果"},
+            )
             return FreeNodeRunResponse(
                 job_id=str(jid),
                 node_id=body.node_id,
                 kind=body.kind,
                 ok=True,
-                message="节点已完成，已跳过重复执行",
-                output={"skipped": True, "node": target_node},
+                message="输入未变化，已复用上次结果",
+                output={"skipped": True, "cache_hit": True, "node": target_node},
                 artifact_ids=list(target_node.get("artifactIds") or []),
             )
         if body.kind == "text":
@@ -717,9 +796,8 @@ async def run_free_node(
                 prompt=body.prompt,
                 parent_uris=parent_uris,
                 product_brief=brief,
-                image_model=body.image_model or meta.get("image_model"),
-                image_provider=body.model_provider
-                or (target_node or {}).get("modelProvider"),
+                image_model=effective_model,
+                image_provider=effective_provider,
                 aspect_ratio=body.aspect_ratio,
                 image_size=body.image_size,
                 style_lock=effective_style_lock,
@@ -735,10 +813,9 @@ async def run_free_node(
                 prompt=body.prompt,
                 parent_uris=parent_uris,
                 product_brief=brief,
-                video_model=body.video_model or meta.get("video_model"),
-                video_provider=body.model_provider
-                or (target_node or {}).get("modelProvider"),
-                duration_sec=body.duration_sec or job.duration_sec,
+                video_model=effective_model,
+                video_provider=effective_provider,
+                duration_sec=effective_duration,
                 aspect_ratio=body.aspect_ratio,
                 resolution=body.video_resolution,
                 mode=body.video_mode,
@@ -753,8 +830,8 @@ async def run_free_node(
                 version=version,
                 node_id=body.node_id,
                 prompt=body.prompt,
-                provider=body.provider,
-                voice=body.voice,
+                provider=effective_provider,
+                voice=effective_model,
             )
         else:
             raise HTTPException(
@@ -762,6 +839,35 @@ async def run_free_node(
             )
     except Exception as exc:  # noqa: BLE001
         log.exception("free_node_run_failed", job_id=job_id, node=body.node_id)
+        await session.rollback()
+        try:
+            latest = await CanvasService(session).get_graph(jid)
+            failed_node = next(
+                (item for item in latest["nodes"] if item.get("id") == body.node_id),
+                target_node or {},
+            )
+            history = append_run_history(
+                failed_node.get("runHistory"),
+                status="failed",
+                input_fingerprint=fingerprint,
+                provider=effective_provider,
+                model=effective_model,
+                config_version=config_version,
+                message=str(exc),
+            )
+            await CanvasService(session).upsert_node(
+                jid,
+                {
+                    "id": body.node_id,
+                    "status": "failed",
+                    "message": " ".join(str(exc).split())[:500],
+                    "cacheHit": False,
+                    "inputFingerprint": fingerprint,
+                    "runHistory": history,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            log.exception("free_node_failure_history_failed", job_id=job_id, node=body.node_id)
         raise HTTPException(status_code=502, detail=f"free node failed: {exc}") from exc
 
     # Persist artifacts
@@ -810,7 +916,46 @@ async def run_free_node(
             or out.get("primary_video_uri")
             or ""
         )
+        if body.kind == "tts" and isinstance(out.get("audio"), dict):
+            selected_output_uri = str(out["audio"].get("local_uri") or "")
         selected_remote_url = str(selected_variant.get("remote_url") or "") or None
+        preview_kind = (
+            "video"
+            if body.kind == "gen_video"
+            else "image"
+            if body.kind == "gen_image"
+            else "audio"
+            if body.kind == "tts"
+            else None
+        )
+        persisted_variants = [
+            {
+                "id": str(v.get("id") or ""),
+                "status": "success",
+                "outputUri": v.get("local_uri"),
+                "remoteUrl": v.get("remote_url"),
+                "artifactId": artifact_ids[index] if index < len(artifact_ids) else None,
+                "previewKind": "video" if body.kind == "gen_video" else "image",
+            }
+            for index, v in enumerate(output_variants)
+            if isinstance(v, dict) and v.get("id")
+        ]
+        history = append_run_history(
+            graph_node.get("runHistory"),
+            status="success",
+            input_fingerprint=fingerprint,
+            provider=effective_provider,
+            model=effective_model,
+            config_version=config_version,
+            message=str(out.get("message") or ""),
+            variants=persisted_variants,
+            selected_variant_id=selected_variant_id or None,
+            artifact_ids=artifact_ids,
+            output_uri=selected_output_uri or None,
+            remote_url=selected_remote_url,
+            preview_kind=preview_kind,
+            content=str(out.get("text") or "") or None,
+        )
         node_patch: dict[str, Any] = {
             "id": body.node_id,
             "kind": body.kind,
@@ -818,63 +963,48 @@ async def run_free_node(
             "message": str(out.get("message") or ""),
             "variantCount": body.variant_count
             or int((target_node or {}).get("variantCount") or 1),
-            "variants": [
-                {
-                    "id": str(v.get("id") or ""),
-                    "status": "success",
-                    "outputUri": v.get("local_uri"),
-                    "remoteUrl": v.get("remote_url"),
-                    "artifactId": artifact_ids[index] if index < len(artifact_ids) else None,
-                    "previewKind": "video" if body.kind == "gen_video" else "image",
-                }
-                for index, v in enumerate(output_variants)
-                if isinstance(v, dict) and v.get("id")
-            ],
+            "variants": persisted_variants,
             "selectedVariantId": selected_variant_id or None,
+            "artifactIds": artifact_ids,
             "outputUri": selected_output_uri or None,
             "remoteUrl": selected_remote_url,
-            "previewKind": "video" if body.kind == "gen_video" else "image",
+            "previewKind": preview_kind,
+            "inputFingerprint": fingerprint,
+            "cacheHit": False,
+            "runHistory": history,
         }
         if selected_output_uri:
             node_patch["previewUrl"] = selected_remote_url or selected_output_uri
         graph = await CanvasService(session).upsert_node(jid, node_patch)
 
-    free_nodes = dict(meta.get("free_nodes") or {})
-    free_nodes[body.node_id] = {
+    run_summary = {
         "kind": body.kind,
         "ok": True,
         "message": out.get("message"),
         "output": {k: v for k, v in out.items() if k != "artifacts"},
         "artifact_ids": artifact_ids,
     }
-    updated_meta = {
-        **meta,
-        "free_nodes": free_nodes,
-        # Running a canvas capability must not turn an Agent project into a
-        # legacy free-mode project; otherwise the next Agent turn is rejected.
-        "work_mode": meta.get("work_mode") or "free",
-    }
+    agent_meta: dict[str, Any] = {}
     if body.agent_message:
-        history = list(meta.get("agent_messages") or [])
-        if not history or history[-1].get("content") != body.agent_message:
-            history.append({"role": "user", "content": body.agent_message})
-        history.append({"role": "assistant", "content": out.get("message") or "图片已生成"})
-        updated_meta.update(
-            {
-                "agent_action": body.kind,
-                "agent_interaction": "direct",
-                "agent_intent": "image_generation" if body.kind == "gen_image" else body.kind,
-                "agent_goal": body.prompt,
-                "agent_response": out.get("message") or "图片已生成",
-                "agent_questions": [],
-                "agent_question_options": [],
-                "agent_messages": history[-20:],
-                "workflow_plan": None,
-            }
-        )
-    job.meta = updated_meta
-    job.status = JobStatus.READY.value
-    await session.commit()
+        agent_meta = {
+            "agent_action": body.kind,
+            "agent_interaction": "direct",
+            "agent_intent": "image_generation" if body.kind == "gen_image" else body.kind,
+            "agent_goal": body.prompt,
+            "agent_response": out.get("message") or "图片已生成",
+            "agent_questions": [],
+            "agent_question_options": [],
+            "workflow_plan": None,
+        }
+    await CanvasService(session).record_run_summary(
+        jid,
+        node_id=body.node_id,
+        summary=run_summary,
+        agent_message=body.agent_message,
+        assistant_message=str(out.get("message") or "图片已生成"),
+        meta_patch=agent_meta,
+        status=JobStatus.READY.value,
+    )
 
     return FreeNodeRunResponse(
         job_id=str(jid),
@@ -887,6 +1017,35 @@ async def run_free_node(
     )
 
 
+@router.post("/{job_id}/free-nodes/estimate")
+async def estimate_free_nodes(
+    job_id: str,
+    body: dict[str, Any],
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> dict[str, Any]:
+    """Estimate an exact serial node scope from admin-configured rates."""
+    jid = _parse_job_id(job_id)
+    await get_authorized_job(session, jid, user, with_details=False)
+    graph = await CanvasService(session).get_graph(jid)
+    requested = {str(item) for item in body.get("node_ids") or []}
+    supplied_nodes = body.get("nodes") if isinstance(body.get("nodes"), list) else None
+    source_nodes = supplied_nodes if supplied_nodes is not None else graph["nodes"]
+    nodes = [
+        node
+        for node in source_nodes
+        if isinstance(node, dict)
+        if not requested or str(node.get("id")) in requested
+    ]
+    rows = list((await session.scalars(select(ProviderConfig))).all())
+    configs = {
+        (row.provider, row.capability): dict(row.config_json or {})
+        for row in rows
+        if row.enabled
+    }
+    return estimate_nodes(nodes, configs)
+
+
 @router.put("/{job_id}/free-graph")
 async def save_free_graph(
     job_id: str,
@@ -894,52 +1053,65 @@ async def save_free_graph(
     session: Annotated[AsyncSession, Depends(session_dep)],
     user: Annotated[UserOut, Depends(current_user)],
 ) -> dict:
-    """Persist free-canvas node/edge layout on job.meta.free_graph."""
+    """Persist a revisioned free-canvas graph with optimistic concurrency."""
     jid = _parse_job_id(job_id)
-    job = await get_authorized_job(session, jid, user, write=True, with_details=False)
-    meta = dict(job.meta or {})
-    if (meta.get("work_mode") or "pipeline") not in ("free", "agent"):
-        raise HTTPException(status_code=400, detail="job is not canvas mode")
+    await get_authorized_job(session, jid, user, write=True, with_details=False)
     graph = body.get("graph") if isinstance(body.get("graph"), dict) else body
-    from boombuble.media.visual_style import has_explicit_style_lock
+    raw_revision = body.get("base_revision", body.get("baseRevision"))
+    base_revision = int(raw_revision) if raw_revision is not None else None
+    canvas = CanvasService(session)
+    try:
+        saved = await canvas.replace_graph(
+            jid,
+            list(graph.get("nodes") or []),
+            list(graph.get("edges") or []),
+            graph.get("styleLock") or graph.get("style_lock"),
+            base_revision=base_revision,
+        )
+    except CanvasRevisionConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "canvas_revision_conflict",
+                "expected": exc.expected,
+                "current": exc.actual,
+            },
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "job_id": str(jid), "revision": saved["revision"]}
 
-    previous_graph = meta.get("free_graph") if isinstance(meta.get("free_graph"), dict) else {}
-    requested_style_lock = str(
-        graph.get("styleLock") or graph.get("style_lock") or ""
-    ).strip() or None
-    stored_style_lock = str(
-        previous_graph.get("styleLock") or previous_graph.get("style_lock") or ""
-    ).strip() or None
-    style_lock = (
-        requested_style_lock
-        if has_explicit_style_lock(requested_style_lock)
-        else stored_style_lock
-        if has_explicit_style_lock(stored_style_lock)
-        else None
-    )
-    nodes = list(graph.get("nodes") or [])
-    if style_lock:
-        nodes = [
-            {
-                **node,
-                **(
-                    {"styleLock": style_lock}
-                    if isinstance(node, dict)
-                    and node.get("kind") in ("gen_image", "gen_video")
-                    else {}
-                ),
-            }
-            for node in nodes
-        ]
-    meta["free_graph"] = {
-        "nodes": nodes,
-        "edges": graph.get("edges") or [],
-    }
-    if style_lock:
-        meta["free_graph"]["styleLock"] = style_lock
-    job.meta = meta
-    await session.commit()
-    return {"ok": True, "job_id": str(jid)}
+
+@router.get("/{job_id}/free-graph/versions")
+async def list_free_graph_versions(
+    job_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> dict[str, Any]:
+    """List the newest bounded revisions for this job's project."""
+    jid = _parse_job_id(job_id)
+    await get_authorized_job(session, jid, user, with_details=False)
+    versions = await CanvasService(session).list_versions(jid)
+    return {"job_id": job_id, "versions": versions}
+
+
+@router.post("/{job_id}/free-graph/versions/{version}/restore")
+async def restore_free_graph_version(
+    job_id: str,
+    version: int,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> dict[str, Any]:
+    """Restore a historical revision by copying it into a new head revision."""
+    jid = _parse_job_id(job_id)
+    await get_authorized_job(session, jid, user, write=True, with_details=False)
+    try:
+        graph = await CanvasService(session).restore_version(jid, version)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"ok": True, "job_id": job_id, **graph}
 
 
 @router.get("/{job_id}/free-graph", response_model=FreeGraphResponse)
