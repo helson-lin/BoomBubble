@@ -21,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Select } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import {
   testProviderConfig,
@@ -297,12 +298,7 @@ export function ProviderSettingsPanel({
                           aria-controls={`provider-config-${item.capability}-${item.provider}`}
                           onClick={() => {
                             setExpandedKey(expanded ? null : key)
-                            if (
-                              !expanded &&
-                              item.configured &&
-                              !modelOptions[key] &&
-                              supportsRemoteCatalog
-                            ) {
+                            if (!expanded && item.configured && !modelOptions[key] && supportsRemoteCatalog) {
                               void loadModels(item)
                             }
                           }}
@@ -430,27 +426,15 @@ export function ProviderSettingsPanel({
                                     {modelLoadingKey === key ? "获取中" : supportsRemoteCatalog ? "从渠道获取模型" : "平台无目录接口"}
                                   </button>
                                 </span>
-                                <select
-                                  aria-label={`${item.label}默认模型或音色`}
+                                <Select
+                                  ariaLabel={`${item.label}默认模型或音色`}
                                   value={draft.default_model}
-                                  onChange={(event) =>
-                                    updateDraft(item, {
-                                      default_model: event.target.value,
-                                    })
-                                  }
+                                  onChange={(default_model) => updateDraft(item, { default_model })}
+                                  options={availableModels.map((model) => ({ value: model, label: model }))}
+                                  placeholder="请先从渠道获取模型"
                                   disabled={availableModels.length === 0 || modelLoadingKey === key}
-                                  className="h-9 w-full rounded-md border border-input bg-black/20 px-3 text-xs text-foreground outline-none transition focus:border-primary/50 focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  {availableModels.length === 0 ? (
-                                    <option value="">请先从渠道获取模型</option>
-                                  ) : (
-                                    availableModels.map((model) => (
-                                      <option key={model} value={model}>
-                                        {model}
-                                      </option>
-                                    ))
-                                  )}
-                                </select>
+                                  variant="form"
+                                />
                               </div>
                               <label className="grid gap-1.5">
                                 <span className="text-[11px] font-medium text-muted-foreground">已保存凭据</span>
