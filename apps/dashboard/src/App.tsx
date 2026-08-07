@@ -3305,10 +3305,10 @@ function DashboardShell() {
       {/* top bar */}
       <header
         className={cn(
-          "absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 border-b py-2.5 pl-4 pr-4 sm:pl-5",
+          "absolute top-0 z-30 flex items-center justify-between gap-3 py-2.5",
           showCanvas
-            ? "pointer-events-none border-transparent bg-transparent"
-            : "glass border-white/10",
+            ? "pointer-events-none left-0 w-fit bg-transparent pl-4 sm:pl-5"
+            : "glass inset-x-0 border-b border-white/10 pl-4 pr-4 sm:pl-5",
         )}
       >
         <div
