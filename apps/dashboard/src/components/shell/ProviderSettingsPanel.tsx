@@ -18,6 +18,11 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import deepseekIcon from "@/assets/providers/deepseek-color.svg"
+import hunyuanIcon from "@/assets/providers/hunyuan-color.svg"
+import minimaxIcon from "@/assets/providers/minimax-color.svg"
+import newapiIcon from "@/assets/providers/newapi-color.svg"
+import volcengineIcon from "@/assets/providers/volcengine-color.svg"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -47,6 +52,14 @@ const CAPABILITY_ICONS: Record<ProviderConfigItem["capability"], LucideIcon> = {
   image: ImageIcon,
   video: Video,
   tts: AudioLines,
+}
+
+const PROVIDER_ICONS: Record<string, string> = {
+  deepseek: deepseekIcon,
+  minimax: minimaxIcon,
+  newapi: newapiIcon,
+  tencent: hunyuanIcon,
+  volcengine: volcengineIcon,
 }
 
 type Draft = ProviderConfigPatch & {
@@ -280,6 +293,7 @@ export function ProviderSettingsPanel({
                     const isSecret = item.provider === "tencent" && item.capability !== "llm"
                     const secretVisible = visibleSecrets[key]
                     const expanded = expandedKey === key
+                    const providerIcon = PROVIDER_ICONS[item.provider]
                     const supportsRemoteCatalog = !(item.provider === "tencent" && item.capability !== "llm")
                     const availableModels = Array.from(
                       new Set([...(modelOptions[key] || []), ...draft.models, draft.default_model].filter(Boolean)),
@@ -311,7 +325,11 @@ export function ProviderSettingsPanel({
                                 expanded ? "text-primary" : "text-muted-foreground",
                               )}
                             >
-                              <KeyRound className="size-4" />
+                              {providerIcon ? (
+                                <img src={providerIcon} alt="" className="size-5 object-contain" aria-hidden="true" />
+                              ) : (
+                                <KeyRound className="size-4" />
+                              )}
                             </span>
                             <span className="min-w-0">
                               <span className="flex flex-wrap items-center gap-2">
