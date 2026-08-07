@@ -185,6 +185,8 @@ class OrchestratorService:
                 "tts_enabled": bool(tts_enabled),
                 "image_model": img_model,
                 "video_model": vid_model,
+                "llm_provider": req.llm_provider,
+                "llm_model": req.llm_model,
                 "work_mode": work_mode,
             },
         )
@@ -237,6 +239,8 @@ class OrchestratorService:
                 "hook_type": htype,
                 "image_model": img_model,
                 "video_model": vid_model,
+                "llm_provider": req.llm_provider,
+                "llm_model": req.llm_model,
                 "work_mode": work_mode,
                 "agent_message": req.agent_message.strip() if req.agent_message else "",
                 "agent_messages": messages,

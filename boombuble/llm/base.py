@@ -6,11 +6,16 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+MessageContent = str | list[dict[str, Any]]
+
 
 @dataclass
 class ChatMessage:
     role: Literal["system", "user", "assistant"]
-    content: str
+    # OpenAI-compatible multimodal messages accept either plain text or an
+    # ordered list of content parts (text/image_url/video_url, depending on
+    # the channel's model).
+    content: MessageContent
 
 
 @dataclass
@@ -24,6 +29,7 @@ class LLMResponse:
 
 class LLMClient(ABC):
     provider: str
+    supports_multimodal: bool = True
 
     @abstractmethod
     async def chat(
@@ -34,7 +40,7 @@ class LLMClient(ABC):
         response_format_json: bool = False,
         model: str | None = None,
     ) -> LLMResponse:
-        """Chat completion. When response_format_json=True, request JSON object mode if supported."""
+        """Chat completion; optionally request JSON object mode."""
 
     async def chat_json(
         self,

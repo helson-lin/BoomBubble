@@ -13,29 +13,39 @@ log = get_logger(__name__)
 
 
 @lru_cache
-def get_llm_client() -> LLMClient:
+def get_llm_client(provider: str | None = None) -> LLMClient:
     settings = get_settings()
-    base_url, api_key, model = settings.resolved_llm()
-    provider = settings.llm_provider
+    selected_provider = (provider or settings.llm_provider).strip().lower()
+    base_url, api_key, model = settings.resolved_llm(selected_provider)
 
     log.info(
         "llm_client_init",
-        provider=provider,
+        provider=selected_provider,
         base_url=base_url,
         model=model or "(unset)",
         has_key=bool(api_key),
     )
 
-    # 火山方舟使用 OpenAI 兼容 Chat Completions
-    if provider in ("volcengine", "openai_compatible"):
+    # 火山方舟、腾讯混元、NewAPI、MiniMax、DeepSeek currently all expose
+    # the same Chat Completions contract. The client also preserves structured
+    # multimodal content parts for vision-capable models.
+    if selected_provider in (
+        "volcengine",
+        "tencent",
+        "newapi",
+        "minimax",
+        "deepseek",
+        "openai_compatible",
+    ):
         return OpenAICompatibleClient(
             base_url=base_url,
             api_key=api_key,
             model=model,
-            provider=provider,
+            provider=selected_provider,
+            supports_multimodal=selected_provider != "deepseek",
             timeout_sec=settings.llm_timeout_sec,
             default_temperature=settings.llm_temperature,
             max_http_retries=settings.llm_http_retries,
         )
 
-    raise ValueError(f"unsupported LLM provider: {provider}")
+    raise ValueError(f"unsupported LLM provider: {selected_provider}")

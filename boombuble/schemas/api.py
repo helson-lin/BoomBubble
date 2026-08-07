@@ -25,6 +25,12 @@ class CreateVideoJobRequest(BaseModel):
     # Media models for process_assets / compose_video
     image_model: str | None = None
     video_model: str | None = None
+    # Optional per-project LLM channel/model override for Agent turns.
+    llm_provider: str | None = Field(
+        default=None,
+        pattern="^(volcengine|tencent|newapi|minimax|deepseek|openai_compatible)$",
+    )
+    llm_model: str | None = None
     variant_count: int = Field(default=3, ge=1, le=5)
     priority: int = Field(default=0, ge=0)
     # None = use server TTS_ENABLED; false = skip TTS (Seedance native audio)

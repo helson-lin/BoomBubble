@@ -1,6 +1,5 @@
-import os
-
 from boombuble.config import Settings, get_settings
+from boombuble.llm.base import ChatMessage
 from boombuble.llm.factory import get_llm_client
 
 
@@ -35,3 +34,74 @@ def test_volc_keys_override_generic(monkeypatch):
     s = Settings(_env_file=None)
     assert s.llm_api_key == "volc-key"
     assert s.llm_model == "ep-test-001"
+
+
+def test_deepseek_channel_defaults_and_key(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-key")
+    monkeypatch.delenv("DEEPSEEK_LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("DEEPSEEK_LLM_MODEL", raising=False)
+
+    s = Settings(_env_file=None)
+    assert s.llm_provider == "deepseek"
+    assert s.resolved_llm() == (
+        "https://api.deepseek.com",
+        "deepseek-key",
+        "deepseek-chat",
+    )
+
+
+def test_channel_specific_resolution_does_not_mix_tts_credentials(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "tencent")
+    monkeypatch.setenv("TENCENT_LLM_API_KEY", "hunyuan-key")
+    monkeypatch.setenv("TENCENT_SECRET_ID", "tts-id")
+    monkeypatch.setenv("TENCENT_SECRET_KEY", "tts-secret")
+
+    s = Settings(_env_file=None)
+    assert s.resolved_llm() == (
+        "https://api.hunyuan.cloud.tencent.com/v1",
+        "hunyuan-key",
+        "hunyuan-vision",
+    )
+    assert s.tencent_secret_id == "tts-id"
+    assert s.tencent_secret_key == "tts-secret"
+
+
+def test_newapi_custom_endpoint_and_client(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "newapi")
+    monkeypatch.setenv("NEWAPI_BASE_URL", "http://newapi.local/v1/")
+    monkeypatch.setenv("NEWAPI_API_KEY", "gateway-key")
+    monkeypatch.setenv("NEWAPI_MODEL", "qwen-vl-max")
+
+    get_settings.cache_clear()
+    get_llm_client.cache_clear()
+    s = Settings(_env_file=None)
+    assert s.resolved_llm() == (
+        "http://newapi.local/v1",
+        "gateway-key",
+        "qwen-vl-max",
+    )
+    client = get_llm_client()
+    assert client.provider == "newapi"
+    assert client.base_url == "http://newapi.local/v1"
+    get_llm_client.cache_clear()
+
+
+def test_openai_compatible_client_keeps_multimodal_message_shape():
+    from boombuble.llm.openai_compatible import OpenAICompatibleClient
+
+    client = OpenAICompatibleClient(
+        base_url="https://example.test/v1",
+        api_key="key",
+        model="vision-model",
+        provider="tencent",
+    )
+    message = ChatMessage(
+        role="user",
+        content=[
+            {"type": "text", "text": "描述这张图"},
+            {"type": "image_url", "image_url": {"url": "https://example.test/a.png"}},
+        ],
+    )
+    assert message.content[1]["type"] == "image_url"
+    assert client.provider == "tencent"

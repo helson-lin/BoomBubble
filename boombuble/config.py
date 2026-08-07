@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 火山方舟（豆包）OpenAI 兼容默认入口
@@ -73,10 +73,20 @@ class Settings(BaseSettings):
             else ""
         )
 
-    # LLM: volcengine (default) | openai_compatible
-    llm_provider: Literal["volcengine", "openai_compatible"] = "volcengine"
-    # Generic OpenAI-compatible fields (resolved from provider-specific below)
-    llm_base_url: str = DEFAULT_VOLC_LLM_BASE_URL
+    # LLM channels. Each channel currently exposes an OpenAI-compatible
+    # multimodal Chat Completions endpoint. Provider-specific fields keep the
+    # credentials for model channels separate from Tencent TTS credentials and
+    # Volcengine image/video credentials.
+    llm_provider: Literal[
+        "volcengine",
+        "tencent",
+        "newapi",
+        "minimax",
+        "deepseek",
+        "openai_compatible",
+    ] = "volcengine"
+    # Generic fields remain the fallback for a custom OpenAI-compatible gateway.
+    llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = ""  # 方舟推理接入点 ID，如 ep-xxxxxxxx
     # Gateway (Cloudflare) often returns 524 if origin > ~100s; keep read generous
@@ -93,6 +103,66 @@ class Settings(BaseSettings):
     volc_llm_api_key: str = ""
     volc_llm_base_url: str = DEFAULT_VOLC_LLM_BASE_URL
     volc_llm_model: str = ""  # 接入点 ep-xxx 或模型名
+
+    # 腾讯混元 OpenAI-compatible 多模态接口。不要复用 TENCENT_SECRET_ID /
+    # TENCENT_SECRET_KEY，它们属于腾讯云 TTS 的另一套鉴权协议。
+    tencent_llm_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "TENCENT_LLM_API_KEY", "TENCENT_API_KEY", "HUNYUAN_API_KEY"
+        ),
+    )
+    tencent_llm_base_url: str = Field(
+        default="https://api.hunyuan.cloud.tencent.com/v1",
+        validation_alias=AliasChoices("TENCENT_LLM_BASE_URL", "HUNYUAN_BASE_URL"),
+    )
+    tencent_llm_model: str = Field(
+        default="hunyuan-vision",
+        validation_alias=AliasChoices("TENCENT_LLM_MODEL", "HUNYUAN_MODEL"),
+    )
+
+    # NewAPI / New-API 网关通常由部署方自行决定上游，因此地址和模型留空。
+    newapi_llm_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("NEWAPI_LLM_API_KEY", "NEWAPI_API_KEY"),
+    )
+    newapi_llm_base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("NEWAPI_LLM_BASE_URL", "NEWAPI_BASE_URL"),
+    )
+    newapi_llm_model: str = Field(
+        default="",
+        validation_alias=AliasChoices("NEWAPI_LLM_MODEL", "NEWAPI_MODEL"),
+    )
+
+    # MiniMax OpenAI-compatible 多模态 Chat Completions endpoint。
+    minimax_llm_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("MINIMAX_LLM_API_KEY", "MINIMAX_API_KEY"),
+    )
+    minimax_llm_base_url: str = Field(
+        default="https://api.minimax.io/v1",
+        validation_alias=AliasChoices("MINIMAX_LLM_BASE_URL", "MINIMAX_BASE_URL"),
+    )
+    minimax_llm_model: str = Field(
+        default="MiniMax-M3",
+        validation_alias=AliasChoices("MINIMAX_LLM_MODEL", "MINIMAX_MODEL"),
+    )
+
+    # DeepSeek OpenAI-compatible endpoint. The model id remains configurable so
+    # deployments can move from legacy deepseek-chat to newer model ids.
+    deepseek_llm_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("DEEPSEEK_LLM_API_KEY", "DEEPSEEK_API_KEY"),
+    )
+    deepseek_llm_base_url: str = Field(
+        default="https://api.deepseek.com",
+        validation_alias=AliasChoices("DEEPSEEK_LLM_BASE_URL", "DEEPSEEK_BASE_URL"),
+    )
+    deepseek_llm_model: str = Field(
+        default="deepseek-chat",
+        validation_alias=AliasChoices("DEEPSEEK_LLM_MODEL", "DEEPSEEK_MODEL"),
+    )
 
     # TTS 默认关闭：Seedance 等视频模型可 generate_audio 自带声音，口播非流水线必须
     # 设 TTS_ENABLED=true 时走腾讯云等 TTS，并在成片阶段混入口播
@@ -174,17 +244,50 @@ class Settings(BaseSettings):
         if self.llm_provider == "volcengine":
             if self.volc_llm_api_key:
                 self.llm_api_key = self.volc_llm_api_key
-            if self.volc_llm_base_url:
-                self.llm_base_url = self.volc_llm_base_url
-            elif not self.llm_base_url or "openai.com" in self.llm_base_url:
-                self.llm_base_url = DEFAULT_VOLC_LLM_BASE_URL
+            self.llm_base_url = (
+                self.volc_llm_base_url
+                or self.llm_base_url
+                or DEFAULT_VOLC_LLM_BASE_URL
+            )
             if self.volc_llm_model:
                 self.llm_model = self.volc_llm_model
         return self
 
-    def resolved_llm(self) -> tuple[str, str, str]:
-        """Return (base_url, api_key, model) after provider resolution."""
-        return self.llm_base_url.rstrip("/"), self.llm_api_key, self.llm_model
+    def resolved_llm(self, provider: str | None = None) -> tuple[str, str, str]:
+        """Return ``(base_url, api_key, model)`` for one configured channel."""
+
+        selected = (provider or self.llm_provider).strip().lower()
+        if selected == "volcengine":
+            base_url = (
+                self.volc_llm_base_url
+                or self.llm_base_url
+                or DEFAULT_VOLC_LLM_BASE_URL
+            )
+            api_key = self.volc_llm_api_key or self.llm_api_key
+            model = self.volc_llm_model or self.llm_model
+        elif selected == "tencent":
+            base_url = self.tencent_llm_base_url or self.llm_base_url
+            api_key = self.tencent_llm_api_key or self.llm_api_key
+            model = self.tencent_llm_model or self.llm_model
+        elif selected == "newapi":
+            base_url = self.newapi_llm_base_url or self.llm_base_url
+            api_key = self.newapi_llm_api_key or self.llm_api_key
+            model = self.newapi_llm_model or self.llm_model
+        elif selected == "minimax":
+            base_url = self.minimax_llm_base_url or self.llm_base_url
+            api_key = self.minimax_llm_api_key or self.llm_api_key
+            model = self.minimax_llm_model or self.llm_model
+        elif selected == "deepseek":
+            base_url = self.deepseek_llm_base_url or self.llm_base_url
+            api_key = self.deepseek_llm_api_key or self.llm_api_key
+            model = self.deepseek_llm_model or self.llm_model
+        elif selected == "openai_compatible":
+            base_url = self.llm_base_url
+            api_key = self.llm_api_key
+            model = self.llm_model
+        else:
+            raise ValueError(f"unsupported LLM provider: {selected}")
+        return base_url.rstrip("/"), api_key, model
 
 
 @lru_cache

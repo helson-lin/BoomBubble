@@ -4,6 +4,15 @@ from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 
 def test_catalog_has_defaults():
     cat = catalog_payload()
+    assert {item["id"] for item in cat["llm"]["channels"]} >= {
+        "volcengine",
+        "tencent",
+        "newapi",
+        "minimax",
+        "deepseek",
+    }
+    assert cat["llm"]["default_provider"]
+    assert all("api_key" not in item for item in cat["llm"]["channels"])
     assert cat["defaults"]["image_model"]
     assert cat["defaults"]["video_model"]
     assert len(list_image_models()) >= 2

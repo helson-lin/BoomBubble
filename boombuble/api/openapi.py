@@ -161,7 +161,7 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
     ("GET", "/api/v1/media-models"): {
         "operation_id": "listMediaModels",
         "summary": "列出媒体模型",
-        "description": "返回模型、分辨率、视频模式和参考图限制。",
+        "description": "返回 LLM 多模态渠道、图片视频模型、能力和配置状态。",
     },
 }
 

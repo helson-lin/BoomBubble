@@ -16,6 +16,7 @@ from boombuble.agents.free_node import (
     run_text,
 )
 from boombuble.llm.service import chat_structured
+from boombuble.llm.factory import get_llm_client
 from boombuble.media.visual_style import (
     has_explicit_style_lock,
     infer_style_lock,
@@ -66,6 +67,7 @@ canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video
 - 创建或更新 text 节点时，必须把实际拆解后的剧本/场景正文写入 content；prompt 只能写处理指令或留空，不能用 prompt 冒充拆解结果。
 - 生视频节点必须连接所有相关角色设定图生图节点（多人场景不可只连接一个角色），或配置足够的 reference_uris；配音节点需要文案：写在 tts 的 prompt，或连到上游 text 节点。
 - 画风一致性是 Agent 生成图片/视频时的可选增强：用户明确指定画风时，保存为 styleLock 并让后续媒体节点沿用；用户未指定时只提示“可选设置画风”，继续执行，不得等待确认或阻断生成。用户手动运行的自由节点不经过这个提示。
+- 模型渠道是可选的执行配置：火山方舟、腾讯混元、NewAPI、MiniMax、DeepSeek 都可作为 LLM 多模态渠道；未指定时使用服务端默认渠道。不要把腾讯云 TTS 的 provider 当成混元模型渠道。
 - 按依赖顺序执行：文本（可选）→ 生图 → 生视频/配音；每步执行后查询结果，失败则修正节点配置后重试。
 - 若 query_guard.repeated >= 2，禁止再次调用完全相同的 canvas_query；应根据当前画布和用户目标选择下一个未完成节点、修正失败节点，或仅在确实满足用户目标后回复。重复查询被抑制时不能把任务判定为完成。
 - 生成类结果必须通过 canvas_run_node 写回被执行的同一个节点。
@@ -115,6 +117,9 @@ class ReactAgentRuntime:
         self.job_meta = job_meta
         self.session = session
         self.max_steps = max_steps
+        self.llm_provider = str(job_meta.get("llm_provider") or "").strip() or None
+        self.llm_model = str(job_meta.get("llm_model") or "").strip() or None
+        self.llm_client = get_llm_client(self.llm_provider)
         self.outputs: dict[str, dict[str, Any]] = {}
         self.observations: list[dict[str, Any]] = []
         self.no_progress_streak = 0
@@ -162,6 +167,9 @@ class ReactAgentRuntime:
                     ensure_ascii=False,
                 ),
                 schema=ReactDecision,
+                client=self.llm_client,
+                model=self.llm_model,
+                image_urls=self._project_image_urls(),
                 max_retries=1,
             )
             yield {
@@ -317,6 +325,17 @@ class ReactAgentRuntime:
             "options": ["继续执行"],
         }
         yield {"type": "done", "status": "limit"}
+
+    def _project_image_urls(self) -> list[str]:
+        """Return image inputs for vision-capable channel models."""
+
+        assets = self.product_brief.get("assets")
+        if not isinstance(assets, dict):
+            return []
+        images = assets.get("images")
+        if not isinstance(images, list):
+            return []
+        return [str(item).strip() for item in images if str(item).strip()][:9]
 
     @staticmethod
     def _completed_nodes(graph: dict[str, Any]) -> list[dict[str, Any]]:

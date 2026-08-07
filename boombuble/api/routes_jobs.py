@@ -450,8 +450,14 @@ async def stream_agent_message(
             conversation_id=conversation.id,
             message_id=user_message.id,
             status="running",
-            provider=get_settings().llm_provider,
-            model=get_settings().llm_model or get_settings().volc_llm_model or None,
+            provider=str(meta.get("llm_provider") or get_settings().llm_provider),
+            model=(
+                str(meta.get("llm_model") or "").strip()
+                or get_settings().resolved_llm(
+                    str(meta.get("llm_provider") or get_settings().llm_provider)
+                )[2]
+                or None
+            ),
         )
         session.add(agent_run)
         await session.flush()

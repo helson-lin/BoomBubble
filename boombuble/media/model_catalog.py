@@ -1,7 +1,8 @@
-"""Selectable image / video models for process_assets & compose_video.
+"""Selectable model catalog for agents and media nodes.
 
-IDs are Volcengine Ark endpoint model names. Labels are for dashboard UI.
-Defaults come from Settings when the job does not override.
+Image/video entries are currently executable through the existing media
+adapters. LLM channel entries describe configured multimodal Chat Completions
+endpoints and stay separate from image/video generation models.
 """
 
 from __future__ import annotations
@@ -11,6 +12,44 @@ from typing import Any, Literal
 from boombuble.config import get_settings
 
 Kind = Literal["image", "video"]
+
+LLM_CHANNELS: list[dict[str, Any]] = [
+    {
+        "id": "volcengine",
+        "label": "火山方舟",
+        "protocol": "openai_compatible",
+        "capabilities": ["text", "vision"],
+        "model_env": "VOLC_LLM_MODEL",
+    },
+    {
+        "id": "tencent",
+        "label": "腾讯混元",
+        "protocol": "openai_compatible",
+        "capabilities": ["text", "vision", "video_understanding"],
+        "model_env": "TENCENT_LLM_MODEL",
+    },
+    {
+        "id": "newapi",
+        "label": "NewAPI",
+        "protocol": "openai_compatible",
+        "capabilities": ["text", "vision"],
+        "model_env": "NEWAPI_LLM_MODEL",
+    },
+    {
+        "id": "minimax",
+        "label": "MiniMax",
+        "protocol": "openai_compatible",
+        "capabilities": ["text", "vision", "video_understanding"],
+        "model_env": "MINIMAX_LLM_MODEL",
+    },
+    {
+        "id": "deepseek",
+        "label": "DeepSeek",
+        "protocol": "openai_compatible",
+        "capabilities": ["text"],
+        "model_env": "DEEPSEEK_LLM_MODEL",
+    },
+]
 
 # Curated list — keep in sync with models activated on the Ark console.
 # resolutions: pixel sizes supported per model (drives the free-node picker).
@@ -161,7 +200,23 @@ def list_video_models() -> list[dict[str, Any]]:
 
 def catalog_payload() -> dict[str, Any]:
     s = get_settings()
+    llm_channels: list[dict[str, Any]] = []
+    for item in LLM_CHANNELS:
+        channel = dict(item)
+        base_url, api_key, model = s.resolved_llm(str(item["id"]))
+        channel["base_url"] = base_url
+        channel["model"] = model
+        channel["models"] = [model] if model else []
+        channel["configured"] = bool(base_url and api_key and model)
+        channel["is_default"] = item["id"] == s.llm_provider
+        # Metadata only: never expose API keys to the dashboard.
+        llm_channels.append(channel)
     return {
+        "llm": {
+            "channels": llm_channels,
+            "default_provider": s.llm_provider,
+            "default_model": s.resolved_llm()[2],
+        },
         "image_models": list_image_models(),
         "video_models": list_video_models(),
         "defaults": {

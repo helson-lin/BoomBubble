@@ -70,9 +70,9 @@ async def apply_template_prompt(body: ApplyTemplateBody) -> dict:
 @router.get(
     "/media-models",
     summary="列出可用媒体模型",
-    description="返回图片和视频模型目录、默认模型、支持分辨率、视频模式和参考图限制。",
+    description="返回 LLM 多模态渠道、图片和视频模型目录、默认模型与能力信息。",
     response_description="媒体模型目录",
 )
 async def get_media_models() -> dict:
-    """Image (Seedream) + video (Seedance) models selectable per job."""
+    """Return LLM channels plus image/video models selectable per job."""
     return catalog_payload()

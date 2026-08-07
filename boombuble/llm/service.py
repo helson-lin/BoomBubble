@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, TypeVar
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
@@ -14,7 +14,6 @@ from boombuble.llm.json_util import extract_json_object
 from boombuble.logging_setup import get_logger
 
 log = get_logger(__name__)
-T = TypeVar("T", bound=BaseModel)
 
 
 def is_transient_llm_error(exc: BaseException) -> bool:
@@ -79,12 +78,14 @@ def _schema_contract(schema: type[BaseModel]) -> str:
     )
 
 
-async def chat_structured(
+async def chat_structured[T: BaseModel](
     *,
     system: str,
     user: str,
     schema: type[T],
     client: LLMClient | None = None,
+    model: str | None = None,
+    image_urls: list[str] | None = None,
     temperature: float | None = None,
     max_retries: int | None = None,
 ) -> tuple[T, dict[str, Any]]:
@@ -102,9 +103,24 @@ async def chat_structured(
         "不要把合规、脚本、分镜或其他 Agent 的结果当作当前 schema。"
     )
 
+    user_content: str | list[dict[str, Any]] = user
+    safe_image_urls = [
+        str(url).strip() for url in (image_urls or []) if str(url).strip()
+    ] if getattr(llm, "supports_multimodal", True) else []
+    if safe_image_urls:
+        user_content = [
+            {"type": "text", "text": user},
+            *(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": url, "detail": "auto"},
+                }
+                for url in safe_image_urls[:9]
+            ),
+        ]
     messages = [
         ChatMessage(role="system", content=structured_system),
-        ChatMessage(role="user", content=user),
+        ChatMessage(role="user", content=user_content),
     ]
     last_error: Exception | None = None
     meta: dict[str, Any] = {"provider": llm.provider, "attempts": []}
@@ -117,6 +133,7 @@ async def chat_structured(
                 messages,
                 temperature=temp,
                 response_format_json=use_json_mode,
+                model=model,
             )
         except Exception as exc:  # noqa: BLE001
             # Some gateways reject response_format — fall back without it
@@ -127,6 +144,7 @@ async def chat_structured(
                         messages,
                         temperature=temp,
                         response_format_json=False,
+                        model=model,
                     )
                 except Exception as exc2:  # noqa: BLE001
                     last_error = exc2
@@ -174,7 +192,7 @@ async def chat_structured(
             # Repair turn — keep payload small
             messages = [
                 ChatMessage(role="system", content=structured_system),
-                ChatMessage(role="user", content=user),
+                ChatMessage(role="user", content=user_content),
                 ChatMessage(role="assistant", content=(resp.content or "")[:2000]),
                 ChatMessage(
                     role="user",
