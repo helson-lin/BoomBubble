@@ -59,6 +59,7 @@ import {
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
+import { VariantStackOverlay } from "@/components/canvas/VariantStackOverlay";
 import {
   CanvasExecutionConfirm,
   CanvasP0Controls,
@@ -724,6 +725,9 @@ function DashboardShell() {
   /** Path B: UGC master prompts for free-canvas gen_video presets */
   const [ugcTemplates, setUgcTemplates] = useState<TemplateItem[]>([]);
   const [selectedFreeNode, setSelectedFreeNode] = useState<string | null>(null);
+  const [expandedVariantNode, setExpandedVariantNode] = useState<string | null>(
+    null,
+  );
   const [wire, setWire] = useState<{
     from: string;
     x: number;
@@ -3745,6 +3749,23 @@ function DashboardShell() {
                   : undefined
               }
               onRename={(title) => updateFreeNode(node.id, { title })}
+            />
+          ))}
+          {freeNodes.map((node) => (
+            <VariantStackOverlay
+              key={`variants-${node.id}`}
+              node={node}
+              open={expandedVariantNode === node.id}
+              onOpenChange={(open) =>
+                setExpandedVariantNode(open ? node.id : null)
+              }
+              onSelectVariant={(selectedVariantId) =>
+                updateFreeNode(
+                  node.id,
+                  { selectedVariantId },
+                  { runtime: true },
+                )
+              }
             />
           ))}
           {freeNodes
