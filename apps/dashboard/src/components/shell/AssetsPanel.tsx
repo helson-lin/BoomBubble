@@ -8,13 +8,12 @@ import {
   Loader2,
   Maximize,
   RefreshCw,
-  Upload,
   X,
   ZoomIn,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
-import { uploadProductImages, type AssetItem } from "@/lib/api"
+import { type AssetItem } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 /** Columns-per-row options; default 6 */
@@ -87,9 +86,6 @@ export function AssetsPanel({
 }) {
   const [filter, setFilter] = useState<Filter>("all")
   const [preview, setPreview] = useState<AssetItem | null>(null)
-  const [uploading, setUploading] = useState(false)
-  const [uploadError, setUploadError] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const [cols, setCols] = useState<(typeof COL_OPTIONS)[number]>(() => {
     try {
       const raw = localStorage.getItem(COLS_STORAGE_KEY)
@@ -116,40 +112,15 @@ export function AssetsPanel({
     return assets.filter((a) => a.kind === filter)
   }, [assets, filter])
 
-  function openFilePicker() {
-    fileInputRef.current?.click()
-  }
-
-  function acceptFiles(files: FileList | null) {
-    if (!files?.length || uploading) return
-    setUploading(true)
-    setUploadError(null)
-    void uploadProductImages(files)
-      .then(() => onRefresh())
-      .catch((error) => {
-        setUploadError(error instanceof Error ? error.message : String(error))
-      })
-      .finally(() => setUploading(false))
-    if (fileInputRef.current) fileInputRef.current.value = ""
-  }
-
-  const firstUse = total === 0 && filter === "all"
+  const assetTotal = Math.max(total, assets.length)
 
   return (
     <div className="flex h-full flex-col">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        multiple
-        className="sr-only"
-        onChange={(event) => acceptFiles(event.target.files)}
-      />
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/8 px-4 py-3 sm:px-6">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold tracking-tight">资产</h2>
           <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-            共 {total}
+            共 {assetTotal}
             {videoCount > 0 || imageCount > 0
               ? ` · 视频 ${videoCount} · 图 ${imageCount}`
               : ""}
@@ -157,24 +128,6 @@ export function AssetsPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <button
-            type="button"
-            onClick={openFilePicker}
-            disabled={uploading}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold transition",
-              "bg-primary text-primary-foreground shadow-[0_4px_18px_oklch(0.86_0.04_95/0.16)]",
-              "hover:brightness-105 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              "disabled:pointer-events-none disabled:opacity-50",
-            )}
-          >
-            {uploading ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Upload className="size-3.5" />
-            )}
-            {uploading ? "上传中" : "导入图片"}
-          </button>
           <div className="glass-soft flex rounded-lg p-0.5">
             {(
               [
@@ -188,7 +141,7 @@ export function AssetsPanel({
                 type="button"
                 onClick={() => setFilter(key)}
                 className={cn(
-                  "rounded-full px-2.5 py-1 text-[11px] font-medium transition",
+                  "rounded-md px-2.5 py-1 text-[11px] font-medium transition",
                   filter === key
                     ? "bg-primary text-primary-foreground"
                     : "text-muted-foreground hover:text-foreground",
