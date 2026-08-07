@@ -10,6 +10,7 @@ import {
   KeyRound,
   Loader2,
   PlugZap,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldCheck,
@@ -20,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import {
   testProviderConfig,
   deleteProviderConfig,
@@ -27,6 +29,7 @@ import {
   type ProviderConfigItem,
   type ProviderConfigPatch,
 } from "@/lib/api"
+import { message } from "@/lib/message"
 import { cn } from "@/lib/utils"
 
 const CAPABILITY_LABELS: Record<ProviderConfigItem["capability"], string> = {
@@ -94,11 +97,8 @@ export function ProviderSettingsPanel({
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>({})
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [notice, setNotice] = useState<{
-    key: string
-    type: "success" | "error"
-    text: string
-  } | null>(null)
+  const [modelOptions, setModelOptions] = useState<Record<string, string[]>>({})
+  const [modelLoadingKey, setModelLoadingKey] = useState<string | null>(null)
 
   const visibleItems = useMemo(() => items.filter((item) => item.capability === activeCapability), [activeCapability, items])
 
@@ -118,7 +118,6 @@ export function ProviderSettingsPanel({
   async function save(item: ProviderConfigItem) {
     const key = `${item.capability}:${item.provider}`
     setBusyKey(key)
-    setNotice(null)
     try {
       await updateProviderConfig(item.capability, item.provider, getDraft(item))
       await onReload()
@@ -127,17 +126,9 @@ export function ProviderSettingsPanel({
         delete next[key]
         return next
       })
-      setNotice({
-        key,
-        type: "success",
-        text: "配置已保存；请重新连接测试后向画布用户开放",
-      })
+      message.success("配置已保存；请重新连接测试后向画布用户开放")
     } catch (error) {
-      setNotice({
-        key,
-        type: "error",
-        text: error instanceof Error ? error.message : "保存失败",
-      })
+      message.error(error instanceof Error ? error.message : "保存失败")
     } finally {
       setBusyKey(null)
     }
@@ -146,21 +137,13 @@ export function ProviderSettingsPanel({
   async function test(item: ProviderConfigItem) {
     const key = `${item.capability}:${item.provider}`
     setBusyKey(`${key}:test`)
-    setNotice(null)
     try {
       const result = await testProviderConfig(item.capability, item.provider)
       await onReload()
-      setNotice({
-        key,
-        type: result.status === "success" ? "success" : "error",
-        text: result.message,
-      })
+      if (result.status === "success") message.success(result.message)
+      else message.error(result.message)
     } catch (error) {
-      setNotice({
-        key,
-        type: "error",
-        text: error instanceof Error ? error.message : "连接测试失败",
-      })
+      message.error(error instanceof Error ? error.message : "连接测试失败")
     } finally {
       setBusyKey(null)
     }
@@ -171,7 +154,6 @@ export function ProviderSettingsPanel({
     if (item.source !== "database") return
     if (!window.confirm(`移除 ${item.label} 的数据库配置并回退到 .env？`)) return
     setBusyKey(`${key}:delete`)
-    setNotice(null)
     try {
       await deleteProviderConfig(item.capability, item.provider)
       await onReload()
@@ -180,19 +162,38 @@ export function ProviderSettingsPanel({
         delete next[key]
         return next
       })
-      setNotice({
-        key,
-        type: "success",
-        text: "数据库配置已移除，已回退到 .env 兜底",
-      })
+      message.success("数据库配置已移除，已回退到 .env 兜底")
     } catch (error) {
-      setNotice({
-        key,
-        type: "error",
-        text: error instanceof Error ? error.message : "回退失败",
-      })
+      message.error(error instanceof Error ? error.message : "回退失败")
     } finally {
       setBusyKey(null)
+    }
+  }
+
+  async function loadModels(item: ProviderConfigItem) {
+    const key = `${item.capability}:${item.provider}`
+    setModelLoadingKey(key)
+    try {
+      const response = await fetch(`/api/v1/admin/provider-configs/${item.provider}/${item.capability}/models`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(getDraft(item)),
+      })
+      if (response.status === 401) window.dispatchEvent(new Event("boombuble:auth-required"))
+      const payload = (await response.json().catch(() => ({}))) as { models?: string[]; detail?: string }
+      if (!response.ok) throw new Error(payload.detail || `获取模型失败（HTTP ${response.status}）`)
+      const models = Array.from(new Set((payload.models || []).filter(Boolean)))
+      setModelOptions((current) => ({ ...current, [key]: models }))
+      updateDraft(item, {
+        models,
+        default_model: getDraft(item).default_model || models[0] || "",
+      })
+      message.success(`已从 ${item.label} 获取 ${models.length} 个模型`)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "获取模型失败")
+    } finally {
+      setModelLoadingKey(null)
     }
   }
 
@@ -277,8 +278,11 @@ export function ProviderSettingsPanel({
                     const draft = getDraft(item)
                     const isSecret = item.provider === "tencent" && item.capability !== "llm"
                     const secretVisible = visibleSecrets[key]
-                    const noticeForItem = notice?.key === key ? notice : null
                     const expanded = expandedKey === key
+                    const supportsRemoteCatalog = !(item.provider === "tencent" && item.capability !== "llm")
+                    const availableModels = Array.from(
+                      new Set([...(modelOptions[key] || []), ...draft.models, draft.default_model].filter(Boolean)),
+                    )
                     return (
                       <section
                         key={key}
@@ -291,7 +295,17 @@ export function ProviderSettingsPanel({
                           type="button"
                           aria-expanded={expanded}
                           aria-controls={`provider-config-${item.capability}-${item.provider}`}
-                          onClick={() => setExpandedKey(expanded ? null : key)}
+                          onClick={() => {
+                            setExpandedKey(expanded ? null : key)
+                            if (
+                              !expanded &&
+                              item.configured &&
+                              !modelOptions[key] &&
+                              supportsRemoteCatalog
+                            ) {
+                              void loadModels(item)
+                            }
+                          }}
                           className="flex min-h-16 w-full items-center justify-between gap-4 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
                         >
                           <span className="flex min-w-0 items-center gap-3">
@@ -351,31 +365,21 @@ export function ProviderSettingsPanel({
                                 <p className="mt-0.5 text-[10px] text-muted-foreground">启用后可供画布选择；每个场景只能有一个默认渠道</p>
                               </div>
                               <div className="flex items-center gap-4 text-xs">
-                                <label className="flex min-h-8 items-center gap-2 text-muted-foreground">
-                                  <input
-                                    type="checkbox"
+                                <label className="flex min-h-8 items-center gap-2.5 text-muted-foreground">
+                                  <Switch
                                     checked={draft.enabled}
-                                    onChange={(event) =>
-                                      updateDraft(item, {
-                                        enabled: event.target.checked,
-                                      })
-                                    }
-                                    className="accent-[var(--primary)]"
-                                  />{" "}
-                                  启用
+                                    onCheckedChange={(enabled) => updateDraft(item, { enabled })}
+                                    ariaLabel={`${item.label}启用状态`}
+                                  />
+                                  <span>启用</span>
                                 </label>
-                                <label className="flex min-h-8 items-center gap-2 text-muted-foreground">
-                                  <input
-                                    type="checkbox"
+                                <label className="flex min-h-8 items-center gap-2.5 text-muted-foreground">
+                                  <Switch
                                     checked={draft.is_default}
-                                    onChange={(event) =>
-                                      updateDraft(item, {
-                                        is_default: event.target.checked,
-                                      })
-                                    }
-                                    className="accent-[var(--primary)]"
-                                  />{" "}
-                                  默认
+                                    onCheckedChange={(is_default) => updateDraft(item, { is_default })}
+                                    ariaLabel={`${item.label}默认渠道状态`}
+                                  />
+                                  <span>默认</span>
                                 </label>
                               </div>
                             </div>
@@ -412,35 +416,42 @@ export function ProviderSettingsPanel({
                                   />
                                 </label>
                               )}
-                              <label className="grid gap-1.5">
-                                <span className="text-[11px] font-medium text-muted-foreground">默认模型 / 音色</span>
-                                <Input
+                              <div className="grid gap-1.5 sm:col-span-2">
+                                <span className="flex items-center justify-between gap-3 text-[11px] font-medium text-muted-foreground">
+                                  <span>默认模型 / 音色</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void loadModels(item)}
+                                    disabled={modelLoadingKey !== null || !supportsRemoteCatalog}
+                                    title={supportsRemoteCatalog ? "使用当前配置从渠道接口获取模型" : "该能力没有远程模型目录接口"}
+                                    className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 text-[10px] text-primary transition hover:bg-primary/10 disabled:opacity-45"
+                                  >
+                                    <RefreshCw className={cn("size-3", modelLoadingKey === key && "animate-spin")} />
+                                    {modelLoadingKey === key ? "获取中" : supportsRemoteCatalog ? "从渠道获取模型" : "平台无目录接口"}
+                                  </button>
+                                </span>
+                                <select
+                                  aria-label={`${item.label}默认模型或音色`}
                                   value={draft.default_model}
                                   onChange={(event) =>
                                     updateDraft(item, {
                                       default_model: event.target.value,
                                     })
                                   }
-                                  placeholder="填写已开通的模型 ID"
-                                />
-                              </label>
-                              {item.capability !== "tts" && (
-                                <label className="grid gap-1.5 sm:col-span-2">
-                                  <span className="text-[11px] font-medium text-muted-foreground">可选模型</span>
-                                  <Input
-                                    value={draft.models.join(", ")}
-                                    onChange={(event) =>
-                                      updateDraft(item, {
-                                        models: event.target.value
-                                          .split(",")
-                                          .map((model) => model.trim())
-                                          .filter(Boolean),
-                                      })
-                                    }
-                                    placeholder="多个模型 ID 使用逗号分隔"
-                                  />
-                                </label>
-                              )}
+                                  disabled={availableModels.length === 0 || modelLoadingKey === key}
+                                  className="h-9 w-full rounded-md border border-input bg-black/20 px-3 text-xs text-foreground outline-none transition focus:border-primary/50 focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {availableModels.length === 0 ? (
+                                    <option value="">请先从渠道获取模型</option>
+                                  ) : (
+                                    availableModels.map((model) => (
+                                      <option key={model} value={model}>
+                                        {model}
+                                      </option>
+                                    ))
+                                  )}
+                                </select>
+                              </div>
                               <label className="grid gap-1.5">
                                 <span className="text-[11px] font-medium text-muted-foreground">已保存凭据</span>
                                 <div className="flex h-9 items-center rounded-md border border-input bg-black/15 px-3 text-xs text-muted-foreground">
@@ -507,21 +518,7 @@ export function ProviderSettingsPanel({
                               )}
                             </div>
 
-                            {noticeForItem && (
-                              <div
-                                role={noticeForItem.type === "error" ? "alert" : "status"}
-                                aria-live={noticeForItem.type === "error" ? "assertive" : "polite"}
-                                className={cn(
-                                  "mt-4 rounded-lg border px-3 py-2 text-xs",
-                                  noticeForItem.type === "success"
-                                    ? "border-success/25 bg-success/10 text-success"
-                                    : "border-destructive/30 bg-destructive/10 text-destructive",
-                                )}
-                              >
-                                {noticeForItem.text}
-                              </div>
-                            )}
-                            {!noticeForItem && item.last_test_message && (
+                            {item.last_test_message && (
                               <p className="mt-4 text-xs text-muted-foreground">
                                 上次测试：{item.last_test_message}
                                 {item.last_test_at ? ` · ${formatDate(item.last_test_at)}` : ""}

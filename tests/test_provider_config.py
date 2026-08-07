@@ -1,7 +1,12 @@
 from fastapi import HTTPException
 
 from boombuble import provider_config
-from boombuble.api.routes_provider_configs import _validate_public_config
+from boombuble.api.routes_provider_configs import (
+    ProviderConfigPatch,
+    _candidate_config,
+    _fetch_remote_models,
+    _validate_public_config,
+)
 from boombuble.provider_config import (
     decrypt_secret,
     encrypt_secret,
@@ -89,3 +94,63 @@ def test_plaintext_extension_config_rejects_secret_fields():
         assert exc.status_code == 422
     else:
         raise AssertionError("secret-like config key should be rejected")
+
+
+async def test_remote_model_discovery_uses_server_side_bearer_key(monkeypatch):
+    captured: dict[str, object] = {}
+
+    class Response:
+        is_success = True
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"data": [{"id": "model-b"}, {"id": "model-a"}, {"id": "model-b"}]}
+
+    class Client:
+        def __init__(self, **_: object):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_: object):
+            return None
+
+        async def get(self, url: str, *, headers: dict[str, str]):
+            captured.update(url=url, headers=headers)
+            return Response()
+
+    monkeypatch.setattr("boombuble.api.routes_provider_configs.httpx.AsyncClient", Client)
+    models = await _fetch_remote_models(
+        {"base_url": "https://provider.example/v1/", "api_key": "sk-server-only"}
+    )
+    assert models == ["model-b", "model-a"]
+    assert captured == {
+        "url": "https://provider.example/v1/models",
+        "headers": {"Authorization": "Bearer sk-server-only"},
+    }
+
+
+def test_model_discovery_draft_preserves_existing_secret(monkeypatch):
+    monkeypatch.setattr(
+        "boombuble.api.routes_provider_configs.effective_config",
+        lambda *_: {
+            "base_url": "https://stored.example/v1",
+            "api_key": "sk-stored",
+            "default_model": "old-model",
+            "config": {"region": "stored"},
+        },
+    )
+    candidate = _candidate_config(
+        "newapi",
+        "llm",
+        ProviderConfigPatch(
+            base_url="https://draft.example/v1",
+            default_model="new-model",
+            config={"region": "draft"},
+        ),
+    )
+    assert candidate["api_key"] == "sk-stored"
+    assert candidate["base_url"] == "https://draft.example/v1"
+    assert candidate["config"] == {"region": "draft"}

@@ -168,20 +168,25 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
         "summary": "列出管理员渠道配置",
         "description": "仅管理员可见；密钥只返回脱敏值。",
     },
-    ("PUT", "/api/v1/admin/provider-configs/{capability}/{provider}"): {
+    ("PUT", "/api/v1/admin/provider-configs/{provider}/{capability}"): {
         "operation_id": "updateProviderConfig",
         "summary": "保存管理员渠道配置",
         "description": "仅管理员可修改；凭据加密存储并清理运行时缓存。",
     },
-    ("DELETE", "/api/v1/admin/provider-configs/{capability}/{provider}"): {
+    ("DELETE", "/api/v1/admin/provider-configs/{provider}/{capability}"): {
         "operation_id": "deleteProviderConfig",
         "summary": "删除管理员渠道配置",
         "description": "删除数据库覆盖并回退到环境变量配置。",
     },
-    ("POST", "/api/v1/admin/provider-configs/{capability}/{provider}/test"): {
+    ("POST", "/api/v1/admin/provider-configs/{provider}/{capability}/test"): {
         "operation_id": "testProviderConfig",
         "summary": "测试渠道配置",
         "description": "仅管理员可用；验证凭据和 LLM 连接状态。",
+    },
+    ("POST", "/api/v1/admin/provider-configs/{provider}/{capability}/models"): {
+        "operation_id": "listProviderModels",
+        "summary": "获取渠道模型列表",
+        "description": "仅管理员可用；由服务端使用当前或草稿凭据读取渠道模型，凭据不会返回前端。",
     },
 }
 

@@ -288,6 +288,97 @@ async def _test_bearer_endpoint(provider: str, config: dict[str, Any]) -> str:
     return f"渠道端点与凭据可访问（HTTP {response.status_code}）"
 
 
+def _candidate_config(
+    provider: str,
+    capability: str,
+    body: ProviderConfigPatch,
+) -> dict[str, Any]:
+    """Merge an unsaved admin draft over the effective secret-bearing config."""
+
+    current = effective_config(provider, capability)
+    candidate = {
+        **current,
+        "base_url": body.base_url.strip() or current.get("base_url", ""),
+        "default_model": body.default_model.strip()
+        or current.get("default_model", ""),
+        "config": {**current.get("config", {}), **dict(body.config or {})},
+    }
+    for key in ("api_key", "secret_id", "secret_key"):
+        value = getattr(body, key)
+        if value is not None and value.strip():
+            candidate[key] = value.strip()
+    return candidate
+
+
+async def _fetch_remote_models(config: dict[str, Any]) -> list[str]:
+    base_url = str(config.get("base_url") or "").rstrip("/")
+    api_key = str(config.get("api_key") or "")
+    if not base_url or not api_key:
+        raise RuntimeError("请先填写 Base URL 和 API Key")
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(
+            f"{base_url}/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+    if not response.is_success:
+        if response.status_code in (401, 403):
+            raise RuntimeError("渠道拒绝了当前凭据")
+        raise RuntimeError(f"获取模型列表失败（HTTP {response.status_code}）")
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("渠道返回的模型列表不是有效 JSON") from exc
+    raw_models = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(raw_models, list) and isinstance(payload, dict):
+        raw_models = payload.get("models")
+    if not isinstance(raw_models, list):
+        raise RuntimeError("渠道返回的模型列表格式不受支持")
+    model_ids: list[str] = []
+    for item in raw_models:
+        value = (
+            item
+            if isinstance(item, str)
+            else item.get("id")
+            if isinstance(item, dict)
+            else None
+        )
+        model_id = str(value or "").strip()
+        if model_id and model_id not in model_ids:
+            model_ids.append(model_id)
+    if not model_ids:
+        raise RuntimeError("渠道没有返回可用模型")
+    return model_ids
+
+
+@router.post("/{provider}/{capability}/models")
+async def list_provider_models(
+    capability: str,
+    provider: str,
+    body: ProviderConfigPatch,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    _: Annotated[UserOut, Depends(require_admin)],
+) -> dict[str, Any]:
+    """Discover models with server-held credentials; never return credentials."""
+
+    capability = capability.strip().lower()
+    provider = provider.strip().lower()
+    _validate_key(provider, capability)
+    _validate_public_config(body.config)
+    await refresh_provider_overrides(session)
+    if provider == "tencent" and capability in {"image", "tts"}:
+        raise HTTPException(
+            status_code=422,
+            detail="该腾讯云能力没有模型目录接口，请保留当前已配置模型",
+        )
+    try:
+        models = await _fetch_remote_models(
+            _candidate_config(provider, capability, body)
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"models": models, "source": "remote"}
+
+
 @router.post("/{provider}/{capability}/test")
 async def test_provider_config(
     capability: str,
