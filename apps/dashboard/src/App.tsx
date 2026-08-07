@@ -3303,7 +3303,14 @@ function DashboardShell() {
       />
 
       {/* top bar */}
-      <header className="glass absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 border-b border-white/10 py-2.5 pl-4 pr-4 sm:pl-5">
+      <header
+        className={cn(
+          "absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 border-b py-2.5 pl-4 pr-4 sm:pl-5",
+          showCanvas
+            ? "border-white/8 bg-[oklch(0.105_0.01_280/0.96)]"
+            : "glass border-white/10",
+        )}
+      >
         <div className="flex items-center gap-2.5">
           {/*<div className="flex size-9 items-center justify-center rounded-full">
             <Sparkles className="size-4" />
