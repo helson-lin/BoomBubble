@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from boombuble.agents import free_node
@@ -61,3 +63,33 @@ def test_free_media_generation_does_not_require_style_lock():
     assert free_node.optional_style_lock(None, {}) == ""
     assert free_node.optional_style_lock("", {"style_lock": ""}) == ""
     assert free_node.optional_style_lock("写实电影感", {}) == "写实电影感"
+
+
+async def test_image_candidates_fill_provider_short_batch_response():
+    requests: list[int] = []
+
+    async def generate(count: int):
+        requests.append(count)
+        return SimpleNamespace(
+            urls=[f"https://example.com/{len(requests)}.jpg"],
+            b64_list=[],
+        )
+
+    results = await free_node._collect_image_results(generate, 3)
+
+    assert requests == [3, 2, 1]
+    assert sum(len(result.urls) for result in results) == 3
+
+
+async def test_image_candidates_request_only_missing_batch_outputs():
+    requests: list[int] = []
+
+    async def generate(count: int):
+        requests.append(count)
+        urls = ["one", "two"] if len(requests) == 1 else ["three"]
+        return SimpleNamespace(urls=urls, b64_list=[])
+
+    results = await free_node._collect_image_results(generate, 3)
+
+    assert requests == [3, 1]
+    assert sum(len(result.urls) for result in results) == 3

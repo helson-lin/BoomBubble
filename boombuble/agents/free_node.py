@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -165,6 +166,25 @@ async def _load_parent_image_bytes(
     return out
 
 
+async def _collect_image_results(
+    generate: Callable[[int], Awaitable[Any]],
+    count: int,
+) -> list[Any]:
+    """Fill provider batch responses until the configured count is reached."""
+
+    requested = max(1, min(8, int(count or 1)))
+    results: list[Any] = []
+    produced = 0
+    while produced < requested:
+        result = await generate(requested - produced)
+        batch_size = max(len(result.urls), len(result.b64_list))
+        if batch_size < 1:
+            raise RuntimeError("gen_image empty result")
+        results.append(result)
+        produced += batch_size
+    return results
+
+
 async def run_gen_image(
     *,
     job_id: str,
@@ -234,45 +254,55 @@ async def run_gen_image(
         )
 
     count = max(1, min(8, int(variant_count or 1)))
-    if provider == "tencent":
-        if model == "hy-image-v3.0":
-            tencent_image_arg = image_arg
-        elif isinstance(image_arg, str):
-            tencent_image_arg = image_arg
-        else:
-            tencent_image_arg = (image_arg or [None])[0]
-        result = await client.generate(
-            text,
-            resolution=_tencent_resolution(size),
-            n=count,
-            image=tencent_image_arg,
-            model=model,
-        )
-    else:
-        result = await client.generate(
+
+    async def generate_batch(batch_count: int):
+        if provider == "tencent":
+            if model == "hy-image-v3.0":
+                tencent_image_arg = image_arg
+            elif isinstance(image_arg, str):
+                tencent_image_arg = image_arg
+            else:
+                tencent_image_arg = (image_arg or [None])[0]
+            return await client.generate(
+                text,
+                resolution=_tencent_resolution(size),
+                n=batch_count,
+                image=tencent_image_arg,
+                model=model,
+            )
+        return await client.generate(
             text,
             size=size,
-            n=count,
+            n=batch_count,
             watermark=False,
             response_format="url",
             image=image_arg,
             model=model,
         )
-    if not result.urls and not result.b64_list:
-        raise RuntimeError("gen_image empty result")
+
+    image_results = await _collect_image_results(generate_batch, count)
 
     import base64
     import uuid as _uuid
 
     images: list[dict[str, Any]] = []
     artifacts: list[dict[str, Any]] = []
-    total = max(len(result.urls), len(result.b64_list))
-    for index in range(total):
-        remote_url = result.urls[index] if index < len(result.urls) else None
+    candidates: list[tuple[str | None, str | None, str]] = []
+    for result in image_results:
+        total = max(len(result.urls), len(result.b64_list))
+        for index in range(total):
+            candidates.append(
+                (
+                    result.urls[index] if index < len(result.urls) else None,
+                    result.b64_list[index] if index < len(result.b64_list) else None,
+                    result.model or model,
+                )
+            )
+    for index, (remote_url, b64_value, result_model) in enumerate(candidates[:count]):
         if remote_url:
             image_bytes = await download_bytes(remote_url, timeout=180.0, retries=3)
-        elif index < len(result.b64_list):
-            image_bytes = base64.b64decode(result.b64_list[index])
+        elif b64_value:
+            image_bytes = base64.b64decode(b64_value)
         else:
             continue
         if size_h >= size_w:
@@ -292,7 +322,7 @@ async def run_gen_image(
             "prompt": text,
             "local_uri": uri,
             "remote_url": remote_url,
-            "model": result.model or model,
+            "model": result_model,
             "parent_uris": parent_uris,
             "size": size,
             "aspect_ratio": aspect_ratio,
