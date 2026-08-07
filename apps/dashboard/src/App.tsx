@@ -3865,6 +3865,7 @@ function DashboardShell() {
             <VariantStackOverlay
               key={`variants-${node.id}`}
               node={node}
+              height={nodeHeights[node.id]}
               open={expandedVariantNode === node.id}
               onOpenChange={(open) =>
                 setExpandedVariantNode(open ? node.id : null)
