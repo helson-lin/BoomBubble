@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
-  Check,
   ExternalLink,
   Film,
   FolderOpen,
-  ImagePlus,
   ImageIcon,
   LayoutGrid,
   Loader2,
@@ -89,7 +87,6 @@ export function AssetsPanel({
 }) {
   const [filter, setFilter] = useState<Filter>("all")
   const [preview, setPreview] = useState<AssetItem | null>(null)
-  const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -160,26 +157,24 @@ export function AssetsPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {!firstUse && (
-            <button
-              type="button"
-              onClick={openFilePicker}
-              disabled={uploading}
-              className={cn(
-                "inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold transition",
-                "bg-primary text-primary-foreground shadow-[0_4px_18px_oklch(0.86_0.04_95/0.16)]",
-                "hover:brightness-105 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                "disabled:pointer-events-none disabled:opacity-50",
-              )}
-            >
-              {uploading ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Upload className="size-3.5" />
-              )}
-              {uploading ? "上传中" : "导入图片"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={openFilePicker}
+            disabled={uploading}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold transition",
+              "bg-primary text-primary-foreground shadow-[0_4px_18px_oklch(0.86_0.04_95/0.16)]",
+              "hover:brightness-105 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "disabled:pointer-events-none disabled:opacity-50",
+            )}
+          >
+            {uploading ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Upload className="size-3.5" />
+            )}
+            {uploading ? "上传中" : "导入图片"}
+          </button>
           <div className="glass-soft flex rounded-lg p-0.5">
             {(
               [
@@ -261,24 +256,12 @@ export function AssetsPanel({
             加载资产…
           </div>
         ) : firstUse ? (
-          <AssetOnboarding
-            dragging={dragging}
-            uploading={uploading}
-            onChoose={openFilePicker}
-            onDragEnter={(event) => {
-              event.preventDefault()
-              setDragging(true)
-            }}
-            onDragLeave={(event) => {
-              if (event.currentTarget === event.target) setDragging(false)
-            }}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => {
-              event.preventDefault()
-              setDragging(false)
-              acceptFiles(event.dataTransfer.files)
-            }}
-          />
+          <div className="flex min-h-[280px] items-center justify-center">
+            <ImageIcon
+              aria-label="暂无资产"
+              className="size-8 text-muted-foreground/35"
+            />
+          </div>
         ) : filtered.length === 0 ? (
           <div className="mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl border border-dashed border-white/12 px-6 py-12 text-center">
             <ImageIcon className="size-7 text-muted-foreground/60" />
@@ -323,88 +306,6 @@ export function AssetsPanel({
           }
         />
       )}
-    </div>
-  )
-}
-
-function AssetOnboarding({
-  dragging,
-  uploading,
-  onChoose,
-  onDragEnter,
-  onDragLeave,
-  onDragOver,
-  onDrop,
-}: {
-  dragging: boolean
-  uploading: boolean
-  onChoose: () => void
-  onDragEnter: (event: React.DragEvent<HTMLButtonElement>) => void
-  onDragLeave: (event: React.DragEvent<HTMLButtonElement>) => void
-  onDragOver: (event: React.DragEvent<HTMLButtonElement>) => void
-  onDrop: (event: React.DragEvent<HTMLButtonElement>) => void
-}) {
-  return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-8 py-8 sm:py-14 lg:flex-row lg:items-center lg:gap-12 lg:px-8">
-      <div className="min-w-0 flex-1">
-        <h3 className="max-w-md text-2xl font-semibold tracking-[-0.035em] text-foreground sm:text-3xl">
-          先放一张参考图，
-          <br />
-          让创作有一个起点
-        </h3>
-        <p className="mt-4 max-w-md text-sm leading-6 text-muted-foreground">
-          商品图、角色设定或风格参考都可以。上传后，它们会进入统一资产库，在项目和画布里随时复用。
-        </p>
-
-        <div className="mt-7 grid max-w-md gap-3 sm:grid-cols-3">
-          {[
-            "支持 JPG / PNG / WebP",
-            "一次最多上传 10 张",
-            "项目和画布均可引用",
-          ].map((item) => (
-            <div key={item} className="flex items-start gap-2 text-[11px] leading-4 text-muted-foreground">
-              <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
-              <span>{item}</span>
-            </div>
-          ))}
-        </div>
-
-      </div>
-
-      <button
-        type="button"
-        aria-label="拖放图片到这里，或选择本地图片"
-        aria-busy={uploading}
-        onClick={onChoose}
-        onDragEnter={onDragEnter}
-        onDragLeave={onDragLeave}
-        onDragOver={onDragOver}
-        onDrop={onDrop}
-        className={cn(
-          "group relative flex min-h-[260px] flex-1 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed px-6 py-10 text-center transition",
-          "bg-white/[0.025] hover:border-primary/55 hover:bg-primary/[0.045]",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          dragging && "border-primary bg-primary/[0.08]",
-        )}
-      >
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_28%,oklch(0.86_0.04_95/0.1),transparent_48%)] opacity-70 transition group-hover:opacity-100" />
-        <div className="relative flex items-center gap-2.5">
-          <span className="flex size-14 items-center justify-center rounded-xl border border-white/12 bg-white/[0.06] text-primary shadow-[0_12px_32px_oklch(0_0_0/0.22)]">
-            {uploading ? <Loader2 className="size-6 animate-spin" /> : <Upload className="size-6" />}
-          </span>
-          <span className="flex size-11 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-muted-foreground transition group-hover:-translate-y-1">
-            <Film className="size-5" />
-          </span>
-        </div>
-        <p className="relative mt-6 text-sm font-semibold text-foreground">
-          {uploading ? "正在整理你的图片…" : dragging ? "松开即可导入" : "拖放图片到这里"}
-        </p>
-        <p className="relative mt-2 text-xs text-muted-foreground">或点击选择本地文件</p>
-        <span className="relative mt-6 inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground transition group-hover:brightness-105 group-active:translate-y-px">
-          <ImagePlus className="size-3.5" />
-          选择图片
-        </span>
-      </button>
     </div>
   )
 }
