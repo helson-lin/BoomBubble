@@ -55,3 +55,9 @@ def test_free_node_run_defaults_to_one_variant():
 def test_free_graph_node_defaults_variant_count_to_one_when_created():
     node = FreeGraphNodeIn(kind="gen_image", prompt="一张图")
     assert node.variant_count is None
+
+
+def test_free_media_generation_does_not_require_style_lock():
+    assert free_node.optional_style_lock(None, {}) == ""
+    assert free_node.optional_style_lock("", {"style_lock": ""}) == ""
+    assert free_node.optional_style_lock("写实电影感", {}) == "写实电影感"

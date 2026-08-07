@@ -1,73 +1,153 @@
-# 通用 Agent 与智能画布
+# 通用创作 Agent 与智能画布
 
-## 目标
+## 产品定位
 
-用户不需要在项目开始时填写一组固定字段，也不需要先判断自己应该使用哪条流水线。新项目只有一个自然语言入口：用户描述想完成的事情，Agent 先理解意图，再根据需要追问少量关键信息，最后设计节点流程。
+BoomBuble 是通用性的视频与图片制作平台，不是商品营销视频平台，也不是节点流程编排工具。
 
-商品营销视频是当前已注册的一个能力域，不是通用 Agent 的输入前提。
+用户从自然语言目标和参考素材开始。Agent 负责理解目标、分析输入、选择能力、生成图片或视频、检查结果并根据反馈继续修改。商品营销、电商内容、短剧、社交媒体素材、产品演示、视觉概念和单次生图/生视频都只是可能的任务类型。
 
-## 运行模型
+智能画布用于展示和编辑创作过程，但不是 Agent 的唯一输出，也不是用户开始任务前必须选择的模式。
+
+用户也可以完全绕过 Agent：创建空白项目后，直接在画布添加、配置、连接、运行和重跑节点。Agent 是可选辅助，不是项目、节点或执行的前置条件。
+
+
+## Agent 的职责
+
+Agent 是持续行动的通用创作主体，核心循环是：
 
 ```text
-用户一句话目标
-   ↓
-通用 Agent 理解意图 / 判断信息是否充分
-   ├─ 信息不足 → 追问 1–3 个关键问题 → 用户继续对话
-   └─ 信息足够 → 生成 WorkflowPlan
-                       ↓
-              智能画布展示流程
-                       ↓
-              对已注册能力按依赖执行
+观察用户目标、素材、历史对话与执行结果
+                ↓
+判断下一步最有价值的行动
+   ├─ 直接回复或解释
+   ├─ 追问真正缺失的信息
+   ├─ 调用单项图片 / 视频 / 文本 / 音频能力
+   ├─ 检查结果并修改、重试或生成变体
+   └─ 任务复杂时生成可观测计划并协调多个能力
+                ↓
+获得新结果，继续循环，直到交付或需要用户决策
 ```
 
-Agent 的核心循环是“观察上下文 → 判断下一步 → 调用能力或向用户提问”。Planner 不应把固定商品字段、固定流水线或某个行业模板强加给所有请求。
+当前 Agent 对话联调模式采用 ReAct：模型每轮只能选择一次回复、追问或工具调用；工具结果会作为新的 observation 回到下一轮，Agent 可以据此继续、修正参数、换用能力或结束。可调用工具包括脚本、合规、分镜、剧本拆解、生图、生视频和 TTS。
 
-## Planner 契约
+`POST /api/v1/video-jobs/{job_id}/agent-stream` 使用 SSE 输出：`trace`（观察/决策摘要）、`tool.call`、`tool.result`、`message.delta`、`message.done`、`question` 和 `done`。前端以左右消息气泡展示对话，并将结构化调用链折叠在 Agent 消息流中。调试轨迹只展示可解释摘要、工具参数和结果，不保存或暴露模型私有逐字推理。
 
-Planner 输出 `WorkflowPlan`：
+因此，Agent 不等于 Planner，也不等于节点编排器：
+
+- 简单任务应直接执行，例如根据一张参考图生成图片，或将一张图转成短视频。
+- 需要补充信息时，Agent 只追问影响结果的关键问题。
+- 追问采用逐问确认：每轮只显示一个问题，并提供 2–4 个推荐选项；用户选择或自行输入并发送确认后，Agent 才提出下一个问题。
+- 需要多步创作时，Agent 可以创建节点和依赖，便于观察、局部修改和重跑。
+- 用户手动创建的节点同样属于 Agent 可读取和继续操作的项目上下文。
+- 用户手动创建的节点可以独立执行，不需要先发送 Agent 目标；任何“先发送目标”的提示都不能作为画布操作的有效前置条件。
+- Agent 应根据执行结果继续判断，而不是生成 WorkflowPlan 后立即结束职责。
+- “设计 / 优化提示词”属于提示词交付任务。Agent 应保持最初目标，把后续回答作为约束逐步收集，最后综合输出可直接使用的提示词；除非用户另行要求执行，否则不得把某条回答直接当作生图提示词运行。
+
+当前单次生图已经使用直接能力链路：Agent 识别明确的图片生成指令后，创建一个真实生图节点并调用图片模型，不创建 `PLAN_WORKFLOW` 任务，也不生成“理解 / 创作 / 评审 / 交付”等概念步骤。生成状态、失败原因和图片结果都回写到同一个生图节点；复杂任务才进入 Planner。
+
+## Agent、Capability、Node 与 Plan
+
+| 概念 | 定义 |
+|---|---|
+| Agent | 理解目标并持续选择行动的主体 |
+| Capability | 可调用的原子能力，如视觉分析、生图、生视频、TTS、评审 |
+| Node | 画布上的能力实例或产物容器，可由 Agent 或用户创建 |
+| WorkflowPlan | 复杂任务需要时使用的多步执行计划 |
+| Artifact | 输入、中间或最终的文本、图片、音频、视频产物 |
+
+关键边界：Node 是交互与执行单元，不是 Agent 的定义；WorkflowPlan 是可选工具，不是所有任务的固定返回格式。
+
+Agent 画布不自动补“任务输入 / 任务结果 / 整体交付”等首尾占位节点。文本回复直接留在对话中，生成结果由真实图片、视频或音频节点承载；只有对应真实能力或必要执行步骤时才显示节点。
+
+## 决策模型
+
+新项目只有一个 Agent 入口，不显示“流水线 / 自由画布”模式选择。Agent 根据任务复杂度自主选择：
+
+```text
+用户目标
+   ↓
+Agent 判断
+   ├─ 信息充分、单能力可完成 → 直接调用能力并返回产物
+   ├─ 信息不足 → 追问 1–3 个关键问题
+   ├─ 用户希望手动控制 → 创建或更新自由节点
+   └─ 多步骤且需要依赖 → 生成 WorkflowPlan 并在画布展示
+```
+
+固定商品字段、固定营销模板和固定 DAG 不得成为所有请求的前置条件。
+
+### 可选的画风一致性
+
+画风一致性只属于 Agent 参与图片/视频生成时的可选增强策略：
+
+- 用户明确指定画风时，Agent 可以保存 `styleLock`，并让后续相关媒体节点沿用；
+- 用户未指定画风时，Agent 可以提示“可选设置画风”，但不得因为缺少风格而暂停或拒绝生成；
+- 用户手动运行自由画布节点时，不做 Agent 专用的画风硬校验，允许没有 `styleLock`。
+
+
+## 可选 Planner 契约
+
+当任务确实需要多步骤计划时，Agent 可以调用 Planner 生成 `WorkflowPlan`：
 
 ```json
 {
   "version": 1,
-  "intent_type": "general",
-  "goal_summary": "整理会议记录并输出行动项",
+  "interaction_mode": "plan",
+  "intent_type": "visual_creation",
+  "goal_summary": "根据角色参考图制作一段 10 秒横屏镜头",
   "needs_input": false,
   "clarifying_questions": [],
-  "rationale": "先提取事实，再归纳决策与行动项",
+  "response_text": "",
+  "rationale": "先确认角色与构图，再生成关键帧和视频",
   "nodes": [
-    {"task_name": "understand_request", "depends_on": [], "reason": "确认输出格式"},
-    {"task_name": "create", "depends_on": ["understand_request"], "reason": "整理会议内容"},
-    {"task_name": "review", "depends_on": ["create"], "reason": "检查遗漏"},
-    {"task_name": "deliver", "depends_on": ["review"], "reason": "输出行动项"}
+    {"task_name": "analyze_references", "depends_on": [], "reason": "提取角色和风格约束"},
+    {"task_name": "generate_image", "depends_on": ["analyze_references"], "reason": "生成可控关键帧"},
+    {"task_name": "generate_video", "depends_on": ["generate_image"], "reason": "根据关键帧生成视频"},
+    {"task_name": "review", "depends_on": ["generate_video"], "reason": "检查主体一致性与画面质量"}
   ]
 }
 ```
 
 关键字段：
 
-- `intent_type`：任务领域，例如 `general`、`writing`、`research`、`data`、`design`、`automation`、`product_video`。
-- `goal_summary`：Agent 对用户目标的简短复述，作为对话反馈和计划标题。
-- `needs_input`：为 `true` 时不执行下游节点，只展示 `clarifying_questions`。
-- `nodes`：可以是通用的概念步骤，也可以是已注册的可执行能力。
+- `interaction_mode`：`direct` 直接调用最小能力、`clarify` 追问、`respond` 直接回复、`plan` 复杂任务计划。
+- `intent_type`：任务类型，例如 `image_generation`、`video_generation`、`visual_editing`、`story_creation`、`product_video`。
+- `goal_summary`：Agent 对创作目标的简短复述。
+- `needs_input`：缺少关键上下文时暂停执行并返回问题。
+- `response_text`：`respond` 模式下直接展示给用户的回答；其他模式保持为空。
+- `nodes`：已注册能力或保留在画布中的概念步骤。
 
-服务端仍然校验节点名、依赖和循环。未知能力不会被当成可执行 Worker；它可以作为智能画布上的概念步骤保留，等待后续接入对应 capability agent。
+服务端校验能力名称、参数、依赖和循环。未知能力不能伪装成已执行 Worker；可以作为概念步骤显示，等待用户调整或后续接入。
 
-## 对话与持久化
+## 对话、画布与持久化
 
-- 创建请求可以只包含 `agent_message`，`product` 为可选字段。
-- 用户的连续输入通过 `POST /api/v1/video-jobs/{job_id}/agent-messages` 进入同一个 Agent 会话。
-- 服务端在 job metadata 中保存 `agent_message`、`agent_messages`、`agent_intent`、`agent_goal`、`agent_questions` 和 `agent_response`。
-- 新一轮对话会创建新的 job version，只重新运行 Planner，不破坏旧版本产物。
-- `PLANNING` 表示 Agent 正在理解或等待用户补充；`PLANNED` 表示流程已生成但当前节点仍是概念步骤；`READY` 表示已注册的执行节点全部完成。
+- 创建请求可以只包含 `agent_message`，素材和领域字段按需补充。
+- 连续输入通过 `POST /api/v1/video-jobs/{job_id}/agent-messages` 进入同一创作会话。
+- 对话、自由节点、Agent 创建的节点、连线、参考素材和 artifacts 共同构成项目上下文。
+- 新一轮对话可以修改目标或继续迭代现有产物，不应默认清空画布。
+- `PLANNING` 仅表示当前正在形成多步计划，不代表所有 Agent 行动都必须经过该状态。
+- `READY` 表示当前执行已完成；用户仍可以继续对话、修改节点或生成新版本。
 
-## 当前能力域
+## 当前能力范围
 
-商品视频是第一批已接入执行器的能力域，包含：
+已接入或正在完善的通用视觉能力：
 
-- 商品校验、脚本、合规、分镜、素材、TTS、视频合成、质检和变体。
-- 当 `intent_type` 为商品视频且信息足够时，Planner 才会使用这些节点。
-- `pipeline` 与 `free` 仍被后端接受，用于兼容历史项目；新项目不再显示模式选择器。
+- 文本节点与提示词上下文；
+- Seedream 图片生成与多参考图；
+- Seedance 视频生成、上游关键帧和额外参考图；
+- TTS、基础音频和媒体合成；
+- 节点连接、局部运行、产物预览与重跑；
+- 复杂任务的 Planner、Orchestrator 和状态追踪。
 
-## 设计边界
+商品营销视频保留为一个专用能力域，包含商品校验、脚本、合规、分镜、素材、配音、合成和质检。只有相关任务才加载这些知识和步骤。
 
-通用 Agent 入口不等于一次性接入所有行业能力。新增领域时，应按“3–5 个最小 capability → 明确输入输出 → 注册 Agent → 允许 Planner 选择”的顺序扩展。当前非视频领域先支持理解、追问和流程可视化，接入真实执行器后再启用自动执行。
+## 扩展原则
+
+新增领域应从最小能力开始，而不是先固化完整流水线：
+
+1. 定义 3–5 个真正需要的 capability；
+2. 明确每项能力的输入、输出、限制和失败状态；
+3. 让 Agent 在相关上下文中自主选择调用；
+4. 只有多步骤任务失去连贯性时才增加 Planner；
+5. 只有子任务会污染主上下文时才增加专用子 Agent 或 Skill。
+
+平台扩展的目标是增加 Agent 能做的事情，而不是增加用户必须理解的模式和流程。

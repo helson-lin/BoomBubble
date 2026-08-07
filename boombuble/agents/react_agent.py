@@ -61,11 +61,11 @@ canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video
 - 复杂任务先规划画布结构：需要几张图、是否要视频、是否要配音，再把节点和连线搭好。
 - canvas_add_node 的结果会返回系统生成的 node.id；后续 canvas_connect、canvas_update_node、canvas_run_node 必须原样使用这个 id，不要重新生成或猜测节点 id。
 - canvas_add_node 的结果中会返回 `node_id`；后续操作必须使用该字段。若目标 ID 不存在，工具会返回当前可用节点列表，读取列表后改用真实 ID，不要继续猜测 ID。
-- 创建角色设定图时使用 reference_role="character"；同一项目的所有生图/生视频节点必须沿用返回结果中的 styleLock。
+- 创建角色设定图时使用 reference_role="character"；用户明确指定画风后，同一项目的相关生图/生视频节点沿用返回结果中的 styleLock。
 - 可执行节点：gen_image、gen_video、tts、text。text 执行仅确认文案就绪（不生成媒体）；配音/生图请用对应 kind。
 - 创建或更新 text 节点时，必须把实际拆解后的剧本/场景正文写入 content；prompt 只能写处理指令或留空，不能用 prompt 冒充拆解结果。
 - 生视频节点必须连接所有相关角色设定图生图节点（多人场景不可只连接一个角色），或配置足够的 reference_uris；配音节点需要文案：写在 tts 的 prompt，或连到上游 text 节点。
-- 首次执行生图/生视频前必须先确定项目统一画风。若用户尚未指定，先在对话框询问画风并等待确认，不能用默认画风直接生成；确认后所有媒体节点都继承同一个 styleLock。
+- 画风一致性是 Agent 生成图片/视频时的可选增强：用户明确指定画风时，保存为 styleLock 并让后续媒体节点沿用；用户未指定时只提示“可选设置画风”，继续执行，不得等待确认或阻断生成。用户手动运行的自由节点不经过这个提示。
 - 按依赖顺序执行：文本（可选）→ 生图 → 生视频/配音；每步执行后查询结果，失败则修正节点配置后重试。
 - 若 query_guard.repeated >= 2，禁止再次调用完全相同的 canvas_query；应根据当前画布和用户目标选择下一个未完成节点、修正失败节点，或仅在确实满足用户目标后回复。重复查询被抑制时不能把任务判定为完成。
 - 生成类结果必须通过 canvas_run_node 写回被执行的同一个节点。
@@ -216,12 +216,11 @@ class ReactAgentRuntime:
                     style_question = None
                 if style_question is not None:
                     yield {
-                        "type": "question",
-                        "message": style_question[0],
-                        "options": style_question[1],
+                        "type": "trace",
+                        "stage": "style",
+                        "status": "info",
+                        "summary": style_question[0],
                     }
-                    yield {"type": "done", "status": "waiting"}
-                    return
 
             yield {
                 "type": "tool.call",
@@ -536,11 +535,12 @@ class ReactAgentRuntime:
         return normalized
 
     async def _ensure_style_lock(self, node_id: str) -> tuple[str, list[str]] | None:
-        """Return a blocking question unless the project has a visual lock.
+        """Apply an explicitly chosen visual lock, or return an optional notice.
 
         The lock is project-scoped and is persisted before the media runner is
         called. Only user messages participate in inference; the Agent's own
         suggested options must never accidentally count as user confirmation.
+        A missing lock is informational only: Agent generation must continue.
         """
 
         from boombuble.orchestrator.canvas import CanvasService
@@ -606,8 +606,8 @@ class ReactAgentRuntime:
             return None
 
         return (
-            "开始生成前，请先确定本项目的统一画风。确认后会锁定角色图、场景图和视频的视觉语言，后续生成都会沿用这个选择。",
-            ["写实电影感", "日系动漫", "半写实插画", "赛博朋克"],
+            "当前未指定画风；画风一致性是可选设置，可以稍后补充。若指定后，Agent 会让后续图片和视频保持一致；现在继续按当前提示生成。",
+            [],
         )
 
     async def _run_canvas_node(

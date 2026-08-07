@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
+  AudioLines,
+  ArrowUpRight,
+  CircleAlert,
+  Eye,
+  EyeOff,
+  FileText,
+  Film,
+  Image as ImageIcon,
   Loader2,
+  LogOut,
   Minus,
   Plus,
-  RefreshCw,
   RotateCcw,
   Server,
+  Trash2,
+  X,
 } from "lucide-react";
 import {
   Navigate,
@@ -17,24 +27,47 @@ import {
 } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   ComposerBar,
+  type AgentToolCall,
   type ComposerForm,
 } from "@/components/canvas/ComposerBar";
+import {
+  CanvasMinimap,
+  type MinimapEdge,
+  type MinimapNode,
+} from "@/components/canvas/CanvasMinimap";
 import {
   INSPECTOR_GAP,
   INSPECTOR_W,
   NodeInspector,
 } from "@/components/canvas/NodeInspector";
 import {
-  PipelineNodeCard,
   type NodeMediaPreview,
   type NodeVisualStatus,
 } from "@/components/canvas/PipelineNode";
-import { PipelineEdges } from "@/components/canvas/PipelineEdges";
+import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
+import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
+import {
+  FreeNodeInspector,
+  type FreeNodeReference,
+} from "@/components/canvas/FreeNodeInspector";
+import {
+  FREE_NODE_H,
+  FREE_NODE_W,
+  canConnect,
+  createFreeNode,
+  freeNodePortPosition,
+  type FreeEdge,
+  type FreeGraph,
+  type FreeNode,
+  type FreeNodeKind,
+} from "@/lib/freeCanvas";
 import { AppSidebar, type NavKey } from "@/components/shell/AppSidebar";
 import { AssetsPanel } from "@/components/shell/AssetsPanel";
 import { ProjectsPanel } from "@/components/shell/ProjectsPanel";
+import type { ReferenceStackItem } from "@/components/ui/reference-stack";
 import {
   artifactContentUrl,
   createVideoJob,
@@ -43,17 +76,24 @@ import {
   getJobArtifacts,
   getVideoJob,
   healthz,
+  getCurrentUser,
+  login,
+  logout,
   isPreviewableMedia,
   listAssets,
   listProjects,
   listMediaModels,
   listTemplates,
+  mediaUriUrl,
+  renameVideoJob,
   rerunVideoJob,
-  sendAgentMessage,
+  runFreeNode,
+  saveFreeGraph,
+  streamAgentMessage,
   uploadProductImages,
+  type AgentStreamEvent,
   type ArtifactOut,
   type AssetItem,
-  type HookItem,
   type JobStatusResponse,
   type MediaModelItem,
   type ProjectSummary,
@@ -73,10 +113,43 @@ import {
   taskArtifacts,
   type NodePos,
 } from "@/lib/pipeline";
+// Generic plan-step labels for the Agent tool-call timeline; registered
+// capabilities reuse the CANVAS_NODES titles.
+const GENERIC_STEP_LABELS: Record<string, string> = {
+  understand_request: "理解需求",
+  gather_context: "收集上下文",
+  research: "调研分析",
+  create: "内容创作",
+  review: "评审复核",
+};
+
+function startedAsPromptDesign(metadata: Record<string, unknown>): boolean {
+  const history = Array.isArray(metadata.agent_messages)
+    ? metadata.agent_messages
+    : [];
+  const firstUser = history.find((item): item is Record<string, unknown> =>
+    Boolean(
+      item &&
+      typeof item === "object" &&
+      (item as Record<string, unknown>).role === "user",
+    ),
+  );
+  const text = String(firstUser?.content || "").toLowerCase();
+  return (
+    (text.includes("提示词") || text.includes("prompt")) &&
+    ["设计", "写", "优化", "改写", "输出", "帮我"].some((marker) =>
+      text.includes(marker),
+    )
+  );
+}
+
 // defaultNodeLayout used for drag + reset
 import { cn } from "@/lib/utils";
 
 const LAYOUT_KEY = (id: string) => `boombuble.canvas.layout.${id || "draft"}`;
+const HIDDEN_KEY = (id: string) => `boombuble.canvas.hidden.${id || "draft"}`;
+const FREE_KEY = (id: string) => `boombuble.canvas.free.${id || "draft"}`;
+const TITLES_KEY = (id: string) => `boombuble.canvas.titles.${id || "draft"}`;
 const ZOOM_KEY = "boombuble.canvas.zoom";
 
 function loadLayout(projectKey: string): Record<string, NodePos> {
@@ -97,6 +170,162 @@ function saveLayout(projectKey: string, layout: Record<string, NodePos>) {
   } catch {
     /* ignore */
   }
+}
+
+function loadFreeGraph(projectKey: string): {
+  nodes: FreeNode[];
+  edges: FreeEdge[];
+} {
+  try {
+    const raw = localStorage.getItem(FREE_KEY(projectKey));
+    if (raw) {
+      return normalizeFreeGraph(JSON.parse(raw));
+    }
+  } catch {
+    /* ignore */
+  }
+  return { nodes: [], edges: [] };
+}
+
+/** Validate a server/local graph and repair old Agent nodes stacked at 0,0. */
+function normalizeFreeGraph(raw: unknown): FreeGraph {
+  if (!raw || typeof raw !== "object") return { nodes: [], edges: [] };
+  const graph = raw as {
+    nodes?: unknown
+    edges?: unknown
+    styleLock?: unknown
+    style_lock?: unknown
+  };
+  if (!Array.isArray(graph.nodes)) return { nodes: [], edges: [] };
+  const occupied = new Set<string>();
+  const nodes = graph.nodes
+    .filter(
+      (value): value is Record<string, unknown> =>
+        Boolean(value) && typeof value === "object",
+    )
+    .filter(
+      (node) =>
+        typeof node.id === "string" &&
+        ["gen_image", "gen_video", "tts", "text"].includes(String(node.kind)),
+    )
+    .map((node, index) => {
+      let x = typeof node.x === "number" ? node.x : 48 + index * 256;
+      let y = typeof node.y === "number" ? node.y : 56;
+      // Older Agent graphs defaulted every generated node to the same point.
+      while (occupied.has(`${x}:${y}`)) x += 256;
+      occupied.add(`${x}:${y}`);
+      return {
+        ...node,
+        id: String(node.id),
+        kind: String(node.kind) as FreeNodeKind,
+        title: String(node.title || "节点"),
+        prompt: String(node.prompt || ""),
+        content:
+          typeof node.content === "string"
+            ? node.content
+            : String(node.kind) === "text"
+              ? String(node.prompt || "")
+              : undefined,
+        variants: Array.isArray(node.variants)
+          ? (node.variants as Array<Record<string, unknown>>).map((variant) => ({
+              id: String(variant.id || ""),
+              status: String(variant.status || "success") as FreeNode["status"],
+              previewUrl:
+                typeof variant.previewUrl === "string"
+                  ? variant.previewUrl
+                  : variant.remoteUrl
+                    ? String(variant.remoteUrl)
+                    : variant.outputUri
+                      ? mediaUriUrl(String(variant.outputUri))
+                      : null,
+              previewKind:
+                variant.previewKind === "video" ? "video" : "image",
+              outputUri: variant.outputUri ? String(variant.outputUri) : null,
+              remoteUrl: variant.remoteUrl ? String(variant.remoteUrl) : null,
+              artifactId: variant.artifactId ? String(variant.artifactId) : null,
+            }))
+          : undefined,
+        variantCount:
+          typeof node.variantCount === "number" && node.variantCount > 0
+            ? Math.min(8, node.variantCount)
+            : ["gen_image", "gen_video"].includes(String(node.kind))
+              ? 1
+              : undefined,
+        videoMode:
+          String(node.kind) === "gen_video"
+            ? String(node.videoMode || "first_frame")
+            : typeof node.videoMode === "string"
+              ? node.videoMode
+              : undefined,
+        videoResolution:
+          String(node.kind) === "gen_video"
+            ? String(node.videoResolution || "720p")
+            : typeof node.videoResolution === "string"
+              ? node.videoResolution
+              : undefined,
+        durationSec:
+          String(node.kind) === "gen_video"
+            ? typeof node.durationSec === "number"
+              ? node.durationSec
+              : 10
+            : typeof node.durationSec === "number"
+              ? node.durationSec
+              : undefined,
+        x,
+        y,
+      } as FreeNode;
+    });
+  const nodeIds = new Set(nodes.map((node) => node.id));
+  const edges = Array.isArray(graph.edges)
+    ? (graph.edges as Array<Record<string, unknown>>)
+        .filter(
+          (edge) =>
+            edge &&
+            typeof edge === "object" &&
+            typeof edge.from === "string" &&
+            typeof edge.to === "string" &&
+            nodeIds.has(edge.from) &&
+            nodeIds.has(edge.to),
+        )
+        .map((edge) => ({
+          id: String(edge.id || `e_${edge.from}_${edge.to}`),
+          from: String(edge.from),
+          to: String(edge.to),
+        }))
+    : [];
+  const styleLock =
+    typeof graph.styleLock === "string"
+      ? graph.styleLock
+      : typeof (graph as { style_lock?: unknown }).style_lock === "string"
+        ? String((graph as { style_lock?: unknown }).style_lock)
+        : undefined;
+  return { nodes, edges, ...(styleLock ? { styleLock } : {}) };
+}
+
+function loadHiddenNodes(projectKey: string): string[] {
+  try {
+    const v = localStorage.getItem(HIDDEN_KEY(projectKey));
+    if (v) {
+      const arr = JSON.parse(v) as unknown;
+      if (Array.isArray(arr)) return arr.map(String);
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
+function loadNodeTitles(projectKey: string): Record<string, string> {
+  try {
+    const v = localStorage.getItem(TITLES_KEY(projectKey));
+    if (v) {
+      const obj = JSON.parse(v) as unknown;
+      if (obj && typeof obj === "object") return obj as Record<string, string>;
+    }
+  } catch {
+    /* ignore */
+  }
+  return {};
 }
 
 function loadZoom(): number {
@@ -174,13 +403,142 @@ function navFromPath(pathname: string): NavKey {
 export default function App() {
   return (
     <Routes>
+      <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<Navigate to="/projects" replace />} />
-      <Route path="/projects" element={<DashboardShell />} />
-      <Route path="/projects/new" element={<DashboardShell />} />
-      <Route path="/projects/:projectId" element={<DashboardShell />} />
-      <Route path="/assets" element={<DashboardShell />} />
+      <Route path="/projects" element={<AuthGate><DashboardShell /></AuthGate>} />
+      <Route path="/projects/new" element={<AuthGate><DashboardShell /></AuthGate>} />
+      <Route path="/projects/:projectId" element={<AuthGate><DashboardShell /></AuthGate>} />
+      <Route path="/assets" element={<AuthGate><DashboardShell /></AuthGate>} />
       <Route path="*" element={<Navigate to="/projects" replace />} />
     </Routes>
+  );
+}
+
+function AuthGate({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const [state, setState] = useState<"checking" | "authenticated" | "anonymous">("checking");
+
+  const check = useCallback(() => {
+    setState("checking");
+    getCurrentUser().then(() => setState("authenticated")).catch(() => setState("anonymous"));
+  }, []);
+
+  useEffect(() => {
+    check();
+    const handler = () => setState("anonymous");
+    window.addEventListener("boombuble:auth-required", handler);
+    return () => window.removeEventListener("boombuble:auth-required", handler);
+  }, [check]);
+
+  if (state === "checking") {
+    return <div className="auth-loading"><Loader2 className="animate-spin" size={18} /> 正在验证登录状态…</div>;
+  }
+  if (state === "anonymous") {
+    return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
+  }
+  return <>{children}</>;
+}
+
+function LoginPage() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getCurrentUser().then(() => navigate("/projects", { replace: true })).catch(() => undefined);
+  }, [navigate]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await login(username.trim(), password);
+      const params = new URLSearchParams(location.search);
+      const next = params.get("next");
+      navigate(next?.startsWith("/") ? next : "/projects", { replace: true });
+    } catch {
+      setError("账号或密码错误，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <div className="auth-shell">
+        <section className="auth-intro" aria-labelledby="auth-intro-title">
+          <div className="auth-brand" aria-label="BoomBuble">
+            <span className="auth-mark"><ImageIcon size={18} strokeWidth={2.2} /></span>
+            <span className="auth-brand-name">BoomBuble</span>
+          </div>
+
+          <div className="auth-intro-copy">
+            <h2 id="auth-intro-title">继续创作。</h2>
+            <p>项目、素材和生成结果，都在同一个工作区里。</p>
+          </div>
+        </section>
+
+        <section className="auth-panel glass-deep" aria-labelledby="auth-title">
+          <div className="auth-heading">
+            <h1 id="auth-title">登录</h1>
+            <p>进入你的创作工作区。</p>
+          </div>
+          <form onSubmit={submit} className="auth-form">
+            <div className="auth-field">
+              <label htmlFor="auth-username">账号</label>
+              <input
+                id="auth-username"
+                name="username"
+                autoFocus
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                placeholder="输入账号"
+                aria-invalid={Boolean(error)}
+              />
+            </div>
+            <div className="auth-field">
+              <label htmlFor="auth-password">密码</label>
+              <div className="auth-password-wrap">
+                <input
+                  id="auth-password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  placeholder="输入密码"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? "auth-error" : undefined}
+                />
+                <button
+                  className="auth-password-toggle"
+                  type="button"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                  title={showPassword ? "隐藏密码" : "显示密码"}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+            {error && <p className="auth-error" id="auth-error" role="alert"><CircleAlert size={15} /> <span>{error}</span></p>}
+            <button className="auth-submit" disabled={busy || !username.trim() || !password} type="submit">
+              {busy ? <><Loader2 size={16} className="animate-spin" /> 正在登录</> : <><span>进入工作区</span><ArrowUpRight className="auth-submit-arrow" size={16} /></>}
+            </button>
+          </form>
+          <div className="auth-footnote">
+            <span className="auth-footnote-icon"><ImageIcon size={13} /></span>
+            <p>会话使用安全 Cookie 保存。</p>
+          </div>
+        </section>
+      </div>
+    </main>
   );
 }
 
@@ -202,10 +560,24 @@ function DashboardShell() {
     version?: string;
     error?: string;
   }>({ ok: false });
+  const [loggingOut, setLoggingOut] = useState(false);
   const [busy, setBusy] = useState(false);
   const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const [agentQuestions, setAgentQuestions] = useState<string[]>([]);
+  const [agentQuestionOptions, setAgentQuestionOptions] = useState<string[]>(
+    [],
+  );
   const [agentReply, setAgentReply] = useState<string | null>(null);
+  const [projectNameDraft, setProjectNameDraft] = useState("");
+  const [editingProjectName, setEditingProjectName] = useState(false);
+  const [savingProjectName, setSavingProjectName] = useState(false);
+  const projectNameInputRef = useRef<HTMLInputElement>(null);
+  const projectNameCommitRef = useRef(false);
+  const [agentStreamEvent, setAgentStreamEvent] = useState<{
+    sequence: number;
+    event: AgentStreamEvent;
+  } | null>(null);
+  const agentStreamSequence = useRef(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -218,30 +590,121 @@ function DashboardShell() {
   const [assetsVideoCount, setAssetsVideoCount] = useState(0);
   const [assetsImageCount, setAssetsImageCount] = useState(0);
   const [assetsLoading, setAssetsLoading] = useState(false);
-  const [templateOptions, setTemplateOptions] = useState<TemplateItem[]>([]);
-  const [hookOptions, setHookOptions] = useState<HookItem[]>([]);
   const [imageModelOptions, setImageModelOptions] = useState<MediaModelItem[]>(
     [],
   );
   const [videoModelOptions, setVideoModelOptions] = useState<MediaModelItem[]>(
     [],
   );
-  const [composerOpen, setComposerOpen] = useState(true);
+  /** Path B: UGC master prompts for free-canvas gen_video presets */
+  const [ugcTemplates, setUgcTemplates] = useState<TemplateItem[]>([]);
+  const [selectedFreeNode, setSelectedFreeNode] = useState<string | null>(null);
+  const [wire, setWire] = useState<{
+    from: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const freeDrag = useRef<{
+    id: string;
+    ox: number;
+    oy: number;
+    nx: number;
+    ny: number;
+    moved: boolean;
+  } | null>(null);
+  // Set when a free-node drag ended (not a click) so the follow-up click
+  // event does not open the config inspector (same pattern as nodeDrag).
+  const suppressFreeNodeClick = useRef(false);
+
+  // Unique key per new-project session so every draft gets its own canvas.
+  const [draftKey, setDraftKey] = useState(
+    () => `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  );
 
   // pan / zoom / free node layout
   const viewportRef = useRef<HTMLDivElement>(null);
+  const canvasLayerRef = useRef<HTMLDivElement>(null);
   const [pan, setPan] = useState({ x: 24, y: 16 });
   const [zoom, setZoom] = useState(loadZoom);
-  const layoutKey = routeJobId || (isNewProject ? "draft" : "draft");
+  const layoutKey = routeJobId || jobId || draftKey;
   const [layout, setLayout] = useState<Record<string, NodePos>>(() =>
     loadLayout(layoutKey),
   );
+  // Nodes hidden by the user (removed from canvas, persisted per project).
+  const [hiddenNodes, setHiddenNodes] = useState<string[]>(() =>
+    loadHiddenNodes(layoutKey),
+  );
+  // Custom titles for agent-planned nodes (e.g. role / card name), persisted
+  // per project alongside hidden nodes.
+  const [nodeTitles, setNodeTitles] = useState<Record<string, string>>(() =>
+    loadNodeTitles(layoutKey),
+  );
+  // Free canvas nodes + wiring, restored after layoutKey (persisted per project).
+  const [freeNodes, setFreeNodes] = useState<FreeNode[]>(
+    () => loadFreeGraph(layoutKey).nodes,
+  );
+  const [freeEdges, setFreeEdges] = useState<FreeEdge[]>(
+    () => loadFreeGraph(layoutKey).edges,
+  );
+  // A new canvas is intentionally usable before a Project/Job exists. The
+  // first node run materializes the draft as a free-canvas job; the promise
+  // guard prevents two fast clicks from creating duplicate projects.
+  const canvasJobPromiseRef = useRef<Promise<string> | null>(null);
+  // True only when the user edits the canvas — server-side Agent changes are
+  // synced in without re-persisting (avoids clobbering job.meta.free_graph).
+  const userEditedCanvasRef = useRef(false);
+  useEffect(() => {
+    if (!userEditedCanvasRef.current || !jobId) return;
+    const t = window.setTimeout(() => {
+      void saveFreeGraph(jobId, {
+        nodes: freeNodes,
+        edges: freeEdges,
+        styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
+      }).catch(
+        () => {},
+      );
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [freeNodes, freeEdges, jobId]);
+  // Measured card heights so the inspector anchors below the right card.
+  const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
+  // Full-screen media preview opened from a free node's result.
+  const [mediaPreview, setMediaPreview] = useState<{
+    url: string;
+    kind: "image" | "video";
+    title: string;
+  } | null>(null);
+  // Node-type picker shown when a wire is dropped on blank canvas.
+  const [spawnMenu, setSpawnMenu] = useState<{
+    x: number;
+    y: number;
+    sx: number;
+    sy: number;
+    from: string;
+  } | null>(null);
+  // Global delete-confirmation dialog target.
+  const [deleteTarget, setDeleteTarget] = useState<{
+    title: string;
+    onConfirm: () => void;
+  } | null>(null);
   const panDrag = useRef<{
     x: number;
     y: number;
     px: number;
     py: number;
   } | null>(null);
+  const livePanRef = useRef(pan);
+  const panFrameRef = useRef<number | null>(null);
+  // Marquee multi-select (Shift + drag on blank canvas)
+  const [marquee, setMarquee] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const [marqueeIds, setMarqueeIds] = useState<string[]>([]);
+  const marqueeDrag = useRef<{ x: number; y: number } | null>(null);
   const nodeDrag = useRef<{
     id: string;
     startX: number;
@@ -252,6 +715,7 @@ function DashboardShell() {
   } | null>(null);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  livePanRef.current = pan;
   const suppressNodeClick = useRef(false);
 
   const terminal = useMemo(() => {
@@ -270,6 +734,40 @@ function DashboardShell() {
     return m;
   }, [job]);
 
+  /** Agent tool-call timeline: planned workflow_plan nodes + live task status. */
+  const agentToolCalls = useMemo<AgentToolCall[]>(() => {
+    const raw = job?.metadata?.workflow_plan;
+    const planNodes =
+      raw &&
+      typeof raw === "object" &&
+      Array.isArray((raw as { nodes?: unknown }).nodes)
+        ? ((raw as { nodes: unknown[] }).nodes as Array<
+            Record<string, unknown>
+          >)
+        : [];
+    return planNodes
+      .filter(
+        (n) =>
+          n &&
+          typeof n === "object" &&
+          typeof n.task_name === "string" &&
+          n.task_name !== "deliver",
+      )
+      .map((n) => {
+        const name = String(n.task_name);
+        const t = taskMap.get(name);
+        const canvas = CANVAS_NODES.find((c) => c.taskName === name);
+        return {
+          task_name: name,
+          label: canvas?.title || GENERIC_STEP_LABELS[name] || name,
+          status: t ? t.status : ("planned" as const),
+          reason: typeof n.reason === "string" ? n.reason : undefined,
+          message: t?.message ?? null,
+          error: t?.error ?? null,
+        };
+      });
+  }, [job, taskMap]);
+
   const statusMap = useMemo(() => {
     const map: Record<string, NodeVisualStatus> = {};
     for (const n of CANVAS_NODES) {
@@ -280,55 +778,57 @@ function DashboardShell() {
 
   const plannedCanvasNodes = useMemo(() => {
     const raw = job?.metadata?.workflow_plan;
-    const inputNode = (generic: boolean): CanvasNodeDef => ({
-      ...CANVAS_NODES.find((node) => node.id === "input")!,
-      title: generic ? "任务输入" : "商品输入",
-      subtitle: generic ? "目标 · 上下文 · 素材" : "图片 · 卖点 · 时长",
-    });
-    const outputNode = (generic: boolean): CanvasNodeDef => ({
-      ...CANVAS_NODES.find((node) => node.id === "output")!,
-      title: generic ? "任务结果" : "成片输出",
-      subtitle: generic ? "交付 · 反馈 · 下一步" : "预览交付",
-    });
-
     if (!raw || typeof raw !== "object") {
       // New Agent projects show no fixed product graph before the first turn.
       if (!job) return [];
       const workMode = String(job.metadata?.work_mode || "agent");
       if (workMode === "pipeline") return CANVAS_NODES;
-      return [inputNode(true)];
+      return [];
     }
     const plan = raw as {
       nodes?: unknown;
       intent_type?: unknown;
+      interaction_mode?: unknown;
       needs_input?: unknown;
     };
     const nodes = plan.nodes;
-    if (!Array.isArray(nodes)) return [inputNode(true)];
+    if (!Array.isArray(nodes)) return [];
     const planNodes = nodes.filter(
       (node): node is { task_name?: unknown; depends_on?: unknown } =>
-        Boolean(node) && typeof node === "object",
+        Boolean(node) &&
+        typeof node === "object" &&
+        String((node as { task_name?: unknown }).task_name || "") !== "deliver",
     );
     const intentType = String(plan.intent_type || "general");
-    const generic = ![
-      "product_video",
-      "video_marketing",
-      "marketing_video",
-      "short_video",
-    ].includes(intentType);
-    if (plan.needs_input || planNodes.length === 0) return [inputNode(generic)];
+    const interactionMode = String(plan.interaction_mode || "plan");
+    const legacyPromptDesign =
+      startedAsPromptDesign(job?.metadata || {}) &&
+      ["general", "design", "writing"].includes(intentType);
+    // Questions and text-only responses belong in the Agent conversation, not
+    // on the canvas. Prompt design never creates visual workflow placeholders.
+    if (
+      intentType === "prompt_design" ||
+      legacyPromptDesign ||
+      interactionMode === "clarify" ||
+      interactionMode === "respond" ||
+      plan.needs_input ||
+      planNodes.length === 0
+    )
+      return [];
 
     const plannedNames = new Set(
       planNodes.map((node) => String(node.task_name || "")).filter(Boolean),
     );
-    const visible = new Set(["input", "output", ...plannedNames]);
+    const visible = plannedNames;
     const defs = planNodes.map((plannedNode, index): CanvasNodeDef => {
       const id = String(plannedNode.task_name || `step_${index + 1}`);
       const existing = CANVAS_NODES.find((node) => node.id === id);
       const proposedParents = Array.isArray(plannedNode.depends_on)
-        ? plannedNode.depends_on.map(String).filter((parent) => visible.has(parent))
+        ? plannedNode.depends_on
+            .map(String)
+            .filter((parent) => visible.has(parent))
         : [];
-      const parents = proposedParents.length ? proposedParents : ["input"];
+      const parents = proposedParents;
       if (existing) return { ...existing, parents };
       const titleMap: Record<string, string> = {
         understand_request: "理解目标",
@@ -336,20 +836,29 @@ function DashboardShell() {
         research: "研究分析",
         create: "执行创作",
         review: "检查评审",
-        deliver: "整理交付",
+        breakdown_script: "剧本拆解",
+        scene_breakdown: "场景拆解",
+        prop_breakdown: "道具拆解",
       };
       return {
         id,
-        title: titleMap[id] || id.replaceAll("_", " "),
+        // scene_breakdown.s1 → "场景拆解" via prefix match
+        title:
+          titleMap[id] || titleMap[id.split(".")[0]] || id.replaceAll("_", " "),
         subtitle: "Agent 计划步骤",
         col: index + 1,
         row: 0,
         parents,
       };
     });
-    const last = defs.at(-1)?.id;
-    return [inputNode(generic), ...defs, { ...outputNode(generic), parents: last ? [last] : ["input"] }];
+    return defs;
   }, [job]);
+
+  // Planned nodes minus the ones the user removed from this canvas.
+  const visibleCanvasNodes = useMemo(() => {
+    const hidden = new Set(hiddenNodes);
+    return plannedCanvasNodes.filter((n) => !hidden.has(n.id));
+  }, [plannedCanvasNodes, hiddenNodes]);
 
   const positionForNode = useCallback(
     (id: string): NodePos => {
@@ -362,14 +871,70 @@ function DashboardShell() {
     [layout, plannedCanvasNodes],
   );
 
-  const progress = useMemo(() => {
-    if (!job?.tasks?.length) return { done: 0, total: 0, pct: 0 };
-    const total = job.tasks.length;
-    const done = job.tasks.filter(
-      (t) => t.status === "success" || t.status === "skipped",
-    ).length;
-    return { done, total, pct: Math.round((done / total) * 100) };
-  }, [job]);
+  const minimapNodes = useMemo<MinimapNode[]>(() => {
+    const planned = visibleCanvasNodes.map((node) => {
+      const status = statusMap[node.id] || "idle";
+      const position = positionForNode(node.id);
+      return {
+        id: node.id,
+        kind: "task" as const,
+        x: position.x,
+        y: position.y,
+        width: FREE_NODE_W,
+        height: nodeHeights[node.id] ?? FREE_NODE_H,
+        selected: selectedNode === node.id,
+        status:
+          status === "running" || status === "active"
+            ? "running"
+            : status === "success" || status === "ready"
+              ? "success"
+              : status === "failed"
+                ? "failed"
+                : "idle",
+      } satisfies MinimapNode;
+    });
+    const free = freeNodes.map((node) => ({
+      id: node.id,
+      kind: node.kind === "task" ? "task" : node.kind,
+      x: node.x,
+      y: node.y,
+      width: FREE_NODE_W,
+      height: nodeHeights[node.id] ?? FREE_NODE_H,
+      selected: selectedFreeNode === node.id,
+      status: node.status || "idle",
+    })) satisfies MinimapNode[];
+    return [...planned, ...free];
+  }, [
+    freeNodes,
+    nodeHeights,
+    positionForNode,
+    selectedFreeNode,
+    selectedNode,
+    statusMap,
+    visibleCanvasNodes,
+  ]);
+
+  const minimapEdges = useMemo<MinimapEdge[]>(() => {
+    const edges: MinimapEdge[] = freeEdges.map((edge) => ({
+      from: edge.from,
+      to: edge.to,
+    }));
+    const visible = new Set(visibleCanvasNodes.map((node) => node.id));
+    const plan = job?.metadata?.workflow_plan as
+      | {
+          nodes?: Array<{ task_name?: unknown; depends_on?: unknown }>;
+        }
+      | undefined;
+    for (const node of plan?.nodes || []) {
+      const to = String(node.task_name || "");
+      if (!visible.has(to)) continue;
+      for (const dependency of (node.depends_on || []) as unknown[]) {
+        const from = String(dependency);
+        if (visible.has(from)) edges.push({ from, to });
+      }
+    }
+    return edges;
+  }, [freeEdges, job, visibleCanvasNodes]);
 
   const size = useMemo(() => {
     const base = canvasSize(layout);
@@ -415,8 +980,125 @@ function DashboardShell() {
     }
   }, [zoom]);
 
+  // Persist the current project's canvas (layout / hidden / free graph) to
+  // its own key whenever it changes. layoutKeyRef tracks the active project
+  // so a project switch never writes the outgoing canvas under the new key.
+  const layoutKeyRef = useRef(layoutKey);
+  useEffect(() => {
+    try {
+      const k = layoutKeyRef.current;
+      localStorage.setItem(
+        FREE_KEY(k),
+        JSON.stringify({
+          nodes: freeNodes,
+          edges: freeEdges,
+          styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
+        }),
+      );
+      localStorage.setItem(LAYOUT_KEY(k), JSON.stringify(layout));
+      localStorage.setItem(HIDDEN_KEY(k), JSON.stringify(hiddenNodes));
+      localStorage.setItem(TITLES_KEY(k), JSON.stringify(nodeTitles));
+    } catch {
+      /* ignore */
+    }
+  }, [freeNodes, freeEdges, layout, hiddenNodes, nodeTitles]);
+
+  // Project switch: save the outgoing canvas, then load the incoming one.
+  useEffect(() => {
+    const prev = layoutKeyRef.current;
+    if (prev === layoutKey) return;
+    try {
+      localStorage.setItem(
+        FREE_KEY(prev),
+        JSON.stringify({
+          nodes: freeNodes,
+          edges: freeEdges,
+          styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
+        }),
+      );
+      localStorage.setItem(LAYOUT_KEY(prev), JSON.stringify(layout));
+      localStorage.setItem(HIDDEN_KEY(prev), JSON.stringify(hiddenNodes));
+      localStorage.setItem(TITLES_KEY(prev), JSON.stringify(nodeTitles));
+    } catch {
+      /* ignore */
+    }
+    const g = loadFreeGraph(layoutKey);
+    setFreeNodes(g.nodes);
+    setFreeEdges(g.edges);
+    setHiddenNodes(loadHiddenNodes(layoutKey));
+    setNodeTitles(loadNodeTitles(layoutKey));
+    setLayout(loadLayout(layoutKey));
+    setSelectedFreeNode(null);
+    setSelectedNode(null);
+    setSelectedEdge(null);
+    layoutKeyRef.current = layoutKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- switch only on key change
+  }, [layoutKey]);
+
+  // Selected wiring auto-resets like the two-step delete confirmation.
+  useEffect(() => {
+    if (!selectedEdge) return;
+    const t = window.setTimeout(() => setSelectedEdge(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [selectedEdge]);
+
+  // Escape closes the full-screen media preview.
+  useEffect(() => {
+    if (!mediaPreview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMediaPreview(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mediaPreview]);
+
+  // Escape also dismisses the wire-drop node picker.
+  useEffect(() => {
+    if (!spawnMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSpawnMenu(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [spawnMenu]);
+
+  // Escape also closes the global delete confirmation.
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDeleteTarget(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [deleteTarget]);
+
+  // Escape also clears the marquee selection.
+  useEffect(() => {
+    if (marqueeIds.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMarqueeIds([]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [marqueeIds]);
+
   function clampZoom(z: number) {
     return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
+  }
+
+  function applyCanvasLayerTransform(nextPan: { x: number; y: number }) {
+    const layer = canvasLayerRef.current;
+    if (!layer) return;
+    layer.style.transform = `translate(${nextPan.x}px, ${nextPan.y + 52}px) scale(${zoomRef.current})`;
+  }
+
+  function queueCanvasLayerTransform(nextPan: { x: number; y: number }) {
+    livePanRef.current = nextPan;
+    if (panFrameRef.current !== null) return;
+    panFrameRef.current = window.requestAnimationFrame(() => {
+      panFrameRef.current = null;
+      applyCanvasLayerTransform(livePanRef.current);
+    });
   }
 
   function onNodeDragStart(e: React.PointerEvent, id: string) {
@@ -459,8 +1141,19 @@ function DashboardShell() {
 
   function onCanvasPointerMove(e: React.PointerEvent) {
     if (nodeDrag.current) return;
+    if (marqueeDrag.current) {
+      const p = toCanvasPoint(e.clientX, e.clientY);
+      const s = marqueeDrag.current;
+      setMarquee({
+        x0: Math.min(s.x, p.x),
+        y0: Math.min(s.y, p.y),
+        x1: Math.max(s.x, p.x),
+        y1: Math.max(s.y, p.y),
+      });
+      return;
+    }
     if (panDrag.current) {
-      setPan({
+      queueCanvasLayerTransform({
         x: panDrag.current.px + (e.clientX - panDrag.current.x),
         y: panDrag.current.py + (e.clientY - panDrag.current.y),
       });
@@ -469,14 +1162,79 @@ function DashboardShell() {
 
   function onCanvasPointerUp() {
     if (nodeDrag.current) return;
-    panDrag.current = null;
+    if (marqueeDrag.current) {
+      marqueeDrag.current = null;
+      if (marquee) {
+        setMarqueeIds(nodesInMarquee(marquee));
+      }
+      setMarquee(null);
+      return;
+    }
+    if (panDrag.current) {
+      if (panFrameRef.current !== null) {
+        window.cancelAnimationFrame(panFrameRef.current);
+        panFrameRef.current = null;
+      }
+      applyCanvasLayerTransform(livePanRef.current);
+      setPan(livePanRef.current);
+      panDrag.current = null;
+    }
   }
 
-  function onWheelZoom(e: React.WheelEvent) {
-    // Trackpad pinch often sends ctrlKey; also allow plain wheel over canvas
+  function onCanvasWheel(e: React.WheelEvent) {
     e.preventDefault();
-    const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP;
-    setZoom((z) => clampZoom(z + delta));
+    const viewport = viewportRef.current;
+
+    // Ctrl/⌘ + wheel and trackpad pinch zoom around the pointer position.
+    if (e.ctrlKey || e.metaKey) {
+      const currentZoom = zoomRef.current || 1;
+      const direction = e.deltaY > 0 ? -1 : 1;
+      const nextZoom = clampZoom(currentZoom + direction * ZOOM_STEP);
+      if (nextZoom === currentZoom) return;
+
+      const rect = viewport?.getBoundingClientRect();
+      const cursorX = e.clientX - (rect?.left ?? 0);
+      const cursorY = e.clientY - (rect?.top ?? 0);
+      setPan((currentPan) => {
+        const worldX = (cursorX - currentPan.x) / currentZoom;
+        const worldY = (cursorY - 52 - currentPan.y) / currentZoom;
+        return {
+          x: cursorX - worldX * nextZoom,
+          y: cursorY - 52 - worldY * nextZoom,
+        };
+      });
+      setZoom(nextZoom);
+      return;
+    }
+
+    // Normal wheel / two-finger scrolling pans the canvas. Normalize line and
+    // page deltas so mouse wheels and trackpads feel consistent.
+    const deltaScale =
+      e.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 16
+        : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? viewport?.clientHeight || window.innerHeight
+          : 1;
+    const deltaX = e.deltaX * deltaScale;
+    const deltaY = e.deltaY * deltaScale;
+    setPan((currentPan) =>
+      e.shiftKey && Math.abs(deltaX) < Math.abs(deltaY)
+        ? { x: currentPan.x - deltaY, y: currentPan.y }
+        : {
+            x: currentPan.x - deltaX,
+            y: currentPan.y - deltaY,
+          },
+    );
+  }
+
+  function navigateCanvasTo(worldX: number, worldY: number) {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const currentZoom = zoomRef.current || 1;
+    setPan({
+      x: viewport.clientWidth / 2 - worldX * currentZoom,
+      y: viewport.clientHeight / 2 - 52 - worldY * currentZoom,
+    });
   }
 
   function resetLayout() {
@@ -485,6 +1243,409 @@ function DashboardShell() {
     saveLayout(layoutKey, base);
     setZoom(1);
     setPan({ x: 24, y: 16 });
+    setHiddenNodes([]);
+  }
+
+  /** Remove a planned node from the canvas (persisted per project). */
+  function hideNode(id: string) {
+    setHiddenNodes((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setSelectedNode(null);
+  }
+
+  /** Rect vs rect overlap test for marquee selection (canvas world coords). */
+  function nodesInMarquee(rect: {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  }): string[] {
+    const hit: string[] = [];
+    const over = (nx: number, ny: number, nw: number, nh: number) =>
+      nx < rect.x1 && nx + nw > rect.x0 && ny < rect.y1 && ny + nh > rect.y0;
+    for (const n of visibleCanvasNodes) {
+      const pos = positionForNode(n.id);
+      const sz = nodeSize(n.id);
+      if (over(pos.x, pos.y, sz.w, sz.h)) hit.push(n.id);
+    }
+    for (const n of freeNodes) {
+      if (over(n.x, n.y, FREE_NODE_W, nodeHeights[n.id] ?? FREE_NODE_H))
+        hit.push(n.id);
+    }
+    return hit;
+  }
+
+  /** Batch-delete every node captured by the marquee. */
+  function deleteMarqueeSelection() {
+    const agentIds = new Set(visibleCanvasNodes.map((n) => n.id));
+    for (const id of marqueeIds) {
+      if (agentIds.has(id)) hideNode(id);
+      else deleteFreeNode(id);
+    }
+    setMarqueeIds([]);
+    setSelectedNode(null);
+    setSelectedFreeNode(null);
+  }
+
+  /** Add a free node from the bottom palette, centered under the viewport. */
+  function addFreeNode(kind: FreeNodeKind) {
+    userEditedCanvasRef.current = true;
+    const n = createFreeNode(
+      kind,
+      {
+        x: Math.max(
+          16,
+          (window.innerWidth / 2 - pan.x) / zoom - FREE_NODE_W / 2,
+        ),
+        y: Math.max(
+          16,
+          (window.innerHeight / 2 - pan.y - 52) / zoom - FREE_NODE_H / 2,
+        ),
+      },
+      { imageModel: form.image_model, videoModel: form.video_model },
+    );
+    setFreeNodes((prev) => [...prev, n]);
+    // 添加节点时不自动选中：配置面板只在点击节点卡片时打开（LiveArt 风格）
+    setSelectedNode(null);
+    setSelectedFreeNode(null);
+  }
+
+  function updateFreeNode(id: string, patch: Partial<FreeNode>) {
+    userEditedCanvasRef.current = true;
+    setFreeNodes((prev) =>
+      prev.map((node) => {
+        if (node.id !== id) return node;
+        const next = { ...node, ...patch };
+        if (patch.selectedVariantId && next.variants?.length) {
+          const selected = next.variants.find(
+            (variant) => variant.id === patch.selectedVariantId,
+          );
+          if (selected) {
+            next.previewUrl = selected.previewUrl || selected.remoteUrl || selected.outputUri || null;
+            next.previewKind = selected.previewKind || next.previewKind;
+            next.outputUri = selected.outputUri || null;
+            next.remoteUrl = selected.remoteUrl || null;
+            next.artifactIds = selected.artifactId ? [selected.artifactId] : next.artifactIds;
+          }
+        }
+        return next;
+      }),
+    );
+  }
+
+  function deleteFreeNode(id: string) {
+    userEditedCanvasRef.current = true;
+    setFreeNodes((prev) => prev.filter((node) => node.id !== id));
+    setFreeEdges((prev) => prev.filter((e) => e.from !== id && e.to !== id));
+    setSelectedFreeNode((cur) => (cur === id ? null : cur));
+    setSelectedEdge(null);
+  }
+
+  /** Wire two free nodes, respecting canvas rules (e.g. video needs image upstream). */
+  function connectFreeNodes(from: string, to: string) {
+    userEditedCanvasRef.current = true;
+    setFreeEdges((prev) => {
+    const graph: FreeGraph = {
+      nodes: freeNodes,
+      edges: prev,
+      styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
+    };
+      if (!canConnect(graph, from, to)) return prev;
+      return [...prev, { id: `fe_${from}_${to}_${Date.now()}`, from, to }];
+    });
+    setSelectedEdge(null);
+  }
+
+  function deleteFreeEdge(id: string) {
+    userEditedCanvasRef.current = true;
+    setFreeEdges((prev) => prev.filter((e) => e.id !== id));
+    setSelectedEdge(null);
+  }
+
+  /** Pick a node type from the wire-drop menu; create + wire it in one step. */
+  function spawnFromMenu(kind: FreeNodeKind) {
+    if (!spawnMenu) return;
+    const from = spawnMenu.from;
+    const n = createFreeNode(
+      kind,
+      { x: spawnMenu.x, y: spawnMenu.y },
+      { imageModel: form.image_model, videoModel: form.video_model },
+    );
+    setFreeNodes((prev) => [...prev, n]);
+    setFreeEdges((prev) => {
+    const graph: FreeGraph = {
+      nodes: [...freeNodes, n],
+      edges: prev,
+      styleLock: freeNodes.find((item) => item.styleLock)?.styleLock,
+    };
+      if (!canConnect(graph, from, n.id)) return prev;
+      return [
+        ...prev,
+        { id: `fe_${from}_${n.id}_${Date.now()}`, from, to: n.id },
+      ];
+    });
+    setSelectedNode(null);
+    setSelectedFreeNode(n.id);
+    setSpawnMenu(null);
+  }
+
+  /** Convert screen coords to canvas world coords (transform container space). */
+  function toCanvasPoint(clientX: number, clientY: number) {
+    return {
+      x: (clientX - pan.x) / zoom,
+      y: (clientY - pan.y - 52) / zoom,
+    };
+  }
+
+  /** Drag from an output port; release over a node to wire it (LiveArt-style). */
+  function onWireStart(e: React.PointerEvent, fromId: string) {
+    e.stopPropagation();
+    const start = toCanvasPoint(e.clientX, e.clientY);
+    setWire({ from: fromId, x: start.x, y: start.y });
+    const move = (ev: PointerEvent) => {
+      const p = toCanvasPoint(ev.clientX, ev.clientY);
+      setWire((w) => (w ? { ...w, x: p.x, y: p.y } : null));
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const p = toCanvasPoint(ev.clientX, ev.clientY);
+      setWire(null);
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const nodeEl = el?.closest?.("[data-free-node]") as HTMLElement | null;
+      const toId = nodeEl?.getAttribute("data-free-node");
+      if (toId && toId !== fromId) {
+        // Dropped on an existing node → wire directly, no new node.
+        connectFreeNodes(fromId, toId);
+        return;
+      }
+      // Dropped on blank canvas → pick a node type to create & wire.
+      setSpawnMenu({
+        x: Math.max(16, p.x - FREE_NODE_W / 2),
+        y: Math.max(16, p.y - 24),
+        sx: Math.min(ev.clientX, window.innerWidth - 220),
+        sy: Math.min(ev.clientY, window.innerHeight - 160),
+        from: fromId,
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  async function ensureCanvasJob(): Promise<string> {
+    if (jobId) return jobId;
+    if (canvasJobPromiseRef.current) return canvasJobPromiseRef.current;
+
+    const promise = (async () => {
+      const created = await createVideoJob({
+        project_name: "未命名项目",
+        image_model: form.image_model || undefined,
+        video_model: form.video_model || undefined,
+        variant_count: Math.max(1, Math.min(5, Number(form.variant_count) || 1)),
+        tts_enabled: Boolean(form.tts_enabled),
+        agent_runtime: "react",
+        work_mode: "free",
+      });
+      const targetJobId = created.job_id;
+      const graph = {
+        nodes: freeNodes,
+        edges: freeEdges,
+        styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
+      };
+      await saveFreeGraph(targetJobId, graph);
+      try {
+        localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
+      } catch {
+        /* ignore storage quota / private-mode errors */
+      }
+      setJobId(targetJobId);
+      navigate(`/projects/${targetJobId}`, { replace: true });
+      return targetJobId;
+    })();
+
+    canvasJobPromiseRef.current = promise;
+    try {
+      return await promise;
+    } finally {
+      canvasJobPromiseRef.current = null;
+    }
+  }
+
+  /** Run a free node; wired upstream artifacts flow in as parent media. */
+  async function runFreeNodeForNode(id: string) {
+    const node = freeNodes.find((n) => n.id === id);
+    if (
+      !node ||
+      node.kind === "task" ||
+      node.status === "running"
+    )
+      return;
+    const parents = freeEdges
+      .filter((e) => e.to === id)
+      .map((e) => freeNodes.find((n) => n.id === e.from))
+      .filter(Boolean) as FreeNode[];
+    const parent_uris: string[] = [];
+    const parent_artifact_ids: string[] = [];
+    for (const p of parents) {
+      const selected = p.variants?.find(
+        (variant) => variant.id === p.selectedVariantId,
+      );
+      if (selected?.remoteUrl) parent_uris.push(selected.remoteUrl);
+      else if (selected?.outputUri) parent_uris.push(selected.outputUri);
+      else if (p.remoteUrl) parent_uris.push(p.remoteUrl);
+      else if (p.outputUri) parent_uris.push(p.outputUri);
+      if (selected?.artifactId) {
+        parent_artifact_ids.push(selected.artifactId);
+      } else {
+        for (const aid of p.artifactIds || []) parent_artifact_ids.push(aid);
+      }
+    }
+    updateFreeNode(id, { status: "running", message: "运行中…" });
+    try {
+      const targetJobId = await ensureCanvasJob();
+      const res = await runFreeNode(targetJobId, {
+        node_id: id,
+        kind: node.kind,
+        prompt: node.kind === "text" ? node.content || node.prompt : node.prompt,
+        content: node.kind === "text" ? node.content || node.prompt : undefined,
+        force: true,
+        variant_count: Math.max(1, Math.min(8, node.variantCount || 1)),
+        parent_uris,
+        parent_artifact_ids,
+        reference_uris: [
+          ...new Set([...(node.referenceUris || []), ...lines(form.images)]),
+        ],
+        image_model: node.kind === "gen_image" ? node.model : form.image_model,
+        video_model: node.kind === "gen_video" ? node.model : form.video_model,
+        duration_sec: node.durationSec,
+        aspect_ratio: node.aspectRatio || "9:16",
+        image_size: node.imageSize,
+        style_lock:
+          node.styleLock || freeNodes.find((item) => item.styleLock)?.styleLock,
+        video_resolution: node.videoResolution,
+        video_mode: node.videoMode,
+        camera_control: node.cameraControl
+          ? {
+              horizontal_angle: node.cameraControl.horizontalAngle,
+              vertical_angle: node.cameraControl.verticalAngle,
+              distance: node.cameraControl.distance,
+              preset: node.cameraControl.preset,
+            }
+          : undefined,
+        provider: node.provider,
+        voice: node.voice,
+      });
+      const out = (res.output || {}) as Record<string, unknown>;
+      const outputVariants = ((out.variants || out.images || out.clips) as Array<Record<string, unknown>> | undefined) || [];
+      const selectedVariantId = String(
+        out.selected_variant_id || outputVariants[0]?.id || "",
+      );
+      const selectedVariant =
+        outputVariants.find((item) => String(item.id || "") === selectedVariantId) ||
+        outputVariants[0] ||
+        {};
+      const artId = res.artifact_ids[0];
+      let previewUrl: string | null = null;
+      let previewKind: "image" | "video" | "audio" | null = null;
+      let outputUri: string | null = null;
+      let remoteUrl: string | null = null;
+      if (node.kind === "gen_image") {
+        const img = (selectedVariant.id ? selectedVariant : out.image || (out.images as unknown[])?.[0]) as
+          | Record<string, unknown>
+          | undefined;
+        outputUri = img ? String(img.local_uri || "") : null;
+        remoteUrl = img?.remote_url ? String(img.remote_url) : null;
+        if (artId) {
+          previewUrl = `${artifactContentUrl(targetJobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`;
+          previewKind = "image";
+        }
+      } else if (node.kind === "gen_video") {
+        const clip = (selectedVariant.id ? selectedVariant : (out.clips as Array<Record<string, unknown>>)?.[0]) as Record<string, unknown> | undefined;
+        outputUri = clip
+          ? String(clip.local_uri || out.primary_video_uri || "")
+          : null;
+        remoteUrl = clip?.remote_url ? String(clip.remote_url) : null;
+        if (artId) {
+          previewUrl = `${artifactContentUrl(targetJobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`;
+          previewKind = "video";
+        }
+      } else {
+        // TTS → audio artifact
+        const audio = out.audio as Record<string, unknown> | undefined;
+        outputUri = audio ? String(audio.local_uri || "") : null;
+        if (artId) {
+          previewUrl = `${artifactContentUrl(targetJobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`;
+          previewKind = "audio";
+        }
+      }
+      updateFreeNode(id, {
+        status: "success",
+        message: res.message,
+        artifactIds: artId ? [artId] : [],
+        previewUrl,
+        previewKind,
+        outputUri,
+        remoteUrl,
+        variants: outputVariants.map((item, index) => ({
+          id: String(item.id || `${id}_variant_${index + 1}`),
+          status: "success",
+          previewUrl:
+            item.remote_url || item.local_uri
+              ? item.remote_url
+                ? String(item.remote_url)
+                : mediaUriUrl(String(item.local_uri))
+              : null,
+          previewKind: node.kind === "gen_video" ? "video" : "image",
+          outputUri: item.local_uri ? String(item.local_uri) : null,
+          remoteUrl: item.remote_url ? String(item.remote_url) : null,
+          artifactId: res.artifact_ids[index] || null,
+        })),
+        selectedVariantId: selectedVariantId || undefined,
+      });
+    } catch (e) {
+      updateFreeNode(id, {
+        status: "failed",
+        message: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
+  function onFreeNodeDragStart(e: React.PointerEvent, id: string) {
+    e.stopPropagation();
+    const node = freeNodes.find((x) => x.id === id);
+    if (!node) return;
+    freeDrag.current = {
+      id,
+      ox: e.clientX,
+      oy: e.clientY,
+      nx: node.x,
+      ny: node.y,
+      moved: false,
+    };
+    const move = (ev: PointerEvent) => {
+      if (!freeDrag.current) return;
+      const d = freeDrag.current;
+      if (Math.abs(ev.clientX - d.ox) + Math.abs(ev.clientY - d.oy) > 3) {
+        d.moved = true;
+      }
+      const z = zoomRef.current || 1;
+      updateFreeNode(d.id, {
+        x: d.nx + (ev.clientX - d.ox) / z,
+        y: d.ny + (ev.clientY - d.oy) / z,
+      });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (!freeDrag.current) return;
+      // A real drag (not a click) will still emit a click event on release —
+      // suppress it so the config inspector does not pop open.
+      if (freeDrag.current.moved) suppressFreeNodeClick.current = true;
+      freeDrag.current = null;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   }
 
   const refreshHealth = useCallback(async () => {
@@ -499,6 +1660,30 @@ function DashboardShell() {
     }
   }, []);
 
+  const applyServerFreeGraph = useCallback(
+    (targetJobId: string, raw: unknown): boolean => {
+      if (
+        !raw ||
+        typeof raw !== "object" ||
+        !Array.isArray((raw as { nodes?: unknown }).nodes)
+      )
+        return false;
+      const graph = normalizeFreeGraph(raw);
+      // This state came from the Agent/server and must not trigger the
+      // user-edit debounce that writes a possibly stale graph back.
+      userEditedCanvasRef.current = false;
+      setFreeNodes(graph.nodes);
+      setFreeEdges(graph.edges);
+      try {
+        localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
+      } catch {
+        /* ignore */
+      }
+      return true;
+    },
+    [],
+  );
+
   const refreshJob = useCallback(
     async (id?: string) => {
       const target = (id ?? jobId).trim();
@@ -512,27 +1697,51 @@ function DashboardShell() {
         setArtifacts(a.artifacts);
         setJobId(j.job_id);
         const metadata = j.metadata || {};
+        applyServerFreeGraph(j.job_id, metadata.free_graph);
         const plan = metadata.workflow_plan;
         const questions = Array.isArray(metadata.agent_questions)
           ? metadata.agent_questions.map(String).filter(Boolean)
           : [];
+        const questionOptions = Array.isArray(metadata.agent_question_options)
+          ? metadata.agent_question_options.map(String).filter(Boolean)
+          : [];
         setAgentQuestions(questions);
+        setAgentQuestionOptions(questionOptions);
         setAgentReply(
           typeof metadata.agent_response === "string"
             ? metadata.agent_response
             : null,
         );
-        if (plan && typeof plan === "object" && Array.isArray((plan as { nodes?: unknown }).nodes)) {
+        if (
+          plan &&
+          typeof plan === "object" &&
+          Array.isArray((plan as { nodes?: unknown }).nodes)
+        ) {
           const nodes = (plan as { nodes: unknown[] }).nodes;
+          const interactionMode = String(metadata.agent_interaction || "plan");
           setAgentStatus(
             questions.length
-              ? "Agent 需要少量补充信息"
-              : metadata.agent_intent === "general"
-                ? `Agent 已设计 ${nodes.length} 个通用步骤`
-                : `Agent 已规划 ${nodes.length} 个节点`,
+              ? interactionMode === "continue"
+                ? "Agent 已暂停，可继续执行"
+                : "Agent 需要你确认关键信息"
+              : interactionMode === "direct"
+                ? "Agent 已选择直接处理"
+                : interactionMode === "respond"
+                  ? "Agent 已完成分析"
+                  : interactionMode === "continue"
+                    ? "Agent 已暂停，可继续执行"
+                  : `Agent 已安排 ${nodes.length} 项能力`,
           );
         } else if (j.status === "PLANNING") {
-          setAgentStatus("Agent 正在规划节点流程…");
+          setAgentStatus("Agent 正在分析目标与上下文…");
+        } else if (metadata.agent_interaction === "direct") {
+          setAgentStatus(
+            metadata.agent_intent === "image_generation"
+              ? "图片已生成"
+              : "Agent 已完成直接处理",
+          );
+        } else if (metadata.agent_interaction === "continue") {
+          setAgentStatus("Agent 已暂停，可继续执行");
         } else {
           setAgentStatus(null);
         }
@@ -540,7 +1749,7 @@ function DashboardShell() {
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [jobId],
+    [applyServerFreeGraph, jobId],
   );
 
   const refreshProjects = useCallback(async () => {
@@ -571,34 +1780,6 @@ function DashboardShell() {
     }
   }, []);
 
-  async function handleDeleteProject(targetJobId: string) {
-    setError(null)
-    try {
-      await deleteVideoJob(targetJobId)
-      if (targetJobId === jobId) {
-        setJob(null)
-        setJobId("")
-        setArtifacts([])
-        navigate("/projects")
-      }
-      await refreshProjects()
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error))
-      throw error
-    }
-  }
-
-  async function handleDeleteAsset(assetId: string) {
-    setError(null)
-    try {
-      await deleteAsset(assetId)
-      await refreshAssets()
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error))
-      throw error
-    }
-  }
-
   useEffect(() => {
     void refreshHealth();
     const t = window.setInterval(() => void refreshHealth(), 10000);
@@ -608,8 +1789,7 @@ function DashboardShell() {
   useEffect(() => {
     void listTemplates()
       .then((res) => {
-        setTemplateOptions(res.templates || []);
-        setHookOptions(res.hooks || []);
+        setUgcTemplates(res.templates || []);
         if (res.default_template_id) {
           setForm((prev) =>
             prev.template_id
@@ -653,6 +1833,8 @@ function DashboardShell() {
       setJob(null);
       setJobId("");
       setArtifacts([]);
+      setProjectNameDraft("");
+      setEditingProjectName(false);
       return;
     }
     if (!routeJobId) return;
@@ -661,6 +1843,17 @@ function DashboardShell() {
     void refreshJob(routeJobId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-load when route id changes
   }, [routeJobId, isNewProject]);
+
+  useEffect(() => {
+    if (!editingProjectName) return;
+    projectNameInputRef.current?.focus();
+    projectNameInputRef.current?.select();
+  }, [editingProjectName]);
+
+  useEffect(() => {
+    if (!job || editingProjectName) return;
+    setProjectNameDraft(job.project_name || "未命名项目");
+  }, [job, editingProjectName]);
 
   useEffect(() => {
     if (!jobId || !autoRefresh || terminal || nav !== "canvas") return;
@@ -673,6 +1866,78 @@ function DashboardShell() {
     value: ComposerForm[K],
   ) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function beginProjectNameEdit() {
+    if (!jobId || savingProjectName) return;
+    projectNameCommitRef.current = false;
+    setProjectNameDraft(job?.project_name || "未命名项目");
+    setEditingProjectName(true);
+  }
+
+  function cancelProjectNameEdit() {
+    projectNameCommitRef.current = false;
+    setProjectNameDraft(job?.project_name || "未命名项目");
+    setEditingProjectName(false);
+  }
+
+  async function commitProjectNameEdit() {
+    if (!jobId || savingProjectName || projectNameCommitRef.current) return;
+    const next = projectNameDraft.trim();
+    if (!next) {
+      setError("项目名称不能为空");
+      projectNameInputRef.current?.focus();
+      return;
+    }
+    if (next === (job?.project_name || "未命名项目")) {
+      setEditingProjectName(false);
+      return;
+    }
+    projectNameCommitRef.current = true;
+    setSavingProjectName(true);
+    setError(null);
+    try {
+      const updated = await renameVideoJob(jobId, next);
+      setJob(updated);
+      setProjectNameDraft(updated.project_name || next);
+      setEditingProjectName(false);
+      void refreshProjects();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      projectNameCommitRef.current = false;
+      setSavingProjectName(false);
+    }
+  }
+
+  async function handleDeleteProject(targetJobId: string) {
+    setError(null)
+    try {
+      await deleteVideoJob(targetJobId)
+      if (targetJobId === jobId || targetJobId === routeJobId) {
+        setJob(null)
+        setJobId("")
+        setArtifacts([])
+        setProjectNameDraft("")
+        setEditingProjectName(false)
+        navigate("/projects")
+      }
+      await refreshProjects()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+      throw error
+    }
+  }
+
+  async function handleDeleteAsset(assetId: string) {
+    setError(null)
+    try {
+      await deleteAsset(assetId)
+      await refreshAssets()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+      throw error
+    }
   }
 
   async function onUpload(files: FileList) {
@@ -695,80 +1960,215 @@ function DashboardShell() {
     }
   }
 
+  function materializeReactMediaNode(
+    targetJobId: string,
+    event: AgentStreamEvent,
+  ) {
+    if (
+      event.type !== "tool.result" ||
+      event.status === "failed" ||
+      !event.output ||
+      !event.artifact_ids?.length
+    )
+      return;
+    const kind =
+      event.name === "generate_image"
+        ? "gen_image"
+        : event.name === "generate_video"
+          ? "gen_video"
+          : event.name === "synthesize_voice"
+            ? "tts"
+            : null;
+    if (!kind) return;
+    const output = event.output;
+    const media =
+      kind === "gen_image"
+        ? ((output.image || (output.images as unknown[])?.[0]) as
+            | Record<string, unknown>
+            | undefined)
+        : kind === "gen_video"
+          ? ((output.clips as Array<Record<string, unknown>>)?.[0] as
+              | Record<string, unknown>
+              | undefined)
+          : (output.audio as Record<string, unknown> | undefined);
+    const nodeId = String(
+      output.node_id || `react_${event.name}_${Date.now()}`,
+    );
+    const artifactId = event.artifact_ids[0];
+    const base = createFreeNode(
+      kind,
+      {
+        x: (window.innerWidth / 2 - pan.x) / zoom - FREE_NODE_W / 2,
+        y:
+          (window.innerHeight / 2 - pan.y - 52) / zoom -
+          FREE_NODE_H / 2 +
+          freeNodes.length * 24,
+      },
+      { imageModel: form.image_model, videoModel: form.video_model },
+    );
+    const node: FreeNode = {
+      ...base,
+      id: nodeId,
+      title:
+        kind === "gen_image"
+          ? "生成图片"
+          : kind === "gen_video"
+            ? "生成视频"
+            : "生成配音",
+      prompt: String(media?.prompt || media?.text || ""),
+      status: "success",
+      message: event.summary,
+      artifactIds: event.artifact_ids,
+      previewUrl: `${artifactContentUrl(targetJobId, artifactId)}?n=${encodeURIComponent(nodeId)}&t=${Date.now()}`,
+      previewKind:
+        kind === "gen_image"
+          ? "image"
+          : kind === "gen_video"
+            ? "video"
+            : "audio",
+      outputUri: media ? String(media.local_uri || "") : null,
+      remoteUrl: media?.remote_url ? String(media.remote_url) : null,
+      referenceUris: lines(form.images),
+    };
+    setFreeNodes((current) => {
+      const next = current.some((item) => item.id === nodeId)
+        ? current.map((item) => (item.id === nodeId ? node : item))
+        : [...current, node];
+      try {
+        localStorage.setItem(
+          FREE_KEY(targetJobId),
+          JSON.stringify({
+            nodes: next,
+            edges: freeEdges,
+            styleLock: next.find((item) => item.styleLock)?.styleLock,
+          }),
+        );
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+
   async function onSend(agentMessage: string) {
-    const message = agentMessage.trim();
+    const message =
+      agentMessage.trim() ||
+      "请根据当前项目上下文继续处理；缺少关键信息时只问一个问题。";
     if (!message) return;
     setBusy(true);
-    setAgentStatus("Agent 正在理解你的目标…");
+    setAutoRefresh(false);
+    setAgentStatus("Agent 正在观察项目上下文…");
+    setAgentQuestions([]);
+    setAgentQuestionOptions([]);
+    setAgentReply(null);
     setError(null);
-    setSelectedNode("input");
+    setSelectedNode(null);
     try {
-      if (jobId && job?.metadata?.work_mode === "agent") {
-        await sendAgentMessage(jobId, message);
-        setAutoRefresh(true);
-        await refreshJob(jobId);
-        return;
+      let targetJobId =
+        jobId && job?.metadata?.work_mode === "agent" ? jobId : "";
+      if (!targetJobId) {
+        const hasProjectContext = Boolean(
+          form.product_name.trim() ||
+          form.images.trim() ||
+          form.selling_points.trim(),
+        );
+        const created = await createVideoJob({
+          ...(hasProjectContext
+            ? {
+                product: {
+                  product_id: form.product_id.trim() || `agent_${Date.now()}`,
+                  product_name: form.product_name.trim(),
+                  selling_points: lines(form.selling_points),
+                  pain_points: lines(form.pain_points),
+                  target_audience: lines(form.target_audience),
+                  assets: { images: lines(form.images) },
+                  platform: form.platform.trim() || undefined,
+                  style: form.template_id || form.style || undefined,
+                  image_model: form.image_model || undefined,
+                  video_model: form.video_model || undefined,
+                  duration_sec: Number(form.duration_sec) || 20,
+                },
+              }
+            : {}),
+          platform: form.platform.trim() || undefined,
+          image_model: form.image_model || undefined,
+          video_model: form.video_model || undefined,
+          duration_sec: Number(form.duration_sec) || undefined,
+          variant_count: Number(form.variant_count) || 1,
+          tts_enabled: Boolean(form.tts_enabled),
+          agent_message: message,
+          agent_runtime: "react",
+          work_mode: "agent",
+        });
+        targetJobId = created.job_id;
+        try {
+          localStorage.setItem(
+            FREE_KEY(targetJobId),
+            JSON.stringify({
+              nodes: freeNodes,
+              edges: freeEdges,
+              styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
+            }),
+          );
+        } catch {
+          /* ignore */
+        }
+        navigate(`/projects/${targetJobId}`, { replace: true });
       }
 
-      const hasProjectContext = Boolean(
-        form.product_name.trim() ||
-          form.product_id.trim() ||
-          form.selling_points.trim() ||
-          form.pain_points.trim() ||
-          form.images.trim(),
-      );
-      const payload = {
-        ...(hasProjectContext
-          ? {
-              product: {
-                product_id: form.product_id.trim() || `agent_${Date.now()}`,
-                product_name: form.product_name.trim(),
-                category: form.category.trim() || undefined,
-                price: form.price ? Number(form.price) : undefined,
-                selling_points: lines(form.selling_points),
-                pain_points: lines(form.pain_points),
-                target_audience: lines(form.target_audience),
-                assets: { images: lines(form.images) },
-                promo: {
-                  cta: form.cta.trim(),
-                  discount_text: form.discount_text.trim() || undefined,
-                },
-                platform: form.platform.trim() || undefined,
-                style: form.template_id || form.style || undefined,
-                template_id: form.template_id || undefined,
-                hook_type: form.hook_type || undefined,
-                image_model: form.image_model || undefined,
-                video_model: form.video_model || undefined,
-                duration_sec: Number(form.duration_sec) || 20,
-              },
-            }
-          : {}),
-        platform: form.platform.trim() || undefined,
-        style: form.template_id || form.style || undefined,
-        template_id: form.template_id || undefined,
-        hook_type: form.hook_type || undefined,
-        image_model: form.image_model || undefined,
-        video_model: form.video_model || undefined,
-        duration_sec: Number(form.duration_sec) || undefined,
-        variant_count: Number(form.variant_count) || 1,
-        tts_enabled: Boolean(form.tts_enabled),
-        agent_message: message,
-        work_mode: "agent" as const,
-      };
-      const created = await createVideoJob(payload);
-      setAutoRefresh(true);
-      setSelectedNode("input");
+      await streamAgentMessage(targetJobId, message, (event) => {
+        agentStreamSequence.current += 1;
+        setAgentStreamEvent({
+          sequence: agentStreamSequence.current,
+          event,
+        });
+        if (event.type === "tool.result") {
+          // canvas_add_node/connect/query/run all return the authoritative
+          // graph. Apply it immediately so nodes appear while Agent is still
+          // talking, rather than only after a page refresh.
+          applyServerFreeGraph(targetJobId, event.output);
+          if (event.artifact_ids?.length) {
+            materializeReactMediaNode(targetJobId, event);
+            void refreshAssets();
+          }
+        } else if (event.type === "trace") {
+          setAgentStatus(event.summary || "Agent 正在处理…");
+        } else if (event.type === "question") {
+          setAgentQuestions(event.message ? [event.message] : []);
+          setAgentQuestionOptions(event.options || []);
+          setAgentStatus("Agent 等待你确认");
+        } else if (event.type === "message.done") {
+          setAgentReply(event.message || "");
+          setAgentStatus("Agent 已完成本轮处理");
+        } else if (event.type === "done") {
+          // `done` is the Agent turn's terminal event. Do not wait for the
+          // fetch reader's final close to unlock the composer: the server may
+          // still be finishing metadata persistence after sending the last
+          // visible message.
+          setBusy(false);
+          setAutoRefresh(true);
+          setAgentStatus(
+            event.status === "waiting"
+              ? "Agent 等待你确认"
+              : event.status === "limit"
+                ? "Agent 已暂停，可继续执行"
+                : "Agent 已完成本轮处理",
+          );
+        } else if (event.type === "error") {
+          setError(event.message || "Agent 执行失败");
+        }
+      });
+      await refreshJob(targetJobId);
       void refreshProjects();
-      // URL carries project id so refresh keeps the canvas
-      navigate(`/projects/${created.job_id}`, { replace: true });
-      await refreshJob(created.job_id);
     } catch (e) {
       setAgentStatus(null);
       setAgentQuestions([]);
+      setAgentQuestionOptions([]);
       setAgentReply(null);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      setAutoRefresh(true);
     }
   }
 
@@ -776,6 +2176,7 @@ function DashboardShell() {
     setError(null);
     setAgentStatus(null);
     setAgentQuestions([]);
+    setAgentQuestionOptions([]);
     setAgentReply(null);
     setAutoRefresh(true);
     setSelectedNode(null);
@@ -783,6 +2184,8 @@ function DashboardShell() {
   }
 
   function newProject() {
+    // Fresh draft key → the canvas switches to an empty project.
+    setDraftKey(`draft-${Date.now()}`);
     setJob(null);
     setJobId("");
     setArtifacts([]);
@@ -790,27 +2193,9 @@ function DashboardShell() {
     setError(null);
     setAgentStatus(null);
     setAgentQuestions([]);
+    setAgentQuestionOptions([]);
     setAgentReply(null);
     navigate("/projects/new");
-  }
-
-  async function onRerun() {
-    if (!jobId) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const j = await rerunVideoJob(jobId, {
-        note: "canvas rerun",
-        from_status: "SCRIPTING",
-      });
-      setJob(j);
-      setAutoRefresh(true);
-      await refreshJob(j.job_id);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function onRegenerateMedia(payload: {
@@ -969,12 +2354,16 @@ function DashboardShell() {
 
   const showCanvas = nav === "canvas";
   const showComposer = nav === "canvas";
-  const waitingForPlan =
-    showCanvas &&
-    (!job ||
-      !job.metadata?.workflow_plan ||
-      Boolean((job.metadata.workflow_plan as { needs_input?: unknown })?.needs_input)) &&
-    plannedCanvasNodes.length <= 1;
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } finally {
+      navigate("/login", { replace: true });
+      setLoggingOut(false);
+    }
+  }
 
   return (
     <div className="app-shell relative h-svh w-full overflow-hidden">
@@ -1005,21 +2394,68 @@ function DashboardShell() {
           {/*<div className="flex size-9 items-center justify-center rounded-full">
             <Sparkles className="size-4" />
           </div>*/}
-          <div>
-            <h1 className="text-sm font-semibold tracking-tight">
-              BoomBuble ·{" "}
-              {nav === "projects"
-                ? "项目"
-                : nav === "assets"
-                  ? "资产"
-                  : "智能画布"}
-            </h1>
+          <div className="min-w-0">
+            {showCanvas && jobId ? (
+              editingProjectName ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={projectNameInputRef}
+                    value={projectNameDraft}
+                    maxLength={100}
+                    disabled={savingProjectName}
+                    aria-label="项目名称"
+                    onChange={(event) =>
+                      setProjectNameDraft(event.target.value)
+                    }
+                    onBlur={() => void commitProjectNameEdit()}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void commitProjectNameEdit();
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        cancelProjectNameEdit();
+                      }
+                    }}
+                    className="h-8 w-[min(52vw,360px)] min-w-0 rounded-lg border border-primary/45 bg-black/35 px-2.5 text-sm font-semibold tracking-tight text-foreground outline-none ring-2 ring-primary/15 placeholder:text-muted-foreground focus:border-primary/70"
+                    placeholder="输入项目名称"
+                  />
+                  {savingProjectName && (
+                    <Loader2 className="size-3.5 animate-spin text-primary" />
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  title="修改项目名称"
+                  aria-label="修改项目名称"
+                  onClick={beginProjectNameEdit}
+                  className="group flex max-w-[min(60vw,440px)] items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                >
+                  <h1 className="min-w-0 truncate text-sm font-semibold tracking-tight">
+                    {job?.project_name || "未命名项目"}
+                  </h1>
+                  <span className="shrink-0 text-[10px] text-muted-foreground/50 transition group-hover:text-primary">
+                    修改
+                  </span>
+                </button>
+              )
+            ) : (
+              <h1 className="text-sm font-semibold tracking-tight">
+                BoomBuble ·{" "}
+                {nav === "projects"
+                  ? "项目"
+                  : nav === "assets"
+                    ? "资产"
+                    : "智能画布"}
+              </h1>
+            )}
             <p className="text-[11px] text-muted-foreground">
               {nav === "projects"
                 ? "管理全部成片任务"
                 : nav === "assets"
                   ? "浏览上传的参考素材"
-                  : "Agent 规划 → 节点执行 → 产物预览"}
+                  : ""}
             </p>
           </div>
         </div>
@@ -1037,65 +2473,23 @@ function DashboardShell() {
             <Server className="size-3" />
             {apiHealth.ok ? `API ${apiHealth.version}` : "API 离线"}
           </Badge>
-          {job && showCanvas && (
-            <>
-              <Badge variant="secondary" className="font-mono text-[10px]">
-                {job.job_id.slice(0, 8)}…
-              </Badge>
-              <Badge
-                variant={
-                  job.status === "READY"
-                    ? "success"
-                    : job.status.startsWith("FAILED")
-                      ? "danger"
-                      : "warning"
-                }
-              >
-                {job.status}
-              </Badge>
-              <span className="hidden text-[11px] text-muted-foreground sm:inline">
-                {progress.done}/{progress.total} · {progress.pct}%
-              </span>
-            </>
-          )}
-          {showCanvas && (
-            <>
-              <button
-                type="button"
-                title="刷新任务"
-                disabled={!jobId}
-                onClick={() => void refreshJob()}
-                className="glass-soft inline-flex size-9 items-center justify-center rounded-full text-foreground transition hover:bg-white/10 disabled:opacity-40"
-              >
-                <RefreshCw className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                title="重跑当前计划"
-                disabled={!jobId || busy}
-                onClick={() => void onRerun()}
-                className="glass-soft inline-flex size-9 items-center justify-center rounded-full px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10 disabled:opacity-40 sm:w-auto sm:rounded-full sm:px-3"
-              >
-                重跑
-              </button>
-              <label className="glass-soft flex h-9 items-center gap-1.5 rounded-full px-3 text-[11px] text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={autoRefresh}
-                  onChange={(e) => setAutoRefresh(e.target.checked)}
-                  className="size-3.5 accent-primary"
-                />
-                自动
-              </label>
-            </>
-          )}
+          <button
+            type="button"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-white/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:opacity-50"
+            onClick={() => void handleLogout()}
+            disabled={loggingOut}
+            title="退出当前会话"
+          >
+            <LogOut className="size-3.5" />
+            {loggingOut ? "退出中" : "退出"}
+          </button>
         </div>
       </header>
 
       {/* Projects / Assets — frosted content shell */}
       {nav === "projects" && (
-        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-3">
-          <div className="glass h-full overflow-hidden rounded-2xl">
+        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
+          <div className="glass h-full overflow-hidden rounded-lg">
             <ProjectsPanel
               projects={projects}
               total={projectsTotal}
@@ -1110,8 +2504,8 @@ function DashboardShell() {
         </div>
       )}
       {nav === "assets" && (
-        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-3">
-          <div className="glass h-full overflow-hidden rounded-2xl">
+        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
+          <div className="glass h-full overflow-hidden rounded-lg">
             <AssetsPanel
               assets={assets}
               total={assetsTotal}
@@ -1126,40 +2520,35 @@ function DashboardShell() {
         </div>
       )}
 
-      {waitingForPlan && (
-        <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center px-6 pb-24 pt-12">
-          <div className="max-w-sm text-center text-muted-foreground">
-            <p className="text-sm font-medium text-foreground/80">
-              {job ? "Agent 正在理解并规划任务" : "告诉 Agent 你想完成什么"}
-            </p>
-            <p className="mt-2 text-[12px] leading-relaxed">
-              {job
-                ? agentQuestions.length
-                  ? "请在底部对话中补充信息，Agent 会继续规划。"
-                  : "规划完成后，智能画布会展示本次任务需要的节点。"
-                : "先说目标即可；信息不足时 Agent 会主动追问。"}
-            </p>
-          </div>
-        </div>
-      )}
-
       {/* Agent plan canvas viewport */}
       <div
         ref={viewportRef}
         className={cn(
-          "absolute inset-0 cursor-grab active:cursor-grabbing",
+          "absolute inset-0 touch-none select-none cursor-grab active:cursor-grabbing",
           !showCanvas && "pointer-events-none invisible",
         )}
         onPointerDown={(e) => {
           if (nodeDrag.current) return;
           if (
             (e.target as HTMLElement).closest(
-              "[data-pipeline-node], [data-node-inspector], a, input, textarea, video, audio, button, select",
+              "[data-pipeline-node], [data-free-node], [data-free-inspector], [data-node-inspector], a, input, textarea, video, audio, button, select",
             )
           )
             return;
           // Blank canvas: deselect node (LoveArt / TapNow style)
           if (selectedNode) setSelectedNode(null);
+          if (selectedFreeNode) setSelectedFreeNode(null);
+          if (spawnMenu) setSpawnMenu(null);
+          setMarqueeIds([]);
+          // Shift + drag = marquee multi-select (no canvas text selection)
+          if (e.shiftKey) {
+            e.preventDefault();
+            const p = toCanvasPoint(e.clientX, e.clientY);
+            marqueeDrag.current = { x: p.x, y: p.y };
+            setMarquee({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            return;
+          }
           panDrag.current = {
             x: e.clientX,
             y: e.clientY,
@@ -1171,13 +2560,14 @@ function DashboardShell() {
         onPointerMove={onCanvasPointerMove}
         onPointerUp={onCanvasPointerUp}
         onPointerCancel={onCanvasPointerUp}
-        onWheel={onWheelZoom}
+        onWheel={onCanvasWheel}
       >
         <div
           className="canvas-dot-grid absolute inset-0 opacity-80"
           aria-hidden
         />
         <div
+          ref={canvasLayerRef}
           className="absolute origin-top-left will-change-transform"
           style={{
             width: size.width,
@@ -1185,38 +2575,119 @@ function DashboardShell() {
             transform: `translate(${pan.x}px, ${pan.y + 52}px) scale(${zoom})`,
           }}
         >
-          <PipelineEdges
-            statusMap={statusMap}
-            layout={layout}
-            nodes={plannedCanvasNodes}
-          />
-          {plannedCanvasNodes.map((n) => {
-            const pos = positionForNode(n.id);
+          {(() => {
+            // Agent-planned nodes → the SAME FreeNodeCard component as free
+            // nodes; edges are read-only plan dependencies.
+            const agentNodes: FreeNode[] = visibleCanvasNodes.map((n) => {
+              const pos = positionForNode(n.id);
+              const st = statusMap[n.id] || "idle";
+              const media = nodeMedia(n.id);
+              const thumb = nodeThumb(n.id);
+              return {
+                id: n.id,
+                kind: "task",
+                taskName: n.id,
+                title: nodeTitles[n.id] || n.title,
+                subtitle: n.subtitle,
+                x: pos.x,
+                y: pos.y,
+                prompt: "",
+                content: undefined,
+                status:
+                  st === "running" || st === "active"
+                    ? "running"
+                    : st === "success" || st === "ready"
+                      ? "success"
+                      : st === "failed"
+                        ? "failed"
+                        : "idle",
+                message: nodeMessage(n.id) || undefined,
+                previewUrl: thumb || media?.urls?.[0] || null,
+                previewKind:
+                  media?.kind === "video"
+                    ? "video"
+                    : thumb || media?.urls?.length
+                      ? "image"
+                      : null,
+              } satisfies FreeNode;
+            });
+            const agentEdges: { from: string; to: string }[] = [];
+            {
+              const plan = job?.metadata?.workflow_plan as
+                | {
+                    nodes?: Array<{
+                      task_name?: unknown;
+                      depends_on?: unknown;
+                    }>;
+                  }
+                | undefined;
+              const visible = new Set(visibleCanvasNodes.map((n) => n.id));
+              for (const node of plan?.nodes || []) {
+                const to = String(node.task_name || "");
+                if (!visible.has(to)) continue;
+                for (const dep of (node.depends_on || []) as unknown[]) {
+                  const from = String(dep);
+                  if (visible.has(from)) agentEdges.push({ from, to });
+                }
+              }
+            }
             return (
-              <PipelineNodeCard
-                key={n.id}
-                id={n.id}
-                title={n.title}
-                subtitle={n.subtitle}
-                status={statusMap[n.id] || (job ? "ready" : "idle")}
-                message={nodeMessage(n.id)}
-                selected={selectedNode === n.id}
-                x={pos.x}
-                y={pos.y}
-                thumbUrl={nodeThumb(n.id)}
-                media={nodeMedia(n.id)}
-                onDragStart={onNodeDragStart}
-                onClick={() => {
+              <AgentCanvasNodes
+                nodes={agentNodes}
+                edges={agentEdges}
+                selectedNode={selectedNode}
+                marqueeIds={marqueeIds}
+                nodeHeights={nodeHeights}
+                onSelectNode={(id) => {
                   if (suppressNodeClick.current) {
                     suppressNodeClick.current = false;
                     return;
                   }
-                  // Toggle: click same node again closes popover
-                  setSelectedNode((cur) => (cur === n.id ? null : n.id));
+                  setMarqueeIds([]);
+                  setSelectedFreeNode(null);
+                  setSelectedNode((cur) => (cur === id ? null : id));
                 }}
+                onDragStart={onNodeDragStart}
+                onDeleteNode={(id, title) =>
+                  setDeleteTarget({
+                    title,
+                    onConfirm: () => hideNode(id),
+                  })
+                }
+                onRenameNode={(id, title) =>
+                  setNodeTitles((prev) =>
+                    prev[id] === title ? prev : { ...prev, [id]: title },
+                  )
+                }
+                onMeasureNode={(id, h) =>
+                  setNodeHeights((prev) =>
+                    prev[id] === h ? prev : { ...prev, [id]: h },
+                  )
+                }
+                onPreview={(n) =>
+                  n.previewUrl
+                    ? setMediaPreview({
+                        url: n.previewUrl,
+                        kind: n.previewKind === "video" ? "video" : "image",
+                        title: n.title,
+                      })
+                    : undefined
+                }
               />
             );
-          })}
+          })()}
+          {/* Marquee selection rectangle (canvas world coords) */}
+          {marquee && (
+            <div
+              className="pointer-events-none absolute rounded-md border border-primary/70 bg-primary/10"
+              style={{
+                left: marquee.x0,
+                top: marquee.y0,
+                width: marquee.x1 - marquee.x0,
+                height: marquee.y1 - marquee.y0,
+              }}
+            />
+          )}
           {/* Node popover — anchored under selected card (canvas space) */}
           {selectedDef &&
             (() => {
@@ -1244,6 +2715,19 @@ function DashboardShell() {
                   onVideoModelChange={(id) => updateField("video_model", id)}
                   onRegenerate={(p) => void onRegenerateMedia(p)}
                   regenerating={busy}
+                  onPreviewReference={(url, title) =>
+                    setMediaPreview({
+                      url,
+                      kind: "image",
+                      title,
+                    })
+                  }
+                  onDeleteNode={() =>
+                    setDeleteTarget({
+                      title: selectedDef.title,
+                      onConfirm: () => hideNode(selectedDef.id),
+                    })
+                  }
                   onClose={() => setSelectedNode(null)}
                   x={px}
                   y={py}
@@ -1251,43 +2735,389 @@ function DashboardShell() {
                 />
               );
             })()}
+          {/* Free-node wiring — edges rendered under the cards, click to select, click again to delete */}
+          <svg className="pointer-events-none absolute inset-0 size-full overflow-visible">
+            {freeEdges.map((edge) => {
+              const a = freeNodes.find((n) => n.id === edge.from);
+              const b = freeNodes.find((n) => n.id === edge.to);
+              if (!a || !b) return null;
+              const from = freeNodePortPosition(a, nodeHeights[a.id], "out");
+              const to = freeNodePortPosition(b, nodeHeights[b.id], "in");
+              const x1 = from.x;
+              const y1 = from.y;
+              const x2 = to.x;
+              const y2 = to.y;
+              const mx = (x1 + x2) / 2;
+              const d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+              const selected = selectedEdge === edge.id;
+              const relatedToSelectedNode = Boolean(
+                selectedFreeNode &&
+                (edge.from === selectedFreeNode ||
+                  edge.to === selectedFreeNode),
+              );
+              const dimmedByNodeSelection = Boolean(
+                selectedFreeNode && !relatedToSelectedNode,
+              );
+              return (
+                <g key={edge.id} className="group cursor-pointer">
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={14}
+                    className="pointer-events-auto"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (selected) {
+                        deleteFreeEdge(edge.id);
+                      } else {
+                        setSelectedEdge(edge.id);
+                      }
+                    }}
+                  />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={
+                      selected
+                        ? "oklch(0.62 0.18 25 / 0.9)"
+                        : relatedToSelectedNode
+                          ? "oklch(0.86 0.04 95 / 0.95)"
+                          : "oklch(0.86 0.04 95 / 0.5)"
+                    }
+                    strokeWidth={selected || relatedToSelectedNode ? 2.5 : 2}
+                    className={cn(
+                      "pointer-events-none transition-opacity duration-150",
+                      selected || relatedToSelectedNode
+                        ? "opacity-100"
+                        : dimmedByNodeSelection
+                          ? "opacity-25 group-hover:opacity-100"
+                          : "opacity-75 group-hover:opacity-100",
+                    )}
+                  />
+                </g>
+              );
+            })}
+            {wire &&
+              (() => {
+                const a = freeNodes.find((n) => n.id === wire.from);
+                if (!a) return null;
+                const from = freeNodePortPosition(a, nodeHeights[a.id], "out");
+                const x1 = from.x;
+                const y1 = from.y;
+                const mx = (x1 + wire.x) / 2;
+                return (
+                  <path
+                    d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${wire.y}, ${wire.x} ${wire.y}`}
+                    fill="none"
+                    stroke="oklch(0.86 0.04 95 / 0.85)"
+                    strokeWidth={2}
+                    strokeDasharray="5 4"
+                    className="pointer-events-none"
+                  />
+                );
+              })()}
+          </svg>
+
+          {/* Free nodes added from the bottom palette */}
+          {freeNodes.map((node) => (
+            <FreeNodeCard
+              key={node.id}
+              node={node}
+              selected={selectedFreeNode === node.id}
+              marqueeSelected={marqueeIds.includes(node.id)}
+              onSelect={() => {
+                // Drag-and-release emits a synthetic click — consume the
+                // suppress flag so moving a node never opens the inspector.
+                if (suppressFreeNodeClick.current) {
+                  suppressFreeNodeClick.current = false;
+                  return;
+                }
+                setSelectedNode(null);
+                setMarqueeIds([]);
+                // LiveArt-style: clicking the card selects it and opens the
+                // config inspector below; blank canvas deselects.
+                setSelectedFreeNode(node.id);
+              }}
+              onDragStart={(e) => onFreeNodeDragStart(e, node.id)}
+              onDelete={() =>
+                setDeleteTarget({
+                  title: node.title,
+                  onConfirm: () => deleteFreeNode(node.id),
+                })
+              }
+              onWireStart={(e) => onWireStart(e, node.id)}
+              onMeasure={(h) =>
+                setNodeHeights((prev) =>
+                  prev[node.id] === h ? prev : { ...prev, [node.id]: h },
+                )
+              }
+              onPreview={
+                node.previewUrl
+                  ? () =>
+                      setMediaPreview({
+                        url: node.previewUrl!,
+                        kind: node.previewKind === "video" ? "video" : "image",
+                        title: node.title,
+                      })
+                  : undefined
+              }
+              onRename={(title) => updateFreeNode(node.id, { title })}
+            />
+          ))}
+          {/* Free-node config inspector — anchored under the selected card */}
+          {selectedFreeNode &&
+            (() => {
+              const node = freeNodes.find((n) => n.id === selectedFreeNode);
+              if (!node) return null;
+              const panelW = node.kind === "text" ? 420 : 520;
+              const attachedReferences = new Set(node.referenceUris || []);
+              const projectReferences: FreeNodeReference[] =
+                node.kind === "gen_image" || node.kind === "gen_video"
+                  ? lines(form.images)
+                      .filter((uri) => !attachedReferences.has(uri))
+                      .map((uri, index) => ({
+                        id: `project:${index}:${uri}`,
+                        label: `项目参考图 ${index + 1}`,
+                        source: uri,
+                        url: mediaUriUrl(uri),
+                        removable: true,
+                      }))
+                  : [];
+              const wiredReferences: FreeNodeReference[] =
+                node.kind === "gen_image" || node.kind === "gen_video"
+                  ? freeEdges
+                      .filter((edge) => edge.to === node.id)
+                      .map((edge) =>
+                        freeNodes.find((item) => item.id === edge.from),
+                      )
+                      .filter((parent): parent is FreeNode =>
+                        Boolean(parent && parent.kind === "gen_image"),
+                      )
+                      .map((parent) => ({
+                        id: `upstream:${parent.id}`,
+                        label: parent.title,
+                        url:
+                          parent.previewUrl ||
+                          parent.remoteUrl ||
+                          (parent.outputUri
+                            ? mediaUriUrl(parent.outputUri)
+                            : null),
+                        removable: true,
+                        pending:
+                          !parent.previewUrl &&
+                          !parent.remoteUrl &&
+                          !parent.outputUri,
+                      }))
+                  : [];
+              const upstreamReferences = [
+                ...projectReferences,
+                ...wiredReferences,
+              ];
+              const nodeCenterX = node.x + FREE_NODE_W / 2;
+              const desiredPx = nodeCenterX - panelW / 2;
+              const viewportWidth =
+                viewportRef.current?.clientWidth ?? window.innerWidth;
+              const margin = 12 / zoom;
+              const visibleLeft = -pan.x / zoom + margin;
+              const visibleRight = (viewportWidth - pan.x) / zoom - margin;
+              const maxPx = visibleRight - panelW;
+              const px =
+                maxPx >= visibleLeft
+                  ? Math.min(maxPx, Math.max(visibleLeft, desiredPx))
+                  : visibleLeft;
+              const anchorX = Math.min(
+                panelW - 16,
+                Math.max(16, nodeCenterX - px),
+              );
+              const py = node.y + (nodeHeights[node.id] ?? FREE_NODE_H) + 12;
+              return (
+                <FreeNodeInspector
+                  node={node}
+                  imageModels={imageModelOptions}
+                  videoModels={videoModelOptions}
+                  ugcTemplates={ugcTemplates}
+                  ugcSlots={{
+                    productName: form.product_name || undefined,
+                    painPoint:
+                      form.pain_points
+                        ?.split(/[,，\n]/)
+                        .map((s) => s.trim())
+                        .find(Boolean) || undefined,
+                    mainBenefit:
+                      form.selling_points
+                        ?.split(/[,，\n]/)
+                        .map((s) => s.trim())
+                        .find(Boolean) || undefined,
+                  }}
+                  x={px}
+                  y={py}
+                  width={panelW}
+                  anchorX={anchorX}
+                  upstreamReferences={upstreamReferences}
+                  onChange={(patch) => updateFreeNode(node.id, patch)}
+                  onAddReferences={async (files) => {
+                    const result = await uploadProductImages(files);
+                    return result.uris;
+                  }}
+                  onPreview={(reference: ReferenceStackItem) =>
+                    setMediaPreview({
+                      url: reference.url,
+                      kind: "image",
+                      title: reference.label,
+                    })
+                  }
+                  onRemoveReference={(reference) => {
+                    if (reference.id.startsWith("upstream:")) {
+                      const parentId = reference.id.slice("upstream:".length);
+                      userEditedCanvasRef.current = true;
+                      setFreeEdges((edges) =>
+                        edges.filter(
+                          (edge) =>
+                            !(edge.from === parentId && edge.to === node.id),
+                        ),
+                      );
+                      return;
+                    }
+                    if (reference.source) {
+                      updateField(
+                        "images",
+                        lines(form.images)
+                          .filter((uri) => uri !== reference.source)
+                          .join("\n"),
+                      );
+                    }
+                  }}
+                  onRun={
+                    (id) => void runFreeNodeForNode(id)
+                  }
+                  onClose={() => setSelectedFreeNode(null)}
+                />
+              );
+            })()}
         </div>
+
+        {showCanvas && (
+          <CanvasMinimap
+            nodes={minimapNodes}
+            edges={minimapEdges}
+            pan={pan}
+            zoom={zoom}
+            viewportRef={viewportRef}
+            onNavigate={navigateCanvasTo}
+          />
+        )}
 
         {/* Zoom controls */}
         {showCanvas && (
           <div
             className={cn(
-              "absolute right-4 z-20 flex flex-col items-center gap-1 transition-[bottom]",
-              composerOpen ? "bottom-[168px] sm:bottom-[152px]" : "bottom-16",
+              "absolute bottom-4 left-4 z-20 flex flex-row items-center gap-1",
             )}
           >
-            <div className="glass-soft flex flex-col items-center gap-0.5 rounded-full p-1">
+            <div className="glass-soft flex flex-row items-center gap-0.5 rounded-lg p-1">
               <button
                 type="button"
-                title="放大"
-                onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
-                className="flex size-9 items-center justify-center rounded-full text-foreground transition hover:bg-white/10"
+                title="缩小"
+                onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+                className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-white/10"
               >
-                <Plus className="size-4" />
+                <Minus className="size-4" />
               </button>
               <span className="min-w-[2.5rem] text-center text-[10px] font-medium tabular-nums text-muted-foreground">
                 {Math.round(zoom * 100)}%
               </span>
               <button
                 type="button"
-                title="缩小"
-                onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
-                className="flex size-9 items-center justify-center rounded-full text-foreground transition hover:bg-white/10"
+                title="放大"
+                onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+                className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-white/10"
               >
-                <Minus className="size-4" />
+                <Plus className="size-4" />
               </button>
+              <span className="mx-0.5 h-4 w-px bg-white/10" />
               <button
                 type="button"
                 title="重置布局与缩放"
                 onClick={resetLayout}
-                className="flex size-9 items-center justify-center rounded-full text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
+                className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
               >
                 <RotateCcw className="size-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Batch-selection toolbar (marquee multi-select) */}
+        {marqueeIds.length > 0 && (
+          <div className="absolute bottom-20 left-1/2 z-30 -translate-x-1/2">
+            <div className="glass-deep flex items-center gap-2 rounded-lg border border-white/12 px-3.5 py-2 shadow-lg shadow-black/30">
+              <span className="text-[11px] text-foreground/90">
+                已选 {marqueeIds.length} 个节点
+              </span>
+              <span className="h-3 w-px bg-white/10" />
+              <button
+                type="button"
+                onClick={() =>
+                  setDeleteTarget({
+                    title: `已选 ${marqueeIds.length} 个节点`,
+                    onConfirm: deleteMarqueeSelection,
+                  })
+                }
+                className="text-[11px] font-medium text-destructive transition hover:text-destructive/80"
+              >
+                删除
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarqueeIds([])}
+                className="text-[11px] text-muted-foreground transition hover:text-foreground"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Node palette — add free nodes (gen image / gen video / TTS) */}
+        {showCanvas && (
+          <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
+            <div className="glass-soft flex items-center gap-0.5 rounded-lg p-1">
+              <button
+                type="button"
+                onClick={() => addFreeNode("gen_image")}
+                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                title="添加生图节点"
+              >
+                <ImageIcon className="size-3.5 text-primary" />
+                生图
+              </button>
+              <button
+                type="button"
+                onClick={() => addFreeNode("gen_video")}
+                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                title="添加生视频节点"
+              >
+                <Film className="size-3.5 text-primary" />
+                生视频
+              </button>
+              <button
+                type="button"
+                onClick={() => addFreeNode("tts")}
+                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                title="添加 TTS 配音节点"
+              >
+                <AudioLines className="size-3.5 text-primary" />
+                TTS
+              </button>
+              <button
+                type="button"
+                onClick={() => addFreeNode("text")}
+                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                title="添加文本节点"
+              >
+                <FileText className="size-3.5 text-primary" />
+                文本
               </button>
             </div>
           </div>
@@ -1303,22 +3133,217 @@ function DashboardShell() {
           busy={busy}
           uploading={uploading}
           error={error}
-          templates={templateOptions}
-          hooks={hookOptions}
-          imageModels={imageModelOptions}
-          videoModels={videoModelOptions}
           agentStatus={agentStatus}
           agentReply={agentReply}
           agentQuestions={agentQuestions}
-          onDockOpenChange={setComposerOpen}
+          agentQuestionOptions={agentQuestionOptions}
+          streamEvent={agentStreamEvent}
+          toolCalls={agentToolCalls}
         />
       )}
 
       {busy && (
         <div className="pointer-events-none absolute left-1/2 top-16 z-40 -translate-x-1/2">
-          <div className="flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs shadow-md">
+          <div className="flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-xs shadow-md">
             <Loader2 className="size-3.5 animate-spin text-primary" />
             提交任务…
+          </div>
+        </div>
+      )}
+
+      {spawnMenu &&
+        (() => {
+          const fromNode = freeNodes.find((n) => n.id === spawnMenu.from);
+          const fromKind = fromNode?.kind;
+          const items: {
+            kind: FreeNodeKind;
+            label: string;
+            hint: string;
+            disabled: boolean;
+          }[] = [
+            {
+              kind: "gen_image",
+              label: "生图",
+              hint: "生成一张图片",
+              disabled: false,
+            },
+            {
+              kind: "gen_video",
+              label: "生视频",
+              hint: fromKind !== "gen_image" ? "需上游生图" : "图生视频",
+              disabled: fromKind !== "gen_image",
+            },
+            {
+              kind: "tts",
+              label: "TTS",
+              hint: "配音文案",
+              disabled: false,
+            },
+            {
+              kind: "text",
+              label: "文本",
+              hint: "内容 / 提示词片段",
+              disabled: false,
+            },
+          ];
+          return (
+            <div
+              className="animate-spawn-pop fixed z-[120] w-44 overflow-hidden rounded-lg border border-white/12 bg-[oklch(0.16_0.012_280/0.97)] shadow-2xl shadow-black/50 backdrop-blur-xl"
+              style={{ left: spawnMenu.sx, top: spawnMenu.sy }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p className="border-b border-white/8 px-2.5 py-1.5 text-[10px] text-muted-foreground">
+                从「{fromNode?.title ?? "节点"}」连接新节点
+              </p>
+              {items.map((item) => (
+                <button
+                  key={item.kind}
+                  type="button"
+                  disabled={item.disabled}
+                  onClick={() => spawnFromMenu(item.kind)}
+                  className={cn(
+                    "group flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] transition",
+                    item.disabled
+                      ? "cursor-not-allowed text-muted-foreground/50"
+                      : "text-foreground hover:bg-white/10",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex size-5 shrink-0 items-center justify-center rounded-full transition",
+                      item.disabled
+                        ? "bg-white/5 text-muted-foreground/40"
+                        : "bg-primary/15 text-primary group-hover:bg-primary/25",
+                    )}
+                  >
+                    {item.kind === "gen_image" ? (
+                      <ImageIcon className="size-3" />
+                    ) : item.kind === "gen_video" ? (
+                      <Film className="size-3" />
+                    ) : (
+                      <AudioLines className="size-3" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block leading-tight">{item.label}</span>
+                    <span className="block text-[9px] leading-tight text-muted-foreground/60">
+                      {item.hint}
+                    </span>
+                  </span>
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setSpawnMenu(null)}
+                className="w-full border-t border-white/8 px-2.5 py-1 text-left text-[10px] text-muted-foreground transition hover:bg-white/5"
+              >
+                取消
+              </button>
+            </div>
+          );
+        })()}
+
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="删除节点"
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div
+            className="animate-spawn-pop glass-deep w-80 overflow-hidden rounded-lg border border-white/12 shadow-2xl shadow-black/50"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/8 px-3">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold">
+                <Trash2 className="size-3.5 text-destructive" />
+                删除节点
+              </span>
+              <button
+                type="button"
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10"
+                onClick={() => setDeleteTarget(null)}
+                aria-label="关闭"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+            <div className="px-3 py-3">
+              <p className="text-xs leading-relaxed text-foreground/90">
+                确定要删除「{deleteTarget.title}」节点吗？
+              </p>
+              <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+                关联的连线会一并移除；Agent 计划节点可通过「重置布局」恢复。
+              </p>
+            </div>
+            <div className="flex justify-end gap-1.5 border-t border-white/8 px-3 py-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setDeleteTarget(null)}
+              >
+                取消
+              </Button>
+              <Button
+                size="sm"
+                className="bg-destructive text-white hover:bg-destructive/90"
+                onClick={() => {
+                  deleteTarget.onConfirm();
+                  setDeleteTarget(null);
+                }}
+              >
+                确认删除
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mediaPreview && (
+        <div
+          className="fixed inset-0 z-[200] flex flex-col bg-black/90"
+          role="dialog"
+          aria-modal="true"
+          aria-label={mediaPreview.title || "预览"}
+        >
+          {/* Dimmer — click anywhere outside media to close */}
+          <button
+            type="button"
+            className="absolute inset-0 cursor-default"
+            aria-label="关闭预览"
+            onClick={() => setMediaPreview(null)}
+          />
+          <div className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-4 py-3">
+            <p className="min-w-0 truncate text-sm text-white/90">
+              {mediaPreview.title}
+            </p>
+            <button
+              type="button"
+              className="flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+              onClick={() => setMediaPreview(null)}
+              aria-label="关闭"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4">
+            {mediaPreview.kind === "video" ? (
+              <video
+                src={mediaPreview.url}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-full max-w-full rounded-lg shadow-2xl"
+              />
+            ) : (
+              <img
+                src={mediaPreview.url}
+                alt=""
+                className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+              />
+            )}
           </div>
         </div>
       )}

@@ -718,7 +718,7 @@ async def test_text_node_uses_content_instead_of_breakdown_prompt(monkeypatch):
     assert updated["content"] == breakdown
 
 
-async def test_agent_asks_for_style_before_running_image_node(monkeypatch):
+async def test_agent_style_is_optional_when_running_image_node(monkeypatch):
     node_id = "agent_image_style_gate"
     job = _canvas_job(
         [
@@ -740,31 +740,43 @@ async def test_agent_asks_for_style_before_running_image_node(monkeypatch):
         job_meta=job.meta,
         session=session,
     )
-    monkeypatch.setattr(
-        react_agent,
-        "chat_structured",
-        AsyncMock(
-            return_value=(
-                ReactDecision(
-                    action="tool",
-                    summary="执行生图节点",
-                    tool_name="canvas_run_node",
-                    tool_input={"node_id": node_id},
-                ),
-                {},
-            )
-        ),
+    decisions = iter(
+        [
+            ReactDecision(
+                action="tool",
+                summary="执行生图节点",
+                tool_name="canvas_run_node",
+                tool_input={"node_id": node_id},
+            ),
+            ReactDecision(
+                action="respond",
+                summary="生成完成",
+                message="图片已生成。",
+            ),
+        ]
     )
-    generate = AsyncMock()
-    monkeypatch.setattr(react_agent, "run_gen_image", generate)
+
+    async def fake_chat_structured(**_kwargs):
+        return next(decisions), {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat_structured)
+    runtime._execute = AsyncMock(  # type: ignore[method-assign]
+        return_value=(
+            {
+                "message": "图片已生成",
+                "nodes": job.meta["free_graph"]["nodes"],
+                "edges": [],
+            },
+            [],
+        )
+    )
 
     events = [event async for event in runtime.run()]
 
-    assert any(event.get("type") == "question" for event in events)
-    assert {event.get("type") for event in events} >= {"question", "done"}
-    assert events[-1] == {"type": "done", "status": "waiting"}
-    assert not any(event.get("type") == "tool.call" for event in events)
-    generate.assert_not_awaited()
+    assert any(event.get("type") == "trace" and event.get("stage") == "style" for event in events)
+    assert any(event.get("type") == "tool.call" for event in events)
+    assert not any(event.get("type") == "question" for event in events)
+    assert job.meta["free_graph"].get("styleLock") is None
 
 
 async def test_style_confirmation_is_persisted_to_graph():

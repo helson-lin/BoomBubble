@@ -38,6 +38,18 @@ _ASPECT_TO_SIZE: dict[str, str] = {
 }
 
 
+def optional_style_lock(style_lock: str | None, product_brief: dict[str, Any]) -> str:
+    """Resolve a style hint without making it a media-generation prerequisite.
+
+    Style locking is an Agent enhancement, not a free-node validation rule.
+    Legacy/default locks are ignored by ``has_explicit_style_lock`` so manual
+    canvas runs remain valid when the user has not chosen a visual language.
+    """
+
+    resolved = str(style_lock or product_brief.get("style_lock") or "").strip()
+    return resolved if has_explicit_style_lock(resolved) else ""
+
+
 def _is_public_http_url(uri: str) -> bool:
     """Return whether an HTTP URL is safe to hand to a third-party API.
 
@@ -147,11 +159,7 @@ async def run_gen_image(
     variant_count: int = 1,
 ) -> dict[str, Any]:
     settings = get_settings()
-    effective_style_lock = str(
-        style_lock or product_brief.get("style_lock") or ""
-    ).strip()
-    if not has_explicit_style_lock(effective_style_lock):
-        raise RuntimeError("生成前需要先确定项目统一画风")
+    effective_style_lock = optional_style_lock(style_lock, product_brief)
     model = image_model or resolve_image_model(product_brief=product_brief)
     parents = await _load_parent_image_bytes(parent_uris)
     client = get_image_client()
@@ -279,11 +287,7 @@ async def run_gen_video(
     variant_count: int = 1,
 ) -> dict[str, Any]:
     settings = get_settings()
-    effective_style_lock = str(
-        style_lock or product_brief.get("style_lock") or ""
-    ).strip()
-    if not has_explicit_style_lock(effective_style_lock):
-        raise RuntimeError("生成前需要先确定项目统一画风")
+    effective_style_lock = optional_style_lock(style_lock, product_brief)
     model = video_model or resolve_video_model(product_brief=product_brief)
     text = (prompt or "").strip() or "电商竖屏短视频，商品主体清晰，缓慢推进，无字幕水印"
     text = apply_style_lock(text, effective_style_lock)
