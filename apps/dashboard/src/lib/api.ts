@@ -153,18 +153,132 @@ export interface MediaModelsResponse {
   }
 }
 
+export interface MediaChannelItem {
+  id: string
+  label: string
+  protocol: string
+  capabilities: string[]
+  configured: boolean
+  available: boolean
+}
+
+export interface AuthUser {
+  id: string
+  username: string
+  role: string
+}
+
+export interface AuthResponse {
+  authenticated: boolean
+  user: AuthUser
+}
+
+export interface ProviderConfigItem {
+  provider: string
+  label: string
+  capability: "llm" | "image" | "video" | "tts"
+  version: number
+  enabled: boolean
+  is_default: boolean
+  configured: boolean
+  source: "database" | "environment"
+  base_url: string
+  default_model: string
+  models: string[]
+  api_key_masked: string
+  secret_id_masked: string
+  secret_key_masked: string
+  config: Record<string, unknown>
+  last_test_status?: "success" | "failed" | null
+  last_test_message?: string | null
+  last_test_at?: string | null
+  updated_at?: string | null
+}
+
+export interface ProviderConfigPatch {
+  enabled: boolean
+  is_default: boolean
+  base_url: string
+  default_model: string
+  models: string[]
+  api_key?: string
+  secret_id?: string
+  secret_key?: string
+  config?: Record<string, unknown>
+}
+
+export function getCurrentUser() {
+  return request<AuthResponse>("/api/v1/auth/me")
+}
+
+export function login(username: string, password: string) {
+  return request<AuthResponse>("/api/v1/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  })
+}
+
+export async function logout() {
+  await request<void>("/api/v1/auth/logout", { method: "POST" })
+}
+
 export function listMediaModels() {
   return request<MediaModelsResponse>("/api/v1/media-models")
+}
+
+export function listProviderConfigs() {
+  return request<{ configs: ProviderConfigItem[] }>(
+    "/api/v1/admin/provider-configs",
+  )
+}
+
+export function updateProviderConfig(
+  capability: ProviderConfigItem["capability"],
+  provider: string,
+  body: ProviderConfigPatch,
+) {
+  return request<ProviderConfigItem>(
+    `/api/v1/admin/provider-configs/${provider}/${capability}`,
+    { method: "PUT", body: JSON.stringify(body) },
+  )
+}
+
+export function testProviderConfig(
+  capability: ProviderConfigItem["capability"],
+  provider: string,
+) {
+  return request<{
+    status: "success" | "failed"
+    message: string
+    config: ProviderConfigItem
+  }>(`/api/v1/admin/provider-configs/${provider}/${capability}/test`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  })
+}
+
+export function deleteProviderConfig(
+  capability: ProviderConfigItem["capability"],
+  provider: string,
+) {
+  return request<void>(
+    `/api/v1/admin/provider-configs/${provider}/${capability}`,
+    { method: "DELETE" },
+  )
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
     },
   })
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("boombuble:auth-required"))
+  }
   if (!res.ok) {
     const text = await res.text()
     throw new Error(text || `${res.status} ${res.statusText}`)

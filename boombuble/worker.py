@@ -24,6 +24,7 @@ from boombuble.outbox import (
     record_task_dispatch,
     record_task_dispatches,
 )
+from boombuble.provider_config import provider_runtime_snapshot, refresh_provider_overrides
 from boombuble.schemas.enums import TaskName, TaskStatus
 
 log = get_logger(__name__)
@@ -173,6 +174,7 @@ async def run_pipeline_task(
     factory = get_session_factory()
 
     async with factory() as session:
+        await refresh_provider_overrides(session)
         orch = OrchestratorService(session)
         job = await orch.get_job(jid, with_details=False)
         if job is None:
@@ -226,6 +228,9 @@ async def run_pipeline_task(
             return {"ok": True, "skipped": True, "reason": str(exc)}
         if claimed_task.status == TaskStatus.SUCCESS.value:
             return {"ok": True, "skipped": True, "reason": "already_success"}
+        input_data["provider_config_snapshot"] = provider_runtime_snapshot()
+        claimed_task.input_json = input_data
+        await session.commit()
         lease_token = claimed_task.lease_token
         agent = _AGENTS.get(tname)
         if agent is None:

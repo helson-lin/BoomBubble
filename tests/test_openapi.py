@@ -28,6 +28,7 @@ def test_openapi_schema_exposes_all_documentation_surfaces():
         "media",
         "system",
         "auth",
+        "admin",
     }
     assert "/api/v1/video-jobs/{job_id}/agent-stream" in schema["paths"]
     stream = schema["paths"]["/api/v1/video-jobs/{job_id}/agent-stream"]["post"]

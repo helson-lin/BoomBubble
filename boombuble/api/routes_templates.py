@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from boombuble.api.deps import session_dep
 from boombuble.media.model_catalog import catalog_payload
+from boombuble.provider_config import refresh_provider_overrides
 from boombuble.templates import (
     instantiate_master_prompt,
     list_hooks,
@@ -73,6 +76,9 @@ async def apply_template_prompt(body: ApplyTemplateBody) -> dict:
     description="返回 LLM 多模态渠道、图片和视频模型目录、默认模型与能力信息。",
     response_description="媒体模型目录",
 )
-async def get_media_models() -> dict:
+async def get_media_models(
+    session: Annotated[AsyncSession, Depends(session_dep)],
+) -> dict:
     """Return LLM channels plus image/video models selectable per job."""
+    await refresh_provider_overrides(session)
     return catalog_payload()

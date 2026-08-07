@@ -163,6 +163,26 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
         "summary": "列出媒体模型",
         "description": "返回 LLM 多模态渠道、图片视频模型、能力和配置状态。",
     },
+    ("GET", "/api/v1/admin/provider-configs"): {
+        "operation_id": "listProviderConfigs",
+        "summary": "列出管理员渠道配置",
+        "description": "仅管理员可见；密钥只返回脱敏值。",
+    },
+    ("PUT", "/api/v1/admin/provider-configs/{capability}/{provider}"): {
+        "operation_id": "updateProviderConfig",
+        "summary": "保存管理员渠道配置",
+        "description": "仅管理员可修改；凭据加密存储并清理运行时缓存。",
+    },
+    ("DELETE", "/api/v1/admin/provider-configs/{capability}/{provider}"): {
+        "operation_id": "deleteProviderConfig",
+        "summary": "删除管理员渠道配置",
+        "description": "删除数据库覆盖并回退到环境变量配置。",
+    },
+    ("POST", "/api/v1/admin/provider-configs/{capability}/{provider}/test"): {
+        "operation_id": "testProviderConfig",
+        "summary": "测试渠道配置",
+        "description": "仅管理员可用；验证凭据和 LLM 连接状态。",
+    },
 }
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from boombuble.config import get_settings
+from boombuble.provider_config import effective_config, get_default_provider, provider_available
 
 Kind = Literal["image", "video"]
 
@@ -199,7 +200,12 @@ for _model in VIDEO_MODELS:
 
 
 def list_image_models() -> list[dict[str, Any]]:
-    default = get_settings().volc_image_model
+    settings = get_settings()
+    default_provider = get_default_provider("image", settings.image_provider)
+    default = (
+        effective_config(default_provider, "image").get("default_model")
+        or settings.volc_image_model
+    )
     out = []
     for m in IMAGE_MODELS:
         row = dict(m)
@@ -220,11 +226,12 @@ def list_image_models() -> list[dict[str, Any]]:
             },
         )
     s = get_settings()
-    for provider, model, label, best_for in (
+    for provider, fallback_model, label, best_for in (
         ("tencent", "hunyuan-image", "混元生图", "腾讯混元异步生图"),
         ("minimax", s.minimax_image_model, "MiniMax Image", "MiniMax 原生生图"),
         ("newapi", s.newapi_image_model, s.newapi_image_model, "NewAPI 图片生成兼容端点"),
     ):
+        model = effective_config(provider, "image").get("default_model") or fallback_model
         if model and _channel_configured(provider, kind="image") and not any(
             row["id"] == model and row.get("provider") == provider for row in out
         ):
@@ -236,17 +243,58 @@ def list_image_models() -> list[dict[str, Any]]:
                     "tier": "channel",
                     "best_for": best_for,
                     "provider": provider,
-                    "is_default": False,
+                    "is_default": model == default,
                     "supports_reference_images": provider
                     in {"volcengine", "tencent", "newapi"},
                     "max_reference_images": 1,
+                }
+            )
+        configured = effective_config(provider, "image")
+        for custom_model in configured.get("models") or []:
+            if not any(
+                row["id"] == custom_model and row.get("provider") == provider
+                for row in out
+            ):
+                out.append(
+                    {
+                        "id": custom_model,
+                        "label": custom_model,
+                        "family": "custom",
+                        "tier": "channel",
+                        "best_for": f"{label or provider} 管理员配置",
+                        "provider": provider,
+                        "is_default": custom_model == default,
+                        "supports_reference_images": provider
+                        in {"volcengine", "tencent", "newapi"},
+                        "max_reference_images": 1,
+                    }
+                )
+    volc_config = effective_config("volcengine", "image")
+    for custom_model in volc_config.get("models") or []:
+        if not any(row["id"] == custom_model for row in out):
+            out.append(
+                {
+                    "id": custom_model,
+                    "label": custom_model,
+                    "family": "custom",
+                    "tier": "channel",
+                    "best_for": "火山方舟管理员配置",
+                    "provider": "volcengine",
+                    "is_default": custom_model == default,
+                    "supports_reference_images": True,
+                    "max_reference_images": 4,
                 }
             )
     return out
 
 
 def list_video_models() -> list[dict[str, Any]]:
-    default = get_settings().volc_video_model
+    settings = get_settings()
+    default_provider = get_default_provider("video", settings.video_provider)
+    default = (
+        effective_config(default_provider, "video").get("default_model")
+        or settings.volc_video_model
+    )
     out = []
     for m in VIDEO_MODELS:
         row = dict(m)
@@ -270,16 +318,20 @@ def list_video_models() -> list[dict[str, Any]]:
             },
         )
     s = get_settings()
+    minimax_model = (
+        effective_config("minimax", "video").get("default_model")
+        or s.minimax_video_model
+    )
     if _channel_configured("minimax", kind="video"):
         out.append(
             {
-                "id": s.minimax_video_model,
+                "id": minimax_model,
                 "label": "MiniMax Hailuo",
                 "family": "hailuo",
                 "tier": "channel",
                 "best_for": "MiniMax 图生视频",
                 "provider": "minimax",
-                "is_default": False,
+                "is_default": minimax_model == default,
                 "duration_min": 6,
                 "duration_max": 10,
                 "resolutions": ["768P", "1080P"],
@@ -288,6 +340,49 @@ def list_video_models() -> list[dict[str, Any]]:
                 "max_reference_images": 1,
             }
         )
+        minimax_config = effective_config("minimax", "video")
+        for custom_model in minimax_config.get("models") or []:
+            if not any(
+                row["id"] == custom_model and row.get("provider") == "minimax"
+                for row in out
+            ):
+                out.append(
+                    {
+                        "id": custom_model,
+                        "label": custom_model,
+                        "family": "hailuo",
+                        "tier": "channel",
+                        "best_for": "MiniMax 管理员配置",
+                        "provider": "minimax",
+                        "is_default": custom_model == default,
+                        "duration_min": 6,
+                        "duration_max": 10,
+                        "resolutions": ["768P", "1080P"],
+                        "modes": ["first_frame"],
+                        "supports_reference_images": True,
+                        "max_reference_images": 1,
+                    }
+                )
+    volc_config = effective_config("volcengine", "video")
+    for custom_model in volc_config.get("models") or []:
+        if not any(row["id"] == custom_model for row in out):
+            out.append(
+                {
+                    "id": custom_model,
+                    "label": custom_model,
+                    "family": "custom",
+                    "tier": "channel",
+                    "best_for": "火山方舟管理员配置",
+                    "provider": "volcengine",
+                    "is_default": custom_model == default,
+                    "duration_min": 4,
+                    "duration_max": 15,
+                    "resolutions": ["720p", "1080p"],
+                    "modes": ["first_frame", "last_frame", "reference"],
+                    "supports_reference_images": True,
+                    "max_reference_images": 9,
+                }
+            )
     return out
 
 
@@ -296,51 +391,64 @@ def catalog_payload() -> dict[str, Any]:
     llm_channels: list[dict[str, Any]] = []
     for item in LLM_CHANNELS:
         channel = dict(item)
-        base_url, api_key, model = s.resolved_llm(str(item["id"]))
+        config = effective_config(str(item["id"]), "llm")
+        base_url = config.get("base_url", "")
+        model = config.get("default_model", "")
         channel["base_url"] = base_url
         channel["model"] = model
         channel["models"] = [model] if model else []
-        channel["configured"] = bool(base_url and api_key and model)
-        channel["is_default"] = item["id"] == s.llm_provider
+        channel["configured"] = bool(config.get("configured"))
+        channel["available"] = provider_available(str(item["id"]), "llm")
+        channel["is_default"] = item["id"] == get_default_provider("llm", s.llm_provider)
         # Metadata only: never expose API keys to the dashboard.
-        llm_channels.append(channel)
+        if channel["available"]:
+            llm_channels.append(channel)
+    default_llm_provider = get_default_provider("llm", s.llm_provider)
+    default_llm_config = effective_config(default_llm_provider, "llm")
+    image_models = [
+        item
+        for item in list_image_models()
+        if provider_available(str(item.get("provider") or "volcengine"), "image")
+    ]
+    video_models = [
+        item
+        for item in list_video_models()
+        if provider_available(str(item.get("provider") or "volcengine"), "video")
+    ]
     return {
         "llm": {
             "channels": llm_channels,
-            "default_provider": s.llm_provider,
-            "default_model": s.resolved_llm()[2],
+            "default_provider": default_llm_provider,
+            "default_model": default_llm_config.get("default_model") or s.resolved_llm()[2],
         },
-        "image_models": list_image_models(),
-        "video_models": list_video_models(),
+        "image_models": image_models,
+        "video_models": video_models,
         "image_channels": list_image_channels(),
         "video_channels": list_video_channels(),
         "defaults": {
-            "image_model": s.volc_image_model,
-            "video_model": s.volc_video_model,
+            "image_model": effective_config(
+                get_default_provider("image", s.image_provider), "image"
+            ).get("default_model")
+            or s.volc_image_model,
+            "video_model": effective_config(
+                get_default_provider("video", s.video_provider), "video"
+            ).get("default_model")
+            or s.volc_video_model,
         },
     }
 
 
 def _channel_configured(provider: str, *, kind: Kind) -> bool:
-    s = get_settings()
-    if provider == "volcengine":
-        return bool(s.volc_ark_api_key or s.volc_llm_api_key)
-    if provider == "tencent":
-        return bool(s.tencent_secret_id and s.tencent_secret_key)
-    if provider == "minimax":
-        return bool(s.minimax_llm_api_key)
-    if provider == "newapi":
-        return bool(
-            s.newapi_llm_api_key
-            and s.newapi_llm_base_url
-            and s.newapi_image_model
-        )
-    return False
+    return provider_available(provider, kind)
 
 
 def _list_media_channels(kind: Kind) -> list[dict[str, Any]]:
     return [
-        {**item, "configured": _channel_configured(provider, kind=kind)}
+        {
+            **item,
+            "configured": _channel_configured(provider, kind=kind),
+            "available": True,
+        }
         for provider, item in MEDIA_CHANNELS[kind].items()
         if _channel_configured(provider, kind=kind)
     ]

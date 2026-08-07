@@ -8,6 +8,7 @@ from boombuble.config import get_settings
 from boombuble.llm.base import LLMClient
 from boombuble.llm.openai_compatible import OpenAICompatibleClient
 from boombuble.logging_setup import get_logger
+from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
 
 log = get_logger(__name__)
 
@@ -15,8 +16,14 @@ log = get_logger(__name__)
 @lru_cache
 def get_llm_client(provider: str | None = None) -> LLMClient:
     settings = get_settings()
-    selected_provider = (provider or settings.llm_provider).strip().lower()
-    base_url, api_key, model = settings.resolved_llm(selected_provider)
+    selected_provider = (
+        provider or get_default_provider("llm", settings.llm_provider)
+    ).strip().lower()
+    config = effective_config(selected_provider, "llm")
+    ensure_enabled(selected_provider, "llm")
+    base_url = config["base_url"]
+    api_key = config["api_key"]
+    model = config["default_model"]
 
     log.info(
         "llm_client_init",

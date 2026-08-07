@@ -1,9 +1,9 @@
 import { useState } from "react"
-import { FolderKanban, Images, type LucideIcon } from "lucide-react"
+import { FolderKanban, Images, Settings2, type LucideIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
-export type NavKey = "projects" | "assets" | "canvas"
+export type NavKey = "projects" | "assets" | "settings" | "canvas"
 
 const ITEMS: {
   key: NavKey
@@ -23,6 +23,12 @@ const ITEMS: {
     icon: Images,
     description: "上传的参考图",
   },
+  {
+    key: "settings",
+    label: "设置",
+    icon: Settings2,
+    description: "模型渠道与系统配置",
+  },
 ]
 
 /**
@@ -31,9 +37,11 @@ const ITEMS: {
 export function AppSidebar({
   active,
   onSelect,
+  showSettings = false,
 }: {
   active: NavKey
   onSelect: (key: NavKey) => void
+  showSettings?: boolean
 }) {
   const [open, setOpen] = useState(false)
 
@@ -61,7 +69,7 @@ export function AppSidebar({
         {/* Peek tab when collapsed */}
         <div
           className={cn(
-            "pointer-events-none absolute left-0 top-1/2 h-16 w-1 -translate-y-1/2 rounded-r-full bg-primary/70 transition-opacity duration-300",
+            "pointer-events-none absolute left-0 top-1/2 h-16 w-1 -translate-y-1/2 rounded-r-md bg-primary/70 transition-opacity duration-300",
             open ? "opacity-0" : "opacity-100",
           )}
           aria-hidden
@@ -69,14 +77,14 @@ export function AppSidebar({
 
         <nav
           className={cn(
-            "glass flex flex-col items-center gap-1.5 rounded-full p-1.5",
+            "glass flex flex-col items-center gap-1.5 rounded-xl p-1.5",
             "origin-left transition-all duration-300 ease-out",
             open
               ? "translate-x-0 scale-100 opacity-100 shadow-[0_12px_40px_oklch(0_0_0/0.45)]"
               : "-translate-x-[calc(100%-10px)] scale-[0.92] opacity-70",
           )}
         >
-          {ITEMS.map((item) => {
+          {ITEMS.filter((item) => item.key !== "settings" || showSettings).map((item) => {
             const Icon = item.icon
             const on = active === item.key
             return (
@@ -88,7 +96,7 @@ export function AppSidebar({
                 aria-current={on ? "page" : undefined}
                 onClick={() => onSelect(item.key)}
                 className={cn(
-                  "flex flex-col items-center justify-center rounded-full transition",
+                  "flex flex-col items-center justify-center rounded-lg transition",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   open ? "size-11" : "size-9",
                   on

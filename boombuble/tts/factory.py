@@ -6,6 +6,7 @@ from functools import lru_cache
 
 from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
+from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
 from boombuble.tts.base import TTSProvider
 from boombuble.tts.tencent import TencentTTSProvider
 
@@ -15,19 +16,25 @@ log = get_logger(__name__)
 @lru_cache
 def get_tts_provider() -> TTSProvider:
     settings = get_settings()
-    provider = settings.tts_provider
+    provider = get_default_provider("tts", settings.tts_provider)
+    config = effective_config(provider, "tts")
+    ensure_enabled(provider, "tts")
     log.info("tts_provider_init", provider=provider)
 
     if provider == "tencent":
-        if not settings.tencent_secret_id or not settings.tencent_secret_key:
+        if not config.get("secret_id") or not config.get("secret_key"):
             raise RuntimeError(
                 "TTS_PROVIDER=tencent but TENCENT_SECRET_ID / TENCENT_SECRET_KEY missing"
             )
         return TencentTTSProvider(
-            secret_id=settings.tencent_secret_id,
-            secret_key=settings.tencent_secret_key,
-            voice_type=settings.tencent_tts_voice_type,
-            region=settings.tencent_tts_region,
+            secret_id=config.get("secret_id") or settings.tencent_secret_id,
+            secret_key=config.get("secret_key") or settings.tencent_secret_key,
+            voice_type=int(
+                config.get("config", {}).get("voice_type")
+                or config.get("default_model")
+                or settings.tencent_tts_voice_type
+            ),
+            region=config.get("config", {}).get("region") or settings.tencent_tts_region,
             codec=settings.tencent_tts_codec,
             sample_rate=settings.tencent_tts_sample_rate,
             speed=settings.tencent_tts_speed,

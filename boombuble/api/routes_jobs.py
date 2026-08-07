@@ -35,6 +35,7 @@ from boombuble.orchestrator.canvas import CanvasService
 from boombuble.orchestrator.dag import parallel_siblings
 from boombuble.orchestrator.service import OrchestratorService
 from boombuble.outbox import dispatch_pending_events, record_task_dispatches
+from boombuble.provider_config import provider_runtime_snapshot, refresh_provider_overrides
 from boombuble.schemas.api import (
     AgentMessageRequest,
     ArtifactOut,
@@ -290,6 +291,7 @@ async def create_video_job(
     session: Annotated[AsyncSession, Depends(session_dep)],
     user: Annotated[UserOut, Depends(current_user)],
 ) -> CreateVideoJobResponse:
+    await refresh_provider_overrides(session)
     if body.product is not None:
         product_uris = [
             *body.product.assets.images,
@@ -365,6 +367,7 @@ async def stream_agent_message(
     jid = _parse_job_id(job_id)
     orch = OrchestratorService(session)
     job = await get_authorized_job(session, jid, user, write=True, with_details=False)
+    await refresh_provider_overrides(session)
     meta = dict(job.meta or {})
     if meta.get("work_mode") != "agent":
         raise HTTPException(status_code=400, detail="job is not an agent project")
@@ -445,19 +448,19 @@ async def stream_agent_message(
         )
         session.add(user_message)
         await session.flush()
+        llm_snapshot = provider_runtime_snapshot()["llm"]
         agent_run = AgentRun(
             project_id=job.project_id,
             conversation_id=conversation.id,
             message_id=user_message.id,
             status="running",
-            provider=str(meta.get("llm_provider") or get_settings().llm_provider),
+            provider=str(meta.get("llm_provider") or llm_snapshot["provider"]),
             model=(
                 str(meta.get("llm_model") or "").strip()
-                or get_settings().resolved_llm(
-                    str(meta.get("llm_provider") or get_settings().llm_provider)
-                )[2]
+                or str(llm_snapshot.get("model") or "")
                 or None
             ),
+            config_version=int(llm_snapshot.get("config_version") or 0),
         )
         session.add(agent_run)
         await session.flush()
@@ -616,6 +619,7 @@ async def run_free_node(
 
     jid = _parse_job_id(job_id)
     job = await get_authorized_job(session, jid, user, write=True)
+    await refresh_provider_overrides(session)
     meta = job.meta if isinstance(job.meta, dict) else {}
     # Free nodes run on any canvas job (agent / free); legacy pipeline jobs stay closed.
     if (meta.get("work_mode") or "pipeline") == "pipeline":

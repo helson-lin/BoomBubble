@@ -76,6 +76,7 @@ import {
 import { AppSidebar, type NavKey } from "@/components/shell/AppSidebar";
 import { AssetsPanel } from "@/components/shell/AssetsPanel";
 import { ProjectsPanel } from "@/components/shell/ProjectsPanel";
+import { ProviderSettingsPanel } from "@/components/shell/ProviderSettingsPanel";
 import type { ReferenceStackItem } from "@/components/ui/reference-stack";
 import {
   artifactContentUrl,
@@ -92,6 +93,7 @@ import {
   listAssets,
   listProjects,
   listMediaModels,
+  listProviderConfigs,
   listTemplates,
   mediaUriUrl,
   renameVideoJob,
@@ -106,6 +108,7 @@ import {
   type JobStatusResponse,
   type MediaModelItem,
   type MediaChannelItem,
+  type ProviderConfigItem,
   type ProjectSummary,
   type TaskSummary,
   type TemplateItem,
@@ -411,6 +414,7 @@ function resolveNodeStatus(
 
 function navFromPath(pathname: string): NavKey {
   if (pathname.startsWith("/assets")) return "assets";
+  if (pathname.startsWith("/settings")) return "settings";
   // /projects/:id or /projects/new → smart canvas
   if (/^\/projects\/[^/]+/.test(pathname)) return "canvas";
   return "projects";
@@ -447,6 +451,14 @@ export default function App() {
       />
       <Route
         path="/assets"
+        element={
+          <AuthGate>
+            <DashboardShell />
+          </AuthGate>
+        }
+      />
+      <Route
+        path="/settings/providers"
         element={
           <AuthGate>
             <DashboardShell />
@@ -641,6 +653,7 @@ function DashboardShell() {
     error?: string;
   }>({ ok: false });
   const [loggingOut, setLoggingOut] = useState(false);
+  const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const [agentQuestions, setAgentQuestions] = useState<string[]>([]);
@@ -682,6 +695,8 @@ function DashboardShell() {
   const [videoChannelOptions, setVideoChannelOptions] = useState<
     MediaChannelItem[]
   >([]);
+  const [providerConfigs, setProviderConfigs] = useState<ProviderConfigItem[]>([]);
+  const [providerConfigsLoading, setProviderConfigsLoading] = useState(false);
   /** Path B: UGC master prompts for free-canvas gen_video presets */
   const [ugcTemplates, setUgcTemplates] = useState<TemplateItem[]>([]);
   const [selectedFreeNode, setSelectedFreeNode] = useState<string | null>(null);
@@ -1895,11 +1910,47 @@ function DashboardShell() {
     }
   }, []);
 
+  const refreshProviderConfigs = useCallback(async () => {
+    setProviderConfigsLoading(true);
+    try {
+      const res = await listProviderConfigs();
+      setProviderConfigs(res.configs || []);
+      const mediaModels = await listMediaModels();
+      setImageModelOptions(mediaModels.image_models || []);
+      setVideoModelOptions(mediaModels.video_models || []);
+      setImageChannelOptions(mediaModels.image_channels || []);
+      setVideoChannelOptions(mediaModels.video_channels || []);
+      setForm((prev) => ({
+        ...prev,
+        image_model:
+          prev.image_model || mediaModels.defaults?.image_model || prev.image_model,
+        video_model:
+          prev.video_model || mediaModels.defaults?.video_model || prev.video_model,
+      }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setProviderConfigsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void refreshHealth();
     const t = window.setInterval(() => void refreshHealth(), 10000);
     return () => window.clearInterval(t);
   }, [refreshHealth]);
+
+  useEffect(() => {
+    getCurrentUser()
+      .then((response) => setCurrentUserRole(response.user.role))
+      .catch(() => setCurrentUserRole(null));
+  }, []);
+
+  useEffect(() => {
+    if (nav === "settings" && currentUserRole && currentUserRole !== "admin") {
+      navigate("/projects", { replace: true });
+    }
+  }, [currentUserRole, navigate, nav]);
 
   useEffect(() => {
     void listTemplates()
@@ -1942,7 +1993,10 @@ function DashboardShell() {
   useEffect(() => {
     if (nav === "projects") void refreshProjects();
     if (nav === "assets") void refreshAssets();
-  }, [nav, refreshProjects, refreshAssets]);
+    if (nav === "settings" && currentUserRole === "admin") {
+      void refreshProviderConfigs();
+    }
+  }, [currentUserRole, nav, refreshProjects, refreshAssets, refreshProviderConfigs]);
 
   // Sync job from URL — survives refresh
   useEffect(() => {
@@ -2501,11 +2555,14 @@ function DashboardShell() {
 
       <AppSidebar
         active={nav === "canvas" ? "projects" : nav}
+        showSettings={currentUserRole === "admin"}
         onSelect={(key) => {
           if (key === "projects") {
             navigate("/projects");
           } else if (key === "assets") {
             navigate("/assets");
+          } else if (key === "settings") {
+            navigate("/settings/providers");
           }
         }}
       />
@@ -2569,7 +2626,9 @@ function DashboardShell() {
                   ? "项目"
                   : nav === "assets"
                     ? "资产"
-                    : "智能画布"}
+                    : nav === "settings"
+                      ? "设置"
+                      : "智能画布"}
               </h1>
             )}
             <p className="text-[11px] text-muted-foreground">
@@ -2577,6 +2636,8 @@ function DashboardShell() {
                 ? "管理全部成片任务"
                 : nav === "assets"
                   ? "浏览上传的参考素材"
+                  : nav === "settings"
+                    ? "管理模型渠道与服务凭据"
                   : ""}
             </p>
           </div>
@@ -2637,6 +2698,17 @@ function DashboardShell() {
               onRefresh={() => void refreshAssets()}
               onOpenProject={(id) => void openProject(id)}
               onDelete={handleDeleteAsset}
+            />
+          </div>
+        </div>
+      )}
+      {nav === "settings" && (
+        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
+          <div className="glass h-full overflow-hidden rounded-lg">
+            <ProviderSettingsPanel
+              items={providerConfigs}
+              loading={providerConfigsLoading}
+              onReload={refreshProviderConfigs}
             />
           </div>
         </div>

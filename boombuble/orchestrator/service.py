@@ -90,6 +90,7 @@ class OrchestratorService:
 
         from boombuble.config import get_settings
         from boombuble.pipeline_options import resolve_image_model, resolve_video_model
+        from boombuble.provider_config import provider_runtime_snapshot
         from boombuble.templates import resolve_hook_type, resolve_template_id
 
         # Normalize template onto brief so all agents share one source of truth
@@ -188,6 +189,7 @@ class OrchestratorService:
                 "llm_provider": req.llm_provider,
                 "llm_model": req.llm_model,
                 "work_mode": work_mode,
+                "providers": provider_runtime_snapshot(),
             },
         )
         self.session.add(run)

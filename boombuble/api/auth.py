@@ -144,6 +144,14 @@ async def current_user(
     return UserOut(id=str(user.id), username=user.username, role=user.role)
 
 
+def require_admin(user: Annotated[UserOut, Depends(current_user)]) -> UserOut:
+    """Require the global administrator role for system-level settings."""
+
+    if user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅管理员可操作")
+    return user
+
+
 @router.post(
     "/login",
     response_model=AuthResponse,

@@ -1,0 +1,369 @@
+"""Admin-only provider configuration API."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from boombuble.api.auth import UserOut, require_admin
+from boombuble.api.authorization import audit
+from boombuble.api.deps import session_dep
+from boombuble.db.models import ProviderConfig
+from boombuble.llm.base import ChatMessage
+from boombuble.llm.openai_compatible import OpenAICompatibleClient
+from boombuble.provider_config import (
+    PROVIDER_DEFINITIONS,
+    clear_provider_overrides,
+    clear_runtime_caches,
+    definition,
+    effective_config,
+    encrypt_secret,
+    masked_secret,
+    provider_available,
+    refresh_provider_overrides,
+)
+
+router = APIRouter(prefix="/api/v1/admin/provider-configs", tags=["admin"])
+_SECRET_CONFIG_KEY_PARTS = ("secret", "token", "password", "api_key", "apikey")
+
+
+class ProviderConfigPatch(BaseModel):
+    enabled: bool = True
+    is_default: bool = False
+    base_url: str = Field(default="", max_length=1000)
+    default_model: str = Field(default="", max_length=300)
+    models: list[str] = Field(default_factory=list, max_length=50)
+    api_key: str | None = Field(default=None, max_length=1000)
+    secret_id: str | None = Field(default=None, max_length=300)
+    secret_key: str | None = Field(default=None, max_length=1000)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+def _validate_key(provider: str, capability: str) -> None:
+    if not any(
+        item["provider"] == provider and item["capability"] == capability
+        for item in PROVIDER_DEFINITIONS
+    ):
+        raise HTTPException(status_code=404, detail="不支持的渠道或能力")
+
+
+def _validate_public_config(config: dict[str, Any]) -> None:
+    """Keep credentials out of the plaintext JSON extension field."""
+
+    def walk(value: Any) -> bool:
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                normalized = str(key).strip().lower().replace("-", "_")
+                if any(part in normalized for part in _SECRET_CONFIG_KEY_PARTS):
+                    return False
+                if not walk(nested):
+                    return False
+        elif isinstance(value, list):
+            return all(walk(item) for item in value)
+        return True
+
+    if not walk(config):
+        raise HTTPException(
+            status_code=422,
+            detail="敏感凭据必须使用专用的 API Key / Secret 字段保存",
+        )
+
+
+def _public_row(provider: str, capability: str, row: ProviderConfig | None) -> dict[str, Any]:
+    env = effective_config(provider, capability)
+    stored = row is not None
+    return {
+        **definition(provider, capability),
+        "enabled": row.enabled if row else env.get("configured", False),
+        "version": row.version if row else 0,
+        "is_default": row.is_default if row else bool(env.get("is_default")),
+        "configured": bool(env.get("configured")),
+        "available": provider_available(provider, capability),
+        "source": "database" if stored else "environment",
+        "base_url": row.base_url if row and row.base_url else env.get("base_url", ""),
+        "default_model": (
+            row.default_model if row and row.default_model else env.get("default_model", "")
+        ),
+        "models": (
+            list(row.models_json or [])
+            if row and row.models_json
+            else [env["default_model"]]
+            if env.get("default_model")
+            else []
+        ),
+        "api_key_masked": masked_secret(env.get("api_key", "")),
+        "secret_id_masked": masked_secret(env.get("secret_id", "")),
+        "secret_key_masked": masked_secret(env.get("secret_key", "")),
+        "config": {**env.get("config", {}), **(dict(row.config_json or {}) if row else {})},
+        "last_test_status": row.last_test_status if row else None,
+        "last_test_message": row.last_test_message if row else None,
+        "last_test_at": row.last_test_at if row else None,
+        "updated_at": row.updated_at if row else None,
+    }
+
+
+async def _get_row(session: AsyncSession, provider: str, capability: str) -> ProviderConfig | None:
+    return await session.scalar(
+        select(ProviderConfig).where(
+            ProviderConfig.provider == provider,
+            ProviderConfig.capability == capability,
+        )
+    )
+
+
+@router.get("")
+async def list_provider_configs(
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    _: Annotated[UserOut, Depends(require_admin)],
+) -> dict[str, Any]:
+    await refresh_provider_overrides(session)
+    rows = (
+        await session.execute(
+            select(ProviderConfig).order_by(
+                ProviderConfig.capability, ProviderConfig.provider
+            )
+        )
+    ).scalars().all()
+    by_key = {(row.provider, row.capability): row for row in rows}
+    return {
+        "configs": [
+            _public_row(
+                item["provider"],
+                item["capability"],
+                by_key.get((item["provider"], item["capability"])),
+            )
+            for item in PROVIDER_DEFINITIONS
+        ]
+    }
+
+
+@router.put("/{provider}/{capability}")
+async def update_provider_config(
+    capability: str,
+    provider: str,
+    body: ProviderConfigPatch,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(require_admin)],
+) -> dict[str, Any]:
+    capability = capability.strip().lower()
+    provider = provider.strip().lower()
+    _validate_key(provider, capability)
+    _validate_public_config(body.config)
+    row = await _get_row(session, provider, capability)
+    if row is None:
+        row = ProviderConfig(
+            provider=provider,
+            capability=capability,
+            created_by_user_id=uuid.UUID(user.id),
+        )
+        session.add(row)
+    else:
+        row.version = int(row.version or 0) + 1
+    row.enabled = body.enabled
+    row.is_default = body.is_default
+    row.base_url = body.base_url.strip() or None
+    row.default_model = body.default_model.strip() or None
+    row.models_json = [str(item).strip() for item in body.models if str(item).strip()]
+    row.config_json = dict(body.config or {})
+    # Any saved change invalidates the previous verification. The channel is
+    # advertised to canvas users again only after a fresh connection test.
+    row.last_test_status = None
+    row.last_test_message = None
+    row.last_test_at = None
+    if body.api_key is not None and body.api_key.strip():
+        row.api_key_ciphertext = encrypt_secret(body.api_key.strip())
+    if body.secret_id is not None and body.secret_id.strip():
+        row.secret_id_ciphertext = encrypt_secret(body.secret_id.strip())
+    if body.secret_key is not None and body.secret_key.strip():
+        row.secret_key_ciphertext = encrypt_secret(body.secret_key.strip())
+    row.updated_by_user_id = uuid.UUID(user.id)
+    if body.is_default:
+        await session.execute(
+            ProviderConfig.__table__.update()
+            .where(
+                ProviderConfig.capability == capability,
+                ProviderConfig.provider != provider,
+            )
+            .values(is_default=False)
+        )
+    await session.flush()
+    await audit(
+        session,
+        action="provider_config.update",
+        user=user,
+        resource_type="provider_config",
+        resource_id=row.id,
+        detail={"provider": provider, "capability": capability, "enabled": body.enabled},
+    )
+    await session.commit()
+    clear_provider_overrides()
+    await refresh_provider_overrides(session)
+    clear_runtime_caches()
+    row = await _get_row(session, provider, capability)
+    return _public_row(provider, capability, row)
+
+
+@router.delete("/{provider}/{capability}", status_code=204)
+async def delete_provider_config(
+    capability: str,
+    provider: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(require_admin)],
+) -> None:
+    capability = capability.strip().lower()
+    provider = provider.strip().lower()
+    _validate_key(provider, capability)
+    row = await _get_row(session, provider, capability)
+    if row is not None:
+        await audit(
+            session,
+            action="provider_config.delete",
+            user=user,
+            resource_type="provider_config",
+            resource_id=row.id,
+            detail={"provider": provider, "capability": capability},
+        )
+        await session.delete(row)
+        await session.commit()
+    clear_provider_overrides()
+    await refresh_provider_overrides(session)
+    clear_runtime_caches()
+
+
+async def _test_llm(config: dict[str, Any]) -> str:
+    client = OpenAICompatibleClient(
+        base_url=config.get("base_url", ""),
+        api_key=config.get("api_key", ""),
+        model=config.get("default_model", ""),
+        provider="admin-test",
+        supports_multimodal=True,
+        timeout_sec=30,
+        max_http_retries=1,
+    )
+    response = await client.chat(
+        [ChatMessage(role="user", content="仅回复：连接成功")],
+        temperature=0,
+        response_format_json=False,
+    )
+    return response.content[:120]
+
+
+async def _test_bearer_endpoint(provider: str, config: dict[str, Any]) -> str:
+    base_url = str(config.get("base_url") or "").rstrip("/")
+    api_key = str(config.get("api_key") or "")
+    if not base_url or not api_key:
+        raise RuntimeError("缺少 Base URL 或 API Key")
+    if provider == "minimax":
+        api_root = base_url[:-3] if base_url.endswith("/v1") else base_url
+        url = f"{api_root}/v1/files/retrieve"
+        params = {"file_id": "provider-config-connection-test"}
+    else:
+        url = f"{base_url}/models"
+        params = None
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(
+            url,
+            params=params,
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+    if not response.is_success:
+        if response.status_code in (401, 403):
+            raise RuntimeError("渠道拒绝了当前 API Key")
+        if provider != "minimax" or response.status_code >= 500:
+            raise RuntimeError(f"渠道模型端点不可用（HTTP {response.status_code}）")
+    if provider == "minimax":
+        try:
+            status_code = int((response.json().get("base_resp") or {}).get("status_code") or 0)
+        except (AttributeError, TypeError, ValueError):
+            status_code = 0
+        if status_code == 1004:
+            raise RuntimeError("MiniMax 拒绝了当前 API Key")
+    return f"渠道端点与凭据可访问（HTTP {response.status_code}）"
+
+
+@router.post("/{provider}/{capability}/test")
+async def test_provider_config(
+    capability: str,
+    provider: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(require_admin)],
+) -> dict[str, Any]:
+    capability = capability.strip().lower()
+    provider = provider.strip().lower()
+    _validate_key(provider, capability)
+    await refresh_provider_overrides(session)
+    config = effective_config(provider, capability)
+    try:
+        if capability == "llm":
+            message = await _test_llm(config)
+        elif capability == "tts" and provider == "tencent":
+            if not config.get("secret_id") or not config.get("secret_key"):
+                raise RuntimeError("缺少 Secret ID / Secret Key")
+            from boombuble.config import get_settings
+            from boombuble.tts.tencent import TencentTTSProvider
+
+            settings = get_settings()
+            client = TencentTTSProvider(
+                secret_id=config["secret_id"],
+                secret_key=config["secret_key"],
+                voice_type=int(
+                    config.get("config", {}).get("voice_type")
+                    or config.get("default_model")
+                    or settings.tencent_tts_voice_type
+                ),
+                region=config.get("config", {}).get("region")
+                or settings.tencent_tts_region,
+                timeout_sec=30,
+            )
+            result = await client.synthesize("连接测试")
+            message = f"腾讯云 TTS 连接成功（音色 {result.voice_id}）"
+        elif provider == "tencent":
+            if not config.get("secret_id") or not config.get("secret_key"):
+                raise RuntimeError("缺少 Secret ID / Secret Key")
+            from boombuble.media.tencent_image import TencentHunyuanImageClient
+
+            client = TencentHunyuanImageClient(
+                secret_id=config["secret_id"],
+                secret_key=config["secret_key"],
+                base_url=config.get("base_url") or "https://hunyuan.tencentcloudapi.com",
+                region=config.get("config", {}).get("region") or "ap-guangzhou",
+                version=config.get("config", {}).get("version") or "2023-09-01",
+                timeout_sec=20,
+            )
+            try:
+                await client._call("QueryHunyuanImageJob", {"JobId": "provider-config-test"})
+            except RuntimeError as exc:
+                error = str(exc)
+                if "AuthFailure" in error or "Unauthorized" in error:
+                    raise
+            message = "腾讯混元端点与凭据可用"
+        else:
+            message = await _test_bearer_endpoint(provider, config)
+        status = "success"
+    except Exception as exc:  # noqa: BLE001
+        status = "failed"
+        message = str(exc)[:240]
+    row = await _get_row(session, provider, capability)
+    if row is not None:
+        row.last_test_status = status
+        row.last_test_message = message
+        row.last_test_at = datetime.now(UTC)
+        await audit(
+            session,
+            action="provider_config.test",
+            user=user,
+            resource_type="provider_config",
+            resource_id=row.id,
+            detail={"provider": provider, "capability": capability, "status": status},
+        )
+        await session.commit()
+        await refresh_provider_overrides(session)
+        row = await _get_row(session, provider, capability)
+    return {"status": status, "message": message, "config": _public_row(provider, capability, row)}

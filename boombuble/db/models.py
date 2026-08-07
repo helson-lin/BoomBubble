@@ -55,6 +55,61 @@ class User(Base):
     sessions: Mapped[list[UserSession]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    provider_configs: Mapped[list[ProviderConfig]] = relationship(
+        back_populates="updated_by_user", foreign_keys="ProviderConfig.updated_by_user_id"
+    )
+    created_provider_configs: Mapped[list[ProviderConfig]] = relationship(
+        back_populates="created_by_user", foreign_keys="ProviderConfig.created_by_user_id"
+    )
+
+
+class ProviderConfig(Base):
+    """Admin-managed provider settings with encrypted credential fields."""
+
+    __tablename__ = "provider_configs"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "capability", name="uq_provider_configs_provider_capability"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    capability: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    default_model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    models_json: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # Values are encrypted before persistence. Plaintext credentials never
+    # leave the admin request handler or appear in response payloads.
+    api_key_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    secret_id_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    secret_key_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    last_test_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_test_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    created_by_user: Mapped[User | None] = relationship(
+        back_populates="created_provider_configs", foreign_keys=[created_by_user_id]
+    )
+    updated_by_user: Mapped[User | None] = relationship(
+        back_populates="provider_configs", foreign_keys=[updated_by_user_id]
+    )
 
 
 class Project(Base):
@@ -441,6 +496,7 @@ class AgentRun(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, default="running", index=True)
     provider: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -10,11 +10,12 @@ from boombuble.media.minimax import MiniMaxClient
 from boombuble.media.tencent_image import TencentHunyuanImageClient
 from boombuble.media.volc_image import VolcArkImageClient
 from boombuble.media.volc_video import VolcArkVideoClient
+from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
 
 log = get_logger(__name__)
 
 
-def _ark_key_and_base() -> tuple[str, str]:
+def _ark_key_and_base(capability: str) -> tuple[str, str]:
     s = get_settings()
     key = s.volc_ark_api_key or s.volc_llm_api_key or ""
     # If LLM is also on ark, llm_api_key may be set via volc resolution
@@ -23,13 +24,16 @@ def _ark_key_and_base() -> tuple[str, str]:
     base = (s.volc_ark_base_url or s.volc_llm_base_url or "https://ark.cn-beijing.volces.com/api/v3").rstrip(
         "/"
     )
-    return key, base
+    config = effective_config("volcengine", capability)
+    return config.get("api_key") or key, config.get("base_url") or base
 
 
 @lru_cache
 def get_image_client(provider: str | None = None):
     s = get_settings()
-    selected = (provider or s.image_provider).strip().lower()
+    selected = (provider or get_default_provider("image", s.image_provider)).strip().lower()
+    configured = effective_config(selected, "image")
+    ensure_enabled(selected, "image")
     if selected == "tencent":
         log.info(
             "image_client_init",
@@ -38,11 +42,11 @@ def get_image_client(provider: str | None = None):
             has_key=bool(s.tencent_secret_id and s.tencent_secret_key),
         )
         return TencentHunyuanImageClient(
-            secret_id=s.tencent_secret_id,
-            secret_key=s.tencent_secret_key,
-            base_url=s.tencent_image_base_url,
-            region=s.tencent_image_region,
-            version=s.tencent_image_version,
+            secret_id=configured.get("secret_id") or s.tencent_secret_id,
+            secret_key=configured.get("secret_key") or s.tencent_secret_key,
+            base_url=configured.get("base_url") or s.tencent_image_base_url,
+            region=configured.get("config", {}).get("region") or s.tencent_image_region,
+            version=configured.get("config", {}).get("version") or s.tencent_image_version,
             timeout_sec=s.tencent_image_timeout_sec,
             poll_interval_sec=s.volc_video_poll_interval_sec,
             poll_timeout_sec=s.volc_video_poll_timeout_sec,
@@ -55,16 +59,16 @@ def get_image_client(provider: str | None = None):
             has_key=bool(s.minimax_llm_api_key),
         )
         return MiniMaxClient(
-            api_key=s.minimax_llm_api_key,
-            base_url=s.minimax_llm_base_url,
-            image_model=s.minimax_image_model,
+            api_key=configured.get("api_key") or s.minimax_llm_api_key,
+            base_url=configured.get("base_url") or s.minimax_llm_base_url,
+            image_model=configured.get("default_model") or s.minimax_image_model,
             video_model=s.minimax_video_model,
             timeout_sec=s.volc_image_timeout_sec,
             poll_interval_sec=s.volc_video_poll_interval_sec,
             poll_timeout_sec=s.volc_video_poll_timeout_sec,
         )
     if selected == "newapi":
-        if not s.newapi_image_model:
+        if not configured.get("default_model"):
             raise RuntimeError(
                 "NEWAPI_IMAGE_MODEL is required for NewAPI image generation"
             )
@@ -75,24 +79,24 @@ def get_image_client(provider: str | None = None):
             has_key=bool(s.newapi_llm_api_key),
         )
         return VolcArkImageClient(
-            api_key=s.newapi_llm_api_key,
-            base_url=s.newapi_llm_base_url,
-            model=s.newapi_image_model,
+            api_key=configured.get("api_key") or s.newapi_llm_api_key,
+            base_url=configured.get("base_url") or s.newapi_llm_base_url,
+            model=configured.get("default_model") or s.newapi_image_model,
             timeout_sec=s.volc_image_timeout_sec,
         )
     if selected not in ("volcengine", "demo"):
         raise ValueError(f"unsupported image provider: {selected}")
-    key, base = _ark_key_and_base()
+    key, base = _ark_key_and_base("image")
     log.info(
         "image_client_init",
         provider="volcengine",
-        model=s.volc_image_model,
+        model=configured.get("default_model") or s.volc_image_model,
         has_key=bool(key),
     )
     return VolcArkImageClient(
         api_key=key,
         base_url=base,
-        model=s.volc_image_model,
+        model=configured.get("default_model") or s.volc_image_model,
         timeout_sec=s.volc_image_timeout_sec,
     )
 
@@ -100,7 +104,9 @@ def get_image_client(provider: str | None = None):
 @lru_cache
 def get_video_client(provider: str | None = None):
     s = get_settings()
-    selected = (provider or s.video_provider).strip().lower()
+    selected = (provider or get_default_provider("video", s.video_provider)).strip().lower()
+    configured = effective_config(selected, "video")
+    ensure_enabled(selected, "video")
     if selected == "minimax":
         log.info(
             "video_client_init",
@@ -109,27 +115,27 @@ def get_video_client(provider: str | None = None):
             has_key=bool(s.minimax_llm_api_key),
         )
         return MiniMaxClient(
-            api_key=s.minimax_llm_api_key,
-            base_url=s.minimax_llm_base_url,
+            api_key=configured.get("api_key") or s.minimax_llm_api_key,
+            base_url=configured.get("base_url") or s.minimax_llm_base_url,
             image_model=s.minimax_image_model,
-            video_model=s.minimax_video_model,
+            video_model=configured.get("default_model") or s.minimax_video_model,
             timeout_sec=s.volc_video_timeout_sec,
             poll_interval_sec=s.volc_video_poll_interval_sec,
             poll_timeout_sec=s.volc_video_poll_timeout_sec,
         )
     if selected not in ("volcengine", "demo"):
         raise ValueError(f"unsupported video provider: {selected}")
-    key, base = _ark_key_and_base()
+    key, base = _ark_key_and_base("video")
     log.info(
         "video_client_init",
         provider="volcengine",
-        model=s.volc_video_model,
+        model=configured.get("default_model") or s.volc_video_model,
         has_key=bool(key),
     )
     return VolcArkVideoClient(
         api_key=key,
         base_url=base,
-        model=s.volc_video_model,
+        model=configured.get("default_model") or s.volc_video_model,
         timeout_sec=s.volc_video_timeout_sec,
         poll_interval_sec=s.volc_video_poll_interval_sec,
         poll_timeout_sec=s.volc_video_poll_timeout_sec,
