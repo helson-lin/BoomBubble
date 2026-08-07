@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   AudioLines,
   ArrowUpRight,
@@ -10,6 +18,7 @@ import {
   Image as ImageIcon,
   Loader2,
   LogOut,
+  Map as MapIcon,
   Minus,
   Plus,
   RotateCcw,
@@ -191,10 +200,10 @@ function loadFreeGraph(projectKey: string): {
 function normalizeFreeGraph(raw: unknown): FreeGraph {
   if (!raw || typeof raw !== "object") return { nodes: [], edges: [] };
   const graph = raw as {
-    nodes?: unknown
-    edges?: unknown
-    styleLock?: unknown
-    style_lock?: unknown
+    nodes?: unknown;
+    edges?: unknown;
+    styleLock?: unknown;
+    style_lock?: unknown;
   };
   if (!Array.isArray(graph.nodes)) return { nodes: [], edges: [] };
   const occupied = new Set<string>();
@@ -227,23 +236,29 @@ function normalizeFreeGraph(raw: unknown): FreeGraph {
               ? String(node.prompt || "")
               : undefined,
         variants: Array.isArray(node.variants)
-          ? (node.variants as Array<Record<string, unknown>>).map((variant) => ({
-              id: String(variant.id || ""),
-              status: String(variant.status || "success") as FreeNode["status"],
-              previewUrl:
-                typeof variant.previewUrl === "string"
-                  ? variant.previewUrl
-                  : variant.remoteUrl
-                    ? String(variant.remoteUrl)
-                    : variant.outputUri
-                      ? mediaUriUrl(String(variant.outputUri))
-                      : null,
-              previewKind:
-                variant.previewKind === "video" ? "video" : "image",
-              outputUri: variant.outputUri ? String(variant.outputUri) : null,
-              remoteUrl: variant.remoteUrl ? String(variant.remoteUrl) : null,
-              artifactId: variant.artifactId ? String(variant.artifactId) : null,
-            }))
+          ? (node.variants as Array<Record<string, unknown>>).map(
+              (variant) => ({
+                id: String(variant.id || ""),
+                status: String(
+                  variant.status || "success",
+                ) as FreeNode["status"],
+                previewUrl:
+                  typeof variant.previewUrl === "string"
+                    ? variant.previewUrl
+                    : variant.remoteUrl
+                      ? String(variant.remoteUrl)
+                      : variant.outputUri
+                        ? mediaUriUrl(String(variant.outputUri))
+                        : null,
+                previewKind:
+                  variant.previewKind === "video" ? "video" : "image",
+                outputUri: variant.outputUri ? String(variant.outputUri) : null,
+                remoteUrl: variant.remoteUrl ? String(variant.remoteUrl) : null,
+                artifactId: variant.artifactId
+                  ? String(variant.artifactId)
+                  : null,
+              }),
+            )
           : undefined,
         variantCount:
           typeof node.variantCount === "number" && node.variantCount > 0
@@ -405,10 +420,38 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<Navigate to="/projects" replace />} />
-      <Route path="/projects" element={<AuthGate><DashboardShell /></AuthGate>} />
-      <Route path="/projects/new" element={<AuthGate><DashboardShell /></AuthGate>} />
-      <Route path="/projects/:projectId" element={<AuthGate><DashboardShell /></AuthGate>} />
-      <Route path="/assets" element={<AuthGate><DashboardShell /></AuthGate>} />
+      <Route
+        path="/projects"
+        element={
+          <AuthGate>
+            <DashboardShell />
+          </AuthGate>
+        }
+      />
+      <Route
+        path="/projects/new"
+        element={
+          <AuthGate>
+            <DashboardShell />
+          </AuthGate>
+        }
+      />
+      <Route
+        path="/projects/:projectId"
+        element={
+          <AuthGate>
+            <DashboardShell />
+          </AuthGate>
+        }
+      />
+      <Route
+        path="/assets"
+        element={
+          <AuthGate>
+            <DashboardShell />
+          </AuthGate>
+        }
+      />
       <Route path="*" element={<Navigate to="/projects" replace />} />
     </Routes>
   );
@@ -416,11 +459,15 @@ export default function App() {
 
 function AuthGate({ children }: { children: ReactNode }) {
   const location = useLocation();
-  const [state, setState] = useState<"checking" | "authenticated" | "anonymous">("checking");
+  const [state, setState] = useState<
+    "checking" | "authenticated" | "anonymous"
+  >("checking");
 
   const check = useCallback(() => {
     setState("checking");
-    getCurrentUser().then(() => setState("authenticated")).catch(() => setState("anonymous"));
+    getCurrentUser()
+      .then(() => setState("authenticated"))
+      .catch(() => setState("anonymous"));
   }, []);
 
   useEffect(() => {
@@ -431,10 +478,19 @@ function AuthGate({ children }: { children: ReactNode }) {
   }, [check]);
 
   if (state === "checking") {
-    return <div className="auth-loading"><Loader2 className="animate-spin" size={18} /> 正在验证登录状态…</div>;
+    return (
+      <div className="auth-loading">
+        <Loader2 className="animate-spin" size={18} /> 正在验证登录状态…
+      </div>
+    );
   }
   if (state === "anonymous") {
-    return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
+    return (
+      <Navigate
+        to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
+        replace
+      />
+    );
   }
   return <>{children}</>;
 }
@@ -449,7 +505,9 @@ function LoginPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    getCurrentUser().then(() => navigate("/projects", { replace: true })).catch(() => undefined);
+    getCurrentUser()
+      .then(() => navigate("/projects", { replace: true }))
+      .catch(() => undefined);
   }, [navigate]);
 
   async function submit(event: FormEvent) {
@@ -473,7 +531,9 @@ function LoginPage() {
       <div className="auth-shell">
         <section className="auth-intro" aria-labelledby="auth-intro-title">
           <div className="auth-brand" aria-label="BoomBuble">
-            <span className="auth-mark"><ImageIcon size={18} strokeWidth={2.2} /></span>
+            <span className="auth-mark">
+              <ImageIcon size={18} strokeWidth={2.2} />
+            </span>
             <span className="auth-brand-name">BoomBuble</span>
           </div>
 
@@ -527,13 +587,32 @@ function LoginPage() {
                 </button>
               </div>
             </div>
-            {error && <p className="auth-error" id="auth-error" role="alert"><CircleAlert size={15} /> <span>{error}</span></p>}
-            <button className="auth-submit" disabled={busy || !username.trim() || !password} type="submit">
-              {busy ? <><Loader2 size={16} className="animate-spin" /> 正在登录</> : <><span>进入工作区</span><ArrowUpRight className="auth-submit-arrow" size={16} /></>}
+            {error && (
+              <p className="auth-error" id="auth-error" role="alert">
+                <CircleAlert size={15} /> <span>{error}</span>
+              </p>
+            )}
+            <button
+              className="auth-submit"
+              disabled={busy || !username.trim() || !password}
+              type="submit"
+            >
+              {busy ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> 正在登录
+                </>
+              ) : (
+                <>
+                  <span>进入工作区</span>
+                  <ArrowUpRight className="auth-submit-arrow" size={16} />
+                </>
+              )}
             </button>
           </form>
           <div className="auth-footnote">
-            <span className="auth-footnote-icon"><ImageIcon size={13} /></span>
+            <span className="auth-footnote-icon">
+              <ImageIcon size={13} />
+            </span>
             <p>会话使用安全 Cookie 保存。</p>
           </div>
         </section>
@@ -605,6 +684,7 @@ function DashboardShell() {
     y: number;
   } | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [minimapCollapsed, setMinimapCollapsed] = useState(false);
   const freeDrag = useRef<{
     id: string;
     ox: number;
@@ -661,9 +741,7 @@ function DashboardShell() {
         nodes: freeNodes,
         edges: freeEdges,
         styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
-      }).catch(
-        () => {},
-      );
+      }).catch(() => {});
     }, 600);
     return () => window.clearTimeout(t);
   }, [freeNodes, freeEdges, jobId]);
@@ -1320,11 +1398,17 @@ function DashboardShell() {
             (variant) => variant.id === patch.selectedVariantId,
           );
           if (selected) {
-            next.previewUrl = selected.previewUrl || selected.remoteUrl || selected.outputUri || null;
+            next.previewUrl =
+              selected.previewUrl ||
+              selected.remoteUrl ||
+              selected.outputUri ||
+              null;
             next.previewKind = selected.previewKind || next.previewKind;
             next.outputUri = selected.outputUri || null;
             next.remoteUrl = selected.remoteUrl || null;
-            next.artifactIds = selected.artifactId ? [selected.artifactId] : next.artifactIds;
+            next.artifactIds = selected.artifactId
+              ? [selected.artifactId]
+              : next.artifactIds;
           }
         }
         return next;
@@ -1344,11 +1428,11 @@ function DashboardShell() {
   function connectFreeNodes(from: string, to: string) {
     userEditedCanvasRef.current = true;
     setFreeEdges((prev) => {
-    const graph: FreeGraph = {
-      nodes: freeNodes,
-      edges: prev,
-      styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
-    };
+      const graph: FreeGraph = {
+        nodes: freeNodes,
+        edges: prev,
+        styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
+      };
       if (!canConnect(graph, from, to)) return prev;
       return [...prev, { id: `fe_${from}_${to}_${Date.now()}`, from, to }];
     });
@@ -1372,11 +1456,11 @@ function DashboardShell() {
     );
     setFreeNodes((prev) => [...prev, n]);
     setFreeEdges((prev) => {
-    const graph: FreeGraph = {
-      nodes: [...freeNodes, n],
-      edges: prev,
-      styleLock: freeNodes.find((item) => item.styleLock)?.styleLock,
-    };
+      const graph: FreeGraph = {
+        nodes: [...freeNodes, n],
+        edges: prev,
+        styleLock: freeNodes.find((item) => item.styleLock)?.styleLock,
+      };
       if (!canConnect(graph, from, n.id)) return prev;
       return [
         ...prev,
@@ -1440,7 +1524,10 @@ function DashboardShell() {
         project_name: "未命名项目",
         image_model: form.image_model || undefined,
         video_model: form.video_model || undefined,
-        variant_count: Math.max(1, Math.min(5, Number(form.variant_count) || 1)),
+        variant_count: Math.max(
+          1,
+          Math.min(5, Number(form.variant_count) || 1),
+        ),
         tts_enabled: Boolean(form.tts_enabled),
         agent_runtime: "react",
         work_mode: "free",
@@ -1473,12 +1560,7 @@ function DashboardShell() {
   /** Run a free node; wired upstream artifacts flow in as parent media. */
   async function runFreeNodeForNode(id: string) {
     const node = freeNodes.find((n) => n.id === id);
-    if (
-      !node ||
-      node.kind === "task" ||
-      node.status === "running"
-    )
-      return;
+    if (!node || node.kind === "task" || node.status === "running") return;
     const parents = freeEdges
       .filter((e) => e.to === id)
       .map((e) => freeNodes.find((n) => n.id === e.from))
@@ -1505,7 +1587,8 @@ function DashboardShell() {
       const res = await runFreeNode(targetJobId, {
         node_id: id,
         kind: node.kind,
-        prompt: node.kind === "text" ? node.content || node.prompt : node.prompt,
+        prompt:
+          node.kind === "text" ? node.content || node.prompt : node.prompt,
         content: node.kind === "text" ? node.content || node.prompt : undefined,
         force: true,
         variant_count: Math.max(1, Math.min(8, node.variantCount || 1)),
@@ -1535,12 +1618,17 @@ function DashboardShell() {
         voice: node.voice,
       });
       const out = (res.output || {}) as Record<string, unknown>;
-      const outputVariants = ((out.variants || out.images || out.clips) as Array<Record<string, unknown>> | undefined) || [];
+      const outputVariants =
+        ((out.variants || out.images || out.clips) as
+          | Array<Record<string, unknown>>
+          | undefined) || [];
       const selectedVariantId = String(
         out.selected_variant_id || outputVariants[0]?.id || "",
       );
       const selectedVariant =
-        outputVariants.find((item) => String(item.id || "") === selectedVariantId) ||
+        outputVariants.find(
+          (item) => String(item.id || "") === selectedVariantId,
+        ) ||
         outputVariants[0] ||
         {};
       const artId = res.artifact_ids[0];
@@ -1549,9 +1637,11 @@ function DashboardShell() {
       let outputUri: string | null = null;
       let remoteUrl: string | null = null;
       if (node.kind === "gen_image") {
-        const img = (selectedVariant.id ? selectedVariant : out.image || (out.images as unknown[])?.[0]) as
-          | Record<string, unknown>
-          | undefined;
+        const img = (
+          selectedVariant.id
+            ? selectedVariant
+            : out.image || (out.images as unknown[])?.[0]
+        ) as Record<string, unknown> | undefined;
         outputUri = img ? String(img.local_uri || "") : null;
         remoteUrl = img?.remote_url ? String(img.remote_url) : null;
         if (artId) {
@@ -1559,7 +1649,11 @@ function DashboardShell() {
           previewKind = "image";
         }
       } else if (node.kind === "gen_video") {
-        const clip = (selectedVariant.id ? selectedVariant : (out.clips as Array<Record<string, unknown>>)?.[0]) as Record<string, unknown> | undefined;
+        const clip = (
+          selectedVariant.id
+            ? selectedVariant
+            : (out.clips as Array<Record<string, unknown>>)?.[0]
+        ) as Record<string, unknown> | undefined;
         outputUri = clip
           ? String(clip.local_uri || out.primary_video_uri || "")
           : null;
@@ -1730,7 +1824,7 @@ function DashboardShell() {
                   ? "Agent 已完成分析"
                   : interactionMode === "continue"
                     ? "Agent 已暂停，可继续执行"
-                  : `Agent 已安排 ${nodes.length} 项能力`,
+                    : `Agent 已安排 ${nodes.length} 项能力`,
           );
         } else if (j.status === "PLANNING") {
           setAgentStatus("Agent 正在分析目标与上下文…");
@@ -1911,32 +2005,32 @@ function DashboardShell() {
   }
 
   async function handleDeleteProject(targetJobId: string) {
-    setError(null)
+    setError(null);
     try {
-      await deleteVideoJob(targetJobId)
+      await deleteVideoJob(targetJobId);
       if (targetJobId === jobId || targetJobId === routeJobId) {
-        setJob(null)
-        setJobId("")
-        setArtifacts([])
-        setProjectNameDraft("")
-        setEditingProjectName(false)
-        navigate("/projects")
+        setJob(null);
+        setJobId("");
+        setArtifacts([]);
+        setProjectNameDraft("");
+        setEditingProjectName(false);
+        navigate("/projects");
       }
-      await refreshProjects()
+      await refreshProjects();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error))
-      throw error
+      setError(error instanceof Error ? error.message : String(error));
+      throw error;
     }
   }
 
   async function handleDeleteAsset(assetId: string) {
-    setError(null)
+    setError(null);
     try {
-      await deleteAsset(assetId)
-      await refreshAssets()
+      await deleteAsset(assetId);
+      await refreshAssets();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error))
-      throw error
+      setError(error instanceof Error ? error.message : String(error));
+      throw error;
     }
   }
 
@@ -2988,9 +3082,7 @@ function DashboardShell() {
                       );
                     }
                   }}
-                  onRun={
-                    (id) => void runFreeNodeForNode(id)
-                  }
+                  onRun={(id) => void runFreeNodeForNode(id)}
                   onClose={() => setSelectedFreeNode(null)}
                 />
               );
@@ -2998,51 +3090,63 @@ function DashboardShell() {
         </div>
 
         {showCanvas && (
-          <CanvasMinimap
-            nodes={minimapNodes}
-            edges={minimapEdges}
-            pan={pan}
-            zoom={zoom}
-            viewportRef={viewportRef}
-            onNavigate={navigateCanvasTo}
-          />
-        )}
-
-        {/* Zoom controls */}
-        {showCanvas && (
-          <div
-            className={cn(
-              "absolute bottom-4 left-4 z-20 flex flex-row items-center gap-1",
-            )}
-          >
-            <div className="glass-soft flex flex-row items-center gap-0.5 rounded-lg p-1">
+          <div className="absolute bottom-4 left-4 z-20 hidden flex-col items-start gap-2 sm:flex">
+            <CanvasMinimap
+              nodes={minimapNodes}
+              edges={minimapEdges}
+              pan={pan}
+              zoom={zoom}
+              viewportRef={viewportRef}
+              onNavigate={navigateCanvasTo}
+              collapsed={minimapCollapsed}
+            />
+            <div className="flex w-[220px] items-center gap-2">
+              <div className="glass-soft flex min-w-0 flex-1 flex-row items-center justify-between gap-0.5 rounded-xl border border-white/12 p-1 shadow-[0_12px_36px_oklch(0_0_0/0.42)]">
+                <button
+                  type="button"
+                  title="缩小"
+                  onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+                  className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-white/10"
+                >
+                  <Minus className="size-4" />
+                </button>
+                <span className="min-w-[2.5rem] text-center text-[10px] font-medium tabular-nums text-muted-foreground">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  title="放大"
+                  onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+                  className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-white/10"
+                >
+                  <Plus className="size-4" />
+                </button>
+                <span className="mx-0.5 h-4 w-px bg-white/10" />
+                <button
+                  type="button"
+                  title="重置布局与缩放"
+                  onClick={resetLayout}
+                  className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
+                >
+                  <RotateCcw className="size-3.5" />
+                </button>
+              </div>
               <button
                 type="button"
-                title="缩小"
-                onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
-                className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-white/10"
+                title={minimapCollapsed ? "展开画布小地图" : "收起画布小地图"}
+                aria-label={
+                  minimapCollapsed ? "展开画布小地图" : "收起画布小地图"
+                }
+                aria-expanded={!minimapCollapsed}
+                onClick={() => setMinimapCollapsed((value) => !value)}
+                className={cn(
+                  "flex size-10 items-center justify-center rounded-full border shadow-[0_12px_36px_oklch(0_0_0/0.42)] backdrop-blur-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+                  minimapCollapsed
+                    ? "border-white/12 bg-[oklch(0.12_0.012_280/0.9)] text-muted-foreground hover:border-primary/45 hover:text-primary"
+                    : "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15",
+                )}
               >
-                <Minus className="size-4" />
-              </button>
-              <span className="min-w-[2.5rem] text-center text-[10px] font-medium tabular-nums text-muted-foreground">
-                {Math.round(zoom * 100)}%
-              </span>
-              <button
-                type="button"
-                title="放大"
-                onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
-                className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-white/10"
-              >
-                <Plus className="size-4" />
-              </button>
-              <span className="mx-0.5 h-4 w-px bg-white/10" />
-              <button
-                type="button"
-                title="重置布局与缩放"
-                onClick={resetLayout}
-                className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
-              >
-                <RotateCcw className="size-3.5" />
+                <MapIcon className="size-4" />
               </button>
             </div>
           </div>
