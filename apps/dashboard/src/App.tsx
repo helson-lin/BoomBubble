@@ -667,6 +667,10 @@ function DashboardShell() {
   const isNewProject = location.pathname === "/projects/new";
   const routeJobId =
     routeProjectId && routeProjectId !== "new" ? routeProjectId : "";
+  // Updated synchronously by project-opening actions so an in-flight refresh
+  // from the previous project can never replace the newly selected canvas.
+  const activeProjectIdRef = useRef(routeJobId);
+  activeProjectIdRef.current = routeJobId;
 
   const [form, setForm] = useState<ComposerForm>(DEFAULT_FORM);
   const [jobId, setJobId] = useState(routeJobId);
@@ -758,6 +762,10 @@ function DashboardShell() {
   const [pan, setPan] = useState({ x: 24, y: 16 });
   const [zoom, setZoom] = useState(loadZoom);
   const layoutKey = routeJobId || jobId || draftKey;
+  // Deliberately advances only after the project-switch effect has loaded the
+  // incoming canvas. Effects above that boundary must not write using a new
+  // key while they still hold the outgoing project's graph.
+  const layoutKeyRef = useRef(layoutKey);
   const [layout, setLayout] = useState<Record<string, NodePos>>(() =>
     loadLayout(layoutKey),
   );
@@ -813,7 +821,12 @@ function DashboardShell() {
   // synced in without re-persisting (avoids clobbering job.meta.free_graph).
   const userEditedCanvasRef = useRef(false);
   useEffect(() => {
-    if (!userEditedCanvasRef.current || !jobId) return;
+    if (
+      !userEditedCanvasRef.current ||
+      !jobId ||
+      layoutKeyRef.current !== layoutKey
+    )
+      return;
     const t = window.setTimeout(() => {
       const savingEditSeq = canvasEditSeqRef.current;
       const persist = async () => {
@@ -884,6 +897,10 @@ function DashboardShell() {
   }, [freeNodes, freeEdges, jobId, layoutKey]);
 
   useEffect(() => {
+    // On navigation, layoutKey changes one render before the incoming graph is
+    // installed. Skipping that render prevents the outgoing graph from being
+    // stored under the destination project's recovery key.
+    if (layoutKeyRef.current !== layoutKey) return;
     try {
       writeLocalSnapshot({
         schemaVersion: 1,
@@ -1217,7 +1234,6 @@ function DashboardShell() {
   // Persist the current project's canvas (layout / hidden / free graph) to
   // its own key whenever it changes. layoutKeyRef tracks the active project
   // so a project switch never writes the outgoing canvas under the new key.
-  const layoutKeyRef = useRef(layoutKey);
   useEffect(() => {
     try {
       const k = layoutKeyRef.current;
@@ -1871,6 +1887,7 @@ function DashboardShell() {
       } catch {
         /* ignore storage quota / private-mode errors */
       }
+      activeProjectIdRef.current = targetJobId;
       setJobId(targetJobId);
       navigate(`/projects/${targetJobId}`, { replace: true });
       return targetJobId;
@@ -2406,6 +2423,7 @@ function DashboardShell() {
 
   const applyServerFreeGraph = useCallback(
     (targetJobId: string, raw: unknown, revision?: number): boolean => {
+      if (targetJobId !== activeProjectIdRef.current) return false;
       if (
         !raw ||
         typeof raw !== "object" ||
@@ -2437,7 +2455,10 @@ function DashboardShell() {
         });
       }
       const serverRevision = Math.max(1, Number(revision) || 1);
-      if (serverRevision < canvasRevisionRef.current) {
+      if (
+        userEditedCanvasRef.current &&
+        serverRevision < canvasRevisionRef.current
+      ) {
         if (localRecoveryNoticeRef.current !== targetJobId) {
           localRecoveryNoticeRef.current = targetJobId;
           message.info("检测到更新的本地画布草稿，已保留本地版本而未覆盖");
@@ -2489,13 +2510,16 @@ function DashboardShell() {
           getVideoJob(target),
           getJobArtifacts(target),
         ]);
+        // Navigation may have happened while these requests were in flight.
+        // Discarding the late response avoids cross-project canvas replacement.
+        if (target !== activeProjectIdRef.current) return;
         setJob(j);
         setArtifacts(a.artifacts);
         setJobId(j.job_id);
         const metadata = j.metadata || {};
         applyServerFreeGraph(
           j.job_id,
-          metadata.free_graph,
+          metadata.free_graph || { nodes: [], edges: [] },
           Number(metadata.free_graph_revision || 1),
         );
         const plan = metadata.workflow_plan;
@@ -2670,6 +2694,7 @@ function DashboardShell() {
 
   // Sync job from URL — survives refresh
   useEffect(() => {
+    activeProjectIdRef.current = routeJobId;
     if (isNewProject) {
       setJob(null);
       setJobId("");
@@ -2947,6 +2972,7 @@ function DashboardShell() {
           work_mode: "agent",
         });
         targetJobId = created.job_id;
+        activeProjectIdRef.current = targetJobId;
         try {
           localStorage.setItem(
             FREE_KEY(targetJobId),
@@ -3019,6 +3045,7 @@ function DashboardShell() {
   }
 
   function openProject(id: string) {
+    activeProjectIdRef.current = id;
     setError(null);
     setAgentStatus(null);
     setAgentQuestions([]);
@@ -3030,6 +3057,7 @@ function DashboardShell() {
   }
 
   function newProject() {
+    activeProjectIdRef.current = "";
     // Fresh draft key → the canvas switches to an empty project.
     setDraftKey(`draft-${Date.now()}`);
     setJob(null);
