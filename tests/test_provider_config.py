@@ -105,7 +105,14 @@ async def test_remote_model_discovery_uses_server_side_bearer_key(monkeypatch):
 
         @staticmethod
         def json():
-            return {"data": [{"id": "model-b"}, {"id": "model-a"}, {"id": "model-b"}]}
+            return {
+                "data": [
+                    {"id": "video-b"},
+                    {"id": "text-model"},
+                    {"id": "seedance-a"},
+                    {"id": "video-b"},
+                ]
+            }
 
     class Client:
         def __init__(self, **_: object):
@@ -123,9 +130,10 @@ async def test_remote_model_discovery_uses_server_side_bearer_key(monkeypatch):
 
     monkeypatch.setattr("boombuble.api.routes_provider_configs.httpx.AsyncClient", Client)
     models = await _fetch_remote_models(
-        {"base_url": "https://provider.example/v1/", "api_key": "sk-server-only"}
+        {"base_url": "https://provider.example/v1/", "api_key": "sk-server-only"},
+        "video",
     )
-    assert models == ["model-b", "model-a"]
+    assert models == ["video-b", "seedance-a"]
     assert captured == {
         "url": "https://provider.example/v1/models",
         "headers": {"Authorization": "Bearer sk-server-only"},
@@ -154,3 +162,8 @@ def test_model_discovery_draft_preserves_existing_secret(monkeypatch):
     assert candidate["api_key"] == "sk-stored"
     assert candidate["base_url"] == "https://draft.example/v1"
     assert candidate["config"] == {"region": "draft"}
+
+
+def test_provider_patch_accepts_large_remote_catalog():
+    patch = ProviderConfigPatch(models=[f"model-{index}" for index in range(129)])
+    assert len(patch.models) == 129

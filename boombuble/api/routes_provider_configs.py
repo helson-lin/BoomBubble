@@ -39,7 +39,7 @@ class ProviderConfigPatch(BaseModel):
     is_default: bool = False
     base_url: str = Field(default="", max_length=1000)
     default_model: str = Field(default="", max_length=300)
-    models: list[str] = Field(default_factory=list, max_length=50)
+    models: list[str] = Field(default_factory=list, max_length=500)
     api_key: str | None = Field(default=None, max_length=1000)
     secret_id: str | None = Field(default=None, max_length=300)
     secret_key: str | None = Field(default=None, max_length=1000)
@@ -310,7 +310,46 @@ def _candidate_config(
     return candidate
 
 
-async def _fetch_remote_models(config: dict[str, Any]) -> list[str]:
+def _model_matches_capability(model_id: str, capability: str) -> bool:
+    normalized = model_id.lower()
+    image_markers = (
+        "image",
+        "imagen",
+        "seedream",
+        "seededit",
+        "dall-e",
+        "flux",
+        "ideogram",
+        "stable-diffusion",
+        "t2i",
+        "i2i",
+    )
+    video_markers = (
+        "video",
+        "seedance",
+        "hailuo",
+        "sora",
+        "kling",
+        "runway",
+        "veo",
+        "luma",
+        "t2v",
+        "i2v",
+        "flf2v",
+    )
+    if capability == "image":
+        return any(marker in normalized for marker in image_markers)
+    if capability == "video":
+        return any(marker in normalized for marker in video_markers)
+    if capability == "llm":
+        excluded = (*image_markers, *video_markers, "embedding", "rerank", "tts")
+        return not any(marker in normalized for marker in excluded)
+    return True
+
+
+async def _fetch_remote_models(
+    config: dict[str, Any], capability: str = "llm"
+) -> list[str]:
     base_url = str(config.get("base_url") or "").rstrip("/")
     api_key = str(config.get("api_key") or "")
     if not base_url or not api_key:
@@ -343,10 +382,17 @@ async def _fetch_remote_models(config: dict[str, Any]) -> list[str]:
             else None
         )
         model_id = str(value or "").strip()
-        if model_id and model_id not in model_ids:
+        if (
+            model_id
+            and len(model_id) <= 300
+            and _model_matches_capability(model_id, capability)
+            and model_id not in model_ids
+        ):
             model_ids.append(model_id)
+        if len(model_ids) >= 500:
+            break
     if not model_ids:
-        raise RuntimeError("渠道没有返回可用模型")
+        raise RuntimeError("渠道没有返回适用于当前能力的模型")
     return model_ids
 
 
@@ -372,7 +418,7 @@ async def list_provider_models(
         )
     try:
         models = await _fetch_remote_models(
-            _candidate_config(provider, capability, body)
+            _candidate_config(provider, capability, body), capability
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
