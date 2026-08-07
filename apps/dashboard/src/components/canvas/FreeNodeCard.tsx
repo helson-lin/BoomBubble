@@ -1,0 +1,409 @@
+import { useEffect, useRef, useState } from "react"
+import {
+  AudioLines,
+  Bot,
+  CheckCircle2,
+  Clapperboard,
+  ClipboardList,
+  FileText,
+  Film,
+  GitBranch,
+  Image as ImageIcon,
+  Maximize2,
+  Package,
+  Plus,
+  X,
+} from "lucide-react"
+
+import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
+import { InlineTitle } from "@/components/ui/inline-title"
+import { FREE_NODE_W, type FreeNode } from "@/lib/freeCanvas"
+import { cn } from "@/lib/utils"
+
+/** Agent task node icons — maps workflow_plan task ids to lucide glyphs. */
+const TASK_ICONS: Record<string, typeof Bot> = {
+  breakdown_script: GitBranch,
+  scene_breakdown: ClipboardList,
+  prop_breakdown: Package,
+  generate_storyboard: Clapperboard,
+  generate_script: ClipboardList,
+  compliance_review: CheckCircle2,
+  validate_product: Package,
+  qa_check: CheckCircle2,
+}
+
+/**
+ * WeChat-style voice bar: tap the whole bar to play / pause.
+ * Native <audio> is kept hidden; playback state is shown by the breathing
+ * wave bars (they only animate while playing).
+ */
+function VoiceWavePlayer({ src }: { src: string }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const [playing, setPlaying] = useState(false)
+  const [duration, setDuration] = useState<number | null>(null)
+
+  useEffect(() => {
+    const el = audioRef.current
+    if (!el) return
+    const onEnded = () => setPlaying(false)
+    el.addEventListener("ended", onEnded)
+    return () => el.removeEventListener("ended", onEnded)
+  }, [])
+
+  function toggle() {
+    const el = audioRef.current
+    if (!el) return
+    if (playing) {
+      el.pause()
+      setPlaying(false)
+    } else {
+      void el.play().catch(() => setPlaying(false))
+      setPlaying(true)
+    }
+  }
+
+  return (
+    <>
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+        onEnded={() => setPlaying(false)}
+      />
+      <button
+        type="button"
+        aria-label={playing ? "暂停" : "播放"}
+        onClick={(e) => {
+          e.stopPropagation()
+          toggle()
+        }}
+        className={cn(
+          "relative flex h-9 w-full items-center overflow-hidden rounded-md border px-3.5 transition active:scale-[0.98]",
+          playing
+            ? "border-primary/30 bg-primary/[0.06]"
+            : "border-white/10 bg-white/[0.04] hover:border-white/20",
+        )}
+      >
+        <span className="flex items-center gap-[3px]">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <span
+              key={i}
+              className={cn(
+                "w-[3px] rounded-full transition-colors",
+                playing
+                  ? "animate-voice-bar bg-primary/80"
+                  : "h-[6px] bg-primary/40",
+              )}
+              style={
+                playing
+                  ? {
+                      height: `${6 + (i % 3) * 3}px`,
+                      animationDelay: `${i * 0.11}s`,
+                      animationDuration: `${0.72 + (i % 2) * 0.14}s`,
+                    }
+                  : undefined
+              }
+            />
+          ))}
+        </span>
+        <span className="ml-auto shrink-0 text-[9px] tabular-nums text-muted-foreground/80">
+          {duration ? `${duration.toFixed(1)}s` : ""}
+        </span>
+      </button>
+    </>
+  )
+}
+
+/** Compact free-node card: config lives in the FreeNodeInspector popover below. */
+export function FreeNodeCard({
+  node,
+  selected,
+  marqueeSelected,
+  onSelect,
+  onDragStart,
+  onDelete,
+  onWireStart,
+  onMeasure,
+  onPreview,
+  onRename,
+}: {
+  node: FreeNode
+  selected: boolean
+  /** Captured by the canvas marquee (batch selection) — outer outline marker. */
+  marqueeSelected?: boolean
+  onSelect: () => void
+  onDragStart: (e: React.PointerEvent) => void
+  onDelete: () => void
+  /** Drag from the right output port to wire this node as upstream. */
+  onWireStart?: (e: React.PointerEvent, id: string) => void
+  /** Report rendered height so the inspector can anchor below the card. */
+  onMeasure?: (height: number) => void
+  /** Open a full-screen preview of the node's media. */
+  onPreview?: () => void
+  /** Persist a custom node title (e.g. role / card name). */
+  onRename: (title: string) => void
+}) {
+  const cardRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const el = cardRef.current
+    if (!el || !onMeasure) return
+    const ro = new ResizeObserver(() => onMeasure(el.offsetHeight))
+    ro.observe(el)
+    onMeasure(el.offsetHeight)
+    return () => ro.disconnect()
+  }, [onMeasure])
+
+  const icon =
+    node.kind === "gen_image" ? (
+      <ImageIcon className="size-3" />
+    ) : node.kind === "gen_video" ? (
+      <Film className="size-3" />
+    ) : node.kind === "tts" ? (
+      <AudioLines className="size-3" />
+    ) : node.kind === "text" ? (
+      <FileText className="size-3" />
+    ) : node.taskName ? (
+      (() => {
+        const TaskIcon =
+          TASK_ICONS[node.taskName] ||
+          TASK_ICONS[node.taskName.split(".")[0]] ||
+          Bot
+        return <TaskIcon className="size-3" />
+      })()
+    ) : (
+      <Bot className="size-3" />
+    )
+  const isTask = node.kind === "task"
+
+  return (
+    <div
+      ref={cardRef}
+      data-free-node={node.id}
+      className={cn(
+        "group/node glass-node absolute flex flex-col overflow-visible rounded-md transition",
+        !isTask && "aspect-[3/4]",
+        selected
+          ? "border border-primary/50 ring-2 ring-primary/35 z-10"
+          : "border border-white/10 hover:border-white/20",
+        marqueeSelected &&
+          "outline-2 outline-offset-2 outline-primary/70",
+      )}
+      style={{ left: node.x, top: node.y, width: FREE_NODE_W }}
+      onClick={(e) => {
+        e.stopPropagation()
+        onSelect()
+      }}
+    >
+      {/* Connection anchors stay quiet until the node is active. */}
+      <div
+        data-port="in"
+        className="pointer-events-none absolute left-0 top-1/2 z-30 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+        aria-hidden
+      >
+        <span
+          className={cn(
+            "flex size-2.5 items-center justify-center rounded-full border border-white/45 bg-[oklch(0.15_0.01_280/0.96)] text-white/70 shadow-lg transition-all duration-150 group-hover/node:size-6",
+            selected && "size-6 border-primary/60 text-primary",
+          )}
+        >
+          <Plus
+            className={cn(
+              "size-3 opacity-0 transition-opacity group-hover/node:opacity-100",
+              selected && "opacity-100",
+            )}
+            strokeWidth={1.8}
+          />
+        </span>
+      </div>
+      {(onWireStart || isTask) && (
+        <button
+          type="button"
+          data-port="out"
+          title={onWireStart ? "拖出连线" : "打开节点配置"}
+          aria-label={onWireStart ? "从该节点拖出连线" : "打开节点配置"}
+          className="group/port absolute right-0 top-1/2 z-30 flex size-6 translate-x-1/2 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          onPointerDown={(e) => {
+            e.stopPropagation()
+            e.preventDefault()
+            if (onWireStart) onWireStart(e, node.id)
+            else onSelect()
+          }}
+        >
+          <span
+            className={cn(
+              "flex size-2.5 items-center justify-center rounded-full border border-white/60 bg-[oklch(0.15_0.01_280/0.96)] text-white/75 shadow-lg transition-all duration-150 group-hover/node:size-6 group-hover/node:border-primary/70 group-hover/node:text-primary group-hover/port:bg-primary group-hover/port:text-primary-foreground",
+              selected && "size-6 border-primary/70 text-primary",
+            )}
+          >
+            <Plus
+              className={cn(
+                "size-3 opacity-0 transition-opacity group-hover/node:opacity-100 group-hover/port:opacity-100",
+                selected && "opacity-100",
+              )}
+              strokeWidth={1.8}
+            />
+          </span>
+        </button>
+      )}
+
+      {/* Header / drag handle */}
+      <div
+        className="flex shrink-0 cursor-grab items-center gap-1.5 px-2 pb-1.5 pt-2 active:cursor-grabbing"
+        onPointerDown={(e) => {
+          e.stopPropagation()
+          onDragStart(e)
+        }}
+      >
+        <span className="flex size-4 shrink-0 items-center justify-center text-primary/80">
+          {icon}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[11px] font-medium">
+            <InlineTitle value={node.title} onRename={onRename} />
+          </span>
+          {isTask && node.subtitle && (
+            <span className="block truncate text-[9px] text-muted-foreground/70">
+              {node.subtitle}
+            </span>
+          )}
+        </span>
+        <button
+          type="button"
+          title="删除节点"
+          aria-label="删除节点"
+          className={cn(
+            "flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition hover:bg-white/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
+            selected && "opacity-100",
+          )}
+          onClick={(e) => {
+            e.stopPropagation()
+            onDelete()
+          }}
+        >
+          <X className="size-3" />
+        </button>
+      </div>
+
+      {/* Body — media result / task status / placeholder */}
+      <div className="min-h-0 flex-1 px-1.5 pb-1.5 pt-0.5">
+        {isTask && !node.previewUrl ? (
+          /* Agent task node without media: status message body */
+          <div
+            className={cn(
+              "flex size-full flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-black/25 text-center",
+              node.status === "failed"
+                ? "border-destructive/40 text-destructive"
+                : node.status === "success"
+                  ? "border-[color:oklch(0.72_0.12_155/0.35)] text-[color:var(--success)]"
+                  : "border-white/12 text-muted-foreground",
+            )}
+          >
+            {node.status === "running" ? (
+              <DotMatrixLoader size={4} className="text-[color:var(--warning)]" />
+            ) : node.status === "success" ? (
+              <CheckCircle2 className="size-4" />
+            ) : node.status === "failed" ? (
+              <X className="size-4" />
+            ) : (
+              <Bot className="size-4 opacity-40" />
+            )}
+            <span className="line-clamp-2 px-2 text-[10px] leading-snug">
+              {node.message ||
+                (node.status === "running"
+                  ? "执行中…"
+                  : node.status === "success"
+                    ? "已完成"
+                    : node.status === "failed"
+                      ? "执行失败"
+                      : "等待执行")}
+            </span>
+          </div>
+        ) : node.previewUrl ? (
+          node.previewKind === "audio" ? (
+            /* TTS result: WeChat-style voice player */
+            <div className="flex size-full items-center justify-center rounded-md border border-white/10 bg-black/40 px-2">
+              <VoiceWavePlayer src={node.previewUrl} />
+            </div>
+          ) : (
+            <button
+              type="button"
+              title="查看大图"
+              className="group relative block size-full overflow-hidden rounded-md bg-black/40"
+              onClick={(e) => {
+                e.stopPropagation()
+                onPreview?.()
+              }}
+            >
+              {node.previewKind === "video" ? (
+                <video
+                  src={node.previewUrl}
+                  className="size-full object-contain"
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                />
+              ) : (
+                <img
+                  src={node.previewUrl}
+                  alt=""
+                  className="size-full object-contain"
+                  draggable={false}
+                />
+              )}
+              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 transition group-hover:opacity-100">
+                <Maximize2 className="size-4 text-white" />
+              </span>
+              {node.previewKind === "video" && (
+                <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-sm bg-black/65 px-1.5 py-0.5 text-[8px] tabular-nums text-white/80 backdrop-blur-sm">
+                  {node.durationSec ?? 10}s
+                </span>
+              )}
+            </button>
+          )
+        ) : node.kind === "text" ? (
+          /* Text node: the node body is the text content itself */
+          <div className="flex size-full items-start justify-start overflow-hidden rounded-md border border-dashed border-white/12 bg-black/25 p-1.5">
+            <p className="line-clamp-6 w-full whitespace-pre-wrap text-[10px] leading-snug text-muted-foreground">
+              {(node.content ?? node.prompt) || "点击下方输入文本内容"}
+            </p>
+          </div>
+        ) : node.kind !== "tts" ? (
+          /* Media placeholder: idle icon, running animation, or failure state */
+          <div
+            className={cn(
+              "flex size-full flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-black/25",
+              node.status === "failed"
+                ? "border-destructive/40 text-destructive"
+                : "border-white/12 text-muted-foreground",
+            )}
+          >
+            {node.status === "running" ? (
+              <DotMatrixLoader size={4} className="text-[color:var(--warning)]" />
+            ) : (
+              <ImageIcon className="size-5 opacity-40" />
+            )}
+            <span className="text-[10px]">
+              {node.status === "running"
+                ? "生成中…"
+                : node.status === "failed"
+                  ? "生成失败"
+                  : node.kind === "gen_video"
+                    ? "待生成视频"
+                    : "待生成图片"}
+            </span>
+          </div>
+        ) : (
+          /* TTS keeps a compact centered summary */
+          <div className="flex size-full items-center justify-center rounded-md border border-dashed border-white/12 bg-black/25 text-center">
+            <p className="line-clamp-3 px-1 text-[10px] leading-snug text-muted-foreground">
+              {node.prompt || "点击配置配音文案"}
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

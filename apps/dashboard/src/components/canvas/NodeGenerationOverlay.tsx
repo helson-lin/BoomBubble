@@ -71,7 +71,7 @@ export function NodeGenerationOverlay({
 
   if (!mediaNode || !activeState) return null
 
-  const panelHeight = Math.max(112, (height || FREE_NODE_H) - 62)
+  const panelHeight = Math.max(112, (height || FREE_NODE_H) - 38)
   const isVideo = node.kind === "gen_video"
   const count = Math.max(1, node.variantCount || 1)
 
@@ -85,9 +85,9 @@ export function NodeGenerationOverlay({
         aria-label={`生成失败：${detail}`}
         className="absolute z-20"
         style={{
-          left: node.x + 8,
-          top: node.y + 37,
-          width: FREE_NODE_W - 16,
+          left: node.x + 6,
+          top: node.y + 32,
+          width: FREE_NODE_W - 12,
           height: panelHeight,
         }}
       >
@@ -134,9 +134,9 @@ export function NodeGenerationOverlay({
       aria-label={`${isVideo ? "视频" : "图片"}正在生成，共 ${count} 个候选`}
       className="pointer-events-none absolute z-20 overflow-hidden rounded-md border border-white/10 bg-[oklch(0.105_0.012_280/0.98)]"
       style={{
-        left: node.x + 8,
-        top: node.y + 37,
-        width: FREE_NODE_W - 16,
+        left: node.x + 6,
+        top: node.y + 32,
+        width: FREE_NODE_W - 12,
         height: panelHeight,
       }}
     >

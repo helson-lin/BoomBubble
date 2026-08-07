@@ -77,7 +77,7 @@ export function VariantStackOverlay({
     <div
       ref={rootRef}
       className="absolute z-40"
-      style={{ left: node.x + FREE_NODE_W - 40, top: node.y + 38 }}
+      style={{ left: node.x + FREE_NODE_W - 38, top: node.y + 34 }}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
