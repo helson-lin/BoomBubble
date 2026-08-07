@@ -225,8 +225,36 @@ function loadFreeGraph(projectKey: string): {
   return { nodes: [], edges: [] };
 }
 
+function durableMediaPreview(
+  value: {
+    previewUrl?: unknown;
+    remoteUrl?: unknown;
+    outputUri?: unknown;
+    artifactId?: unknown;
+  },
+  projectJobId?: string,
+): string | null {
+  const artifactId = String(value.artifactId || "").trim();
+  if (projectJobId && artifactId) {
+    return artifactContentUrl(projectJobId, artifactId);
+  }
+  // Persisted output storage is stable; provider remote URLs are commonly
+  // signed for only a few hours and must remain the final fallback.
+  for (const candidate of [
+    value.outputUri,
+    value.previewUrl,
+    value.remoteUrl,
+  ]) {
+    const raw = typeof candidate === "string" ? candidate.trim() : "";
+    if (!raw) continue;
+    if (/^(https?:|data:|blob:|\/)/.test(raw)) return raw;
+    return mediaUriUrl(raw);
+  }
+  return null;
+}
+
 /** Validate a server/local graph and repair old Agent nodes stacked at 0,0. */
-function normalizeFreeGraph(raw: unknown): FreeGraph {
+function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGraph {
   if (!raw || typeof raw !== "object") return { nodes: [], edges: [] };
   const graph = raw as {
     nodes?: unknown;
@@ -252,6 +280,28 @@ function normalizeFreeGraph(raw: unknown): FreeGraph {
       // Older Agent graphs defaulted every generated node to the same point.
       while (occupied.has(`${x}:${y}`)) x += 256;
       occupied.add(`${x}:${y}`);
+      const variants = Array.isArray(node.variants)
+        ? (node.variants as Array<Record<string, unknown>>).map((variant) => ({
+            id: String(variant.id || ""),
+            status: String(variant.status || "success") as FreeNode["status"],
+            previewUrl: durableMediaPreview(variant, projectJobId),
+            previewKind:
+              variant.previewKind === "video" ? "video" : "image",
+            outputUri: variant.outputUri ? String(variant.outputUri) : null,
+            remoteUrl: variant.remoteUrl ? String(variant.remoteUrl) : null,
+            artifactId: variant.artifactId ? String(variant.artifactId) : null,
+          }))
+        : undefined;
+      const selectedVariant = variants?.find(
+        (variant) => variant.id === String(node.selectedVariantId || ""),
+      );
+      const selectedIndex = Math.max(
+        0,
+        variants?.findIndex((variant) => variant.id === selectedVariant?.id) ?? 0,
+      );
+      const nodeArtifactIds = Array.isArray(node.artifactIds)
+        ? node.artifactIds.map(String)
+        : [];
       return {
         ...node,
         id: String(node.id),
@@ -264,31 +314,17 @@ function normalizeFreeGraph(raw: unknown): FreeGraph {
             : String(node.kind) === "text"
               ? String(node.prompt || "")
               : undefined,
-        variants: Array.isArray(node.variants)
-          ? (node.variants as Array<Record<string, unknown>>).map(
-              (variant) => ({
-                id: String(variant.id || ""),
-                status: String(
-                  variant.status || "success",
-                ) as FreeNode["status"],
-                previewUrl:
-                  typeof variant.previewUrl === "string"
-                    ? variant.previewUrl
-                    : variant.remoteUrl
-                      ? String(variant.remoteUrl)
-                      : variant.outputUri
-                        ? mediaUriUrl(String(variant.outputUri))
-                        : null,
-                previewKind:
-                  variant.previewKind === "video" ? "video" : "image",
-                outputUri: variant.outputUri ? String(variant.outputUri) : null,
-                remoteUrl: variant.remoteUrl ? String(variant.remoteUrl) : null,
-                artifactId: variant.artifactId
-                  ? String(variant.artifactId)
-                  : null,
-              }),
-            )
-          : undefined,
+        variants,
+        previewUrl: durableMediaPreview(
+          {
+            previewUrl: node.previewUrl,
+            remoteUrl: node.remoteUrl,
+            outputUri: selectedVariant?.outputUri || node.outputUri,
+            artifactId:
+              selectedVariant?.artifactId || nodeArtifactIds[selectedIndex],
+          },
+          projectJobId,
+        ),
         variantCount:
           typeof node.variantCount === "number" && node.variantCount > 0
             ? Math.min(8, node.variantCount)
@@ -868,7 +904,7 @@ function DashboardShell() {
           }
           try {
             const authoritative = await getFreeGraph(jobId);
-            const serverGraph = normalizeFreeGraph(authoritative);
+            const serverGraph = normalizeFreeGraph(authoritative, jobId);
             setFreeNodes(serverGraph.nodes);
             setFreeEdges(serverGraph.edges);
             setCanvasRevision(authoritative.revision);
@@ -2357,7 +2393,7 @@ function DashboardShell() {
     try {
       rememberCanvasEdit(`restore-version:${version}`);
       const restored = await restoreFreeGraphVersion(jobId, version);
-      const graph = normalizeFreeGraph(restored);
+      const graph = normalizeFreeGraph(restored, jobId);
       userEditedCanvasRef.current = false;
       setFreeNodes(graph.nodes);
       setFreeEdges(graph.edges);
@@ -2430,7 +2466,7 @@ function DashboardShell() {
         !Array.isArray((raw as { nodes?: unknown }).nodes)
       )
         return false;
-      const graph = normalizeFreeGraph(raw);
+      const graph = normalizeFreeGraph(raw, targetJobId);
       const activeQueueByNode = new Map(
         canvasQueueRef.current
           .filter(

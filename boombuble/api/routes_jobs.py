@@ -974,7 +974,9 @@ async def run_free_node(
             "runHistory": history,
         }
         if selected_output_uri:
-            node_patch["previewUrl"] = selected_remote_url or selected_output_uri
+            # Provider URLs are short-lived signed links. Persist the durable
+            # storage URI for previews and keep the remote URL separately.
+            node_patch["previewUrl"] = selected_output_uri
         graph = await CanvasService(session).upsert_node(jid, node_patch)
 
     run_summary = {

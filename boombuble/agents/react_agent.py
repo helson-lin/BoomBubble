@@ -920,7 +920,8 @@ class ReactAgentRuntime:
                 patch["content"] = str(out["text"])
         else:
             patch["outputUri"] = selected_output_uri or output_uri
-            patch["previewUrl"] = selected_remote_url or selected_output_uri or output_uri
+            # Keep previews reloadable after provider-signed URLs expire.
+            patch["previewUrl"] = selected_output_uri or output_uri or selected_remote_url
             patch["previewKind"] = {
                 "gen_image": "image",
                 "gen_video": "video",
