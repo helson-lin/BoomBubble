@@ -59,6 +59,7 @@ import {
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
+import { NodeGenerationOverlay } from "@/components/canvas/NodeGenerationOverlay";
 import { VariantStackOverlay } from "@/components/canvas/VariantStackOverlay";
 import {
   CanvasExecutionConfirm,
@@ -3813,6 +3814,18 @@ function DashboardShell() {
                   : undefined
               }
               onRename={(title) => updateFreeNode(node.id, { title })}
+            />
+          ))}
+          {freeNodes.map((node) => (
+            <NodeGenerationOverlay
+              key={`generation-state-${node.id}`}
+              node={node}
+              height={nodeHeights[node.id]}
+              onOpenConfig={() => {
+                setSelectedNode(null);
+                setMarqueeIds([]);
+                setSelectedFreeNode(node.id);
+              }}
             />
           ))}
           {freeNodes.map((node) => (

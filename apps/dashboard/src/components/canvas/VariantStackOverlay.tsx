@@ -60,6 +60,8 @@ export function VariantStackOverlay({
 
   if (
     (node.kind !== "gen_image" && node.kind !== "gen_video") ||
+    node.status === "running" ||
+    node.status === "failed" ||
     variants.length < 2
   ) {
     return null
