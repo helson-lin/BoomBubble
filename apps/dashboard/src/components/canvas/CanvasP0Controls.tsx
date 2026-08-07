@@ -69,7 +69,7 @@ export function CanvasP0Controls({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [compareIds, setCompareIds] = useState<string[]>([])
   const activeCount = queue.filter((item) =>
-    ["queued", "running"].includes(item.status),
+    ["pending", "running"].includes(item.status),
   ).length
   const compared = useMemo(
     () =>
@@ -172,7 +172,7 @@ export function CanvasP0Controls({
                   <span className={cn("size-1.5 rounded-full", item.status === "running" ? "animate-pulse bg-amber-400" : item.status === "success" || item.status === "cached" ? "bg-emerald-400" : item.status === "failed" ? "bg-red-400" : "bg-white/30")} />
                   <span className="min-w-0 flex-1 truncate text-[10px]">{item.title}</span>
                   <span className="text-[9px] text-muted-foreground">{queueStatus(item.status)}</span>
-                  {item.status === "queued" && <button type="button" title="取消该项" onClick={() => onCancelQueued(item.nodeId)}><X className="size-3 text-muted-foreground" /></button>}
+                  {item.status === "pending" && <button type="button" title="取消该项" onClick={() => onCancelQueued(item.nodeId)}><X className="size-3 text-muted-foreground" /></button>}
                 </div>
               ))}
             </div>
@@ -226,7 +226,7 @@ function FloatingPanel({ title, onClose, children }: { title: string; onClose: (
 }
 
 function queueStatus(status: CanvasQueueItem["status"]) {
-  return { queued: "等待", running: "运行中", success: "完成", failed: "失败", cached: "已缓存", cancelled: "已取消" }[status]
+  return { pending: "等待", running: "运行中", success: "完成", failed: "失败", skipped: "已跳过", cached: "已缓存", cancelled: "已取消" }[status]
 }
 
 function HistoryCompareCard({ record }: { record: FreeNodeRunRecord }) {

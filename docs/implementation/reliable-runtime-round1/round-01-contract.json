@@ -1,0 +1,76 @@
+{
+  "round": 1,
+  "goal": "Unify node execution semantics and status vocabulary without changing product scope or breaking existing canvas projects.",
+  "ownedTasks": [
+    "P0-01 shared execution core",
+    "P0-01 legacy manual entry compatibility",
+    "Round 1 canonical task status",
+    "Round 1 manual execution regression tests"
+  ],
+  "deliverables": [
+    "A backend module that dispatches and normalizes all four executable node kinds.",
+    "Manual API and Agent runtime integration with the shared module.",
+    "Canonical status definitions used by dashboard task summaries and canvas queue items.",
+    "Legacy FreeCanvas text and TTS manual execution support.",
+    "Automated tests proving four-kind dispatch and output normalization.",
+    "Updated todo.md checkboxes for work actually completed."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "gen_image, gen_video, text, and tts dispatch through one shared execute_node request/result contract, and both manual API and ReactAgent adapters delegate to it.",
+      "howToCheck": "Run parametrized tests in tests/test_node_execution.py: mock each provider runner, assert one dispatch and normalized output, patch the shared executor in both adapters, and assert direct run_gen_* or run_text calls are absent from the adapters.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Manual node execution does not require an Agent message or Agent-created job.",
+      "howToCheck": "Run four parametrized manual adapter tests on a canvas-mode job with agent_message omitted and no AgentRun/conversation prerequisite; assert success and same-node output persistence contract.",
+      "hardFail": true
+    },
+    {
+      "criterion": "The legacy FreeCanvas path no longer rejects text and TTS before calling the API.",
+      "howToCheck": "Test an extracted dashboard request builder for text content and TTS provider/voice, assert the legacy rejection branch/messages are absent, and run the dashboard production build.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Canonical RunStatus is exactly pending, running, success, failed, skipped, cancelled, and cached; idle is only a pre-run canvas-node UI state, while JobStatus and raw provider statuses are explicitly outside this contract.",
+      "howToCheck": "Run tests/test_task_status.py against the Python enum and dashboard source contract; assert legacy queued values normalize to pending and no dashboard queue code creates new queued values.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Execution compatibility is preserved for media parameters, selected upstream variants, references, text content, TTS provider/voice, Agent character auto-wiring, and artifact persistence ownership.",
+      "howToCheck": "Focused executor and adapter tests assert all forwarded fields; ReactAgent tests assert character-reference edges exist before shared execution; manual API persists artifacts once while Agent returns artifacts without persisting a duplicate.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Execution history and surfaced errors do not expose common API key, Secret ID, Secret Key, or Bearer token forms.",
+      "howToCheck": "Run existing and new sanitization tests in tests/test_canvas_p0.py and tests/test_node_execution.py.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Focused backend suites and dashboard release checks remain green.",
+      "howToCheck": "Run `uv run --extra dev pytest -q tests/test_node_execution.py tests/test_task_status.py tests/test_canvas.py tests/test_canvas_p0.py tests/test_free_node_inputs.py tests/test_react_agent.py`, `npm --prefix apps/dashboard run build`, and `npm --prefix apps/dashboard run lint`; every command must exit 0.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "Do not add cancellation endpoints.",
+    "Do not add database migrations.",
+    "Do not redesign the canvas UI.",
+    "Do not modify provider configuration behavior."
+  ],
+  "handoffPaths": [
+    "boombuble/orchestrator/",
+    "boombuble/api/routes_jobs.py",
+    "boombuble/agents/react_agent.py",
+    "boombuble/schemas/enums.py",
+    "apps/dashboard/src/lib/",
+    "apps/dashboard/src/components/canvas/",
+    "tests/",
+    "todo.md"
+  ],
+  "notes": [
+    "Preserve the Agent-only character reference auto-wiring before shared execution.",
+    "Preserve different artifact persistence ownership between API and streaming Agent routes.",
+    "Touch user-modified files only in the smallest required hunks."
+  ]
+}

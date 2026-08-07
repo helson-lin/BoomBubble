@@ -9,12 +9,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from boombuble.agents.free_node import (
-    run_gen_image,
-    run_gen_tts,
-    run_gen_video,
-    run_text,
-)
 from boombuble.llm.factory import get_llm_client
 from boombuble.llm.service import chat_structured
 from boombuble.media.visual_style import (
@@ -22,6 +16,8 @@ from boombuble.media.visual_style import (
     infer_style_lock,
     looks_like_character_reference,
 )
+from boombuble.orchestrator.canvas_runtime import sanitize_run_message
+from boombuble.orchestrator.node_execution import NodeExecutionRequest, execute_node
 
 
 class ReactDecision(BaseModel):
@@ -134,18 +130,14 @@ class ReactAgentRuntime:
             "summary": "已读取当前对话、项目素材和可用领域能力。",
         }
         for step in range(1, self.max_steps + 1):
-            completed_nodes = self._completed_nodes(
-                self.job_meta.get("free_graph") or {}
-            )
+            completed_nodes = self._completed_nodes(self.job_meta.get("free_graph") or {})
             decision, _meta = await chat_structured(
                 system=REACT_SYSTEM,
                 user=json.dumps(
                     {
                         "conversation": self.conversation[-20:],
                         "project": self.product_brief,
-                        "current_canvas": _slim(
-                            self.job_meta.get("free_graph") or {}
-                        ),
+                        "current_canvas": _slim(self.job_meta.get("free_graph") or {}),
                         "observations": self.observations[-8:],
                         "completed_tools": list(self.outputs),
                         "completed_nodes": completed_nodes,
@@ -156,12 +148,8 @@ class ReactAgentRuntime:
                             "repeated": self.repeat_query_streak,
                             "same_canvas": self.repeat_query_streak > 0,
                         },
-                        "continuation": bool(
-                            self.job_meta.get("agent_continuation")
-                        ),
-                        "previous_trace": _slim(
-                            (self.job_meta.get("agent_trace") or [])[-20:]
-                        ),
+                        "continuation": bool(self.job_meta.get("agent_continuation")),
+                        "previous_trace": _slim((self.job_meta.get("agent_trace") or [])[-20:]),
                         "step": step,
                     },
                     ensure_ascii=False,
@@ -181,9 +169,7 @@ class ReactAgentRuntime:
 
             if decision.action in {"ask", "respond"}:
                 message = decision.message.strip() or (
-                    "请补充一个关键条件。"
-                    if decision.action == "ask"
-                    else "任务已处理完成。"
+                    "请补充一个关键条件。" if decision.action == "ask" else "任务已处理完成。"
                 )
                 yield {
                     "type": "question" if decision.action == "ask" else "message.start",
@@ -203,9 +189,7 @@ class ReactAgentRuntime:
             tool_name = decision.tool_name.strip()
             call_id = f"call_{uuid.uuid4().hex[:10]}"
             if tool_name not in TOOL_LABELS:
-                self.observations.append(
-                    {"tool": tool_name, "ok": False, "error": "工具未注册"}
-                )
+                self.observations.append({"tool": tool_name, "ok": False, "error": "工具未注册"})
                 yield {
                     "type": "tool.result",
                     "id": call_id,
@@ -302,16 +286,15 @@ class ReactAgentRuntime:
                     yield {"type": "done", "status": "complete"}
                     return
             except Exception as exc:  # noqa: BLE001
-                self.observations.append(
-                    {"tool": tool_name, "ok": False, "error": str(exc)}
-                )
+                safe_error = sanitize_run_message(str(exc))
+                self.observations.append({"tool": tool_name, "ok": False, "error": safe_error})
                 yield {
                     "type": "tool.result",
                     "id": call_id,
                     "name": tool_name,
                     "label": TOOL_LABELS[tool_name],
                     "status": "failed",
-                    "summary": str(exc),
+                    "summary": safe_error,
                 }
 
         message = "已达到本轮最大行动次数。我保留了调用记录，请确认是否继续。"
@@ -395,11 +378,7 @@ class ReactAgentRuntime:
         self.job_meta["free_graph"] = {
             "nodes": nodes,
             "edges": edges,
-            **(
-                {"styleLock": output.get("styleLock")}
-                if output.get("styleLock")
-                else {}
-            ),
+            **({"styleLock": output.get("styleLock")} if output.get("styleLock") else {}),
         }
 
     def _graph_fingerprint(self) -> str:
@@ -455,9 +434,7 @@ class ReactAgentRuntime:
                 payload = self._normalize_text_node_args(payload)
             payload["id"] = node_id
             graph = await canvas.upsert_node(self.job_id, payload)
-            node = next(
-                (n for n in graph["nodes"] if n.get("id") == node_id), None
-            )
+            node = next((n for n in graph["nodes"] if n.get("id") == node_id), None)
             return {"message": "节点已更新", "node": node, **graph}, []
         if tool_name == "canvas_connect":
             graph = await canvas.add_edge(
@@ -663,10 +640,7 @@ class ReactAgentRuntime:
                 )
             ]
             if character_nodes:
-                existing_edges = {
-                    (edge.get("from"), edge.get("to"))
-                    for edge in graph["edges"]
-                }
+                existing_edges = {(edge.get("from"), edge.get("to")) for edge in graph["edges"]}
                 for character in character_nodes:
                     pair = (character.get("id"), node_id)
                     if pair not in existing_edges:
@@ -701,8 +675,7 @@ class ReactAgentRuntime:
                 (
                     item
                     for item in parent.get("variants") or []
-                    if isinstance(item, dict)
-                    and str(item.get("id") or "") == selected_variant_id
+                    if isinstance(item, dict) and str(item.get("id") or "") == selected_variant_id
                 ),
                 None,
             )
@@ -719,16 +692,12 @@ class ReactAgentRuntime:
                     (
                         item
                         for item in variants
-                        if isinstance(item, dict)
-                        and str(item.get("id") or "") == selected_id
+                        if isinstance(item, dict) and str(item.get("id") or "") == selected_id
                     ),
                     None,
                 )
                 parent_uris.append(
-                    str(
-                        (selected_variant or {}).get("remoteUrl")
-                        or parent["remoteUrl"]
-                    )
+                    str((selected_variant or {}).get("remoteUrl") or parent["remoteUrl"])
                 )
             elif parent.get("outputUri"):
                 selected_id = str(parent.get("selectedVariantId") or "")
@@ -737,22 +706,16 @@ class ReactAgentRuntime:
                     (
                         item
                         for item in variants
-                        if isinstance(item, dict)
-                        and str(item.get("id") or "") == selected_id
+                        if isinstance(item, dict) and str(item.get("id") or "") == selected_id
                     ),
                     None,
                 )
                 parent_uris.append(
-                    str(
-                        (selected_variant or {}).get("outputUri")
-                        or parent["outputUri"]
-                    )
+                    str((selected_variant or {}).get("outputUri") or parent["outputUri"])
                 )
             selected_artifact_id = (selected_variant or {}).get("artifactId")
             artifact_ids = (
-                [selected_artifact_id]
-                if selected_artifact_id
-                else parent.get("artifactIds") or []
+                [selected_artifact_id] if selected_artifact_id else parent.get("artifactIds") or []
             )
             for aid in artifact_ids:
                 try:
@@ -771,39 +734,16 @@ class ReactAgentRuntime:
         brief = dict(self.product_brief or {})
         version = int(self.version or 1)
         node_content = str(
-            node.get("content")
-            if node.get("content") is not None
-            else node.get("prompt") or ""
+            node.get("content") if node.get("content") is not None else node.get("prompt") or ""
         ).strip()
         node_prompt = str(node.get("prompt") or "").strip()
         # TTS / text consumers: inherit upstream text when local prompt is empty.
         if not node_prompt and parent_texts and kind in ("tts", "gen_image", "gen_video"):
             node_prompt = parent_texts[0]
 
-        if kind == "text":
-            out = await run_text(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_content,
-            )
-        elif kind == "gen_image":
-            out = await run_gen_image(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_prompt,
-                parent_uris=parent_uris,
-                product_brief=brief,
-                image_model=node.get("model") or self.job_meta.get("image_model"),
-                image_provider=node.get("modelProvider"),
-                aspect_ratio=node.get("aspectRatio"),
-                image_size=node.get("imageSize"),
-                style_lock=node.get("styleLock"),
-                camera_control=node.get("cameraControl"),
-                variant_count=node.get("variantCount") or 1,
-            )
-        elif kind == "gen_video":
+        character_parent_count = 0
+        video_mode = node.get("videoMode")
+        if kind == "gen_video":
             character_parent_count = sum(
                 1
                 for edge in graph["edges"]
@@ -820,120 +760,45 @@ class ReactAgentRuntime:
                     for candidate in graph["nodes"]
                 )
             )
-            video_mode = node.get("videoMode")
             if character_parent_count >= 2 and video_mode in (
                 None,
                 "",
                 "first_frame",
             ):
                 video_mode = "reference"
-            out = await run_gen_video(
+
+        result = await execute_node(
+            NodeExecutionRequest(
                 job_id=str(self.job_id),
                 version=version,
                 node_id=node_id,
+                kind=kind,
                 prompt=node_prompt,
+                content=node_content if kind == "text" else None,
                 parent_uris=parent_uris,
                 product_brief=brief,
-                video_model=node.get("model") or self.job_meta.get("video_model"),
-                video_provider=node.get("modelProvider"),
+                model=(
+                    node.get("model")
+                    or self.job_meta.get("image_model" if kind == "gen_image" else "video_model")
+                ),
+                provider=(node.get("provider") if kind == "tts" else node.get("modelProvider")),
+                voice=node.get("voice"),
                 duration_sec=node.get("durationSec"),
                 aspect_ratio=node.get("aspectRatio"),
-                resolution=node.get("videoResolution"),
-                mode=video_mode,
+                image_size=node.get("imageSize"),
+                video_resolution=node.get("videoResolution"),
+                video_mode=video_mode,
                 style_lock=node.get("styleLock"),
                 required_reference_count=character_parent_count,
                 camera_control=node.get("cameraControl"),
-                variant_count=node.get("variantCount") or 1,
+                variant_count=int(node.get("variantCount") or 1),
             )
-        else:
-            out = await run_gen_tts(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_prompt,
-                provider=node.get("provider"),
-                voice=node.get("voice"),
-            )
-
-        # 写回节点状态（产物 uri 供下游节点消费）
-        image = out.get("image") if isinstance(out.get("image"), dict) else {}
-        clips = out.get("clips") or []
-        audio = out.get("audio") if isinstance(out.get("audio"), dict) else {}
-        output_uri = (
-            out.get("primary_video_uri") or image.get("local_uri") or audio.get("local_uri")
         )
-        remote_url = (
-            (clips[0].get("remote_url") if clips else None)
-            or image.get("remote_url")
-            or audio.get("remote_url")
-        )
-        variants = out.get("variants") or out.get("images") or clips
-        selected_variant_id = str(
-            out.get("selected_variant_id")
-            or (variants[0].get("id") if variants and isinstance(variants[0], dict) else "")
-            or ""
-        )
-        selected_variant = next(
-            (
-                item
-                for item in variants
-                if isinstance(item, dict)
-                and str(item.get("id") or "") == selected_variant_id
-            ),
-            variants[0] if variants else {},
-        )
-        selected_output_uri = str(
-            selected_variant.get("local_uri")
-            or out.get("primary_video_uri")
-            or image.get("local_uri")
-            or audio.get("local_uri")
-            or ""
-        )
-        selected_remote_url = str(selected_variant.get("remote_url") or remote_url or "") or None
-        patch: dict[str, Any] = {
-            # This is a merge update of the node selected by the Agent.  If
-            # the id is omitted CanvasService treats the status/output patch
-            # as a new node, leaving the original node idle and rendering the
-            # generated media on a duplicate card.
-            "id": node_id,
-            "kind": kind,
-            "status": "success",
-            "message": str(out.get("message") or ""),
-            "variantCount": int(node.get("variantCount") or 1),
-            "selectedVariantId": selected_variant_id or None,
-            "variants": [
-                {
-                    "id": str(item.get("id") or ""),
-                    "status": "success",
-                    "outputUri": item.get("local_uri"),
-                    "remoteUrl": item.get("remote_url"),
-                    "previewKind": "video" if kind == "gen_video" else "image",
-                }
-                for item in variants
-                if isinstance(item, dict) and item.get("id")
-            ],
-        }
-        if kind == "text":
-            # Text body is the actual readable result. Keep prompt separate so
-            # an Agent's processing instruction cannot replace the breakdown.
-            if out.get("text"):
-                patch["content"] = str(out["text"])
-        else:
-            patch["outputUri"] = selected_output_uri or output_uri
-            # Keep previews reloadable after provider-signed URLs expire.
-            patch["previewUrl"] = selected_output_uri or output_uri or selected_remote_url
-            patch["previewKind"] = {
-                "gen_image": "image",
-                "gen_video": "video",
-                "tts": "audio",
-            }[kind]
-            if selected_remote_url:
-                patch["remoteUrl"] = selected_remote_url
-        graph = await canvas.upsert_node(self.job_id, patch)
+        graph = await canvas.upsert_node(self.job_id, result.node_patch)
         return {
-            **{k: v for k, v in out.items() if k != "artifacts"},
+            **result.output,
             **graph,
-        }, out.get("artifacts") or []
+        }, result.artifacts
 
     @staticmethod
     def _node_is_complete(node: dict[str, Any]) -> bool:

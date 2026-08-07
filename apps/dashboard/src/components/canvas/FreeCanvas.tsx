@@ -35,6 +35,7 @@ import {
   type FreeNodeKind,
 } from "@/lib/freeCanvas"
 import { cn } from "@/lib/utils"
+import { buildCanvasNodeRunRequest } from "@/lib/canvasExecution"
 
 type WireState = { from: string; x: number; y: number }
 type SpawnMenu = {
@@ -383,6 +384,14 @@ function FreeNodeCard({
                 </span>
               </div>
             </>
+          ) : node.previewKind === "audio" ? (
+            <audio
+              src={node.previewUrl}
+              controls
+              preload="metadata"
+              className="absolute inset-x-2 top-1/2 w-[calc(100%-1rem)] -translate-y-1/2"
+              onClick={(e) => e.stopPropagation()}
+            />
           ) : (
             <img
               src={node.previewUrl}
@@ -467,12 +476,25 @@ function FreeNodeCard({
           </select>
         )}
         <AutoTextarea
-          value={node.prompt}
-          onChange={(e) => onChange(node.id, { prompt: e.target.value })}
+          value={node.kind === "text" ? node.content ?? node.prompt : node.prompt}
+          onChange={(e) =>
+            onChange(
+              node.id,
+              node.kind === "text"
+                ? { content: e.target.value }
+                : { prompt: e.target.value },
+            )
+          }
           minRows={1}
           maxRows={3}
           placeholder={
-            node.kind === "gen_video" ? "视频 prompt…" : "生图 prompt…"
+            node.kind === "text"
+              ? "输入文本内容…"
+              : node.kind === "tts"
+                ? "输入配音文本…"
+                : node.kind === "gen_video"
+                  ? "视频 prompt…"
+                  : "生图 prompt…"
           }
           className="w-full rounded-md border border-input bg-black/30 px-1.5 py-1 text-[10px] leading-snug"
           onClick={(e) => e.stopPropagation()}
@@ -481,7 +503,13 @@ function FreeNodeCard({
           type="button"
           size="sm"
           className="h-6 w-full gap-1 text-[10px]"
-          disabled={running || !node.prompt.trim()}
+          disabled={
+            running ||
+            (node.kind !== "tts" &&
+              !(node.kind === "text"
+                ? node.content?.trim() || node.prompt.trim()
+                : node.prompt.trim()))
+          }
           onClick={(e) => {
             e.stopPropagation()
             onRun(node.id)
@@ -698,6 +726,13 @@ export function FreeCanvas({
     const g0 = graphRef.current
     const node = g0.nodes.find((n) => n.id === id)
     if (!node || !jobId) return
+    if (node.kind === "task") {
+      updateNode(id, {
+        status: "failed",
+        message: "任务节点由 Agent 编排执行",
+      })
+      return
+    }
     updateNode(id, { status: "running", message: "运行中…" })
     // Parents from latest graph after status patch
     const g = graphRef.current
@@ -707,29 +742,37 @@ export function FreeCanvas({
 
     const parent_uris: string[] = []
     const parent_artifact_ids: string[] = []
+    const parent_texts: string[] = []
     for (const p of parents) {
+      if (p.kind === "text") {
+        const value = (p.content ?? p.prompt).trim()
+        if (value) parent_texts.push(value)
+      }
       if (p.remoteUrl) parent_uris.push(p.remoteUrl)
       else if (p.outputUri) parent_uris.push(p.outputUri)
       for (const aid of p.artifactIds || []) parent_artifact_ids.push(aid)
     }
 
     try {
-      const res = await runFreeNode(jobId, {
-        node_id: id,
-        kind: node.kind,
-        prompt: node.prompt,
-        parent_uris,
-        parent_artifact_ids,
-        image_model: node.kind === "gen_image" ? node.model : imageModel,
-        video_model: node.kind === "gen_video" ? node.model : videoModel,
-        duration_sec: node.durationSec,
-        aspect_ratio: node.aspectRatio || "9:16",
-      })
+      const res = await runFreeNode(
+        jobId,
+        buildCanvasNodeRunRequest({
+          node,
+          graph: g,
+          force: true,
+          parentUris: parent_uris,
+          parentArtifactIds: parent_artifact_ids,
+          upstreamText: parent_texts[0],
+          defaultImageModel: imageModel,
+          defaultVideoModel: videoModel,
+        }),
+      )
       const out = res.output || {}
       let previewUrl: string | null = null
-      let previewKind: "image" | "video" | null = null
+      let previewKind: "image" | "video" | "audio" | null = null
       let outputUri: string | null = null
       let remoteUrl: string | null = null
+      let content = node.content
 
       // Bind preview strictly to this run's artifact id (+ cache buster)
       const artId = res.artifact_ids[0]
@@ -743,7 +786,7 @@ export function FreeCanvas({
           previewUrl = `${artifactContentUrl(jobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`
           previewKind = "image"
         }
-      } else {
+      } else if (node.kind === "gen_video") {
         const clip = (out.clips as Array<Record<string, unknown>>)?.[0]
         outputUri = clip
           ? String(clip.local_uri || out.primary_video_uri || "")
@@ -753,6 +796,16 @@ export function FreeCanvas({
           previewUrl = `${artifactContentUrl(jobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`
           previewKind = "video"
         }
+      } else if (node.kind === "tts") {
+        const audio = out.audio as Record<string, unknown> | undefined
+        outputUri = audio ? String(audio.local_uri || "") : null
+        remoteUrl = audio?.remote_url ? String(audio.remote_url) : null
+        if (artId) {
+          previewUrl = `${artifactContentUrl(jobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`
+          previewKind = "audio"
+        }
+      } else {
+        content = String(out.text || node.content || node.prompt)
       }
 
       // Only patch this node — never rewrite other nodes' previews
@@ -764,6 +817,7 @@ export function FreeCanvas({
         previewKind,
         outputUri,
         remoteUrl,
+        content,
       })
     } catch (e) {
       updateNode(id, {
@@ -789,9 +843,14 @@ export function FreeCanvas({
       return {
         ...n,
         previewUrl: `${artifactContentUrl(jobId, a.id)}?n=${encodeURIComponent(n.id)}`,
-        previewKind: (/\.(mp4|webm|mov)/i.test(a.uri) ? "video" : "image") as
+        previewKind: (/\.(mp4|webm|mov)/i.test(a.uri)
+          ? "video"
+          : /\.(wav|mp3|m4a|aac|ogg)/i.test(a.uri)
+            ? "audio"
+            : "image") as
           | "image"
-          | "video",
+          | "video"
+          | "audio",
       }
     })
     if (changed) {
@@ -880,9 +939,11 @@ export function FreeCanvas({
               onChange={updateNode}
               onPreview={(node) => {
                 if (!node.previewUrl) return
+                // Audio plays inline on the card — lightbox is image/video only.
+                if (node.previewKind === "audio") return
                 setLightbox({
                   url: node.previewUrl,
-                  kind: node.previewKind || "image",
+                  kind: node.previewKind === "video" ? "video" : "image",
                   title: node.title,
                 })
               }}

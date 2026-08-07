@@ -1,0 +1,64 @@
+{
+  "round": 2,
+  "goal": "Close every Round 1 hard failure without expanding into later reliable-runtime phases.",
+  "ownedTasks": [
+    "Restore importable storage runtime dependency",
+    "Prove route-level manual execution and artifact ownership",
+    "Repair legacy text and TTS interaction",
+    "Harden execution error sanitization",
+    "Update Round 1 todo state"
+  ],
+  "deliverables": [
+    "Tracked boombuble.storage package and corrected ignore rules.",
+    "Four-kind run_free_node tests with no Agent prerequisite and exact artifact persistence assertions.",
+    "Playable legacy TTS output and text content editing that cannot be masked by an empty field.",
+    "JSON/header/camelCase credential sanitization and safe Agent SSE outer errors.",
+    "Updated todo.md and passing release checks."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "All focused backend and storage tests pass.",
+      "howToCheck": "Run the exact Round 1 pytest command plus tests/test_storage_local.py; all exit 0.",
+      "hardFail": true
+    },
+    {
+      "criterion": "The dashboard compiles and lint exits 0.",
+      "howToCheck": "Run npm --prefix apps/dashboard run build and npm --prefix apps/dashboard run lint.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Manual and Agent persistence ownership cannot duplicate artifacts.",
+      "howToCheck": "Route tests assert one Artifact row per descriptor and Agent adapter tests assert no direct session.add.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Legacy text and TTS nodes are usable.",
+      "howToCheck": "Inspect shared request builder/content binding and audio element, then run dashboard build and source-contract tests.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Common execution credential forms are never surfaced in history, logs, DB error fields, or SSE errors.",
+      "howToCheck": "Run parametrized sanitizer tests and outer SSE source-contract assertions.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "No task cancellation API.",
+    "No autosave or worker lease implementation.",
+    "No typed ports or history branching.",
+    "No canvas visual redesign."
+  ],
+  "handoffPaths": [
+    "boombuble/storage/",
+    "boombuble/orchestrator/",
+    "boombuble/api/routes_jobs.py",
+    "apps/dashboard/src/components/canvas/FreeCanvas.tsx",
+    "apps/dashboard/src/lib/",
+    "tests/",
+    "todo.md"
+  ],
+  "notes": [
+    "Warnings from pre-existing CSS import order and Fast Refresh rules are not Round 2 hard failures when commands exit 0.",
+    "Do not mark later P0 items complete."
+  ]
+}

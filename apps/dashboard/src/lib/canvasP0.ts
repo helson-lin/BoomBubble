@@ -1,4 +1,5 @@
 import type { FreeEdge, FreeGraph, FreeNode } from "@/lib/freeCanvas"
+import type { RunStatus } from "@/lib/runStatus"
 
 export type FreeNodeRunRecord = {
   id: string
@@ -66,7 +67,7 @@ export type CanvasLocalSnapshot = {
 export type CanvasQueueItem = {
   nodeId: string
   title: string
-  status: "queued" | "running" | "success" | "failed" | "cached" | "cancelled"
+  status: RunStatus
   message?: string
 }
 

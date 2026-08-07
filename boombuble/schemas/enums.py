@@ -27,6 +27,8 @@ class TaskStatus(StrEnum):
     SUCCESS = "success"
     FAILED = "failed"
     SKIPPED = "skipped"
+    CANCELLED = "cancelled"
+    CACHED = "cached"
 
 
 class TaskName(StrEnum):

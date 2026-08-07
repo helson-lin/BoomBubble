@@ -6,6 +6,16 @@ from unittest.mock import AsyncMock
 from boombuble.agents import react_agent
 from boombuble.agents.react_agent import ReactAgentRuntime, ReactDecision
 from boombuble.orchestrator.canvas import CanvasService
+from boombuble.orchestrator.node_execution import normalize_node_output
+
+
+def _mock_node_execution(monkeypatch, output):
+    async def execute(request):
+        return normalize_node_output(request, output)
+
+    mock = AsyncMock(side_effect=execute)
+    monkeypatch.setattr(react_agent, "execute_node", mock)
+    return mock
 
 
 class _FakeResult:
@@ -85,14 +95,16 @@ async def test_react_runtime_observes_tool_result_before_responding(monkeypatch)
     assert types.index("tool.call") < types.index("tool.result")
     assert types.index("tool.result") < types.index("message.done")
     assert any(
-        event.get("type") == "tool.result" and event.get("status") == "success"
-        for event in events
+        event.get("type") == "tool.result" and event.get("status") == "success" for event in events
     )
-    assert "".join(
-        str(event.get("delta") or "")
-        for event in events
-        if event.get("type") == "message.delta"
-    ) == "画布节点已就绪，可以继续调整。"
+    assert (
+        "".join(
+            str(event.get("delta") or "")
+            for event in events
+            if event.get("type") == "message.delta"
+        )
+        == "画布节点已就绪，可以继续调整。"
+    )
 
 
 async def test_canvas_add_node_returns_authoritative_node_id():
@@ -141,9 +153,7 @@ async def test_missing_run_node_returns_available_nodes_instead_of_crashing():
         session=session,
     )
 
-    output, artifacts = await runtime._execute(
-        "canvas_run_node", {"node_id": "fn_cfd1be7e"}
-    )
+    output, artifacts = await runtime._execute("canvas_run_node", {"node_id": "fn_cfd1be7e"})
 
     assert output["ok"] is False
     assert output["error"] == "node_not_found"
@@ -222,9 +232,7 @@ async def test_react_runtime_exposes_limit_and_continuation_context(monkeypatch)
         ],
         job_meta={
             "agent_continuation": True,
-            "agent_trace": [
-                {"type": "tool.result", "name": "canvas_query", "status": "success"}
-            ],
+            "agent_trace": [{"type": "tool.result", "name": "canvas_query", "status": "success"}],
         },
     )
 
@@ -375,9 +383,7 @@ async def test_repeated_query_does_not_stop_when_nodes_are_unfinished(monkeypatc
     events = [event async for event in runtime.run()]
 
     assert events[-1] == {"type": "done", "status": "limit"}
-    assert not any(
-        "停止重复查询" in str(event.get("message") or "") for event in events
-    )
+    assert not any("停止重复查询" in str(event.get("message") or "") for event in events)
     query_results = [
         event
         for event in events
@@ -491,17 +497,15 @@ async def test_react_runtime_skips_successful_node_without_running_generator(mon
         job_meta=job.meta,
         session=session,
     )
-    generate = AsyncMock()
-    monkeypatch.setattr(react_agent, "run_gen_image", generate)
+    execute = AsyncMock()
+    monkeypatch.setattr(react_agent, "execute_node", execute)
 
-    output, artifacts = await runtime._run_canvas_node(
-        CanvasService(session), node_id
-    )
+    output, artifacts = await runtime._run_canvas_node(CanvasService(session), node_id)
 
     assert output["skipped"] is True
     assert output["message"] == "节点已完成，已跳过重复执行"
     assert artifacts == []
-    generate.assert_not_awaited()
+    execute.assert_not_awaited()
 
 
 async def test_react_runtime_stops_repeated_mutations_without_progress(monkeypatch):
@@ -589,27 +593,22 @@ async def test_canvas_run_node_writes_media_back_to_agent_node(monkeypatch):
         job_meta={},
         session=session,
     )
-    monkeypatch.setattr(
-        react_agent,
-        "run_gen_image",
-        AsyncMock(
-            return_value={
-                "ok": True,
-                "node_id": node_id,
-                "kind": "gen_image",
-                "image": {
-                    "local_uri": "jobs/j1/keyframe.jpg",
-                    "remote_url": "https://cdn.example/keyframe.jpg",
-                },
-                "message": "生图完成",
-                "artifacts": [],
-            }
-        ),
+    _mock_node_execution(
+        monkeypatch,
+        {
+            "ok": True,
+            "node_id": node_id,
+            "kind": "gen_image",
+            "image": {
+                "local_uri": "jobs/j1/keyframe.jpg",
+                "remote_url": "https://cdn.example/keyframe.jpg",
+            },
+            "message": "生图完成",
+            "artifacts": [],
+        },
     )
 
-    graph, _artifacts = await runtime._run_canvas_node(
-        CanvasService(session), node_id
-    )
+    graph, _artifacts = await runtime._run_canvas_node(CanvasService(session), node_id)
 
     assert [node["id"] for node in graph["nodes"]] == [node_id]
     updated = graph["nodes"][0]
@@ -643,24 +642,19 @@ async def test_canvas_run_node_accepts_text_nodes(monkeypatch):
         job_meta={},
         session=session,
     )
-    monkeypatch.setattr(
-        react_agent,
-        "run_text",
-        AsyncMock(
-            return_value={
-                "ok": True,
-                "node_id": node_id,
-                "kind": "text",
-                "text": "镜头缓慢推进，突出产品细节。",
-                "message": "文本已就绪（15 字）",
-                "artifacts": [],
-            }
-        ),
+    _mock_node_execution(
+        monkeypatch,
+        {
+            "ok": True,
+            "node_id": node_id,
+            "kind": "text",
+            "text": "镜头缓慢推进，突出产品细节。",
+            "message": "文本已就绪（15 字）",
+            "artifacts": [],
+        },
     )
 
-    graph, artifacts = await runtime._run_canvas_node(
-        CanvasService(session), node_id
-    )
+    graph, artifacts = await runtime._run_canvas_node(CanvasService(session), node_id)
 
     assert artifacts == []
     assert [node["id"] for node in graph["nodes"]] == [node_id]
@@ -695,24 +689,22 @@ async def test_text_node_uses_content_instead_of_breakdown_prompt(monkeypatch):
         job_meta={},
         session=session,
     )
-    run_text_mock = AsyncMock(
-        return_value={
+    execute_mock = _mock_node_execution(
+        monkeypatch,
+        {
             "ok": True,
             "node_id": node_id,
             "kind": "text",
             "text": breakdown,
             "message": f"文本已就绪（{len(breakdown)} 字）",
             "artifacts": [],
-        }
-    )
-    monkeypatch.setattr(react_agent, "run_text", run_text_mock)
-
-    graph, _artifacts = await runtime._run_canvas_node(
-        CanvasService(session), node_id
+        },
     )
 
-    run_text_mock.assert_awaited_once()
-    assert run_text_mock.await_args.kwargs["prompt"] == breakdown
+    graph, _artifacts = await runtime._run_canvas_node(CanvasService(session), node_id)
+
+    execute_mock.assert_awaited_once()
+    assert execute_mock.await_args.args[0].content == breakdown
     updated = graph["nodes"][0]
     assert updated["prompt"] == "请将剧本拆解为场景、动作和对白"
     assert updated["content"] == breakdown
@@ -845,17 +837,22 @@ async def test_multiple_character_nodes_are_connected_to_video(monkeypatch):
         job_meta={},
         session=session,
     )
-    generate = AsyncMock(
-        return_value={
+    execute = _mock_node_execution(
+        monkeypatch,
+        {
             "ok": True,
             "node_id": video_id,
             "kind": "gen_video",
-            "clips": [{"local_uri": "jobs/j1/two_roles.mp4", "remote_url": "https://cdn.example/video.mp4"}],
+            "clips": [
+                {
+                    "local_uri": "jobs/j1/two_roles.mp4",
+                    "remote_url": "https://cdn.example/video.mp4",
+                }
+            ],
             "message": "视频完成",
             "artifacts": [],
-        }
+        },
     )
-    monkeypatch.setattr(react_agent, "run_gen_video", generate)
 
     output, _ = await runtime._run_canvas_node(CanvasService(session), video_id)
 
@@ -863,10 +860,10 @@ async def test_multiple_character_nodes_are_connected_to_video(monkeypatch):
         ("role_xiaomi", video_id),
         ("role_ajie", video_id),
     }
-    kwargs = generate.await_args.kwargs
-    assert kwargs["parent_uris"] == [
+    request = execute.await_args.args[0]
+    assert request.parent_uris == [
         "https://cdn.example/xiaomi.jpg",
         "https://cdn.example/ajie.jpg",
     ]
-    assert kwargs["required_reference_count"] == 2
-    assert kwargs["mode"] == "reference"
+    assert request.required_reference_count == 2
+    assert request.video_mode == "reference"

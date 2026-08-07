@@ -14,8 +14,11 @@ MAX_NODE_RUN_HISTORY = 20
 def sanitize_run_message(message: str) -> str:
     value = " ".join(str(message or "").split())
     patterns = (
-        (r"(?i)(authorization\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+", r"\1[REDACTED]"),
-        (r"(?i)((?:api[_ -]?key|secret[_ -]?(?:id|key))\s*[:=]\s*)[^\s,;]+", r"\1[REDACTED]"),
+        (
+            r"(?i)([\"']?(?:authorization|api[_ -]?key|secret[_ -]?(?:id|key))"
+            r"[\"']?\s*[:=]\s*)([\"']?)(?:bearer\s+)?[^\"'\s,;}]+([\"']?)",
+            r"\1\2[REDACTED]\3",
+        ),
         (r"\bsk-[A-Za-z0-9_-]{8,}\b", "[REDACTED]"),
     )
     for pattern, replacement in patterns:

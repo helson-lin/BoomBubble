@@ -126,6 +126,7 @@ import {
   type CanvasGraphVersion,
 } from "@/lib/api";
 import { message } from "@/lib/message";
+import { buildCanvasNodeRunRequest } from "@/lib/canvasExecution";
 import {
   createEditableSnapshot,
   executionOrder,
@@ -1955,7 +1956,12 @@ function DashboardShell() {
       .filter(Boolean) as CanvasP0Node[];
     const parent_uris: string[] = [];
     const parent_artifact_ids: string[] = [];
+    const parent_texts: string[] = [];
     for (const p of parents) {
+      if (p.kind === "text") {
+        const value = (p.content ?? p.prompt).trim();
+        if (value) parent_texts.push(value);
+      }
       const selected = p.variants?.find(
         (variant) => variant.id === p.selectedVariantId,
       );
@@ -1973,43 +1979,22 @@ function DashboardShell() {
     let targetJobId = jobId;
     try {
       targetJobId = await ensureCanvasJob();
-      const res = await runFreeNode(targetJobId, {
-        node_id: id,
-        kind: node.kind,
-        prompt:
-          node.kind === "text" ? node.content || node.prompt : node.prompt,
-        content: node.kind === "text" ? node.content || node.prompt : undefined,
-        force,
-        variant_count: Math.max(1, Math.min(8, node.variantCount || 1)),
-        parent_uris,
-        parent_artifact_ids,
-        reference_uris: [
-          ...new Set([...(node.referenceUris || []), ...lines(form.images)]),
-        ],
-        image_model: node.kind === "gen_image" ? node.model : form.image_model,
-        video_model: node.kind === "gen_video" ? node.model : form.video_model,
-        model_provider:
-          node.kind === "gen_image" || node.kind === "gen_video"
-            ? node.modelProvider
-            : undefined,
-        duration_sec: node.durationSec,
-        aspect_ratio: node.aspectRatio || "9:16",
-        image_size: node.imageSize,
-        style_lock:
-          node.styleLock || freeNodesRef.current.find((item) => item.styleLock)?.styleLock,
-        video_resolution: node.videoResolution,
-        video_mode: node.videoMode,
-        camera_control: node.cameraControl
-          ? {
-              horizontal_angle: node.cameraControl.horizontalAngle,
-              vertical_angle: node.cameraControl.verticalAngle,
-              distance: node.cameraControl.distance,
-              preset: node.cameraControl.preset,
-            }
-          : undefined,
-        provider: node.provider,
-        voice: node.voice,
-      });
+      const res = await runFreeNode(
+        targetJobId,
+        buildCanvasNodeRunRequest({
+          node,
+          graph: {
+            styleLock: freeNodesRef.current.find((item) => item.styleLock)?.styleLock,
+          },
+          force,
+          parentUris: parent_uris,
+          parentArtifactIds: parent_artifact_ids,
+          upstreamText: parent_texts[0],
+          referenceUris: lines(form.images),
+          defaultImageModel: form.image_model,
+          defaultVideoModel: form.video_model,
+        }),
+      );
       const out = (res.output || {}) as Record<string, unknown>;
       if (out.cache_hit || out.skipped) {
         updateFreeNode(
@@ -2209,12 +2194,12 @@ function DashboardShell() {
     const nodes = freeNodesRef.current;
     const requestedIds = [...new Set(nodeIds)];
     const activeItems = canvasQueueRef.current.filter(
-      (item) => item.status === "queued" || item.status === "running",
+      (item) => item.status === "pending" || item.status === "running",
     );
     const activeById = new Map(activeItems.map((item) => [item.nodeId, item]));
 
     // A node-level run is an explicit user action. If the node is already
-    // waiting behind a batch item, make it the next queued item instead of
+    // waiting behind a batch item, make it the next pending item instead of
     // reporting it as though it were currently executing.
     if (force && requestedIds.length === 1) {
       const active = activeById.get(requestedIds[0]);
@@ -2222,16 +2207,16 @@ function DashboardShell() {
         message.info(`「${active.title}」正在运行中`);
         return;
       }
-      if (active?.status === "queued") {
+      if (active?.status === "pending") {
         const running = activeItems.find((item) => item.status === "running");
         updateCanvasQueue((current) => [
           ...current.filter((item) => item.status === "running"),
           active,
           ...current.filter(
-            (item) => item.status === "queued" && item.nodeId !== active.nodeId,
+            (item) => item.status === "pending" && item.nodeId !== active.nodeId,
           ),
           ...current.filter(
-            (item) => item.status !== "queued" && item.status !== "running",
+            (item) => item.status !== "pending" && item.status !== "running",
           ),
         ]);
         message.info(
@@ -2252,11 +2237,11 @@ function DashboardShell() {
     const items: CanvasQueueItem[] = uniqueIds.map((nodeId) => ({
       nodeId,
       title: nodes.find((node) => node.id === nodeId)?.title || nodeId,
-      status: "queued",
+      status: "pending",
     }));
     for (const id of uniqueIds) queueForceRef.current.set(id, force);
     updateCanvasQueue((current) =>
-      current.some((item) => item.status === "queued" || item.status === "running")
+      current.some((item) => item.status === "pending" || item.status === "running")
         ? [
             ...current.filter((item) => !uniqueIds.includes(item.nodeId)),
             ...items,
@@ -2273,7 +2258,7 @@ function DashboardShell() {
     queueProcessingRef.current = true;
     try {
       while (!queuePausedRef.current) {
-        const next = canvasQueueRef.current.find((item) => item.status === "queued");
+        const next = canvasQueueRef.current.find((item) => item.status === "pending");
         if (!next) break;
         updateCanvasQueue((items) =>
           items.map((item) =>
@@ -2302,7 +2287,7 @@ function DashboardShell() {
         if (result === "failed") {
           updateCanvasQueue((items) =>
             items.map((item) =>
-              item.status === "queued"
+              item.status === "pending"
                 ? { ...item, status: "cancelled", message: "上游运行失败" }
                 : item,
             ),
@@ -2339,7 +2324,7 @@ function DashboardShell() {
   function cancelQueuedCanvasRuns(nodeId?: string) {
     updateCanvasQueue((items) =>
       items.map((item) =>
-        item.status === "queued" && (!nodeId || item.nodeId === nodeId)
+        item.status === "pending" && (!nodeId || item.nodeId === nodeId)
           ? { ...item, status: "cancelled" }
           : item,
       ),
@@ -2471,7 +2456,7 @@ function DashboardShell() {
       const activeQueueByNode = new Map(
         canvasQueueRef.current
           .filter(
-            (item) => item.status === "queued" || item.status === "running",
+            (item) => item.status === "pending" || item.status === "running",
           )
           .map((item) => [item.nodeId, item]),
       );

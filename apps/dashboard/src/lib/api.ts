@@ -15,7 +15,7 @@ export type JobStatus =
   | "FAILED_RETRYABLE"
   | "FAILED_MANUAL_REVIEW"
 
-export type TaskStatus = "pending" | "running" | "success" | "failed" | "skipped"
+export type TaskStatus = import("@/lib/runStatus").RunStatus
 
 export interface TaskSummary {
   task_name: string
