@@ -40,15 +40,18 @@ export function Select({
   useEffect(() => {
     if (!open) return
     const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
+      const root = rootRef.current
+      if (root && !e.composedPath().includes(root)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false)
     }
-    document.addEventListener("pointerdown", onDown)
+    // Canvas and card interactions may stop bubbling pointer events. Capture
+    // the event so every Select still observes clicks outside its own root.
+    document.addEventListener("pointerdown", onDown, true)
     document.addEventListener("keydown", onKey)
     return () => {
-      document.removeEventListener("pointerdown", onDown)
+      document.removeEventListener("pointerdown", onDown, true)
       document.removeEventListener("keydown", onKey)
     }
   }, [open])
