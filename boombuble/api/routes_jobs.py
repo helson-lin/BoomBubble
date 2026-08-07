@@ -714,6 +714,8 @@ async def run_free_node(
                 parent_uris=parent_uris,
                 product_brief=brief,
                 image_model=body.image_model or meta.get("image_model"),
+                image_provider=body.model_provider
+                or (target_node or {}).get("modelProvider"),
                 aspect_ratio=body.aspect_ratio,
                 image_size=body.image_size,
                 style_lock=effective_style_lock,
@@ -730,6 +732,8 @@ async def run_free_node(
                 parent_uris=parent_uris,
                 product_brief=brief,
                 video_model=body.video_model or meta.get("video_model"),
+                video_provider=body.model_provider
+                or (target_node or {}).get("modelProvider"),
                 duration_sec=body.duration_sec or job.duration_sec,
                 aspect_ratio=body.aspect_ratio,
                 resolution=body.video_resolution,

@@ -79,6 +79,11 @@ class FreeNodeRunRequest(BaseModel):
     reference_uris: list[str] = Field(default_factory=list, max_length=9)
     image_model: str | None = None
     video_model: str | None = None
+    # Model channel for media nodes. `provider` remains reserved for TTS.
+    model_provider: str | None = Field(
+        default=None,
+        pattern="^(volcengine|tencent|minimax|newapi)$",
+    )
     duration_sec: int | None = Field(default=None, ge=4, le=15)
     # e.g. "9:16" | "16:9" | "1:1" — maps to image size / video ratio
     aspect_ratio: str | None = None
@@ -118,6 +123,10 @@ class FreeGraphNodeIn(BaseModel):
     x: float = 0
     y: float = 0
     model: str | None = None
+    model_provider: str | None = Field(
+        default=None,
+        pattern="^(volcengine|tencent|minimax|newapi)$",
+    )
     aspect_ratio: str | None = None
     image_size: str | None = None
     video_resolution: str | None = None

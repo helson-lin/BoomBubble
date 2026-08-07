@@ -49,11 +49,14 @@ export type UgcPresetSlots = {
 type ModelOption = {
   id: string;
   label?: string;
+  provider?: string;
   resolutions?: string[];
   modes?: string[];
   supports_reference_images?: boolean;
   max_reference_images?: number;
 };
+
+type ChannelOption = { id: string; label: string };
 
 export type FreeNodeReference = {
   id: string;
@@ -124,6 +127,8 @@ export function FreeNodeInspector({
   node,
   imageModels = [],
   videoModels = [],
+  imageChannels = [],
+  videoChannels = [],
   ugcTemplates = [],
   ugcSlots,
   upstreamReferences = [],
@@ -141,6 +146,8 @@ export function FreeNodeInspector({
   node: FreeNode;
   imageModels?: ModelOption[];
   videoModels?: ModelOption[];
+  imageChannels?: ChannelOption[];
+  videoChannels?: ChannelOption[];
   /** Path B: UGC prompt presets for gen_video */
   ugcTemplates?: TemplateItem[];
   ugcSlots?: UgcPresetSlots;
@@ -231,14 +238,31 @@ export function FreeNodeInspector({
       : node.kind === "gen_video"
         ? videoModels
         : [];
+  const channels =
+    node.kind === "gen_image"
+      ? imageChannels
+      : node.kind === "gen_video"
+        ? videoChannels
+        : [];
+  const currentProvider =
+    node.modelProvider ||
+    models.find((model) => model.id === node.model)?.provider ||
+    channels[0]?.id ||
+    "";
+  const channelModels = models.filter(
+    (model) =>
+      !model.provider || !currentProvider || model.provider === currentProvider,
+  );
   const modelOptions =
-    models.length > 0
-      ? models
+    channelModels.length > 0
+      ? channelModels
       : node.model
         ? [{ id: node.model, label: node.model }]
         : [];
   const currentModel =
-    models.find((model) => model.id === node.model) ?? models[0] ?? undefined;
+    channelModels.find((model) => model.id === node.model) ??
+    channelModels[0] ??
+    undefined;
   const resolutions = currentModel?.resolutions ?? [];
   const modes =
     node.kind === "gen_video"
@@ -846,8 +870,39 @@ export function FreeNodeInspector({
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {node.kind !== "tts" && node.kind !== "text" && (
               <Select
+                value={currentProvider}
+                onChange={(value) => {
+                  const nextModels = models.filter(
+                    (model) => !model.provider || model.provider === value,
+                  );
+                  onChange({
+                    modelProvider: value,
+                    model: nextModels[0]?.id || node.model,
+                  });
+                }}
+                options={channels.map((channel) => ({
+                  value: channel.id,
+                  label: channel.label,
+                }))}
+                placeholder="选择渠道"
+                className="w-28 shrink-0"
+                ariaLabel="生媒体渠道"
+                variant="toolbar"
+              />
+            )}
+
+            {node.kind !== "tts" && node.kind !== "text" && (
+              <Select
                 value={modelValue}
-                onChange={(value) => onChange({ model: value })}
+                onChange={(value) => {
+                  const selected = models.find((model) => model.id === value);
+                  onChange({
+                    model: value,
+                    ...(selected?.provider
+                      ? { modelProvider: selected.provider }
+                      : {}),
+                  });
+                }}
                 options={modelOptions.map((model) => ({
                   value: model.id,
                   label: model.label || model.id,

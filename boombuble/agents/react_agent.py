@@ -15,8 +15,8 @@ from boombuble.agents.free_node import (
     run_gen_video,
     run_text,
 )
-from boombuble.llm.service import chat_structured
 from boombuble.llm.factory import get_llm_client
+from boombuble.llm.service import chat_structured
 from boombuble.media.visual_style import (
     has_explicit_style_lock,
     infer_style_lock,
@@ -52,7 +52,7 @@ REACT_SYSTEM = """你是 BoomBuble 画布编排 Agent，使用 ReAct 循环工�
 
 可用工具（对应画布 API）：
 canvas_init：初始化/重置项目画布（全量写入），对应 PUT /free-graph；参数 nodes（数组）、edges（数组）
-canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text)、prompt、content、title、model、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control
+canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text)、prompt、content、title、model、model_provider、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control
 canvas_update_node：更新节点配置，对应 PUT /free-graph/nodes/{node_id}；参数 node_id 与 canvas_add_node 同
 canvas_connect：连接节点（上游 → 下游），对应 POST /free-graph/edges；参数 from、to（均填节点 id）
 canvas_run_node：执行节点，对应 POST /free-nodes/run；参数 node_id、可选 force；支持 gen_image/gen_video/tts/text；text 只确认文案就绪，不生成媒体；上游连线节点的产物会自动作为参考/输入注入。已有成功产物时禁止重复执行，只有用户明确要求重跑/重新生成才传 force=true
@@ -796,6 +796,7 @@ class ReactAgentRuntime:
                 parent_uris=parent_uris,
                 product_brief=brief,
                 image_model=node.get("model") or self.job_meta.get("image_model"),
+                image_provider=node.get("modelProvider"),
                 aspect_ratio=node.get("aspectRatio"),
                 image_size=node.get("imageSize"),
                 style_lock=node.get("styleLock"),
@@ -834,6 +835,7 @@ class ReactAgentRuntime:
                 parent_uris=parent_uris,
                 product_brief=brief,
                 video_model=node.get("model") or self.job_meta.get("video_model"),
+                video_provider=node.get("modelProvider"),
                 duration_sec=node.get("durationSec"),
                 aspect_ratio=node.get("aspectRatio"),
                 resolution=node.get("videoResolution"),

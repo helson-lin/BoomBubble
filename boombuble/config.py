@@ -196,8 +196,8 @@ class Settings(BaseSettings):
     # API Key 默认复用 VOLC_LLM_API_KEY / VOLC_ARK_API_KEY
     volc_ark_api_key: str = ""
     volc_ark_base_url: str = DEFAULT_VOLC_LLM_BASE_URL
-    image_provider: Literal["volcengine", "demo"] = "volcengine"
-    video_provider: Literal["volcengine", "demo"] = "volcengine"
+    image_provider: Literal["volcengine", "tencent", "newapi", "minimax", "demo"] = "volcengine"
+    video_provider: Literal["volcengine", "minimax", "demo"] = "volcengine"
     # Seedream 5.0 lite 控制台显示名 Doubao-Seedream-5.0-lite
     volc_image_model: str = "doubao-seedream-5-0-lite-260128"
     # 控制台显示名 Doubao-Seedance-2.0-mini
@@ -220,6 +220,23 @@ class Settings(BaseSettings):
     volc_video_resolution: str = "720p"
     # 视频模型原生有声：None=自动（TTS 关则 true，TTS 开则 false 避免双音轨）
     volc_video_generate_audio: bool | None = None
+
+    # MiniMax native image/video generation. The API key/base URL are shared
+    # with the MiniMax multimodal channel; models are separate capabilities.
+    minimax_image_model: str = "image-01"
+    minimax_video_model: str = "MiniMax-Hailuo-2.3-Fast"
+
+    # NewAPI may expose an OpenAI-compatible /images/generations route. It is
+    # opt-in through the same gateway settings and is not assumed to support
+    # video because video APIs are not standardized across gateways.
+    newapi_image_model: str = ""
+
+    # Tencent Hunyuan image generation uses Tencent Cloud API 3.0 signing,
+    # unlike the OpenAI-compatible Hunyuan vision chat endpoint.
+    tencent_image_base_url: str = "https://hunyuan.tencentcloudapi.com"
+    tencent_image_region: str = "ap-guangzhou"
+    tencent_image_version: str = "2023-09-01"
+    tencent_image_timeout_sec: float = 180.0
     # Cost control: max images / i2v clips per job
     volc_max_images: int = Field(default=3, ge=1, le=8)
     # Default 3 clips so ~30s visual when duration=10 (matches 15–30s product video)

@@ -39,6 +39,7 @@ _FIELD_MAP: dict[str, str] = {
     "camera_control": "cameraControl",
     "variant_count": "variantCount",
     "selected_variant_id": "selectedVariantId",
+    "model_provider": "modelProvider",
 }
 
 
@@ -75,6 +76,7 @@ def _canonical_node(node: dict[str, Any]) -> dict[str, Any]:
         out["title"] = str(node["title"])
     for field in (
         "model",
+        "modelProvider",
         "content",
         "aspectRatio",
         "imageSize",

@@ -38,6 +38,28 @@ _ASPECT_TO_SIZE: dict[str, str] = {
 }
 
 
+def _tencent_resolution(size: str) -> str:
+    """Map pixel sizes to Hunyuan's supported WxH resolution strings."""
+
+    try:
+        width, height = (int(item) for item in size.lower().split("x", 1))
+    except (TypeError, ValueError):
+        return "720:1280"
+    candidates = {
+        "1:1": (1024, 1024),
+        "16:9": (1280, 720),
+        "9:16": (720, 1280),
+        "4:3": (1024, 768),
+        "3:4": (768, 1024),
+    }
+    ratio = width / max(1, height)
+    key = min(
+        candidates,
+        key=lambda item: abs(ratio - candidates[item][0] / candidates[item][1]),
+    )
+    return f"{candidates[key][0]}:{candidates[key][1]}"
+
+
 def optional_style_lock(style_lock: str | None, product_brief: dict[str, Any]) -> str:
     """Resolve a style hint without making it a media-generation prerequisite.
 
@@ -152,6 +174,7 @@ async def run_gen_image(
     parent_uris: list[str],
     product_brief: dict[str, Any],
     image_model: str | None = None,
+    image_provider: str | None = None,
     aspect_ratio: str | None = None,
     image_size: str | None = None,
     style_lock: str | None = None,
@@ -160,9 +183,17 @@ async def run_gen_image(
 ) -> dict[str, Any]:
     settings = get_settings()
     effective_style_lock = optional_style_lock(style_lock, product_brief)
-    model = image_model or resolve_image_model(product_brief=product_brief)
+    provider = (image_provider or "").strip().lower() or None
+    if provider == "minimax" and not image_model:
+        model = settings.minimax_image_model
+    elif provider == "newapi" and not image_model:
+        model = settings.newapi_image_model
+    elif provider == "tencent" and not image_model:
+        model = "hunyuan-image"
+    else:
+        model = image_model or resolve_image_model(product_brief=product_brief)
     parents = await _load_parent_image_bytes(parent_uris)
-    client = get_image_client()
+    client = get_image_client(provider)
     storage = get_storage()
     size = _resolve_image_size(
         image_size=image_size,
@@ -182,6 +213,11 @@ async def run_gen_image(
             else:
                 refs.append(_image_data_url(data))
         image_arg = refs[0] if len(refs) == 1 else refs
+    if provider == "minimax":
+        # MiniMax image-01 is text-to-image; reference images are not part of
+        # its native image-generation contract. The UI marks this capability
+        # as unsupported, but ignore ambient project references defensively.
+        image_arg = None
 
     text = (prompt or "").strip() or "电商商品竖屏展示，9:16，主体清晰，无水印"
     text = apply_style_lock(text, effective_style_lock)
@@ -194,15 +230,28 @@ async def run_gen_image(
         )
 
     count = max(1, min(8, int(variant_count or 1)))
-    result = await client.generate(
-        text,
-        size=size,
-        n=count,
-        watermark=False,
-        response_format="url",
-        image=image_arg,
-        model=model,
-    )
+    if provider == "tencent":
+        result = await client.generate(
+            text,
+            resolution=_tencent_resolution(size),
+            n=count,
+            image=(
+                image_arg
+                if isinstance(image_arg, str)
+                else (image_arg or [None])[0]
+            ),
+            model=model,
+        )
+    else:
+        result = await client.generate(
+            text,
+            size=size,
+            n=count,
+            watermark=False,
+            response_format="url",
+            image=image_arg,
+            model=model,
+        )
     if not result.urls and not result.b64_list:
         raise RuntimeError("gen_image empty result")
 
@@ -277,6 +326,7 @@ async def run_gen_video(
     parent_uris: list[str],
     product_brief: dict[str, Any],
     video_model: str | None = None,
+    video_provider: str | None = None,
     duration_sec: int | None = None,
     aspect_ratio: str | None = None,
     resolution: str | None = None,
@@ -288,7 +338,11 @@ async def run_gen_video(
 ) -> dict[str, Any]:
     settings = get_settings()
     effective_style_lock = optional_style_lock(style_lock, product_brief)
-    model = video_model or resolve_video_model(product_brief=product_brief)
+    provider = (video_provider or "").strip().lower() or None
+    if provider == "minimax" and not video_model:
+        model = settings.minimax_video_model
+    else:
+        model = video_model or resolve_video_model(product_brief=product_brief)
     text = (prompt or "").strip() or "电商竖屏短视频，商品主体清晰，缓慢推进，无字幕水印"
     text = apply_style_lock(text, effective_style_lock)
     camera = camera_control_from_node(camera_control)
@@ -338,7 +392,7 @@ async def run_gen_video(
 
     count = max(1, min(8, int(variant_count or 1)))
     if image_urls:
-        client = get_video_client()
+        client = get_video_client(provider)
         import uuid as _uuid
         for index in range(count):
             result = await client.generate_i2v(

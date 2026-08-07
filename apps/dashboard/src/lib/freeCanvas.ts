@@ -11,6 +11,8 @@ export type FreeNode = {
   prompt: string
   /** Model endpoint id */
   model?: string
+  /** Media model channel, selected independently from the model id. */
+  modelProvider?: string
   /** e.g. 9:16 */
   aspectRatio?: string
   /** Video only 4–15 */
@@ -59,7 +61,12 @@ export function newFreeNodeId(): string {
 export function createFreeNode(
   kind: FreeNodeKind,
   pos: { x: number; y: number },
-  defaults?: { imageModel?: string; videoModel?: string },
+  defaults?: {
+    imageModel?: string
+    videoModel?: string
+    imageProvider?: string
+    videoProvider?: string
+  },
 ): FreeNode {
   return {
     id: newFreeNodeId(),
@@ -68,12 +75,31 @@ export function createFreeNode(
     x: pos.x,
     y: pos.y,
     prompt: "",
+    content: kind === "text" ? "" : undefined,
     model:
       kind === "gen_image"
         ? defaults?.imageModel || "doubao-seedream-5-0-lite-260128"
-        : defaults?.videoModel || "doubao-seedance-2-0-mini-260615",
-    aspectRatio: "9:16",
+        : kind === "gen_video"
+          ? defaults?.videoModel || "doubao-seedance-2-0-mini-260615"
+          : undefined,
+    modelProvider:
+      kind === "gen_image"
+        ? defaults?.imageProvider || "volcengine"
+        : kind === "gen_video"
+          ? defaults?.videoProvider || "volcengine"
+          : undefined,
+    aspectRatio: kind === "tts" || kind === "text" ? undefined : "9:16",
+    imageSize: kind === "gen_image" ? "1440x2560" : undefined,
+    videoResolution: kind === "gen_video" ? "720p" : undefined,
+    videoMode: kind === "gen_video" ? "first_frame" : undefined,
     durationSec: kind === "gen_video" ? 10 : undefined,
+    variantCount: kind === "gen_image" || kind === "gen_video" ? 1 : undefined,
+    cameraControl:
+      kind === "gen_image" || kind === "gen_video"
+        ? { ...DEFAULT_CAMERA_CONTROL }
+        : undefined,
+    provider: kind === "tts" ? "tencent" : undefined,
+    voice: kind === "tts" ? "101001" : undefined,
     status: "idle",
   }
 }

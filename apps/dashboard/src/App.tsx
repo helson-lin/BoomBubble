@@ -105,6 +105,7 @@ import {
   type AssetItem,
   type JobStatusResponse,
   type MediaModelItem,
+  type MediaChannelItem,
   type ProjectSummary,
   type TaskSummary,
   type TemplateItem,
@@ -675,6 +676,12 @@ function DashboardShell() {
   const [videoModelOptions, setVideoModelOptions] = useState<MediaModelItem[]>(
     [],
   );
+  const [imageChannelOptions, setImageChannelOptions] = useState<
+    MediaChannelItem[]
+  >([]);
+  const [videoChannelOptions, setVideoChannelOptions] = useState<
+    MediaChannelItem[]
+  >([]);
   /** Path B: UGC master prompts for free-canvas gen_video presets */
   const [ugcTemplates, setUgcTemplates] = useState<TemplateItem[]>([]);
   const [selectedFreeNode, setSelectedFreeNode] = useState<string | null>(null);
@@ -1379,7 +1386,12 @@ function DashboardShell() {
           (window.innerHeight / 2 - pan.y - 52) / zoom - FREE_NODE_H / 2,
         ),
       },
-      { imageModel: form.image_model, videoModel: form.video_model },
+      {
+        imageModel: form.image_model,
+        videoModel: form.video_model,
+        imageProvider: imageChannelOptions[0]?.id,
+        videoProvider: videoChannelOptions[0]?.id,
+      },
     );
     setFreeNodes((prev) => [...prev, n]);
     // 添加节点时不自动选中：配置面板只在点击节点卡片时打开（LiveArt 风格）
@@ -1452,7 +1464,12 @@ function DashboardShell() {
     const n = createFreeNode(
       kind,
       { x: spawnMenu.x, y: spawnMenu.y },
-      { imageModel: form.image_model, videoModel: form.video_model },
+      {
+        imageModel: form.image_model,
+        videoModel: form.video_model,
+        imageProvider: imageChannelOptions[0]?.id,
+        videoProvider: videoChannelOptions[0]?.id,
+      },
     );
     setFreeNodes((prev) => [...prev, n]);
     setFreeEdges((prev) => {
@@ -1599,6 +1616,10 @@ function DashboardShell() {
         ],
         image_model: node.kind === "gen_image" ? node.model : form.image_model,
         video_model: node.kind === "gen_video" ? node.model : form.video_model,
+        model_provider:
+          node.kind === "gen_image" || node.kind === "gen_video"
+            ? node.modelProvider
+            : undefined,
         duration_sec: node.durationSec,
         aspect_ratio: node.aspectRatio || "9:16",
         image_size: node.imageSize,
@@ -1903,6 +1924,8 @@ function DashboardShell() {
       .then((res) => {
         setImageModelOptions(res.image_models || []);
         setVideoModelOptions(res.video_models || []);
+        setImageChannelOptions(res.image_channels || []);
+        setVideoChannelOptions(res.video_channels || []);
         setForm((prev) => ({
           ...prev,
           image_model:
@@ -2098,7 +2121,12 @@ function DashboardShell() {
           FREE_NODE_H / 2 +
           freeNodes.length * 24,
       },
-      { imageModel: form.image_model, videoModel: form.video_model },
+      {
+        imageModel: form.image_model,
+        videoModel: form.video_model,
+        imageProvider: imageChannelOptions[0]?.id,
+        videoProvider: videoChannelOptions[0]?.id,
+      },
     );
     const node: FreeNode = {
       ...base,
@@ -3030,6 +3058,8 @@ function DashboardShell() {
                   node={node}
                   imageModels={imageModelOptions}
                   videoModels={videoModelOptions}
+                  imageChannels={imageChannelOptions}
+                  videoChannels={videoChannelOptions}
                   ugcTemplates={ugcTemplates}
                   ugcSlots={{
                     productName: form.product_name || undefined,

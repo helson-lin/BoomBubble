@@ -13,6 +13,49 @@ from boombuble.config import get_settings
 
 Kind = Literal["image", "video"]
 
+MEDIA_CHANNELS: dict[str, dict[str, dict[str, Any]]] = {
+    "image": {
+        "volcengine": {
+            "id": "volcengine",
+            "label": "火山方舟",
+            "protocol": "ark",
+            "capabilities": ["text_to_image", "image_to_image", "reference_images"],
+        },
+        "tencent": {
+            "id": "tencent",
+            "label": "腾讯混元",
+            "protocol": "tencent_cloud_api",
+            "capabilities": ["text_to_image", "reference_image"],
+        },
+        "minimax": {
+            "id": "minimax",
+            "label": "MiniMax",
+            "protocol": "minimax_native",
+            "capabilities": ["text_to_image"],
+        },
+        "newapi": {
+            "id": "newapi",
+            "label": "NewAPI",
+            "protocol": "openai_compatible",
+            "capabilities": ["text_to_image", "reference_images"],
+        },
+    },
+    "video": {
+        "volcengine": {
+            "id": "volcengine",
+            "label": "火山方舟",
+            "protocol": "ark",
+            "capabilities": ["image_to_video", "reference_images"],
+        },
+        "minimax": {
+            "id": "minimax",
+            "label": "MiniMax",
+            "protocol": "minimax_native",
+            "capabilities": ["image_to_video", "first_frame"],
+        },
+    },
+}
+
 LLM_CHANNELS: list[dict[str, Any]] = [
     {
         "id": "volcengine",
@@ -106,6 +149,9 @@ IMAGE_MODELS: list[dict[str, Any]] = [
     },
 ]
 
+for _model in IMAGE_MODELS:
+    _model.setdefault("provider", "volcengine")
+
 VIDEO_MODELS: list[dict[str, Any]] = [
     {
         "id": "doubao-seedance-2-0-mini-260615",
@@ -148,6 +194,9 @@ VIDEO_MODELS: list[dict[str, Any]] = [
     },
 ]
 
+for _model in VIDEO_MODELS:
+    _model.setdefault("provider", "volcengine")
+
 
 def list_image_models() -> list[dict[str, Any]]:
     default = get_settings().volc_image_model
@@ -167,8 +216,32 @@ def list_image_models() -> list[dict[str, Any]]:
                 "tier": "env",
                 "best_for": "环境变量默认",
                 "is_default": True,
+                "provider": "volcengine",
             },
         )
+    s = get_settings()
+    for provider, model, label, best_for in (
+        ("tencent", "hunyuan-image", "混元生图", "腾讯混元异步生图"),
+        ("minimax", s.minimax_image_model, "MiniMax Image", "MiniMax 原生生图"),
+        ("newapi", s.newapi_image_model, s.newapi_image_model, "NewAPI 图片生成兼容端点"),
+    ):
+        if model and _channel_configured(provider, kind="image") and not any(
+            row["id"] == model and row.get("provider") == provider for row in out
+        ):
+            out.append(
+                {
+                    "id": model,
+                    "label": label or model,
+                    "family": "custom",
+                    "tier": "channel",
+                    "best_for": best_for,
+                    "provider": provider,
+                    "is_default": False,
+                    "supports_reference_images": provider
+                    in {"volcengine", "tencent", "newapi"},
+                    "max_reference_images": 1,
+                }
+            )
     return out
 
 
@@ -189,11 +262,31 @@ def list_video_models() -> list[dict[str, Any]]:
                 "tier": "env",
                 "best_for": "环境变量默认",
                 "is_default": True,
+                "provider": "volcengine",
                 "duration_min": 4,
                 "duration_max": 15,
                 "supports_reference_images": True,
                 "max_reference_images": 1,
             },
+        )
+    s = get_settings()
+    if _channel_configured("minimax", kind="video"):
+        out.append(
+            {
+                "id": s.minimax_video_model,
+                "label": "MiniMax Hailuo",
+                "family": "hailuo",
+                "tier": "channel",
+                "best_for": "MiniMax 图生视频",
+                "provider": "minimax",
+                "is_default": False,
+                "duration_min": 6,
+                "duration_max": 10,
+                "resolutions": ["768P", "1080P"],
+                "modes": ["first_frame"],
+                "supports_reference_images": True,
+                "max_reference_images": 1,
+            }
         )
     return out
 
@@ -219,11 +312,46 @@ def catalog_payload() -> dict[str, Any]:
         },
         "image_models": list_image_models(),
         "video_models": list_video_models(),
+        "image_channels": list_image_channels(),
+        "video_channels": list_video_channels(),
         "defaults": {
             "image_model": s.volc_image_model,
             "video_model": s.volc_video_model,
         },
     }
+
+
+def _channel_configured(provider: str, *, kind: Kind) -> bool:
+    s = get_settings()
+    if provider == "volcengine":
+        return bool(s.volc_ark_api_key or s.volc_llm_api_key)
+    if provider == "tencent":
+        return bool(s.tencent_secret_id and s.tencent_secret_key)
+    if provider == "minimax":
+        return bool(s.minimax_llm_api_key)
+    if provider == "newapi":
+        return bool(
+            s.newapi_llm_api_key
+            and s.newapi_llm_base_url
+            and s.newapi_image_model
+        )
+    return False
+
+
+def _list_media_channels(kind: Kind) -> list[dict[str, Any]]:
+    return [
+        {**item, "configured": _channel_configured(provider, kind=kind)}
+        for provider, item in MEDIA_CHANNELS[kind].items()
+        if _channel_configured(provider, kind=kind)
+    ]
+
+
+def list_image_channels() -> list[dict[str, Any]]:
+    return _list_media_channels("image")
+
+
+def list_video_channels() -> list[dict[str, Any]]:
+    return _list_media_channels("video")
 
 
 def normalize_model_id(model_id: str | None, *, kind: Kind) -> str | None:

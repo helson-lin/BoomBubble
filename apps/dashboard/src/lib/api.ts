@@ -125,17 +125,28 @@ export function listTemplates() {
 export interface MediaModelItem {
   id: string
   label: string
+  provider?: string
   family?: string
   tier?: string
   best_for?: string
   is_default?: boolean
   duration_min?: number
   duration_max?: number
+  /** Image: supported pixel sizes e.g. "1440x2560" */
+  resolutions?: string[]
+  /** Video: supported i2v modes e.g. "first_frame" | "last_frame" */
+  modes?: string[]
+  /** Whether this image/video model accepts reference images. */
+  supports_reference_images?: boolean
+  /** Maximum total image references, including upstream images. */
+  max_reference_images?: number
 }
 
 export interface MediaModelsResponse {
   image_models: MediaModelItem[]
   video_models: MediaModelItem[]
+  image_channels?: MediaChannelItem[]
+  video_channels?: MediaChannelItem[]
   defaults: {
     image_model: string
     video_model: string
@@ -287,15 +298,32 @@ export function runFreeNode(
   jobId: string,
   body: {
     node_id: string
-    kind: "gen_image" | "gen_video"
+    kind: "gen_image" | "gen_video" | "tts" | "text"
     prompt?: string
+    content?: string
+    force?: boolean
+    variant_count?: number
+    agent_message?: string
     parent_uris?: string[]
     parent_artifact_ids?: string[]
+    reference_uris?: string[]
     image_model?: string
     video_model?: string
+    model_provider?: string
     duration_sec?: number
     aspect_ratio?: string
     image_size?: string
+    style_lock?: string
+    video_resolution?: string
+    video_mode?: string
+    camera_control?: {
+      horizontal_angle: number
+      vertical_angle: number
+      distance: number
+      preset?: string
+    }
+    provider?: string
+    voice?: string
   },
 ) {
   return request<{
