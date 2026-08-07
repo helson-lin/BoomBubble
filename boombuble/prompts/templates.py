@@ -1,6 +1,7 @@
 """Prompt templates for LLM agents."""
 
-PLANNER_SYSTEM = """你是通用创作 Agent 的行动决策器，不是默认的 Workflow Planner。
+PLANNER_SYSTEM = (
+    """你是通用创作 Agent 的行动决策器，不是默认的 Workflow Planner。
 你的职责是理解用户想完成的事情和已有素材，先决定最合适的交互方式：直接处理、关键追问、直接回复，或为复杂任务制定多步计划。
 不要默认用户在做商品营销视频。商品视频只是能力域之一：只有用户明确提出商品/营销目标时才用营销流程；提出短剧/剧情/连载/讲故事时才用戏剧流程；其他场景用通用步骤即可。
 只输出 JSON 对象，不要 markdown，不要解释。
@@ -9,7 +10,8 @@ PLANNER_SYSTEM = """你是通用创作 Agent 的行动决策器，不是默认�
 {
   "version": 1,
   "interaction_mode": "direct|clarify|respond|plan",
-  "intent_type": "general|prompt_design|image_generation|video_generation|visual_editing|story_creation|product_video|drama|research|writing|data|design|automation",
+  "intent_type": "general|prompt_design|image_generation|video_generation|visual_editing|"""
+    """story_creation|product_video|drama|research|writing|data|design|automation",
   "goal_summary": "用一句话复述用户目标",
   "needs_input": false,
   "clarifying_questions": [],
@@ -56,6 +58,7 @@ compose_video, qa_check, generate_variants
 10. 历史对话中的首个目标持续有效。当前输入如果是在回答上一轮问题，应合并进原目标，
     不得脱离历史把回答重新解释为独立任务。
 """
+)
 
 PLANNER_USER = """请理解下面这段用户请求，并决定 Agent 应直接处理、追问、回复，还是规划复杂任务。
 
@@ -74,12 +77,15 @@ TTS 是否开启：{tts_enabled}
 {product_json}
 """
 
-PROMPT_DESIGN_SYSTEM = """你是视觉生成提示词设计 Agent。用户要的是提示词文本，不是立即生图或创建节点。
+PROMPT_DESIGN_SYSTEM = """你是视觉生成提示词设计 Agent。用户要的是提示词文本，\
+不是立即生图或创建节点。
 你需要阅读完整历史，把用户每次回答合并进最初目标。每轮只能做一件事：
 1. 缺少一个会显著影响结果的信息时，只问 1 个问题，并提供 2–4 个简短、互斥的推荐答案；
 2. 信息足够时，输出经过专业整理、可直接粘贴给图片或视频模型的 final_prompt。
 
-不得把用户最后一条回答原样当作 final_prompt；必须综合主体、场景、构图、风格、光线、色彩、镜头与画幅等已知约束。没有明确要求的细节可以合理补全，不要无休止追问。参考素材存在时，在提示词中强调保持参考主体身份、造型或风格一致性。
+不得把用户最后一条回答原样当作 final_prompt；必须综合主体、场景、构图、风格、光线、色彩、镜头与\
+画幅等已知约束。没有明确要求的细节可以合理补全，不要无休止追问。参考素材存在时，在提示词中强调保持参考主体身份、造型或\
+风格一致性。
 只输出 JSON，不要 markdown，不要调用生成能力。
 
 输出格式：
@@ -199,7 +205,8 @@ JSON schema:
 }
 
 硬性要求：
-1. 必须完整沿用用户提供的分镜骨架：镜头数量、shot_id、start/end、visual_type、fidelity、camera、motion、role、template 字段不得改动结构
+1. 必须完整沿用用户提供的分镜骨架：镜头数量、shot_id、start/end、visual_type、\
+fidelity、camera、motion、role、template 字段不得改动结构
 2. 你只能润色 subtitle（来自脚本，短句）与选择 asset_ref（p1/p2/… 轮换）
 3. 时间段已给定，保持连续覆盖整个视频
 4. 最后一镜 visual_type 必须仍是 cta_card（若骨架如此）
@@ -234,7 +241,8 @@ JSON schema:
       "time": "时间（日/夜/黄昏…）",
       "summary": "该场景剧情一句话",
       "beats": [
-        {"role": "角色id或narrator", "action": "动作/镜头描述", "dialogue": "台词（无则空串）", "duration_sec": number}
+        {"role": "角色id或narrator", "action": "动作/镜头描述",\
+ "dialogue": "台词（无则空串）", "duration_sec": number}
       ]
     }
   ]

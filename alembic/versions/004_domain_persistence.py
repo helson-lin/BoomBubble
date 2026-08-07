@@ -32,7 +32,12 @@ def upgrade() -> None:
         sa.Column("status", sa.Text(), nullable=False, server_default="active"),
         sa.Column("invited_by", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("joined_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["invited_by"], ["users.id"], ondelete="SET NULL"),
@@ -64,12 +69,27 @@ def upgrade() -> None:
         sa.Column("parent_run_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("run_type", sa.Text(), nullable=False, server_default="pipeline"),
         sa.Column("status", sa.Text(), nullable=False, server_default="created"),
-        sa.Column("input_snapshot", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("config_snapshot", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column(
+            "input_snapshot",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column(
+            "config_snapshot",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
         sa.Column("error_message", sa.Text(), nullable=True),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["triggered_by_user_id"], ["users.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["parent_run_id"], ["project_runs.id"], ondelete="SET NULL"),
@@ -143,9 +163,19 @@ def upgrade() -> None:
         sa.Column("mime_type", sa.Text(), nullable=True),
         sa.Column("size_bytes", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("checksum", sa.Text(), nullable=True),
-        sa.Column("metadata", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column(
+            "metadata",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["owner_user_id"], ["users.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], ondelete="CASCADE"),
@@ -172,8 +202,10 @@ def upgrade() -> None:
                    a.id,
                    'generated',
                    CASE
-                       WHEN lower(a.uri) ~ '\\.(mp4|webm|mov)(\\?|$)' OR a.artifact_type = 'video' THEN 'video'
-                       WHEN lower(a.uri) ~ '\\.(wav|mp3|m4a|aac)(\\?|$)' OR a.artifact_type = 'audio' THEN 'audio'
+                       WHEN lower(a.uri) ~ '\\.(mp4|webm|mov)(\\?|$)'
+                            OR a.artifact_type = 'video' THEN 'video'
+                       WHEN lower(a.uri) ~ '\\.(wav|mp3|m4a|aac)(\\?|$)'
+                            OR a.artifact_type = 'audio' THEN 'audio'
                        WHEN lower(a.uri) ~ '\\.(jpg|jpeg|png|webp|gif)(\\?|$)' THEN 'image'
                        ELSE 'other'
                    END,
@@ -252,7 +284,11 @@ def upgrade() -> None:
 
     op.create_unique_constraint("uq_assets_artifact_id", "assets", ["artifact_id"])
 
-    op.create_unique_constraint("uq_job_tasks_job_task_version", "job_tasks", ["job_id", "task_name", "version"])
+    op.create_unique_constraint(
+        "uq_job_tasks_job_task_version",
+        "job_tasks",
+        ["job_id", "task_name", "version"],
+    )
     op.add_column("job_tasks", sa.Column("lease_token", sa.Text(), nullable=True))
     op.add_column("artifacts", sa.Column("task_id", postgresql.UUID(as_uuid=True), nullable=True))
     op.add_column("artifacts", sa.Column("dedupe_key", sa.Text(), nullable=True))
@@ -275,7 +311,12 @@ def upgrade() -> None:
         sa.Column("status", sa.Text(), nullable=False, server_default="running"),
         sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("started_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "started_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("error_message", sa.Text(), nullable=True),
         sa.ForeignKeyConstraint(["task_id"], ["job_tasks.id"], ondelete="CASCADE"),
@@ -283,7 +324,10 @@ def upgrade() -> None:
     )
     op.create_index("ix_job_task_attempts_task_id", "job_task_attempts", ["task_id"])
 
-    op.add_column("quality_scores", sa.Column("artifact_id", postgresql.UUID(as_uuid=True), nullable=True))
+    op.add_column(
+        "quality_scores",
+        sa.Column("artifact_id", postgresql.UUID(as_uuid=True), nullable=True),
+    )
     op.create_index("ix_quality_scores_artifact_id", "quality_scores", ["artifact_id"])
     op.create_foreign_key(
         "fk_quality_scores_artifact_id_artifacts",
@@ -298,8 +342,18 @@ def upgrade() -> None:
         "conversations",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
         sa.Column("project_id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
     )
     op.create_index("ix_conversations_project_id", "conversations", ["project_id"])
@@ -327,8 +381,18 @@ def upgrade() -> None:
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column("sequence", sa.Integer(), nullable=False),
         sa.Column("status", sa.Text(), nullable=False, server_default="completed"),
-        sa.Column("metadata", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "metadata",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["conversation_id"], ["conversations.id"], ondelete="CASCADE"),
         sa.UniqueConstraint("conversation_id", "sequence", name="uq_messages_sequence"),
@@ -347,7 +411,12 @@ def upgrade() -> None:
         sa.Column("input_tokens", sa.Integer(), nullable=True),
         sa.Column("output_tokens", sa.Integer(), nullable=True),
         sa.Column("error_message", sa.Text(), nullable=True),
-        sa.Column("started_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "started_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["conversation_id"], ["conversations.id"], ondelete="SET NULL"),
@@ -363,10 +432,25 @@ def upgrade() -> None:
         sa.Column("agent_run_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("event_type", sa.Text(), nullable=False),
         sa.Column("tool_name", sa.Text(), nullable=True),
-        sa.Column("input_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("output_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column(
+            "input_json",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column(
+            "output_json",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
         sa.Column("sequence", sa.Integer(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["agent_run_id"], ["agent_runs.id"], ondelete="CASCADE"),
         sa.UniqueConstraint("agent_run_id", "sequence", name="uq_agent_events_sequence"),
     )
@@ -378,7 +462,12 @@ def upgrade() -> None:
         sa.Column("project_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("style_lock", sa.Text(), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.UniqueConstraint("project_id", "version", name="uq_canvas_graph_project_version"),
     )
@@ -391,12 +480,27 @@ def upgrade() -> None:
         sa.Column("client_id", sa.Text(), nullable=False),
         sa.Column("node_type", sa.Text(), nullable=False),
         sa.Column("title", sa.Text(), nullable=True),
-        sa.Column("config_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column(
+            "config_json",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
         sa.Column("status", sa.Text(), nullable=False, server_default="idle"),
         sa.Column("position_x", sa.Numeric(12, 3), nullable=False, server_default="0"),
         sa.Column("position_y", sa.Numeric(12, 3), nullable=False, server_default="0"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["graph_id"], ["canvas_graphs.id"], ondelete="CASCADE"),
     )
     op.create_index("ix_canvas_nodes_graph_id", "canvas_nodes", ["graph_id"])
@@ -408,7 +512,12 @@ def upgrade() -> None:
         sa.Column("client_id", sa.Text(), nullable=False),
         sa.Column("from_node_id", sa.Text(), nullable=False),
         sa.Column("to_node_id", sa.Text(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["graph_id"], ["canvas_graphs.id"], ondelete="CASCADE"),
     )
     op.create_index("ix_canvas_edges_graph_id", "canvas_edges", ["graph_id"])
@@ -420,13 +529,28 @@ def upgrade() -> None:
         sa.Column("aggregate_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("event_type", sa.Text(), nullable=False),
         sa.Column("dedupe_key", sa.Text(), nullable=False, unique=True),
-        sa.Column("payload", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column(
+            "payload",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
         sa.Column("status", sa.Text(), nullable=False, server_default="pending"),
         sa.Column("retry_count", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("available_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "available_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("processed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("error_message", sa.Text(), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
     )
     op.create_index("ix_outbox_events_aggregate_id", "outbox_events", ["aggregate_id"])
     op.create_index("ix_outbox_events_status", "outbox_events", ["status"])
@@ -440,8 +564,18 @@ def upgrade() -> None:
         sa.Column("resource_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("ip_address", sa.Text(), nullable=True),
         sa.Column("user_agent", sa.Text(), nullable=True),
-        sa.Column("detail", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "detail",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="SET NULL"),
     )
     op.create_index("ix_audit_logs_user_id", "audit_logs", ["user_id"])
@@ -458,7 +592,12 @@ def upgrade() -> None:
         sa.Column("user_agent", sa.Text(), nullable=True),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
     )
     op.create_index("ix_user_sessions_user_id", "user_sessions", ["user_id"])
@@ -490,7 +629,11 @@ def downgrade() -> None:
     op.drop_table("messages")
     op.drop_index("ix_conversations_project_id", table_name="conversations")
     op.drop_table("conversations")
-    op.drop_constraint("fk_quality_scores_artifact_id_artifacts", "quality_scores", type_="foreignkey")
+    op.drop_constraint(
+        "fk_quality_scores_artifact_id_artifacts",
+        "quality_scores",
+        type_="foreignkey",
+    )
     op.drop_index("ix_quality_scores_artifact_id", table_name="quality_scores")
     op.drop_column("quality_scores", "artifact_id")
     op.drop_index("ix_job_task_attempts_task_id", table_name="job_task_attempts")
