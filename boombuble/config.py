@@ -200,7 +200,7 @@ class Settings(BaseSettings):
     volc_ark_api_key: str = ""
     volc_ark_base_url: str = DEFAULT_VOLC_LLM_BASE_URL
     image_provider: Literal["volcengine", "tencent", "newapi", "minimax", "demo"] = "volcengine"
-    video_provider: Literal["volcengine", "minimax", "demo"] = "volcengine"
+    video_provider: Literal["volcengine", "tencent", "minimax", "demo"] = "volcengine"
     # Seedream 5.0 lite 控制台显示名 Doubao-Seedream-5.0-lite
     volc_image_model: str = "doubao-seedream-5-0-lite-260128"
     # 控制台显示名 Doubao-Seedance-2.0-mini
@@ -234,12 +234,21 @@ class Settings(BaseSettings):
     # video because video APIs are not standardized across gateways.
     newapi_image_model: str = ""
 
-    # Tencent Hunyuan image generation uses Tencent Cloud API 3.0 signing,
-    # unlike the OpenAI-compatible Hunyuan vision chat endpoint.
+    # Tencent TokenHub image generation uses a Bearer API key. Tencent video
+    # uses the MPS API and the account Secret ID / Secret Key instead.
+    tencent_image_api_key: str = ""
+    tencent_tokenhub_base_url: str = "https://tokenhub.tencentmaas.com/v1"
+    tencent_image_model: str = "hy-image-lite"
+    # Legacy Tencent Cloud API 3.0 image endpoint remains an environment
+    # fallback for existing deployments that use Secret ID / Secret Key.
     tencent_image_base_url: str = "https://hunyuan.tencentcloudapi.com"
     tencent_image_region: str = "ap-guangzhou"
     tencent_image_version: str = "2023-09-01"
     tencent_image_timeout_sec: float = 180.0
+    tencent_video_base_url: str = "https://mps.tencentcloudapi.com"
+    tencent_video_model: str = "kling-video-v3"
+    tencent_video_region: str = "ap-guangzhou"
+    tencent_video_version: str = "2019-06-12"
     # Cost control: max images / i2v clips per job
     volc_max_images: int = Field(default=3, ge=1, le=8)
     # Default 3 clips so ~30s visual when duration=10 (matches 15–30s product video)

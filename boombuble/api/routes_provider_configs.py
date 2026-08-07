@@ -94,9 +94,8 @@ def _public_row(provider: str, capability: str, row: ProviderConfig | None) -> d
         "models": (
             list(row.models_json or [])
             if row and row.models_json
-            else [env["default_model"]]
-            if env.get("default_model")
-            else []
+            else list(env.get("models") or [])
+            or ([env["default_model"]] if env.get("default_model") else [])
         ),
         "api_key_masked": masked_secret(env.get("api_key", "")),
         "secret_id_masked": masked_secret(env.get("secret_id", "")),
@@ -411,7 +410,7 @@ async def list_provider_models(
     _validate_key(provider, capability)
     _validate_public_config(body.config)
     await refresh_provider_overrides(session)
-    if provider == "tencent" and capability in {"image", "tts"}:
+    if provider == "tencent" and capability in {"video", "tts"}:
         raise HTTPException(
             status_code=422,
             detail="该腾讯云能力没有模型目录接口，请保留当前已配置模型",
@@ -461,9 +460,11 @@ async def test_provider_config(
             )
             result = await client.synthesize("连接测试")
             message = f"腾讯云 TTS 连接成功（音色 {result.voice_id}）"
-        elif provider == "tencent":
+        elif provider == "tencent" and capability == "image" and config.get("api_key"):
+            message = await _test_bearer_endpoint(provider, config)
+        elif provider == "tencent" and capability == "image":
             if not config.get("secret_id") or not config.get("secret_key"):
-                raise RuntimeError("缺少 Secret ID / Secret Key")
+                raise RuntimeError("缺少 TokenHub API Key")
             from boombuble.media.tencent_image import TencentHunyuanImageClient
 
             client = TencentHunyuanImageClient(
@@ -481,6 +482,37 @@ async def test_provider_config(
                 if "AuthFailure" in error or "Unauthorized" in error:
                     raise
             message = "腾讯混元端点与凭据可用"
+        elif provider == "tencent" and capability == "video":
+            if not config.get("secret_id") or not config.get("secret_key"):
+                raise RuntimeError("缺少 Secret ID / Secret Key")
+            from boombuble.media.tencent_mps import TencentMpsVideoClient
+
+            client = TencentMpsVideoClient(
+                secret_id=config["secret_id"],
+                secret_key=config["secret_key"],
+                base_url=config.get("base_url") or "https://mps.tencentcloudapi.com",
+                region=config.get("config", {}).get("region") or "ap-guangzhou",
+                version=config.get("config", {}).get("version") or "2019-06-12",
+                timeout_sec=20,
+            )
+            try:
+                await client._call(
+                    "DescribeAigcVideoTask",
+                    {"TaskId": "provider-config-test"},
+                )
+            except RuntimeError as exc:
+                error = str(exc)
+                expected_probe_error = any(
+                    marker in error
+                    for marker in (
+                        "InvalidParameter",
+                        "ResourceNotFound",
+                        "NotFound",
+                    )
+                )
+                if not expected_probe_error:
+                    raise
+            message = "腾讯云 MPS 端点与凭据可用"
         else:
             message = await _test_bearer_endpoint(provider, config)
         status = "success"

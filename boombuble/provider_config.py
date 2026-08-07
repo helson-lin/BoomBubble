@@ -31,6 +31,7 @@ PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"provider": "minimax", "label": "MiniMax", "capability": "image"},
     {"provider": "newapi", "label": "NewAPI", "capability": "image"},
     {"provider": "volcengine", "label": "火山方舟", "capability": "video"},
+    {"provider": "tencent", "label": "腾讯云", "capability": "video"},
     {"provider": "minimax", "label": "MiniMax", "capability": "video"},
     {"provider": "tencent", "label": "腾讯云", "capability": "tts"},
 )
@@ -76,20 +77,32 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             "config": {},
         }
     if capability == "image":
+        tencent_legacy = bool(
+            not s.tencent_image_api_key and s.tencent_secret_id and s.tencent_secret_key
+        )
         values = {
             "volcengine": (
                 s.volc_ark_base_url,
                 s.volc_ark_api_key or s.volc_llm_api_key,
                 s.volc_image_model,
             ),
-            "tencent": (s.tencent_image_base_url, "", "hunyuan-image"),
+            "tencent": (
+                s.tencent_image_base_url if tencent_legacy else s.tencent_tokenhub_base_url,
+                s.tencent_image_api_key,
+                "hunyuan-image" if tencent_legacy else s.tencent_image_model,
+            ),
             "minimax": (s.minimax_llm_base_url, s.minimax_llm_api_key, s.minimax_image_model),
             "newapi": (s.newapi_llm_base_url, s.newapi_llm_api_key, s.newapi_image_model),
         }
         base, key, model = values.get(provider, ("", "", ""))
         if provider == "tencent":
-            configured = bool(s.tencent_secret_id and s.tencent_secret_key)
-            config = {"region": s.tencent_image_region, "version": s.tencent_image_version}
+            configured = bool(
+                base and model and (key or (s.tencent_secret_id and s.tencent_secret_key))
+            )
+            config = {
+                "region": s.tencent_image_region,
+                **({"version": s.tencent_image_version} if tencent_legacy else {}),
+            }
         else:
             configured = bool(base and key and model)
             config = {}
@@ -100,8 +113,19 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             "configured": configured,
             "is_default": provider == s.image_provider,
             "config": config,
-            "secret_id": s.tencent_secret_id if provider == "tencent" else "",
-            "secret_key": s.tencent_secret_key if provider == "tencent" else "",
+            "models": (
+                [
+                    *(["hunyuan-image"] if tencent_legacy else []),
+                    "hy-image-lite",
+                    "hy-image-v3.0",
+                ]
+                if provider == "tencent"
+                else [model]
+                if model
+                else []
+            ),
+            "secret_id": s.tencent_secret_id if tencent_legacy else "",
+            "secret_key": s.tencent_secret_key if tencent_legacy else "",
         }
     if capability == "video":
         values = {
@@ -111,8 +135,34 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
                 s.volc_video_model,
             ),
             "minimax": (s.minimax_llm_base_url, s.minimax_llm_api_key, s.minimax_video_model),
+            "tencent": (s.tencent_video_base_url, "", s.tencent_video_model),
         }
         base, key, model = values.get(provider, ("", "", ""))
+        if provider == "tencent":
+            return {
+                "base_url": base,
+                "api_key": "",
+                "default_model": model,
+                "models": [
+                    "kling-video-v3",
+                    "minimax-video-v2.3",
+                    "vidu-video-q3",
+                ],
+                "configured": bool(
+                    s.video_provider == "tencent"
+                    and base
+                    and model
+                    and s.tencent_secret_id
+                    and s.tencent_secret_key
+                ),
+                "is_default": provider == s.video_provider,
+                "config": {
+                    "region": s.tencent_video_region,
+                    "version": s.tencent_video_version,
+                },
+                "secret_id": s.tencent_secret_id,
+                "secret_key": s.tencent_secret_key,
+            }
         return {
             "base_url": base,
             "api_key": key,
@@ -220,6 +270,13 @@ def effective_config(provider: str, capability: str) -> dict[str, Any]:
     for key in ("base_url", "api_key", "secret_id", "secret_key", "default_model"):
         if not override.get(key):
             merged[key] = env.get(key, "")
+    if (
+        provider == "tencent"
+        and capability == "image"
+        and override.get("api_key")
+        and not override.get("base_url")
+    ):
+        merged["base_url"] = get_settings().tencent_tokenhub_base_url
     merged["config"] = {**env.get("config", {}), **override.get("config", {})}
     merged["configured"] = bool(
         merged.get("api_key") or (merged.get("secret_id") and merged.get("secret_key"))

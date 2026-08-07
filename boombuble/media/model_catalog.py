@@ -59,6 +59,17 @@ MEDIA_CHANNELS: dict[str, dict[str, dict[str, Any]]] = {
             "protocol": "minimax_native",
             "capabilities": ["image_to_video", "first_frame"],
         },
+        "tencent": {
+            "id": "tencent",
+            "label": "腾讯云",
+            "protocol": "tencent_mps",
+            "capabilities": [
+                "text_to_video",
+                "image_to_video",
+                "first_last_frame",
+                "native_audio",
+            ],
+        },
     },
 }
 
@@ -203,6 +214,76 @@ VIDEO_MODELS: list[dict[str, Any]] = [
 for _model in VIDEO_MODELS:
     _model.setdefault("provider", "volcengine")
 
+TENCENT_IMAGE_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "hy-image-lite",
+        "label": "HY-Image-Lite",
+        "family": "hunyuan-image",
+        "tier": "fast",
+        "best_for": "极速电商素材与批量出图",
+        "provider": "tencent",
+        "supports_reference_images": False,
+        "max_reference_images": 0,
+        "resolutions": ["1024x1024", "720x1280", "1280x720", "768x1024", "1024x768"],
+    },
+    {
+        "id": "hy-image-v3.0",
+        "label": "HY-Image-V3.0",
+        "family": "hunyuan-image",
+        "tier": "quality",
+        "best_for": "复杂语义、文字排版与参考图生成",
+        "provider": "tencent",
+        "supports_reference_images": True,
+        "max_reference_images": 3,
+        "resolutions": ["1024x1024", "720x1280", "1280x720", "768x1024", "1024x768"],
+    },
+]
+
+TENCENT_VIDEO_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "kling-video-v3",
+        "label": "Kling Video V3",
+        "family": "kling",
+        "tier": "quality",
+        "best_for": "音画同出、首帧与首尾帧视频",
+        "provider": "tencent",
+        "duration_min": 3,
+        "duration_max": 15,
+        "resolutions": ["720P", "1080P", "4K"],
+        "modes": ["first_frame", "last_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 2,
+    },
+    {
+        "id": "minimax-video-v2.3",
+        "label": "MiniMax Video V2.3",
+        "family": "hailuo",
+        "tier": "fast",
+        "best_for": "6 秒文生视频与图生视频",
+        "provider": "tencent",
+        "duration_min": 6,
+        "duration_max": 6,
+        "resolutions": ["768P", "1080P"],
+        "modes": ["first_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
+    },
+    {
+        "id": "vidu-video-q3",
+        "label": "Vidu Video Q3",
+        "family": "vidu",
+        "tier": "reference",
+        "best_for": "多主体参考与最长 16 秒音画视频",
+        "provider": "tencent",
+        "duration_min": 3,
+        "duration_max": 16,
+        "resolutions": ["540P", "720P", "1080P"],
+        "modes": ["reference"],
+        "supports_reference_images": True,
+        "max_reference_images": 7,
+    },
+]
+
 
 def list_image_models() -> list[dict[str, Any]]:
     settings = get_settings()
@@ -253,26 +334,42 @@ def list_image_models() -> list[dict[str, Any]]:
         )
     s = get_settings()
     for provider, fallback_model, label, best_for in (
-        ("tencent", "hunyuan-image", "混元生图", "腾讯混元异步生图"),
+        (
+            "tencent",
+            s.tencent_image_model,
+            "腾讯混元生图",
+            "腾讯 TokenHub 混元生图",
+        ),
         ("minimax", s.minimax_image_model, "MiniMax Image", "MiniMax 原生生图"),
         ("newapi", s.newapi_image_model, s.newapi_image_model, "NewAPI 图片生成兼容端点"),
     ):
         model = effective_config(provider, "image").get("default_model") or fallback_model
-        if model and _channel_configured(provider, kind="image") and not any(
-            row["id"] == model and row.get("provider") == provider for row in out
+        if (
+            model
+            and _channel_configured(provider, kind="image")
+            and not any(
+                row["id"] == model and row.get("provider") == provider for row in out
+            )
         ):
+            spec = next(
+                (item for item in TENCENT_IMAGE_MODELS if item["id"] == model),
+                {},
+            )
             out.append(
                 {
+                    **spec,
                     "id": model,
-                    "label": label or model,
-                    "family": "custom",
-                    "tier": "channel",
-                    "best_for": best_for,
+                    "label": spec.get("label") or label or model,
+                    "family": spec.get("family") or "custom",
+                    "tier": spec.get("tier") or "channel",
+                    "best_for": spec.get("best_for") or best_for,
                     "provider": provider,
                     "is_default": provider == default_provider and model == default,
-                    "supports_reference_images": provider
-                    in {"volcengine", "tencent", "newapi"},
-                    "max_reference_images": 1,
+                    "supports_reference_images": spec.get(
+                        "supports_reference_images",
+                        provider in {"volcengine", "tencent", "newapi"},
+                    ),
+                    "max_reference_images": spec.get("max_reference_images", 1),
                 }
             )
         configured = effective_config(provider, "image")
@@ -281,20 +378,32 @@ def list_image_models() -> list[dict[str, Any]]:
                 row["id"] == custom_model and row.get("provider") == provider
                 for row in out
             ):
+                spec = next(
+                    (
+                        item
+                        for item in TENCENT_IMAGE_MODELS
+                        if item["id"] == custom_model
+                    ),
+                    {},
+                )
                 out.append(
                     {
+                        **spec,
                         "id": custom_model,
-                        "label": custom_model,
-                        "family": "custom",
-                        "tier": "channel",
-                        "best_for": f"{label or provider} 管理员配置",
+                        "label": spec.get("label") or custom_model,
+                        "family": spec.get("family") or "custom",
+                        "tier": spec.get("tier") or "channel",
+                        "best_for": spec.get("best_for")
+                        or f"{label or provider} 管理员配置",
                         "provider": provider,
                         "is_default": (
                             provider == default_provider and custom_model == default
                         ),
-                        "supports_reference_images": provider
-                        in {"volcengine", "tencent", "newapi"},
-                        "max_reference_images": 1,
+                        "supports_reference_images": spec.get(
+                            "supports_reference_images",
+                            provider in {"volcengine", "tencent", "newapi"},
+                        ),
+                        "max_reference_images": spec.get("max_reference_images", 1),
                     }
                 )
     volc_config = effective_config("volcengine", "image")
@@ -421,6 +530,37 @@ def list_video_models() -> list[dict[str, Any]]:
                         "max_reference_images": 1,
                     }
                 )
+    tencent_config = effective_config("tencent", "video")
+    if _channel_configured("tencent", kind="video"):
+        tencent_models = list(tencent_config.get("models") or [])
+        if (
+            tencent_config.get("default_model")
+            and tencent_config["default_model"] not in tencent_models
+        ):
+            tencent_models.insert(0, tencent_config["default_model"])
+        for model in tencent_models:
+            spec = next(
+                (item for item in TENCENT_VIDEO_MODELS if item["id"] == model),
+                {},
+            )
+            out.append(
+                {
+                    **spec,
+                    "id": model,
+                    "label": spec.get("label") or model,
+                    "family": spec.get("family") or "custom",
+                    "tier": spec.get("tier") or "channel",
+                    "best_for": spec.get("best_for") or "腾讯云管理员配置",
+                    "provider": "tencent",
+                    "is_default": default_provider == "tencent" and model == default,
+                    "duration_min": spec.get("duration_min", 3),
+                    "duration_max": spec.get("duration_max", 15),
+                    "resolutions": spec.get("resolutions", ["720P", "1080P"]),
+                    "modes": spec.get("modes", ["first_frame"]),
+                    "supports_reference_images": True,
+                    "max_reference_images": spec.get("max_reference_images", 1),
+                }
+            )
     volc_config = effective_config("volcengine", "video")
     volc_models = list(volc_config.get("models") or [])
     if volc_config.get("default_model") and volc_config["default_model"] not in volc_models:

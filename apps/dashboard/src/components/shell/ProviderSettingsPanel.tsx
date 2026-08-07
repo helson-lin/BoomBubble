@@ -83,7 +83,9 @@ function makeDraft(item: ProviderConfigItem): Draft {
 }
 
 function credentialLabel(item: ProviderConfigItem) {
-  if (item.provider === "tencent" && item.capability !== "llm") return "腾讯云 Secret"
+  if (item.provider === "tencent" && ["video", "tts"].includes(item.capability)) {
+    return "腾讯云 Secret"
+  }
   return "API Key"
 }
 
@@ -304,11 +306,13 @@ export function ProviderSettingsPanel({
                   {visibleItems.map((item) => {
                     const key = `${item.capability}:${item.provider}`
                     const draft = getDraft(item)
-                    const isSecret = item.provider === "tencent" && item.capability !== "llm"
+                    const isSecret = item.provider === "tencent" && ["video", "tts"].includes(item.capability)
                     const secretVisible = visibleSecrets[key]
                     const expanded = expandedKey === key
                     const providerIcon = PROVIDER_ICONS[item.provider]
-                    const supportsRemoteCatalog = !(item.provider === "tencent" && item.capability !== "llm")
+                    const supportsRemoteCatalog = !(
+                      item.provider === "tencent" && ["video", "tts"].includes(item.capability)
+                    )
                     const availableModels = Array.from(
                       new Set([...(modelOptions[key] || []), ...draft.models, draft.default_model].filter(Boolean)),
                     )
@@ -431,7 +435,7 @@ export function ProviderSettingsPanel({
                                   />
                                 </label>
                               )}
-                              {item.provider === "tencent" && item.capability !== "llm" && (
+                              {item.provider === "tencent" && ["video", "tts"].includes(item.capability) && (
                                 <label className="grid gap-1.5">
                                   <span className="text-[11px] font-medium text-muted-foreground">Region</span>
                                   <Input
@@ -475,7 +479,9 @@ export function ProviderSettingsPanel({
                               <label className="grid gap-1.5">
                                 <span className="text-[11px] font-medium text-muted-foreground">已保存凭据</span>
                                 <div className="flex h-9 items-center rounded-md border border-input bg-black/15 px-3 text-xs text-muted-foreground">
-                                  {isSecret ? item.secret_id_masked || item.secret_key_masked || "未配置" : item.api_key_masked || "未配置"}
+                                  {isSecret
+                                    ? item.secret_id_masked || item.secret_key_masked || "未配置"
+                                    : item.api_key_masked || item.secret_id_masked || item.secret_key_masked || "未配置"}
                                 </div>
                               </label>
                               {item.capability !== "tts" && (

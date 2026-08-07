@@ -1,4 +1,4 @@
-"""Tencent Hunyuan image generation client using TC3-HMAC-SHA256."""
+"""Tencent Hunyuan image clients for TokenHub Bearer and legacy TC3 APIs."""
 
 from __future__ import annotations
 
@@ -22,6 +22,167 @@ class TencentImageResult:
     b64_list: list[str] = field(default_factory=list)
     model: str = "hunyuan-image"
     raw: dict[str, Any] = field(default_factory=dict)
+
+
+class TencentTokenHubImageClient:
+    """Tencent TokenHub adapter for HY-Image-Lite and HY-Image-V3.0."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str = "https://tokenhub.tencentmaas.com/v1",
+        model: str = "hy-image-lite",
+        timeout_sec: float = 180.0,
+        poll_interval_sec: float = 4.0,
+        poll_timeout_sec: float = 600.0,
+    ) -> None:
+        self.api_key = api_key
+        root = base_url.rstrip("/")
+        for suffix in ("/api/image/lite", "/api/image/submit", "/api/image/query"):
+            if root.endswith(suffix):
+                root = root[: -len(suffix)]
+        self.api_root = root if root.endswith("/v1") else f"{root}/v1"
+        self.model = model
+        self.timeout_sec = timeout_sec
+        self.poll_interval_sec = poll_interval_sec
+        self.poll_timeout_sec = poll_timeout_sec
+
+    def _headers(self) -> dict[str, str]:
+        if not self.api_key:
+            raise RuntimeError("Tencent TokenHub image API key missing")
+        return {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+
+    async def _request(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(
+                connect=20.0,
+                read=float(self.timeout_sec),
+                write=30.0,
+                pool=20.0,
+            )
+        ) as client:
+            response = await client.post(
+                f"{self.api_root}{path}",
+                headers=self._headers(),
+                json=body,
+            )
+        try:
+            data = response.json()
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                f"Tencent TokenHub image non-JSON HTTP {response.status_code}: "
+                f"{response.text[:400]}"
+            ) from exc
+        if response.status_code >= 400:
+            raise RuntimeError(f"Tencent TokenHub image HTTP {response.status_code}: {data}")
+        if not isinstance(data, dict):
+            raise RuntimeError(f"Tencent TokenHub image unexpected response: {type(data)}")
+        return data
+
+    @staticmethod
+    def _image_urls(data: dict[str, Any]) -> list[str]:
+        payload = data.get("data")
+        if isinstance(payload, list):
+            return [
+                str(item.get("url"))
+                for item in payload
+                if isinstance(item, dict) and item.get("url")
+            ]
+        return []
+
+    async def _generate_v3(
+        self,
+        *,
+        prompt: str,
+        resolution: str,
+        images: list[str],
+        model: str,
+    ) -> tuple[list[str], dict[str, Any]]:
+        body: dict[str, Any] = {
+            "model": model,
+            "prompt": prompt,
+            "resolution": resolution,
+            "logo_add": 0,
+            "revise": 1,
+        }
+        if images:
+            body["images"] = images[:3]
+        submitted = await self._request("/api/image/submit", body)
+        job_id = str(submitted.get("id") or "")
+        if not job_id:
+            raise RuntimeError(f"Tencent TokenHub image task missing id: {submitted}")
+
+        elapsed = 0.0
+        while elapsed <= self.poll_timeout_sec:
+            result = await self._request(
+                "/api/image/query",
+                {"model": model, "id": job_id},
+            )
+            status = str(result.get("status") or "").lower()
+            if status == "completed":
+                urls = self._image_urls(result)
+                if not urls:
+                    raise RuntimeError(f"Tencent TokenHub image task has no output: {result}")
+                return urls, result
+            if status in {"failed", "cancelled", "canceled"}:
+                raise RuntimeError(
+                    f"Tencent TokenHub image task failed: {result.get('message') or result}"
+                )
+            await asyncio.sleep(self.poll_interval_sec)
+            elapsed += self.poll_interval_sec
+        raise RuntimeError(f"Tencent TokenHub image task timeout: {job_id}")
+
+    async def generate(
+        self,
+        prompt: str,
+        *,
+        resolution: str = "720:1280",
+        n: int = 1,
+        image: str | list[str] | None = None,
+        model: str | None = None,
+    ) -> TencentImageResult:
+        use_model = (model or self.model).strip().lower()
+        references = (
+            [item for item in image if item]
+            if isinstance(image, list)
+            else [image]
+            if image
+            else []
+        )
+        urls: list[str] = []
+        last_raw: dict[str, Any] = {}
+        for _ in range(max(1, min(4, int(n or 1)))):
+            if use_model == "hy-image-lite":
+                result = await self._request(
+                    "/api/image/lite",
+                    {
+                        "model": use_model,
+                        "prompt": prompt,
+                        "resolution": resolution,
+                        "logo_add": 0,
+                        "rsp_img_type": "url",
+                    },
+                )
+                generated = self._image_urls(result)
+                if not generated:
+                    raise RuntimeError(f"Tencent TokenHub image returned no output: {result}")
+                urls.extend(generated)
+                last_raw = result
+            elif use_model == "hy-image-v3.0":
+                generated, last_raw = await self._generate_v3(
+                    prompt=prompt,
+                    resolution=resolution,
+                    images=references,
+                    model=use_model,
+                )
+                urls.extend(generated)
+            else:
+                raise RuntimeError(f"unsupported Tencent image model: {use_model}")
+        return TencentImageResult(urls=urls, model=use_model, raw=last_raw)
 
 
 class TencentHunyuanImageClient:

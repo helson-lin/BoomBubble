@@ -7,7 +7,11 @@ from functools import lru_cache
 from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
 from boombuble.media.minimax import MiniMaxClient
-from boombuble.media.tencent_image import TencentHunyuanImageClient
+from boombuble.media.tencent_image import (
+    TencentHunyuanImageClient,
+    TencentTokenHubImageClient,
+)
+from boombuble.media.tencent_mps import TencentMpsVideoClient
 from boombuble.media.volc_image import VolcArkImageClient
 from boombuble.media.volc_video import VolcArkVideoClient
 from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
@@ -35,11 +39,26 @@ def get_image_client(provider: str | None = None):
     configured = effective_config(selected, "image")
     ensure_enabled(selected, "image")
     if selected == "tencent":
+        if configured.get("api_key"):
+            log.info(
+                "image_client_init",
+                provider=selected,
+                model=configured.get("default_model") or s.tencent_image_model,
+                has_key=True,
+            )
+            return TencentTokenHubImageClient(
+                api_key=configured["api_key"],
+                base_url=configured.get("base_url") or s.tencent_tokenhub_base_url,
+                model=configured.get("default_model") or s.tencent_image_model,
+                timeout_sec=s.tencent_image_timeout_sec,
+                poll_interval_sec=s.volc_video_poll_interval_sec,
+                poll_timeout_sec=s.volc_video_poll_timeout_sec,
+            )
         log.info(
             "image_client_init",
             provider=selected,
-            model="hunyuan-image",
-            has_key=bool(s.tencent_secret_id and s.tencent_secret_key),
+            model="hunyuan-image-legacy",
+            has_key=bool(configured.get("secret_id") and configured.get("secret_key")),
         )
         return TencentHunyuanImageClient(
             secret_id=configured.get("secret_id") or s.tencent_secret_id,
@@ -107,6 +126,24 @@ def get_video_client(provider: str | None = None):
     selected = (provider or get_default_provider("video", s.video_provider)).strip().lower()
     configured = effective_config(selected, "video")
     ensure_enabled(selected, "video")
+    if selected == "tencent":
+        log.info(
+            "video_client_init",
+            provider=selected,
+            model=configured.get("default_model") or s.tencent_video_model,
+            has_key=bool(configured.get("secret_id") and configured.get("secret_key")),
+        )
+        return TencentMpsVideoClient(
+            secret_id=configured.get("secret_id") or s.tencent_secret_id,
+            secret_key=configured.get("secret_key") or s.tencent_secret_key,
+            base_url=configured.get("base_url") or s.tencent_video_base_url,
+            model=configured.get("default_model") or s.tencent_video_model,
+            region=configured.get("config", {}).get("region") or s.tencent_video_region,
+            version=configured.get("config", {}).get("version") or s.tencent_video_version,
+            timeout_sec=s.volc_video_timeout_sec,
+            poll_interval_sec=s.volc_video_poll_interval_sec,
+            poll_timeout_sec=s.volc_video_poll_timeout_sec,
+        )
     if selected == "minimax":
         log.info(
             "video_client_init",

@@ -189,7 +189,7 @@ async def run_gen_image(
     elif provider == "newapi" and not image_model:
         model = settings.newapi_image_model
     elif provider == "tencent" and not image_model:
-        model = "hunyuan-image"
+        model = settings.tencent_image_model
     else:
         model = image_model or resolve_image_model(product_brief=product_brief)
     parents = await _load_parent_image_bytes(parent_uris)
@@ -231,15 +231,17 @@ async def run_gen_image(
 
     count = max(1, min(8, int(variant_count or 1)))
     if provider == "tencent":
+        if model == "hy-image-v3.0":
+            tencent_image_arg = image_arg
+        elif isinstance(image_arg, str):
+            tencent_image_arg = image_arg
+        else:
+            tencent_image_arg = (image_arg or [None])[0]
         result = await client.generate(
             text,
             resolution=_tencent_resolution(size),
             n=count,
-            image=(
-                image_arg
-                if isinstance(image_arg, str)
-                else (image_arg or [None])[0]
-            ),
+            image=tencent_image_arg,
             model=model,
         )
     else:
@@ -341,15 +343,20 @@ async def run_gen_video(
     provider = (video_provider or "").strip().lower() or None
     if provider == "minimax" and not video_model:
         model = settings.minimax_video_model
+    elif provider == "tencent" and not video_model:
+        model = settings.tencent_video_model
     else:
         model = video_model or resolve_video_model(product_brief=product_brief)
     text = (prompt or "").strip() or "电商竖屏短视频，商品主体清晰，缓慢推进，无字幕水印"
     text = apply_style_lock(text, effective_style_lock)
     camera = camera_control_from_node(camera_control)
     text = apply_camera_control(text, camera)
-    from boombuble.media.model_catalog import VIDEO_MODELS
+    from boombuble.media.model_catalog import TENCENT_VIDEO_MODELS, VIDEO_MODELS
 
-    model_spec = next((item for item in VIDEO_MODELS if item["id"] == model), None)
+    model_spec = next(
+        (item for item in [*VIDEO_MODELS, *TENCENT_VIDEO_MODELS] if item["id"] == model),
+        None,
+    )
     max_references = int((model_spec or {}).get("max_reference_images") or 1)
     unique_uris = list(dict.fromkeys(uri for uri in parent_uris if uri))
     if required_reference_count > max_references:
@@ -385,7 +392,10 @@ async def run_gen_video(
         "：", ":"
     )
     dur = int(duration_sec or settings.volc_video_duration_sec)
-    dur = max(4, min(15, dur))
+    dur = max(
+        int((model_spec or {}).get("duration_min") or 4),
+        min(int((model_spec or {}).get("duration_max") or 15), dur),
+    )
 
     artifacts: list[dict[str, Any]] = []
     clips: list[dict[str, Any]] = []
@@ -394,6 +404,7 @@ async def run_gen_video(
     if image_urls:
         client = get_video_client(provider)
         import uuid as _uuid
+
         for index in range(count):
             result = await client.generate_i2v(
                 image_urls=image_urls,
@@ -423,7 +434,7 @@ async def run_gen_video(
                 "duration_sec": dur,
                 "aspect_ratio": ratio,
                 "camera_control": camera,
-                "method": "seedance_i2v",
+                "method": f"{provider or 'volcengine'}_i2v",
             }
             clips.append(clip)
             artifacts.append(
