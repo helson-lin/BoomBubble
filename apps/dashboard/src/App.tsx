@@ -2149,14 +2149,46 @@ function DashboardShell() {
 
   function enqueueCanvasRun(nodeIds: string[], force = false) {
     const nodes = freeNodesRef.current;
-    const activeIds = new Set(
-      canvasQueueRef.current
-        .filter((item) => item.status === "queued" || item.status === "running")
-        .map((item) => item.nodeId),
+    const requestedIds = [...new Set(nodeIds)];
+    const activeItems = canvasQueueRef.current.filter(
+      (item) => item.status === "queued" || item.status === "running",
     );
-    const uniqueIds = nodeIds.filter((nodeId) => !activeIds.has(nodeId));
+    const activeById = new Map(activeItems.map((item) => [item.nodeId, item]));
+
+    // A node-level run is an explicit user action. If the node is already
+    // waiting behind a batch item, make it the next queued item instead of
+    // reporting it as though it were currently executing.
+    if (force && requestedIds.length === 1) {
+      const active = activeById.get(requestedIds[0]);
+      if (active?.status === "running") {
+        message.info(`「${active.title}」正在运行中`);
+        return;
+      }
+      if (active?.status === "queued") {
+        const running = activeItems.find((item) => item.status === "running");
+        updateCanvasQueue((current) => [
+          ...current.filter((item) => item.status === "running"),
+          active,
+          ...current.filter(
+            (item) => item.status === "queued" && item.nodeId !== active.nodeId,
+          ),
+          ...current.filter(
+            (item) => item.status !== "queued" && item.status !== "running",
+          ),
+        ]);
+        message.info(
+          running
+            ? `「${active.title}」正在等待，已提升为下一项；「${running.title}」完成后自动运行`
+            : `「${active.title}」已提升为下一项`,
+        );
+        void processCanvasQueue();
+        return;
+      }
+    }
+
+    const uniqueIds = requestedIds.filter((nodeId) => !activeById.has(nodeId));
     if (uniqueIds.length === 0) {
-      message.info("所选节点已经在运行队列中");
+      message.info("所选节点已在运行或等待队列中");
       return;
     }
     const items: CanvasQueueItem[] = uniqueIds.map((nodeId) => ({
@@ -2377,6 +2409,29 @@ function DashboardShell() {
       )
         return false;
       const graph = normalizeFreeGraph(raw);
+      const activeQueueByNode = new Map(
+        canvasQueueRef.current
+          .filter(
+            (item) => item.status === "queued" || item.status === "running",
+          )
+          .map((item) => [item.nodeId, item]),
+      );
+      if (activeQueueByNode.size > 0) {
+        graph.nodes = graph.nodes.map((serverNode) => {
+          const queueItem = activeQueueByNode.get(serverNode.id);
+          if (!queueItem) return serverNode;
+          const restored = restoreEditableSnapshot(
+            { nodes: [serverNode], edges: [] },
+            freeNodesRef.current,
+          ).nodes[0];
+          if (queueItem.status !== "running") return restored;
+          return {
+            ...restored,
+            status: "running",
+            message: "运行中…",
+          };
+        });
+      }
       const serverRevision = Math.max(1, Number(revision) || 1);
       if (serverRevision < canvasRevisionRef.current) {
         if (localRecoveryNoticeRef.current !== targetJobId) {
