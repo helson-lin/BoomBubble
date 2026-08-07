@@ -3307,11 +3307,16 @@ function DashboardShell() {
         className={cn(
           "absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 border-b py-2.5 pl-4 pr-4 sm:pl-5",
           showCanvas
-            ? "border-white/8 bg-[oklch(0.105_0.01_280/0.96)]"
+            ? "pointer-events-none border-transparent bg-transparent"
             : "glass border-white/10",
         )}
       >
-        <div className="flex items-center gap-2.5">
+        <div
+          className={cn(
+            "flex items-center gap-2.5",
+            showCanvas && "pointer-events-auto",
+          )}
+        >
           {/*<div className="flex size-9 items-center justify-center rounded-full">
             <Sparkles className="size-4" />
           </div>*/}
@@ -3385,7 +3390,12 @@ function DashboardShell() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-2",
+            showCanvas && "hidden",
+          )}
+        >
           {showCanvas && jobId && (
             <Badge variant="outline" className="text-[10px]">
               智能画布
