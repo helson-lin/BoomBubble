@@ -6,6 +6,7 @@ import {
   Package,
   Plus,
   RefreshCw,
+  Trash2,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -121,6 +122,7 @@ export function ProjectsPanel({
   onRefresh,
   onOpen,
   onNew,
+  onDelete,
 }: {
   projects: ProjectSummary[]
   total: number
@@ -129,6 +131,7 @@ export function ProjectsPanel({
   onRefresh: () => void
   onOpen: (jobId: string) => void
   onNew: () => void
+  onDelete: (jobId: string) => Promise<void>
 }) {
   return (
     <div className="flex h-full flex-col">
@@ -204,10 +207,8 @@ export function ProjectsPanel({
             {projects.map((p) => {
               const active = activeJobId === p.job_id
               return (
-                <button
+                <div
                   key={p.job_id}
-                  type="button"
-                  onClick={() => onOpen(p.job_id)}
                   className={cn(
                     "group relative aspect-[3/4] w-full overflow-hidden rounded-2xl text-left",
                     "glass-soft transition",
@@ -215,32 +216,50 @@ export function ProjectsPanel({
                     active && "border-primary ring-2 ring-primary/35",
                   )}
                 >
-                  {/* Full-bleed 3:4 cover; icon placeholder when missing / broken */}
-                  <div className="absolute inset-0">
-                    <ProjectCover url={p.cover_url} name={p.name} />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(p.job_id)}
+                    className="absolute inset-0 overflow-hidden rounded-2xl text-left"
+                  >
+                    {/* Full-bleed 3:4 cover; icon placeholder when missing / broken */}
+                    <div className="absolute inset-0">
+                      <ProjectCover url={p.cover_url} name={p.name} />
+                    </div>
 
-                  <div className="absolute left-2.5 top-2.5 z-10">
-                    <Badge
-                      variant={statusVariant(p.status)}
-                      className="text-[10px] shadow-sm backdrop-blur-md"
-                    >
-                      {p.status}
-                    </Badge>
-                  </div>
+                    <div className="absolute left-2.5 top-2.5 z-10">
+                      <Badge
+                        variant={statusVariant(p.status)}
+                        className="text-[10px] shadow-sm backdrop-blur-md"
+                      >
+                        {p.status}
+                      </Badge>
+                    </div>
 
-                  <div className="absolute inset-x-0 bottom-0 z-10 space-y-0.5 p-3">
-                    <p className="truncate text-[13px] font-semibold leading-tight text-white drop-shadow">
-                      {p.name}
-                    </p>
-                    <p className="truncate text-[10px] text-white/70">
-                      {p.platform} · {p.duration_sec}s · {p.image_count} 图
-                    </p>
-                    <p className="truncate font-mono text-[9px] text-white/45">
-                      {formatTime(p.updated_at)}
-                    </p>
-                  </div>
-                </button>
+                    <div className="absolute inset-x-0 bottom-0 z-10 space-y-0.5 p-3">
+                      <p className="truncate text-[13px] font-semibold leading-tight text-white drop-shadow">
+                        {p.name}
+                      </p>
+                      <p className="truncate text-[10px] text-white/70">
+                        {p.platform} · {p.duration_sec}s · {p.image_count} 图
+                      </p>
+                      <p className="truncate font-mono text-[9px] text-white/45">
+                        {formatTime(p.updated_at)}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    title="删除项目"
+                    aria-label="删除项目"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      if (window.confirm("确定删除项目「" + p.name + "」吗？")) void onDelete(p.job_id)
+                    }}
+                    className="absolute right-2.5 top-2.5 z-20 flex size-8 items-center justify-center rounded-md border border-white/15 bg-black/55 text-white/75 opacity-100 backdrop-blur transition hover:border-destructive/70 hover:bg-destructive/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:opacity-0 sm:group-hover:opacity-100"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
               )
             })}
           </div>

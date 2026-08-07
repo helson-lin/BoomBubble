@@ -4,11 +4,22 @@ from __future__ import annotations
 
 import io
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -178,6 +189,40 @@ async def list_assets(
         video_count=video_count,
         image_count=image_count,
     )
+
+
+@router.delete("/assets/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_asset(
+    asset_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> None:
+    """Soft-delete one asset from the user's asset library."""
+    try:
+        asset_uuid = uuid.UUID(asset_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid asset_id") from exc
+
+    asset = await session.get(Asset, asset_uuid)
+    if asset is None or asset.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="asset not found")
+
+    user_id = uuid.UUID(user.id)
+    if user.role != "admin" and asset.owner_user_id != user_id:
+        if asset.project_id is None:
+            raise HTTPException(status_code=404, detail="asset not found")
+        await ensure_project_access(session, asset.project_id, user, write=True)
+
+    asset.deleted_at = datetime.now(UTC)
+    await audit(
+        session,
+        action="asset.delete",
+        user=user,
+        resource_type="asset",
+        resource_id=asset.id,
+        detail={"uri": asset.uri, "source": asset.source},
+    )
+    await session.commit()
 
 
 @router.post(

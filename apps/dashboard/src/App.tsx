@@ -38,6 +38,8 @@ import { ProjectsPanel } from "@/components/shell/ProjectsPanel";
 import {
   artifactContentUrl,
   createVideoJob,
+  deleteAsset,
+  deleteVideoJob,
   getJobArtifacts,
   getVideoJob,
   healthz,
@@ -569,6 +571,34 @@ function DashboardShell() {
     }
   }, []);
 
+  async function handleDeleteProject(targetJobId: string) {
+    setError(null)
+    try {
+      await deleteVideoJob(targetJobId)
+      if (targetJobId === jobId) {
+        setJob(null)
+        setJobId("")
+        setArtifacts([])
+        navigate("/projects")
+      }
+      await refreshProjects()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+      throw error
+    }
+  }
+
+  async function handleDeleteAsset(assetId: string) {
+    setError(null)
+    try {
+      await deleteAsset(assetId)
+      await refreshAssets()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+      throw error
+    }
+  }
+
   useEffect(() => {
     void refreshHealth();
     const t = window.setInterval(() => void refreshHealth(), 10000);
@@ -1074,6 +1104,7 @@ function DashboardShell() {
               onRefresh={() => void refreshProjects()}
               onOpen={(id) => void openProject(id)}
               onNew={newProject}
+              onDelete={handleDeleteProject}
             />
           </div>
         </div>
@@ -1089,6 +1120,7 @@ function DashboardShell() {
               loading={assetsLoading}
               onRefresh={() => void refreshAssets()}
               onOpenProject={(id) => void openProject(id)}
+              onDelete={handleDeleteAsset}
             />
           </div>
         </div>

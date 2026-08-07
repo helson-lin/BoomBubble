@@ -37,6 +37,7 @@ async def test_real_project_and_uri_authorization():
     user_ids: list[uuid.UUID] = []
     project_id: uuid.UUID | None = None
     job_id: uuid.UUID | None = None
+    project_asset_uri = f"security://{suffix}/project-image.png"
 
     async with factory() as db:
         admin = await db.scalar(select(User).where(User.role == "admin").limit(1))
@@ -99,6 +100,17 @@ async def test_real_project_and_uri_authorization():
                 storage_backend="local",
             )
         )
+        db.add(
+            Asset(
+                owner_user_id=admin.id,
+                project_id=project.id,
+                source="upload",
+                kind="image",
+                name="security project asset",
+                uri=project_asset_uri,
+                storage_backend="local",
+            )
+        )
         await db.commit()
 
     async def login(client: httpx.AsyncClient, username: str, password: str) -> None:
@@ -123,16 +135,35 @@ async def test_real_project_and_uri_authorization():
             assert (await client.get(f"/api/v1/video-jobs/{job_id}")).status_code == 200
             assets_response = await client.get("/api/v1/assets", params={"limit": 150})
             assert assets_response.status_code == 200
-            assert any(
-                item["uri"] == f"security://{suffix}/image.png"
+            security_asset = next(
+                item
                 for item in assets_response.json()["assets"]
+                if item["uri"] == f"security://{suffix}/image.png"
             )
+            assert security_asset["source"] == "upload"
             assert (
                 await client.get(
                     "/api/v1/media",
                     params={"uri": f"security://{suffix}/image.png"},
                 )
             ).status_code == 200
+            assert (
+                await client.delete(f"/api/v1/assets/{security_asset['id']}")
+            ).status_code == 204
+            assets_after_delete = await client.get(
+                "/api/v1/assets", params={"limit": 150}
+            )
+            assert assets_after_delete.status_code == 200
+            assert all(
+                item["uri"] != f"security://{suffix}/image.png"
+                for item in assets_after_delete.json()["assets"]
+            )
+            assert (
+                await client.get(
+                    "/api/v1/media",
+                    params={"uri": f"security://{suffix}/image.png"},
+                )
+            ).status_code == 404
 
             viewer_client = httpx.AsyncClient(
                 transport=transport, base_url="http://testserver"
@@ -155,7 +186,7 @@ async def test_real_project_and_uri_authorization():
                     "/api/v1/media",
                     params={"uri": f"security://{suffix}/image.png"},
                 )
-            ).status_code == 200
+            ).status_code == 404
             assert (
                 await outsider_client.get(
                     "/api/v1/media",
@@ -164,12 +195,25 @@ async def test_real_project_and_uri_authorization():
                 ).status_code == 404
             await viewer_client.aclose()
             await outsider_client.aclose()
+            assert (
+                await client.delete(f"/api/v1/video-jobs/{job_id}")
+            ).status_code == 204
+            assert (await client.get(f"/api/v1/video-jobs/{job_id}")).status_code == 404
+            assets_after_project_delete = await client.get(
+                "/api/v1/assets", params={"limit": 150}
+            )
+            assert assets_after_project_delete.status_code == 200
+            assert all(
+                item["uri"] != project_asset_uri
+                for item in assets_after_project_delete.json()["assets"]
+            )
     finally:
         routes_media._serve_uri = original_serve_uri
         async with factory() as db:
             await db.execute(
                 delete(Asset).where(Asset.uri == f"security://{suffix}/image.png")
             )
+            await db.execute(delete(Asset).where(Asset.uri == project_asset_uri))
             if project_id is not None:
                 await db.execute(delete(Project).where(Project.id == project_id))
             if user_ids:

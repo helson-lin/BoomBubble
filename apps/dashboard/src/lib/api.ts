@@ -158,6 +158,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const text = await res.text()
     throw new Error(text || `${res.status} ${res.statusText}`)
   }
+  if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 
@@ -213,6 +214,10 @@ export function listProjects(limit = 50, offset = 0) {
   )
 }
 
+export function deleteVideoJob(jobId: string) {
+  return request<void>(`/api/v1/video-jobs/${jobId}`, { method: "DELETE" })
+}
+
 export function listAssets(limit = 120, kind: "all" | "image" | "video" = "all") {
   const q = new URLSearchParams({ limit: String(limit) })
   if (kind !== "all") q.set("kind", kind)
@@ -222,6 +227,10 @@ export function listAssets(limit = 120, kind: "all" | "image" | "video" = "all")
     video_count?: number
     image_count?: number
   }>(`/api/v1/assets?${q}`)
+}
+
+export function deleteAsset(assetId: string) {
+  return request<void>(`/api/v1/assets/${assetId}`, { method: "DELETE" })
 }
 
 export function getVideoJob(jobId: string) {

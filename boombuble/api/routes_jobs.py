@@ -17,13 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from boombuble.api.auth import UserOut, current_user
-from boombuble.api.authorization import ensure_uris_access, get_authorized_job
+from boombuble.api.authorization import audit, ensure_uris_access, get_authorized_job
 from boombuble.api.deps import session_dep
 from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.models import (
     AgentEvent,
     AgentRun,
+    Asset,
     Conversation,
     Message,
     ProjectMember,
@@ -1087,6 +1088,37 @@ async def rename_video_job(
     refreshed = await orch.get_job(jid)
     assert refreshed is not None
     return _job_status_response(refreshed)
+
+
+@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_video_job(
+    job_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> None:
+    """Delete a project and hide its assets without deleting stored files."""
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(session, jid, user, write=True, with_details=False)
+    await session.execute(
+        update(Asset)
+        .where(Asset.project_id == job.project_id)
+        .values(
+            project_id=None,
+            artifact_id=None,
+            deleted_at=datetime.now(UTC),
+        )
+    )
+    await audit(
+        session,
+        action="project.delete",
+        user=user,
+        resource_type="project",
+        resource_id=job.project_id,
+        detail={"job_id": str(jid)},
+    )
+    project = job.project
+    await session.delete(project)
+    await session.commit()
 
 
 @router.get("/{job_id}", response_model=JobStatusResponse)

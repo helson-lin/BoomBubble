@@ -9,6 +9,7 @@ import {
   Loader2,
   Maximize,
   RefreshCw,
+  Trash2,
   X,
   ZoomIn,
 } from "lucide-react"
@@ -76,6 +77,7 @@ export function AssetsPanel({
   loading,
   onRefresh,
   onOpenProject,
+  onDelete,
 }: {
   assets: AssetItem[]
   total: number
@@ -84,6 +86,7 @@ export function AssetsPanel({
   loading: boolean
   onRefresh: () => void
   onOpenProject?: (jobId: string) => void
+  onDelete: (assetId: string) => Promise<void>
 }) {
   const [filter, setFilter] = useState<Filter>("all")
   const [preview, setPreview] = useState<AssetItem | null>(null)
@@ -239,6 +242,7 @@ export function AssetsPanel({
                 asset={a}
                 onPreview={() => setPreview(a)}
                 onOpenProject={onOpenProject}
+                onRequestDelete={a.id ? () => { if (window.confirm("确定删除资产「" + a.name + "」吗？")) void onDelete(a.id!) } : undefined}
               />
             ))}
           </div>
@@ -249,6 +253,7 @@ export function AssetsPanel({
         <AssetLightbox
           asset={preview}
           onClose={() => setPreview(null)}
+          onRequestDelete={preview.id ? () => { setPreview(null); if (window.confirm("确定删除资产「" + preview.name + "」吗？")) void onDelete(preview.id!) } : undefined}
           onOpenProject={
             preview.job_id
               ? () => {
@@ -268,10 +273,12 @@ function AssetCard({
   asset: a,
   onPreview,
   onOpenProject,
+  onRequestDelete,
 }: {
   asset: AssetItem
   onPreview: () => void
   onOpenProject?: (jobId: string) => void
+  onRequestDelete?: () => void
 }) {
   const isVideo = a.kind === "video"
   const hasProject = Boolean(a.job_id)
@@ -375,6 +382,7 @@ function AssetCard({
             </span>
           </span>
         )}
+        {onRequestDelete && <button type="button" title="删除资产" aria-label="删除资产" onClick={(event) => { event.stopPropagation(); onRequestDelete() }} className="ml-auto flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition hover:bg-destructive/15 hover:text-destructive"><Trash2 className="size-3" /></button>}
       </div>
     </div>
   )
