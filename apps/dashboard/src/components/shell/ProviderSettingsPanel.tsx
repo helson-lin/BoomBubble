@@ -131,16 +131,28 @@ export function ProviderSettingsPanel({
 
   async function save(item: ProviderConfigItem) {
     const key = `${item.capability}:${item.provider}`
+    const draft = getDraft(item)
     setBusyKey(key)
     try {
-      await updateProviderConfig(item.capability, item.provider, getDraft(item))
+      await updateProviderConfig(item.capability, item.provider, draft)
+      const verification = draft.enabled
+        ? await testProviderConfig(item.capability, item.provider)
+        : null
       await onReload()
       setDrafts((current) => {
         const next = { ...current }
         delete next[key]
         return next
       })
-      message.success("配置已保存；请重新连接测试后向画布用户开放")
+      if (!draft.enabled) {
+        message.success("配置已保存，渠道已从画布停用")
+      } else if (verification?.status === "success") {
+        message.success("配置已保存并验证，渠道和模型已同步到画布")
+      } else {
+        message.error(
+          `配置已保存，但连接验证失败：${verification?.message || "未知错误"}`,
+        )
+      }
     } catch (error) {
       message.error(error instanceof Error ? error.message : "保存失败")
     } finally {
@@ -154,7 +166,9 @@ export function ProviderSettingsPanel({
     try {
       const result = await testProviderConfig(item.capability, item.provider)
       await onReload()
-      if (result.status === "success") message.success(result.message)
+      if (result.status === "success") {
+        message.success(`${result.message}，已同步到画布`)
+      }
       else message.error(result.message)
     } catch (error) {
       message.error(error instanceof Error ? error.message : "连接测试失败")
@@ -352,11 +366,15 @@ export function ProviderSettingsPanel({
                                 <Check className="size-3" /> 已配置
                               </Badge>
                             )}
-                            {draft.enabled && (
-                              <Badge variant="outline" className="hidden h-5 px-1.5 text-[10px] sm:inline-flex">
-                                已启用
+                            {item.available ? (
+                              <Badge variant="success" className="hidden h-5 px-1.5 text-[10px] sm:inline-flex">
+                                画布可用
                               </Badge>
-                            )}
+                            ) : draft.enabled ? (
+                              <Badge variant="warning" className="hidden h-5 px-1.5 text-[10px] sm:inline-flex">
+                                待验证
+                              </Badge>
+                            ) : null}
                             {draft.is_default && (
                               <Badge variant="outline" className="hidden h-5 px-1.5 text-[10px] sm:inline-flex">
                                 默认
@@ -376,7 +394,7 @@ export function ProviderSettingsPanel({
                             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white/[0.035] px-3 py-2.5">
                               <div>
                                 <p className="text-[11px] font-medium">运行设置</p>
-                                <p className="mt-0.5 text-[10px] text-muted-foreground">启用后可供画布选择；每个场景只能有一个默认渠道</p>
+                                <p className="mt-0.5 text-[10px] text-muted-foreground">启用并验证成功后同步到画布；每个场景只能有一个默认渠道</p>
                               </div>
                               <div className="flex items-center gap-4 text-xs">
                                 <label className="flex min-h-8 items-center gap-2.5 text-muted-foreground">
@@ -537,7 +555,13 @@ export function ProviderSettingsPanel({
                                   disabled={busyKey !== null || Boolean(drafts[key])}
                                 >
                                   <PlugZap className="size-3.5" />
-                                  {busyKey === `${key}:test` ? "测试中" : drafts[key] ? "请先保存" : "连接测试"}
+                                  {busyKey === `${key}:test`
+                                    ? "验证中"
+                                    : drafts[key]
+                                      ? "请先保存"
+                                      : draft.enabled && !item.available
+                                        ? "验证并同步画布"
+                                        : "连接测试"}
                                 </Button>
                                 {item.source === "database" && (
                                   <Button
@@ -552,7 +576,13 @@ export function ProviderSettingsPanel({
                                 )}
                                 <Button size="sm" onClick={() => void save(item)} disabled={busyKey !== null}>
                                   <Save className="size-3.5" />
-                                  {busyKey === key ? "保存中" : "保存配置"}
+                                  {busyKey === key
+                                    ? draft.enabled
+                                      ? "保存并验证中"
+                                      : "保存中"
+                                    : draft.enabled
+                                      ? "保存并验证"
+                                      : "保存配置"}
                                 </Button>
                               </div>
                             </div>

@@ -1,3 +1,4 @@
+from boombuble import provider_config
 from boombuble.config import get_settings
 from boombuble.media.model_catalog import (
     catalog_payload,
@@ -69,3 +70,64 @@ def test_media_channels_only_include_configured_providers(monkeypatch):
         for item in list_video_models()
     )
     get_settings.cache_clear()
+
+
+def test_managed_volcengine_catalog_matches_admin_model_list(monkeypatch):
+    configured_images = [
+        "doubao-seedream-5-0-260128",
+        "doubao-seedream-5-0-pro-260628",
+    ]
+    configured_videos = [
+        "doubao-seedance-2-0-mini-260615",
+        "doubao-seedance-custom-endpoint",
+    ]
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("volcengine", "image"),
+        {
+            "provider": "volcengine",
+            "capability": "image",
+            "enabled": True,
+            "is_default": True,
+            "version": 3,
+            "api_key": "test-key",
+            "base_url": "https://ark.example/api/v3",
+            "default_model": configured_images[0],
+            "models": configured_images,
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("volcengine", "video"),
+        {
+            "provider": "volcengine",
+            "capability": "video",
+            "enabled": True,
+            "is_default": True,
+            "version": 4,
+            "api_key": "test-key",
+            "base_url": "https://ark.example/api/v3",
+            "default_model": configured_videos[0],
+            "models": configured_videos,
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+
+    catalog = catalog_payload()
+    volc_images = [
+        item["id"]
+        for item in catalog["image_models"]
+        if item["provider"] == "volcengine"
+    ]
+    volc_videos = [
+        item["id"]
+        for item in catalog["video_models"]
+        if item["provider"] == "volcengine"
+    ]
+    assert volc_images == configured_images
+    assert volc_videos == configured_videos
+    assert {item["id"] for item in list_image_channels()} >= {"volcengine"}
+    assert {item["id"] for item in list_video_channels()} >= {"volcengine"}

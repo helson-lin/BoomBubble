@@ -10,7 +10,12 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from boombuble.config import get_settings
-from boombuble.provider_config import effective_config, get_default_provider, provider_available
+from boombuble.provider_config import (
+    effective_config,
+    get_default_provider,
+    get_provider_override,
+    provider_available,
+)
 
 Kind = Literal["image", "video"]
 
@@ -206,13 +211,34 @@ def list_image_models() -> list[dict[str, Any]]:
         effective_config(default_provider, "image").get("default_model")
         or settings.volc_image_model
     )
+    managed_volc = get_provider_override("volcengine", "image")
+    managed_volc_models = (
+        {
+            str(item)
+            for item in [
+                *(managed_volc.get("models") or []),
+                managed_volc.get("default_model"),
+            ]
+            if item
+        }
+        if managed_volc is not None
+        else None
+    )
     out = []
     for m in IMAGE_MODELS:
+        if managed_volc_models is not None and m["id"] not in managed_volc_models:
+            continue
         row = dict(m)
-        row["is_default"] = row["id"] == default
+        row["is_default"] = (
+            default_provider == "volcengine" and row["id"] == default
+        )
         out.append(row)
     # Ensure env default appears even if not in curated list
-    if default and not any(r["id"] == default for r in out):
+    if (
+        default_provider == "volcengine"
+        and default
+        and not any(r["id"] == default for r in out)
+    ):
         out.insert(
             0,
             {
@@ -243,7 +269,7 @@ def list_image_models() -> list[dict[str, Any]]:
                     "tier": "channel",
                     "best_for": best_for,
                     "provider": provider,
-                    "is_default": model == default,
+                    "is_default": provider == default_provider and model == default,
                     "supports_reference_images": provider
                     in {"volcengine", "tencent", "newapi"},
                     "max_reference_images": 1,
@@ -263,14 +289,19 @@ def list_image_models() -> list[dict[str, Any]]:
                         "tier": "channel",
                         "best_for": f"{label or provider} 管理员配置",
                         "provider": provider,
-                        "is_default": custom_model == default,
+                        "is_default": (
+                            provider == default_provider and custom_model == default
+                        ),
                         "supports_reference_images": provider
                         in {"volcengine", "tencent", "newapi"},
                         "max_reference_images": 1,
                     }
                 )
     volc_config = effective_config("volcengine", "image")
-    for custom_model in volc_config.get("models") or []:
+    volc_models = list(volc_config.get("models") or [])
+    if volc_config.get("default_model") and volc_config["default_model"] not in volc_models:
+        volc_models.insert(0, volc_config["default_model"])
+    for custom_model in volc_models:
         if not any(row["id"] == custom_model for row in out):
             out.append(
                 {
@@ -280,7 +311,9 @@ def list_image_models() -> list[dict[str, Any]]:
                     "tier": "channel",
                     "best_for": "火山方舟管理员配置",
                     "provider": "volcengine",
-                    "is_default": custom_model == default,
+                    "is_default": (
+                        default_provider == "volcengine" and custom_model == default
+                    ),
                     "supports_reference_images": True,
                     "max_reference_images": 4,
                 }
@@ -295,12 +328,33 @@ def list_video_models() -> list[dict[str, Any]]:
         effective_config(default_provider, "video").get("default_model")
         or settings.volc_video_model
     )
+    managed_volc = get_provider_override("volcengine", "video")
+    managed_volc_models = (
+        {
+            str(item)
+            for item in [
+                *(managed_volc.get("models") or []),
+                managed_volc.get("default_model"),
+            ]
+            if item
+        }
+        if managed_volc is not None
+        else None
+    )
     out = []
     for m in VIDEO_MODELS:
+        if managed_volc_models is not None and m["id"] not in managed_volc_models:
+            continue
         row = dict(m)
-        row["is_default"] = row["id"] == default
+        row["is_default"] = (
+            default_provider == "volcengine" and row["id"] == default
+        )
         out.append(row)
-    if default and not any(r["id"] == default for r in out):
+    if (
+        default_provider == "volcengine"
+        and default
+        and not any(r["id"] == default for r in out)
+    ):
         out.insert(
             0,
             {
@@ -331,7 +385,9 @@ def list_video_models() -> list[dict[str, Any]]:
                 "tier": "channel",
                 "best_for": "MiniMax 图生视频",
                 "provider": "minimax",
-                "is_default": minimax_model == default,
+                "is_default": (
+                    default_provider == "minimax" and minimax_model == default
+                ),
                 "duration_min": 6,
                 "duration_max": 10,
                 "resolutions": ["768P", "1080P"],
@@ -354,7 +410,9 @@ def list_video_models() -> list[dict[str, Any]]:
                         "tier": "channel",
                         "best_for": "MiniMax 管理员配置",
                         "provider": "minimax",
-                        "is_default": custom_model == default,
+                        "is_default": (
+                            default_provider == "minimax" and custom_model == default
+                        ),
                         "duration_min": 6,
                         "duration_max": 10,
                         "resolutions": ["768P", "1080P"],
@@ -364,7 +422,10 @@ def list_video_models() -> list[dict[str, Any]]:
                     }
                 )
     volc_config = effective_config("volcengine", "video")
-    for custom_model in volc_config.get("models") or []:
+    volc_models = list(volc_config.get("models") or [])
+    if volc_config.get("default_model") and volc_config["default_model"] not in volc_models:
+        volc_models.insert(0, volc_config["default_model"])
+    for custom_model in volc_models:
         if not any(row["id"] == custom_model for row in out):
             out.append(
                 {
@@ -374,7 +435,9 @@ def list_video_models() -> list[dict[str, Any]]:
                     "tier": "channel",
                     "best_for": "火山方舟管理员配置",
                     "provider": "volcengine",
-                    "is_default": custom_model == default,
+                    "is_default": (
+                        default_provider == "volcengine" and custom_model == default
+                    ),
                     "duration_min": 4,
                     "duration_max": 15,
                     "resolutions": ["720p", "1080p"],

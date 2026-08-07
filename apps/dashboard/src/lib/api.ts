@@ -181,6 +181,7 @@ export interface ProviderConfigItem {
   enabled: boolean
   is_default: boolean
   configured: boolean
+  available: boolean
   source: "database" | "environment"
   base_url: string
   default_model: string
