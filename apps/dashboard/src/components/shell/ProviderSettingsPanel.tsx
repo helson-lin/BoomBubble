@@ -1,5 +1,21 @@
 import { useMemo, useState } from "react"
-import { Check, Eye, EyeOff, KeyRound, Loader2, PlugZap, RotateCcw, Save, ShieldCheck } from "lucide-react"
+import {
+  AudioLines,
+  Bot,
+  Check,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  ImageIcon,
+  KeyRound,
+  Loader2,
+  PlugZap,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Video,
+  type LucideIcon,
+} from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -21,6 +37,13 @@ const CAPABILITY_LABELS: Record<ProviderConfigItem["capability"], string> = {
 }
 
 const CAPABILITY_ORDER: ProviderConfigItem["capability"][] = ["llm", "image", "video", "tts"]
+
+const CAPABILITY_ICONS: Record<ProviderConfigItem["capability"], LucideIcon> = {
+  llm: Bot,
+  image: ImageIcon,
+  video: Video,
+  tts: AudioLines,
+}
 
 type Draft = ProviderConfigPatch & {
   api_key: string
@@ -67,15 +90,17 @@ export function ProviderSettingsPanel({
   onReload: () => Promise<void>
 }) {
   const [activeCapability, setActiveCapability] = useState<ProviderConfigItem["capability"]>("llm")
+  const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>({})
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [notice, setNotice] = useState<{ key: string; type: "success" | "error"; text: string } | null>(null)
+  const [notice, setNotice] = useState<{
+    key: string
+    type: "success" | "error"
+    text: string
+  } | null>(null)
 
-  const visibleItems = useMemo(
-    () => items.filter((item) => item.capability === activeCapability),
-    [activeCapability, items],
-  )
+  const visibleItems = useMemo(() => items.filter((item) => item.capability === activeCapability), [activeCapability, items])
 
   function getDraft(item: ProviderConfigItem) {
     const key = `${item.capability}:${item.provider}`
@@ -84,7 +109,10 @@ export function ProviderSettingsPanel({
 
   function updateDraft(item: ProviderConfigItem, patch: Partial<Draft>) {
     const key = `${item.capability}:${item.provider}`
-    setDrafts((current) => ({ ...current, [key]: { ...getDraft(item), ...patch } }))
+    setDrafts((current) => ({
+      ...current,
+      [key]: { ...getDraft(item), ...patch },
+    }))
   }
 
   async function save(item: ProviderConfigItem) {
@@ -99,9 +127,17 @@ export function ProviderSettingsPanel({
         delete next[key]
         return next
       })
-      setNotice({ key, type: "success", text: "配置已保存；请重新连接测试后向画布用户开放" })
+      setNotice({
+        key,
+        type: "success",
+        text: "配置已保存；请重新连接测试后向画布用户开放",
+      })
     } catch (error) {
-      setNotice({ key, type: "error", text: error instanceof Error ? error.message : "保存失败" })
+      setNotice({
+        key,
+        type: "error",
+        text: error instanceof Error ? error.message : "保存失败",
+      })
     } finally {
       setBusyKey(null)
     }
@@ -114,9 +150,17 @@ export function ProviderSettingsPanel({
     try {
       const result = await testProviderConfig(item.capability, item.provider)
       await onReload()
-      setNotice({ key, type: result.status === "success" ? "success" : "error", text: result.message })
+      setNotice({
+        key,
+        type: result.status === "success" ? "success" : "error",
+        text: result.message,
+      })
     } catch (error) {
-      setNotice({ key, type: "error", text: error instanceof Error ? error.message : "连接测试失败" })
+      setNotice({
+        key,
+        type: "error",
+        text: error instanceof Error ? error.message : "连接测试失败",
+      })
     } finally {
       setBusyKey(null)
     }
@@ -136,9 +180,17 @@ export function ProviderSettingsPanel({
         delete next[key]
         return next
       })
-      setNotice({ key, type: "success", text: "数据库配置已移除，已回退到 .env 兜底" })
+      setNotice({
+        key,
+        type: "success",
+        text: "数据库配置已移除，已回退到 .env 兜底",
+      })
     } catch (error) {
-      setNotice({ key, type: "error", text: error instanceof Error ? error.message : "回退失败" })
+      setNotice({
+        key,
+        type: "error",
+        text: error instanceof Error ? error.message : "回退失败",
+      })
     } finally {
       setBusyKey(null)
     }
@@ -158,87 +210,363 @@ export function ProviderSettingsPanel({
             <ShieldCheck className="size-3" /> 仅管理员
           </Badge>
         </div>
-        <div className="mt-5 flex flex-wrap gap-1 rounded-xl border border-white/8 bg-black/15 p-1">
-          {CAPABILITY_ORDER.map((capability) => {
-            const count = items.filter((item) => item.capability === capability && item.configured).length
-            return (
-              <button
-                key={capability}
-                type="button"
-                onClick={() => setActiveCapability(capability)}
-                className={cn(
-                  "flex h-8 items-center gap-2 rounded-lg px-3 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  activeCapability === capability
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-white/[0.06] hover:text-foreground",
-                )}
-              >
-                {CAPABILITY_LABELS[capability]}
-                <span className={cn("text-[10px]", activeCapability === capability ? "opacity-70" : "text-muted-foreground/60")}>{count}</span>
-              </button>
-            )
-          })}
-        </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
-        {loading ? (
-          <div className="flex h-40 items-center justify-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" /> 正在读取配置</div>
-        ) : (
-          <div className="grid items-start gap-4 2xl:grid-cols-2">
-            {visibleItems.map((item) => {
-              const key = `${item.capability}:${item.provider}`
-              const draft = getDraft(item)
-              const isSecret = item.provider === "tencent" && item.capability !== "llm"
-              const secretVisible = visibleSecrets[key]
-              const noticeForItem = notice?.key === key ? notice : null
+      <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
+        <aside className="shrink-0 border-b border-white/8 bg-black/10 p-3 lg:border-b-0 lg:border-r lg:p-4">
+          <div className="mb-3 hidden px-2 lg:block">
+            <h3 className="text-xs font-semibold">模型场景</h3>
+            <p className="mt-1 text-[10px] leading-4 text-muted-foreground">选择能力后管理对应渠道</p>
+          </div>
+          <nav aria-label="模型场景" className="flex gap-1.5 overflow-x-auto lg:flex-col lg:overflow-visible">
+            {CAPABILITY_ORDER.map((capability) => {
+              const Icon = CAPABILITY_ICONS[capability]
+              const supportedCount = items.filter((item) => item.capability === capability).length
+              const configuredCount = items.filter((item) => item.capability === capability && item.configured).length
+              const active = activeCapability === capability
               return (
-                <section key={key} className="min-w-0 rounded-lg border border-white/9 bg-white/[0.025] p-4 sm:p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-primary"><KeyRound className="size-4" /></div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-semibold">{item.label}</h3>
-                          <span className="text-[10px] text-muted-foreground">{item.provider}</span>
-                          {item.configured && <Badge variant="success" className="h-5 gap-1 px-1.5 text-[10px]"><Check className="size-3" /> 已配置</Badge>}
-                          {item.source === "environment" && <Badge variant="outline" className="h-5 px-1.5 text-[10px]">.env 兜底</Badge>}
-                        </div>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {CAPABILITY_LABELS[item.capability]} · {item.last_test_status === "success" ? "连接正常" : item.last_test_status === "failed" ? "上次测试失败" : "尚未测试"}
-                          {item.last_test_at ? ` · ${formatDate(item.last_test_at)}` : ""}
-                          {item.source === "database" ? ` · v${item.version}` : ""}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs">
-                      <label className="flex items-center gap-2 text-muted-foreground"><input type="checkbox" checked={draft.enabled} onChange={(event) => updateDraft(item, { enabled: event.target.checked })} className="accent-[var(--primary)]" /> 启用</label>
-                      <label className="flex items-center gap-2 text-muted-foreground"><input type="checkbox" checked={draft.is_default} onChange={(event) => updateDraft(item, { is_default: event.target.checked })} className="accent-[var(--primary)]" /> 默认</label>
-                    </div>
-                  </div>
-
-                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                    {item.capability !== "tts" && <label className="grid gap-1.5 sm:col-span-2"><span className="text-[11px] font-medium text-muted-foreground">Base URL</span><Input value={draft.base_url} onChange={(event) => updateDraft(item, { base_url: event.target.value })} placeholder="https://api.example.com/v1" /></label>}
-                    {item.provider === "tencent" && item.capability !== "llm" && <label className="grid gap-1.5"><span className="text-[11px] font-medium text-muted-foreground">Region</span><Input value={String(draft.config?.region || "")} onChange={(event) => updateDraft(item, { config: { ...draft.config, region: event.target.value } })} placeholder="ap-guangzhou" /></label>}
-                    <label className="grid gap-1.5"><span className="text-[11px] font-medium text-muted-foreground">默认模型 / 音色</span><Input value={draft.default_model} onChange={(event) => updateDraft(item, { default_model: event.target.value })} placeholder="填写已开通的模型 ID" /></label>
-                    {item.capability !== "tts" && <label className="grid gap-1.5 sm:col-span-2"><span className="text-[11px] font-medium text-muted-foreground">可选模型</span><Input value={draft.models.join(", ")} onChange={(event) => updateDraft(item, { models: event.target.value.split(",").map((model) => model.trim()).filter(Boolean) })} placeholder="多个模型 ID 使用逗号分隔" /></label>}
-                    <label className="grid gap-1.5"><span className="text-[11px] font-medium text-muted-foreground">已保存凭据</span><div className="flex h-9 items-center rounded-md border border-input bg-black/15 px-3 text-xs text-muted-foreground">{isSecret ? item.secret_id_masked || item.secret_key_masked || "未配置" : item.api_key_masked || "未配置"}</div></label>
-                    {item.capability !== "tts" && <label className="grid gap-1.5 sm:col-span-2"><span className="text-[11px] font-medium text-muted-foreground">{credentialLabel(item)}</span><div className="relative"><Input type={secretVisible ? "text" : "password"} value={isSecret ? draft.secret_key : draft.api_key} onChange={(event) => updateDraft(item, isSecret ? { secret_key: event.target.value } : { api_key: event.target.value })} placeholder="留空则保持当前凭据" className="pr-10" /><button type="button" onClick={() => setVisibleSecrets((current) => ({ ...current, [key]: !current[key] }))} className="absolute right-1 top-1 inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-white/10 hover:text-foreground" aria-label={secretVisible ? "隐藏凭据" : "显示凭据"}>{secretVisible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}</button></div></label>}
-                    {isSecret && <label className="grid gap-1.5"><span className="text-[11px] font-medium text-muted-foreground">Secret ID</span><Input value={draft.secret_id} onChange={(event) => updateDraft(item, { secret_id: event.target.value })} placeholder="留空则保持当前凭据" /></label>}
-                    {item.capability === "tts" && <label className="grid gap-1.5"><span className="text-[11px] font-medium text-muted-foreground">Secret Key</span><Input type={secretVisible ? "text" : "password"} value={draft.secret_key} onChange={(event) => updateDraft(item, { secret_key: event.target.value })} placeholder="留空则保持当前凭据" /></label>}
-                  </div>
-
-                  {noticeForItem && <div role={noticeForItem.type === "error" ? "alert" : "status"} aria-live={noticeForItem.type === "error" ? "assertive" : "polite"} className={cn("mt-4 rounded-lg border px-3 py-2 text-xs", noticeForItem.type === "success" ? "border-success/25 bg-success/10 text-success" : "border-destructive/30 bg-destructive/10 text-destructive")}>{noticeForItem.text}</div>}
-                  {!noticeForItem && item.last_test_message && <p className="mt-4 text-xs text-muted-foreground">上次测试：{item.last_test_message}</p>}
-                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-white/7 pt-4">
-                    <span className="text-[10px] text-muted-foreground">配置保存在服务端加密存储，不会写入浏览器。</span>
-                    <div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => void test(item)} disabled={busyKey !== null || Boolean(drafts[key])}><PlugZap className="size-3.5" />{busyKey === `${key}:test` ? "测试中" : drafts[key] ? "请先保存" : "连接测试"}</Button>{item.source === "database" && <Button variant="ghost" size="sm" onClick={() => void revertToEnvironment(item)} disabled={busyKey !== null}><RotateCcw className="size-3.5" />{busyKey === `${key}:delete` ? "回退中" : "回退 .env"}</Button>}<Button size="sm" onClick={() => void save(item)} disabled={busyKey !== null}><Save className="size-3.5" />{busyKey === key ? "保存中" : "保存配置"}</Button></div>
-                  </div>
-                </section>
+                <button
+                  key={capability}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => {
+                    setActiveCapability(capability)
+                    setExpandedKey(null)
+                  }}
+                  className={cn(
+                    "flex min-h-11 shrink-0 items-center gap-3 rounded-lg px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:w-full",
+                    active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-white/[0.06] hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium">{CAPABILITY_LABELS[capability]}</span>
+                    <span className={cn("hidden text-[10px] lg:block", active ? "opacity-65" : "text-muted-foreground/60")}>
+                      {configuredCount}/{supportedCount} 已配置
+                    </span>
+                  </span>
+                </button>
               )
             })}
-          </div>
-        )}
+          </nav>
+        </aside>
+
+        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-7">
+          {loading ? (
+            <div className="flex h-40 items-center justify-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> 正在读取配置
+            </div>
+          ) : (
+            <div className="mx-auto max-w-5xl">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold">{CAPABILITY_LABELS[activeCapability]} 渠道</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">共 {visibleItems.length} 个支持渠道，点击渠道展开配置</p>
+                </div>
+                <span className="text-[10px] text-muted-foreground">一次展开一个渠道，未保存内容会保留</span>
+              </div>
+
+              {visibleItems.length === 0 ? (
+                <div className="flex min-h-40 items-center justify-center rounded-lg border border-dashed border-white/10 bg-white/[0.02] px-6 text-center text-xs text-muted-foreground">
+                  当前场景暂无可配置渠道
+                </div>
+              ) : (
+                <div className="grid gap-3">
+                  {visibleItems.map((item) => {
+                    const key = `${item.capability}:${item.provider}`
+                    const draft = getDraft(item)
+                    const isSecret = item.provider === "tencent" && item.capability !== "llm"
+                    const secretVisible = visibleSecrets[key]
+                    const noticeForItem = notice?.key === key ? notice : null
+                    const expanded = expandedKey === key
+                    return (
+                      <section
+                        key={key}
+                        className={cn(
+                          "min-w-0 overflow-hidden rounded-lg border bg-white/[0.025] transition-colors",
+                          expanded ? "border-white/16" : "border-white/9 hover:border-white/14",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          aria-controls={`provider-config-${item.capability}-${item.provider}`}
+                          onClick={() => setExpandedKey(expanded ? null : key)}
+                          className="flex min-h-16 w-full items-center justify-between gap-4 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
+                        >
+                          <span className="flex min-w-0 items-center gap-3">
+                            <span
+                              className={cn(
+                                "flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]",
+                                expanded ? "text-primary" : "text-muted-foreground",
+                              )}
+                            >
+                              <KeyRound className="size-4" />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-semibold text-foreground">{item.label}</span>
+                                <span className="text-[10px] text-muted-foreground">{item.provider}</span>
+                              </span>
+                              <span className="mt-1 block truncate text-[11px] text-muted-foreground">
+                                {item.default_model || "未设置默认模型"} ·{" "}
+                                {item.last_test_status === "success"
+                                  ? "连接正常"
+                                  : item.last_test_status === "failed"
+                                    ? "测试失败"
+                                    : "尚未测试"}
+                              </span>
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2">
+                            {item.configured && (
+                              <Badge variant="success" className="hidden h-5 gap-1 px-1.5 text-[10px] sm:inline-flex">
+                                <Check className="size-3" /> 已配置
+                              </Badge>
+                            )}
+                            {draft.enabled && (
+                              <Badge variant="outline" className="hidden h-5 px-1.5 text-[10px] sm:inline-flex">
+                                已启用
+                              </Badge>
+                            )}
+                            {draft.is_default && (
+                              <Badge variant="outline" className="hidden h-5 px-1.5 text-[10px] sm:inline-flex">
+                                默认
+                              </Badge>
+                            )}
+                            <ChevronDown
+                              className={cn("size-4 text-muted-foreground transition-transform duration-200", expanded && "rotate-180")}
+                            />
+                          </span>
+                        </button>
+
+                        {expanded && (
+                          <div
+                            id={`provider-config-${item.capability}-${item.provider}`}
+                            className="border-t border-white/8 bg-black/10 px-4 pb-4 sm:px-5 sm:pb-5"
+                          >
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white/[0.035] px-3 py-2.5">
+                              <div>
+                                <p className="text-[11px] font-medium">运行设置</p>
+                                <p className="mt-0.5 text-[10px] text-muted-foreground">启用后可供画布选择；每个场景只能有一个默认渠道</p>
+                              </div>
+                              <div className="flex items-center gap-4 text-xs">
+                                <label className="flex min-h-8 items-center gap-2 text-muted-foreground">
+                                  <input
+                                    type="checkbox"
+                                    checked={draft.enabled}
+                                    onChange={(event) =>
+                                      updateDraft(item, {
+                                        enabled: event.target.checked,
+                                      })
+                                    }
+                                    className="accent-[var(--primary)]"
+                                  />{" "}
+                                  启用
+                                </label>
+                                <label className="flex min-h-8 items-center gap-2 text-muted-foreground">
+                                  <input
+                                    type="checkbox"
+                                    checked={draft.is_default}
+                                    onChange={(event) =>
+                                      updateDraft(item, {
+                                        is_default: event.target.checked,
+                                      })
+                                    }
+                                    className="accent-[var(--primary)]"
+                                  />{" "}
+                                  默认
+                                </label>
+                              </div>
+                            </div>
+
+                            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                              {item.capability !== "tts" && (
+                                <label className="grid gap-1.5 sm:col-span-2">
+                                  <span className="text-[11px] font-medium text-muted-foreground">Base URL</span>
+                                  <Input
+                                    value={draft.base_url}
+                                    onChange={(event) =>
+                                      updateDraft(item, {
+                                        base_url: event.target.value,
+                                      })
+                                    }
+                                    placeholder="https://api.example.com/v1"
+                                  />
+                                </label>
+                              )}
+                              {item.provider === "tencent" && item.capability !== "llm" && (
+                                <label className="grid gap-1.5">
+                                  <span className="text-[11px] font-medium text-muted-foreground">Region</span>
+                                  <Input
+                                    value={String(draft.config?.region || "")}
+                                    onChange={(event) =>
+                                      updateDraft(item, {
+                                        config: {
+                                          ...draft.config,
+                                          region: event.target.value,
+                                        },
+                                      })
+                                    }
+                                    placeholder="ap-guangzhou"
+                                  />
+                                </label>
+                              )}
+                              <label className="grid gap-1.5">
+                                <span className="text-[11px] font-medium text-muted-foreground">默认模型 / 音色</span>
+                                <Input
+                                  value={draft.default_model}
+                                  onChange={(event) =>
+                                    updateDraft(item, {
+                                      default_model: event.target.value,
+                                    })
+                                  }
+                                  placeholder="填写已开通的模型 ID"
+                                />
+                              </label>
+                              {item.capability !== "tts" && (
+                                <label className="grid gap-1.5 sm:col-span-2">
+                                  <span className="text-[11px] font-medium text-muted-foreground">可选模型</span>
+                                  <Input
+                                    value={draft.models.join(", ")}
+                                    onChange={(event) =>
+                                      updateDraft(item, {
+                                        models: event.target.value
+                                          .split(",")
+                                          .map((model) => model.trim())
+                                          .filter(Boolean),
+                                      })
+                                    }
+                                    placeholder="多个模型 ID 使用逗号分隔"
+                                  />
+                                </label>
+                              )}
+                              <label className="grid gap-1.5">
+                                <span className="text-[11px] font-medium text-muted-foreground">已保存凭据</span>
+                                <div className="flex h-9 items-center rounded-md border border-input bg-black/15 px-3 text-xs text-muted-foreground">
+                                  {isSecret ? item.secret_id_masked || item.secret_key_masked || "未配置" : item.api_key_masked || "未配置"}
+                                </div>
+                              </label>
+                              {item.capability !== "tts" && (
+                                <label className="grid gap-1.5 sm:col-span-2">
+                                  <span className="text-[11px] font-medium text-muted-foreground">{credentialLabel(item)}</span>
+                                  <div className="relative">
+                                    <Input
+                                      type={secretVisible ? "text" : "password"}
+                                      value={isSecret ? draft.secret_key : draft.api_key}
+                                      onChange={(event) =>
+                                        updateDraft(item, isSecret ? { secret_key: event.target.value } : { api_key: event.target.value })
+                                      }
+                                      placeholder="留空则保持当前凭据"
+                                      className="pr-10"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setVisibleSecrets((current) => ({
+                                          ...current,
+                                          [key]: !current[key],
+                                        }))
+                                      }
+                                      className="absolute right-1 top-1 inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-white/10 hover:text-foreground"
+                                      aria-label={secretVisible ? "隐藏凭据" : "显示凭据"}
+                                    >
+                                      {secretVisible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                                    </button>
+                                  </div>
+                                </label>
+                              )}
+                              {isSecret && (
+                                <label className="grid gap-1.5">
+                                  <span className="text-[11px] font-medium text-muted-foreground">Secret ID</span>
+                                  <Input
+                                    value={draft.secret_id}
+                                    onChange={(event) =>
+                                      updateDraft(item, {
+                                        secret_id: event.target.value,
+                                      })
+                                    }
+                                    placeholder="留空则保持当前凭据"
+                                  />
+                                </label>
+                              )}
+                              {item.capability === "tts" && (
+                                <label className="grid gap-1.5">
+                                  <span className="text-[11px] font-medium text-muted-foreground">Secret Key</span>
+                                  <Input
+                                    type={secretVisible ? "text" : "password"}
+                                    value={draft.secret_key}
+                                    onChange={(event) =>
+                                      updateDraft(item, {
+                                        secret_key: event.target.value,
+                                      })
+                                    }
+                                    placeholder="留空则保持当前凭据"
+                                  />
+                                </label>
+                              )}
+                            </div>
+
+                            {noticeForItem && (
+                              <div
+                                role={noticeForItem.type === "error" ? "alert" : "status"}
+                                aria-live={noticeForItem.type === "error" ? "assertive" : "polite"}
+                                className={cn(
+                                  "mt-4 rounded-lg border px-3 py-2 text-xs",
+                                  noticeForItem.type === "success"
+                                    ? "border-success/25 bg-success/10 text-success"
+                                    : "border-destructive/30 bg-destructive/10 text-destructive",
+                                )}
+                              >
+                                {noticeForItem.text}
+                              </div>
+                            )}
+                            {!noticeForItem && item.last_test_message && (
+                              <p className="mt-4 text-xs text-muted-foreground">
+                                上次测试：{item.last_test_message}
+                                {item.last_test_at ? ` · ${formatDate(item.last_test_at)}` : ""}
+                                {item.source === "database" ? ` · v${item.version}` : ""}
+                              </p>
+                            )}
+                            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/7 pt-4">
+                              <span className="text-[10px] text-muted-foreground">密钥仅加密保存在服务端；留空将保持当前凭据。</span>
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => void test(item)}
+                                  disabled={busyKey !== null || Boolean(drafts[key])}
+                                >
+                                  <PlugZap className="size-3.5" />
+                                  {busyKey === `${key}:test` ? "测试中" : drafts[key] ? "请先保存" : "连接测试"}
+                                </Button>
+                                {item.source === "database" && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => void revertToEnvironment(item)}
+                                    disabled={busyKey !== null}
+                                  >
+                                    <RotateCcw className="size-3.5" />
+                                    {busyKey === `${key}:delete` ? "回退中" : "回退 .env"}
+                                  </Button>
+                                )}
+                                <Button size="sm" onClick={() => void save(item)} disabled={busyKey !== null}>
+                                  <Save className="size-3.5" />
+                                  {busyKey === key ? "保存中" : "保存配置"}
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </section>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
       </div>
     </div>
   )
