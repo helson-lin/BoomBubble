@@ -1,10 +1,38 @@
 import { useEffect, useRef, useState } from "react"
-import { Film, ImageOff } from "lucide-react"
+import { ArrowUpRight, CircleAlert } from "lucide-react"
 
 import { FREE_NODE_H, FREE_NODE_W, type FreeNode } from "@/lib/freeCanvas"
 
-const DOT_COLUMNS = 12
-const DOT_COUNT = DOT_COLUMNS * 14
+function failureSummary(detail: string) {
+  const normalized = detail.toLowerCase()
+  if (
+    normalized.includes("resourceunavailable.notexist") ||
+    normalized.includes("服务未开通")
+  ) {
+    return "渠道服务尚未开通"
+  }
+  if (
+    normalized.includes("unauthorized") ||
+    normalized.includes("authentication") ||
+    normalized.includes("凭证")
+  ) {
+    return "渠道凭证校验失败"
+  }
+  if (
+    normalized.includes("unknownparameter") ||
+    normalized.includes("invalidparameter") ||
+    normalized.includes("parameter")
+  ) {
+    return "当前模型参数不兼容"
+  }
+  if (normalized.includes("timeout") || normalized.includes("超时")) {
+    return "请求超时，未收到生成结果"
+  }
+  if (normalized.includes("ratelimit") || normalized.includes("频率")) {
+    return "渠道请求繁忙，请稍后重试"
+  }
+  return "生成服务返回错误"
+}
 
 export function NodeGenerationOverlay({
   node,
@@ -27,7 +55,10 @@ export function NodeGenerationOverlay({
     const updateVisibility = () =>
       setVisible(document.visibilityState === "visible")
     const observer = new IntersectionObserver(
-      ([entry]) => setVisible(entry.isIntersecting && document.visibilityState === "visible"),
+      ([entry]) =>
+        setVisible(
+          entry.isIntersecting && document.visibilityState === "visible",
+        ),
       { rootMargin: "80px" },
     )
     observer.observe(element)
@@ -46,6 +77,7 @@ export function NodeGenerationOverlay({
 
   if (node.status === "failed") {
     const detail = String(node.message || "生成服务未返回结果").trim()
+    const summary = failureSummary(detail)
     return (
       <div
         ref={rootRef}
@@ -63,31 +95,31 @@ export function NodeGenerationOverlay({
           type="button"
           title={detail}
           aria-label="打开失败节点配置"
-          className="group relative flex size-full flex-col items-center justify-center overflow-hidden rounded-md border border-destructive/25 bg-[oklch(0.105_0.012_280/0.98)] text-center shadow-[0_10px_28px_oklch(0_0_0/0.28)] transition duration-200 hover:border-destructive/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/45"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle, oklch(0.62 0.18 25 / 0.18) 1px, transparent 1.4px)",
-            backgroundSize: "15px 15px",
-          }}
+          className="group relative size-full overflow-hidden rounded-md border border-white/10 bg-[oklch(0.105_0.012_280/0.98)] text-left transition duration-200 hover:border-white/22 hover:bg-[oklch(0.125_0.014_280/0.98)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
           onClick={(event) => {
             event.stopPropagation()
             onOpenConfig()
           }}
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <span className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,oklch(0.62_0.18_25/0.12),transparent_44%)] opacity-70 transition group-hover:opacity-100" />
-          <span className="relative flex size-10 items-center justify-center rounded-lg border border-destructive/25 bg-destructive/10 text-destructive shadow-[0_8px_20px_oklch(0_0_0/0.24)] transition duration-200 group-hover:scale-[1.04] group-hover:bg-destructive/15">
-            {isVideo ? (
-              <Film className="size-[18px]" strokeWidth={1.7} />
-            ) : (
-              <ImageOff className="size-[18px]" strokeWidth={1.7} />
-            )}
+          <span className="absolute inset-x-3 top-3 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-[9px] font-medium text-[oklch(0.8_0.08_25)]">
+              <span className="size-1.5 rounded-full bg-destructive" />
+              生成失败
+            </span>
+            <ArrowUpRight className="size-3 text-muted-foreground transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
           </span>
-          <span className="relative mt-2 text-[11px] font-medium text-[oklch(0.84_0.09_25)]">
-            生成未完成
+          <span className="absolute inset-x-3 top-1/2 h-px bg-gradient-to-r from-transparent via-destructive/28 to-transparent" />
+          <span className="absolute left-1/2 top-1/2 flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/10 bg-[oklch(0.14_0.016_280)] text-destructive transition duration-200 group-hover:border-destructive/30 group-hover:text-[oklch(0.72_0.15_25)]">
+            <CircleAlert className="size-[18px]" strokeWidth={1.65} />
           </span>
-          <span className="relative mt-0.5 text-[9px] text-[oklch(0.7_0.035_25)]">
-            点击检查配置并重试
+          <span className="absolute inset-x-3 bottom-3">
+            <span className="block truncate text-[10px] font-medium text-foreground/90">
+              {summary}
+            </span>
+            <span className="mt-0.5 block text-[8px] text-muted-foreground">
+              点击检查渠道与模型配置
+            </span>
           </span>
         </button>
       </div>
@@ -100,7 +132,7 @@ export function NodeGenerationOverlay({
       role="status"
       aria-live="polite"
       aria-label={`${isVideo ? "视频" : "图片"}正在生成，共 ${count} 个候选`}
-      className="pointer-events-none absolute z-20 overflow-hidden rounded-md border border-primary/15 bg-[oklch(0.105_0.012_280/0.98)] shadow-[0_10px_28px_oklch(0_0_0/0.24)]"
+      className="pointer-events-none absolute z-20 overflow-hidden rounded-md border border-white/10 bg-[oklch(0.105_0.012_280/0.98)]"
       style={{
         left: node.x + 8,
         top: node.y + 37,
@@ -109,48 +141,68 @@ export function NodeGenerationOverlay({
       }}
     >
       <style>{`
-        @keyframes canvas-generation-dot-wave {
-          0%, 28%, 100% { opacity: 0.12; transform: scale(0.72); }
-          48% { opacity: 0.96; transform: scale(1); }
-          64% { opacity: 0.34; transform: scale(0.84); }
+        @keyframes canvas-generation-exposure {
+          0% { -webkit-mask-position: 135% 0; mask-position: 135% 0; opacity: 0.28; }
+          18%, 82% { opacity: 1; }
+          100% { -webkit-mask-position: -35% 0; mask-position: -35% 0; opacity: 0.28; }
         }
         @media (prefers-reduced-motion: reduce) {
-          .canvas-generation-dot { animation: none !important; opacity: 0.38 !important; transform: none !important; }
+          .canvas-generation-exposure { animation: none !important; -webkit-mask-position: 50% 0 !important; mask-position: 50% 0 !important; opacity: 0.55 !important; }
         }
       `}</style>
       <div
-        className="absolute inset-3 grid place-items-center"
+        className="absolute inset-0 opacity-55"
         style={{
-          gridTemplateColumns: `repeat(${DOT_COLUMNS}, minmax(0, 1fr))`,
-          gridTemplateRows: "repeat(14, minmax(0, 1fr))",
+          backgroundImage:
+            "radial-gradient(circle, oklch(0.74 0.018 280 / 0.24) 1.25px, transparent 1.55px)",
+          backgroundPosition: "6px 6px",
+          backgroundSize: "12px 12px",
         }}
         aria-hidden
-      >
-        {Array.from({ length: DOT_COUNT }, (_, index) => {
-          const row = Math.floor(index / DOT_COLUMNS)
-          const column = index % DOT_COLUMNS
-          return (
-            <span
-              key={index}
-              className="canvas-generation-dot size-[3px] rounded-full bg-primary shadow-[0_0_5px_oklch(0.86_0.04_95/0.18)]"
-              style={{
-                animation: visible
-                  ? "canvas-generation-dot-wave 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite"
-                  : "none",
-                animationDelay: `${(row + column) * 54 - 900}ms`,
-                opacity: visible ? undefined : 0.2,
-              }}
-            />
-          )
-        })}
-      </div>
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_48%,oklch(0.105_0.012_280/0.08)_0%,oklch(0.105_0.012_280/0.5)_42%,oklch(0.105_0.012_280/0.82)_78%)]" />
-      <div className="absolute inset-x-0 bottom-3 flex justify-center">
-        <span className="flex items-center gap-1.5 rounded-md border border-white/10 bg-black/55 px-2 py-1 text-[9px] text-primary shadow-[0_8px_20px_oklch(0_0_0/0.28)] backdrop-blur-md">
-          <span className="size-1.5 rounded-full bg-primary shadow-[0_0_6px_oklch(0.86_0.04_95/0.5)]" />
-          {isVideo ? "视频生成中" : "图片生成中"}
-          {count > 1 && <span className="text-primary/65">· {count} 个候选</span>}
+      />
+      <div
+        className="canvas-generation-exposure absolute inset-0"
+        style={{
+          animation: visible
+            ? "canvas-generation-exposure 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite"
+            : "none",
+          backgroundImage:
+            "radial-gradient(circle, oklch(0.91 0.045 95 / 0.95) 1.35px, transparent 1.7px)",
+          backgroundPosition: "6px 6px",
+          backgroundSize: "12px 12px",
+          maskImage:
+            "linear-gradient(112deg, transparent 34%, black 46%, black 54%, transparent 66%)",
+          maskPosition: "135% 0",
+          maskRepeat: "no-repeat",
+          maskSize: "260% 100%",
+          opacity: visible ? undefined : 0.28,
+          WebkitMaskImage:
+            "linear-gradient(112deg, transparent 34%, black 46%, black 54%, transparent 66%)",
+          WebkitMaskPosition: "135% 0",
+          WebkitMaskRepeat: "no-repeat",
+          WebkitMaskSize: "260% 100%",
+        }}
+        aria-hidden
+      />
+      <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[oklch(0.105_0.012_280)] via-[oklch(0.105_0.012_280/0.82)] to-transparent" />
+      <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-2">
+        <span>
+          <span className="block text-[10px] font-medium text-foreground/90">
+            {isVideo ? "正在生成视频" : "正在生成图片"}
+          </span>
+          <span className="mt-0.5 block text-[8px] text-muted-foreground">
+            结果完成后将在此处显影
+          </span>
         </span>
+        {count > 1 && (
+          <span className="mb-0.5 shrink-0 text-[8px] tabular-nums text-primary/75">
+            {count} 个候选
+          </span>
+        )}
+      </div>
+      <div className="absolute left-3 top-3 flex items-center gap-1.5 text-[8px] text-primary/70">
+        <span className="size-1.5 rounded-full bg-primary" />
+        处理中
       </div>
     </div>
   )
