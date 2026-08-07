@@ -253,7 +253,7 @@ export function ProviderSettingsPanel({
           </nav>
         </aside>
 
-        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-7">
+        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 [scrollbar-gutter:stable] sm:px-6 lg:px-7">
           {loading ? (
             <div className="flex h-40 items-center justify-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="size-4 animate-spin" /> 正在读取配置
