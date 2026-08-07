@@ -121,6 +121,12 @@ async def test_real_project_and_uri_authorization():
         ) as client:
             await login(client, settings.auth_username, settings.auth_password)
             assert (await client.get(f"/api/v1/video-jobs/{job_id}")).status_code == 200
+            assets_response = await client.get("/api/v1/assets", params={"limit": 150})
+            assert assets_response.status_code == 200
+            assert any(
+                item["uri"] == f"security://{suffix}/image.png"
+                for item in assets_response.json()["assets"]
+            )
             assert (
                 await client.get(
                     "/api/v1/media",

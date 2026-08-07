@@ -123,7 +123,7 @@ async def list_assets(
             brief = job.product_brief if isinstance(job.product_brief, dict) else {}
             project_name = str(brief.get("product_name") or job.product_id or "未命名项目")
         k = asset.kind or asset_kind(uri, art.artifact_type if art else None)
-        meta = art.meta if isinstance(art.meta, dict) else {}
+        meta = art.meta if art is not None and isinstance(art.meta, dict) else {}
         summary = str(meta.get("summary") or "")
         fname = Path(uri.split("?")[0]).name
         if k == "video":
