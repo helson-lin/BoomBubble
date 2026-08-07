@@ -193,7 +193,7 @@ async def run_gen_image(
     else:
         model = image_model or resolve_image_model(product_brief=product_brief)
     parents = await _load_parent_image_bytes(parent_uris)
-    client = get_image_client(provider)
+    client = get_image_client(provider, model)
     storage = get_storage()
     size = _resolve_image_size(
         image_size=image_size,
@@ -217,6 +217,10 @@ async def run_gen_image(
         # MiniMax image-01 is text-to-image; reference images are not part of
         # its native image-generation contract. The UI marks this capability
         # as unsupported, but ignore ambient project references defensively.
+        image_arg = None
+    if provider == "tencent" and model == "hy-image-lite":
+        # HY-Image-Lite is text-to-image only. Project-level references must
+        # not silently change its prompt semantics or leak into another API.
         image_arg = None
 
     text = (prompt or "").strip() or "电商商品竖屏展示，9:16，主体清晰，无水印"

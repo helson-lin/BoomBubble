@@ -415,10 +415,20 @@ async def list_provider_models(
             status_code=422,
             detail="该腾讯云能力没有模型目录接口，请保留当前已配置模型",
         )
+    candidate = _candidate_config(provider, capability, body)
+    if (
+        provider == "tencent"
+        and capability == "image"
+        and not candidate.get("api_key")
+        and candidate.get("secret_id")
+        and candidate.get("secret_key")
+    ):
+        return {
+            "models": ["hy-image-lite", "hy-image-v3.0"],
+            "source": "curated",
+        }
     try:
-        models = await _fetch_remote_models(
-            _candidate_config(provider, capability, body), capability
-        )
+        models = await _fetch_remote_models(candidate, capability)
     except RuntimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"models": models, "source": "remote"}
@@ -465,23 +475,50 @@ async def test_provider_config(
         elif provider == "tencent" and capability == "image":
             if not config.get("secret_id") or not config.get("secret_key"):
                 raise RuntimeError("缺少 TokenHub API Key")
-            from boombuble.media.tencent_image import TencentHunyuanImageClient
-
-            client = TencentHunyuanImageClient(
-                secret_id=config["secret_id"],
-                secret_key=config["secret_key"],
-                base_url=config.get("base_url") or "https://hunyuan.tencentcloudapi.com",
-                region=config.get("config", {}).get("region") or "ap-guangzhou",
-                version=config.get("config", {}).get("version") or "2023-09-01",
-                timeout_sec=20,
+            from boombuble.media.tencent_image import (
+                TencentAiartImageClient,
+                TencentHunyuanImageClient,
             )
-            try:
-                await client._call("QueryHunyuanImageJob", {"JobId": "provider-config-test"})
-            except RuntimeError as exc:
-                error = str(exc)
-                if "AuthFailure" in error or "Unauthorized" in error:
-                    raise
-            message = "腾讯混元端点与凭据可用"
+
+            image_model = str(config.get("default_model") or "")
+            if image_model in {"hy-image-lite", "hy-image-v3.0"}:
+                client = TencentAiartImageClient(
+                    secret_id=config["secret_id"],
+                    secret_key=config["secret_key"],
+                    model=image_model,
+                    region=config.get("config", {}).get("region") or "ap-guangzhou",
+                    timeout_sec=20,
+                )
+                try:
+                    await client._call(
+                        "QueryTextToImageJob",
+                        {"JobId": "provider-config-test"},
+                    )
+                except RuntimeError as exc:
+                    error = str(exc)
+                    if "AuthFailure" in error or "Unauthorized" in error:
+                        raise
+                message = "腾讯云 AIArt 端点与凭据可用"
+            else:
+                client = TencentHunyuanImageClient(
+                    secret_id=config["secret_id"],
+                    secret_key=config["secret_key"],
+                    base_url=config.get("base_url")
+                    or "https://hunyuan.tencentcloudapi.com",
+                    region=config.get("config", {}).get("region") or "ap-guangzhou",
+                    version=config.get("config", {}).get("version") or "2023-09-01",
+                    timeout_sec=20,
+                )
+                try:
+                    await client._call(
+                        "QueryHunyuanImageJob",
+                        {"JobId": "provider-config-test"},
+                    )
+                except RuntimeError as exc:
+                    error = str(exc)
+                    if "AuthFailure" in error or "Unauthorized" in error:
+                        raise
+                message = "腾讯混元端点与凭据可用"
         elif provider == "tencent" and capability == "video":
             if not config.get("secret_id") or not config.get("secret_key"):
                 raise RuntimeError("缺少 Secret ID / Secret Key")

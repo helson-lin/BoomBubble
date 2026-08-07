@@ -213,11 +213,11 @@ class TencentHunyuanImageClient:
         if not image:
             return None
         if image.startswith("data:") and "," in image:
-            return {"Base64": image.split(",", 1)[1]}
+            return {"ImageBase64": image.split(",", 1)[1]}
         if image.startswith("http://") or image.startswith("https://"):
-            return {"URL": image}
+            return {"ImageUrl": image}
         # Accept a raw base64 reference for callers that have already loaded it.
-        return {"Base64": image}
+        return {"ImageBase64": image}
 
     async def _call(
         self,
@@ -313,3 +313,166 @@ class TencentHunyuanImageClient:
             await asyncio.sleep(self.poll_interval_sec)
             elapsed += self.poll_interval_sec
         raise RuntimeError(f"Tencent Hunyuan image task timeout: {job_id}")
+
+
+class TencentAiartImageClient:
+    """Tencent Cloud AIArt adapter for HY-Image-Lite and HY-Image-V3.0."""
+
+    def __init__(
+        self,
+        *,
+        secret_id: str,
+        secret_key: str,
+        base_url: str = "https://aiart.tencentcloudapi.com",
+        model: str = "hy-image-lite",
+        region: str = "ap-guangzhou",
+        version: str = "2022-12-29",
+        timeout_sec: float = 180.0,
+        poll_interval_sec: float = 4.0,
+        poll_timeout_sec: float = 600.0,
+    ) -> None:
+        self.secret_id = secret_id
+        self.secret_key = secret_key
+        self.base_url = base_url.rstrip("/")
+        self.host = self.base_url.split("//", 1)[-1].split("/", 1)[0]
+        self.model = model
+        self.region = region
+        self.version = version
+        self.timeout_sec = timeout_sec
+        self.poll_interval_sec = poll_interval_sec
+        self.poll_timeout_sec = poll_timeout_sec
+
+    async def _call(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        if not self.secret_id or not self.secret_key:
+            raise RuntimeError("Tencent AIArt image credentials missing")
+        payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+        headers = _tc3_authorization(
+            secret_id=self.secret_id,
+            secret_key=self.secret_key,
+            service="aiart",
+            host=self.host,
+            action=action,
+            version=self.version,
+            region=self.region,
+            payload=payload,
+            timestamp=int(time.time()),
+        )
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(
+                connect=20.0,
+                read=float(self.timeout_sec),
+                write=30.0,
+                pool=20.0,
+            )
+        ) as client:
+            response = await client.post(
+                self.base_url,
+                headers=headers,
+                content=payload.encode("utf-8"),
+            )
+        try:
+            data = response.json()
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                f"Tencent AIArt non-JSON HTTP {response.status_code}: {response.text[:400]}"
+            ) from exc
+        if response.status_code >= 400:
+            raise RuntimeError(f"Tencent AIArt HTTP {response.status_code}: {data}")
+        result = data.get("Response") if isinstance(data, dict) else None
+        if not isinstance(result, dict):
+            raise RuntimeError(f"Tencent AIArt unexpected response: {data}")
+        error = result.get("Error")
+        if isinstance(error, dict):
+            raise RuntimeError(
+                f"Tencent AIArt {error.get('Code')}: {error.get('Message')}"
+            )
+        return result
+
+    @staticmethod
+    def _reference_value(image: str) -> str:
+        if image.startswith("data:") and "," in image:
+            return image.split(",", 1)[1]
+        return image
+
+    async def _generate_v3(
+        self,
+        *,
+        prompt: str,
+        resolution: str,
+        images: list[str],
+    ) -> tuple[list[str], dict[str, Any]]:
+        body: dict[str, Any] = {
+            "Prompt": prompt,
+            "Resolution": resolution,
+            "LogoAdd": 0,
+            "Revise": 1,
+        }
+        if images:
+            body["Images"] = [self._reference_value(item) for item in images[:3]]
+        submitted = await self._call("SubmitTextToImageJob", body)
+        job_id = str(submitted.get("JobId") or "")
+        if not job_id:
+            raise RuntimeError(f"Tencent AIArt image task missing JobId: {submitted}")
+
+        elapsed = 0.0
+        while elapsed <= self.poll_timeout_sec:
+            result = await self._call("QueryTextToImageJob", {"JobId": job_id})
+            status = str(result.get("JobStatusCode") or "")
+            if status == "5":
+                urls = [str(item) for item in result.get("ResultImage") or [] if item]
+                if not urls:
+                    raise RuntimeError(f"Tencent AIArt image task has no output: {result}")
+                return urls, result
+            if status == "4":
+                raise RuntimeError(
+                    f"Tencent AIArt image task failed: {result.get('JobErrorMsg') or result}"
+                )
+            await asyncio.sleep(self.poll_interval_sec)
+            elapsed += self.poll_interval_sec
+        raise RuntimeError(f"Tencent AIArt image task timeout: {job_id}")
+
+    async def generate(
+        self,
+        prompt: str,
+        *,
+        resolution: str = "720:1280",
+        n: int = 1,
+        image: str | list[str] | None = None,
+        model: str | None = None,
+    ) -> TencentImageResult:
+        use_model = (model or self.model).strip().lower()
+        references = (
+            [item for item in image if item]
+            if isinstance(image, list)
+            else [image]
+            if image
+            else []
+        )
+        urls: list[str] = []
+        last_raw: dict[str, Any] = {}
+        for _ in range(max(1, min(4, int(n or 1)))):
+            if use_model == "hy-image-lite":
+                result = await self._call(
+                    "TextToImageLite",
+                    {
+                        "Prompt": prompt,
+                        "Resolution": resolution,
+                        "LogoAdd": 0,
+                        "RspImgType": "url",
+                    },
+                )
+                output = str(result.get("ResultImage") or "")
+                if not output:
+                    raise RuntimeError(f"Tencent AIArt image returned no output: {result}")
+                urls.append(output)
+                last_raw = result
+            elif use_model == "hy-image-v3.0":
+                generated, last_raw = await self._generate_v3(
+                    prompt=prompt,
+                    resolution=resolution,
+                    images=references,
+                )
+                urls.extend(generated)
+            else:
+                raise RuntimeError(f"unsupported Tencent AIArt image model: {use_model}")
+        return TencentImageResult(urls=urls, model=use_model, raw=last_raw)

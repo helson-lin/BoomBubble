@@ -1,7 +1,12 @@
 from boombuble import provider_config
 from boombuble.config import get_settings
+from boombuble.media.factory import get_image_client
 from boombuble.media.model_catalog import catalog_payload
-from boombuble.media.tencent_image import TencentTokenHubImageClient
+from boombuble.media.tencent_image import (
+    TencentAiartImageClient,
+    TencentHunyuanImageClient,
+    TencentTokenHubImageClient,
+)
 from boombuble.media.tencent_mps import TencentMpsVideoClient
 
 
@@ -106,6 +111,117 @@ async def test_tokenhub_v3_submits_and_polls(monkeypatch):
     assert result.urls == ["https://cdn.example/v3.jpg"]
     assert calls[0][1]["images"] == ["https://cdn.example/ref.jpg"]
     assert calls[1][1] == {"model": "hy-image-v3.0", "id": "job-1"}
+
+
+async def test_aiart_v3_uses_tc3_job_api_and_reference_values(monkeypatch):
+    calls: list[tuple[str, dict]] = []
+    client = TencentAiartImageClient(
+        secret_id="secret-id",
+        secret_key="secret-key",
+        poll_interval_sec=0,
+    )
+
+    async def fake_call(action: str, body: dict):
+        calls.append((action, body))
+        if action == "SubmitTextToImageJob":
+            return {"JobId": "aiart-job"}
+        return {
+            "JobStatusCode": "5",
+            "ResultImage": ["https://cdn.example/aiart-v3.jpg"],
+        }
+
+    monkeypatch.setattr(client, "_call", fake_call)
+    result = await client.generate(
+        "保持商品一致",
+        image=["data:image/png;base64,aW1hZ2U=", "https://cdn.example/ref.jpg"],
+        model="hy-image-v3.0",
+        resolution="720:1280",
+    )
+
+    assert result.urls == ["https://cdn.example/aiart-v3.jpg"]
+    assert calls == [
+        (
+            "SubmitTextToImageJob",
+            {
+                "Prompt": "保持商品一致",
+                "Resolution": "720:1280",
+                "LogoAdd": 0,
+                "Revise": 1,
+                "Images": ["aW1hZ2U=", "https://cdn.example/ref.jpg"],
+            },
+        ),
+        ("QueryTextToImageJob", {"JobId": "aiart-job"}),
+    ]
+
+
+async def test_aiart_lite_uses_sync_text_to_image_api(monkeypatch):
+    calls: list[tuple[str, dict]] = []
+    client = TencentAiartImageClient(
+        secret_id="secret-id",
+        secret_key="secret-key",
+    )
+
+    async def fake_call(action: str, body: dict):
+        calls.append((action, body))
+        return {"ResultImage": "https://cdn.example/aiart-lite.jpg"}
+
+    monkeypatch.setattr(client, "_call", fake_call)
+    result = await client.generate(
+        "电商商品图",
+        image="https://cdn.example/ignored-reference.jpg",
+        model="hy-image-lite",
+        resolution="720:1280",
+    )
+
+    assert result.urls == ["https://cdn.example/aiart-lite.jpg"]
+    assert calls == [
+        (
+            "TextToImageLite",
+            {
+                "Prompt": "电商商品图",
+                "Resolution": "720:1280",
+                "LogoAdd": 0,
+                "RspImgType": "url",
+            },
+        )
+    ]
+
+
+def test_tencent_secret_credentials_route_new_models_to_aiart(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("tencent", "image"),
+        {
+            "provider": "tencent",
+            "capability": "image",
+            "enabled": True,
+            "is_default": True,
+            "version": 1,
+            "secret_id": "secret-id",
+            "secret_key": "secret-key",
+            "base_url": "https://hunyuan.tencentcloudapi.com",
+            "default_model": "hunyuan-image",
+            "models": ["hunyuan-image", "hy-image-v3.0"],
+            "config": {"region": "ap-guangzhou"},
+            "last_test_status": "success",
+        },
+    )
+    get_image_client.cache_clear()
+
+    client = get_image_client("tencent", "hy-image-v3.0")
+
+    assert isinstance(client, TencentAiartImageClient)
+    assert client.base_url == "https://aiart.tencentcloudapi.com"
+    get_image_client.cache_clear()
+
+
+def test_legacy_hunyuan_reference_uses_documented_image_fields():
+    assert TencentHunyuanImageClient._content_image(
+        "https://cdn.example/reference.png"
+    ) == {"ImageUrl": "https://cdn.example/reference.png"}
+    assert TencentHunyuanImageClient._content_image(
+        "data:image/png;base64,aW1hZ2U="
+    ) == {"ImageBase64": "aW1hZ2U="}
 
 
 async def test_tencent_mps_maps_video_models_and_reference_images(monkeypatch):

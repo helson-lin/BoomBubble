@@ -8,6 +8,7 @@ from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
 from boombuble.media.minimax import MiniMaxClient
 from boombuble.media.tencent_image import (
+    TencentAiartImageClient,
     TencentHunyuanImageClient,
     TencentTokenHubImageClient,
 )
@@ -33,23 +34,52 @@ def _ark_key_and_base(capability: str) -> tuple[str, str]:
 
 
 @lru_cache
-def get_image_client(provider: str | None = None):
+def get_image_client(provider: str | None = None, model: str | None = None):
     s = get_settings()
     selected = (provider or get_default_provider("image", s.image_provider)).strip().lower()
     configured = effective_config(selected, "image")
     ensure_enabled(selected, "image")
     if selected == "tencent":
+        selected_model = model or configured.get("default_model") or s.tencent_image_model
         if configured.get("api_key"):
             log.info(
                 "image_client_init",
                 provider=selected,
-                model=configured.get("default_model") or s.tencent_image_model,
+                model=selected_model,
                 has_key=True,
             )
             return TencentTokenHubImageClient(
                 api_key=configured["api_key"],
                 base_url=configured.get("base_url") or s.tencent_tokenhub_base_url,
-                model=configured.get("default_model") or s.tencent_image_model,
+                model=selected_model,
+                timeout_sec=s.tencent_image_timeout_sec,
+                poll_interval_sec=s.volc_video_poll_interval_sec,
+                poll_timeout_sec=s.volc_video_poll_timeout_sec,
+            )
+        if selected_model in {"hy-image-lite", "hy-image-v3.0"}:
+            configured_base = str(configured.get("base_url") or "")
+            aiart_base = (
+                configured_base
+                if "aiart.tencentcloudapi.com" in configured_base
+                else s.tencent_aiart_base_url
+            )
+            log.info(
+                "image_client_init",
+                provider=selected,
+                protocol="tencent_aiart",
+                model=selected_model,
+                has_key=bool(
+                    configured.get("secret_id") and configured.get("secret_key")
+                ),
+            )
+            return TencentAiartImageClient(
+                secret_id=configured.get("secret_id") or s.tencent_secret_id,
+                secret_key=configured.get("secret_key") or s.tencent_secret_key,
+                base_url=aiart_base,
+                model=selected_model,
+                region=configured.get("config", {}).get("region")
+                or s.tencent_image_region,
+                version=s.tencent_aiart_version,
                 timeout_sec=s.tencent_image_timeout_sec,
                 poll_interval_sec=s.volc_video_poll_interval_sec,
                 poll_timeout_sec=s.volc_video_poll_timeout_sec,
@@ -57,7 +87,7 @@ def get_image_client(provider: str | None = None):
         log.info(
             "image_client_init",
             provider=selected,
-            model="hunyuan-image-legacy",
+            model=selected_model,
             has_key=bool(configured.get("secret_id") and configured.get("secret_key")),
         )
         return TencentHunyuanImageClient(

@@ -244,6 +244,8 @@ class Settings(BaseSettings):
     tencent_image_base_url: str = "https://hunyuan.tencentcloudapi.com"
     tencent_image_region: str = "ap-guangzhou"
     tencent_image_version: str = "2023-09-01"
+    tencent_aiart_base_url: str = "https://aiart.tencentcloudapi.com"
+    tencent_aiart_version: str = "2022-12-29"
     tencent_image_timeout_sec: float = 180.0
     tencent_video_base_url: str = "https://mps.tencentcloudapi.com"
     tencent_video_model: str = "kling-video-v3"
