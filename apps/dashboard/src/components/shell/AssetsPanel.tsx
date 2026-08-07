@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Film,
   FolderOpen,
+  ImageOff,
   ImageIcon,
   LayoutGrid,
   Loader2,
@@ -274,6 +275,7 @@ function AssetCard({
 }) {
   const isVideo = a.kind === "video"
   const hasProject = Boolean(a.job_id)
+  const [mediaFailed, setMediaFailed] = useState(false)
 
   return (
     <div
@@ -288,13 +290,16 @@ function AssetCard({
         title={isVideo ? "全屏预览播放" : "放大查看"}
         className="relative aspect-square cursor-zoom-in overflow-hidden bg-black/50 text-left"
       >
-        {isVideo ? (
+        {mediaFailed ? (
+          <MediaPlaceholder />
+        ) : isVideo ? (
           <video
             src={a.url}
             className="absolute inset-0 size-full object-cover"
             muted
             playsInline
             preload="metadata"
+            onError={() => setMediaFailed(true)}
             onMouseEnter={(e) => {
               void e.currentTarget.play().catch(() => {})
             }}
@@ -309,6 +314,7 @@ function AssetCard({
             alt={a.name}
             className="absolute inset-0 size-full object-cover transition duration-300 group-hover:scale-[1.04]"
             loading="lazy"
+            onError={() => setMediaFailed(true)}
           />
         )}
 
@@ -374,6 +380,17 @@ function AssetCard({
   )
 }
 
+function MediaPlaceholder() {
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[linear-gradient(160deg,oklch(0.22_0.015_280),oklch(0.16_0.01_280))] text-muted-foreground/70">
+      <span className="flex size-10 items-center justify-center rounded-full border border-white/10 bg-white/5">
+        <ImageOff className="size-5" strokeWidth={1.5} />
+      </span>
+      <span className="text-[10px]">预览不可用</span>
+    </div>
+  )
+}
+
 /** Full-screen image zoom / video player */
 function AssetLightbox({
   asset,
@@ -385,6 +402,7 @@ function AssetLightbox({
   onOpenProject?: () => void
 }) {
   const isVideo = asset.kind === "video"
+  const [mediaFailed, setMediaFailed] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
 
@@ -469,7 +487,7 @@ function AssetLightbox({
               type="button"
               title="打开关联项目"
               onClick={onOpenProject}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/15"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/15"
             >
               <FolderOpen className="size-3.5" />
               项目
@@ -501,13 +519,16 @@ function AssetLightbox({
         className="relative flex min-h-0 flex-1 items-center justify-center p-3 sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
-        {isVideo ? (
+        {mediaFailed ? (
+          <MediaPlaceholder />
+        ) : isVideo ? (
           <video
             ref={videoRef}
             src={asset.url}
             controls
             autoPlay
             playsInline
+            onError={() => setMediaFailed(true)}
             className="max-h-full max-w-full rounded-lg bg-black shadow-2xl outline-none"
             style={{ maxHeight: "calc(100vh - 7rem)" }}
           />
@@ -517,6 +538,7 @@ function AssetLightbox({
             alt={asset.name}
             className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
             style={{ maxHeight: "calc(100vh - 7rem)" }}
+            onError={() => setMediaFailed(true)}
           />
         )}
       </div>
