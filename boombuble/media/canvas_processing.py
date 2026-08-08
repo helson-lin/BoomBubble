@@ -130,16 +130,22 @@ def timeline_document(
     for index, uri in enumerate(clips):
         source = sources[index] if index < len(sources) else {}
         node_id = str(source.get("node_id") or "")
+        segment = source.get("timeline_segment")
         clip_documents.append(
             {
                 "uri": uri,
                 "order": index,
                 "node_id": node_id or None,
-                "edit": dict(edits.get(node_id) or {}) if node_id else {},
+                "segment_id": source.get("segment_id"),
+                "edit": dict(segment)
+                if isinstance(segment, dict)
+                else dict(edits.get(node_id) or {})
+                if node_id
+                else {},
             }
         )
     return {
-        "version": 2,
+        "version": 3,
         "clips": clip_documents,
         "voice": {"uri": voice} if voice else None,
         "bgm": {"uri": bgm, "volume": float(options.get("bgm_volume", 0.2))} if bgm else None,

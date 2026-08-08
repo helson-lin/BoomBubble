@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 from PIL import Image
 
+from boombuble.agents.free_node import _timeline_render_clips
 from boombuble.media.canvas_processing import (
     expand_image,
     remove_background,
@@ -70,8 +71,51 @@ def test_subtitle_and_timeline_documents_are_durable_and_ordered():
     assert [item["uri"] for item in timeline["clips"]] == ["clip-1.mp4", "clip-2.mp4"]
     assert timeline["bgm"]["volume"] == 0.18
     assert timeline["subtitle"]["burned_in"] is True
-    assert timeline["version"] == 2
+    assert timeline["version"] == 3
     assert timeline["render"]["actual_engine"] == "hyperframes"
+
+
+def test_timeline_segments_expand_split_sources_without_mutating_inputs():
+    clips = [
+        {"node_id": "source-a", "uri": "file:///a.mp4", "port": "video"},
+        {"node_id": "source-b", "uri": "file:///b.mp4", "port": "video"},
+    ]
+    rendered = _timeline_render_clips(
+        clips,
+        {
+            "timeline_segments": [
+                {
+                    "id": "a-left",
+                    "source_node_id": "source-a",
+                    "trim_start_sec": 0,
+                    "trim_end_sec": 2.5,
+                    "volume": 0.8,
+                    "transition": "crossfade",
+                },
+                {
+                    "id": "b",
+                    "source_node_id": "source-b",
+                    "trim_start_sec": 1,
+                    "trim_end_sec": 4,
+                    "volume": 1,
+                    "transition": "none",
+                },
+                {
+                    "id": "a-right",
+                    "source_node_id": "source-a",
+                    "trim_start_sec": 2.5,
+                    "trim_end_sec": 6,
+                    "volume": 0.4,
+                    "transition": "none",
+                },
+            ]
+        },
+    )
+
+    assert [item["node_id"] for item in rendered] == ["source-a", "source-b", "source-a"]
+    assert [item["segment_id"] for item in rendered] == ["a-left", "b", "a-right"]
+    assert rendered[2]["timeline_segment"]["trim_start_sec"] == 2.5
+    assert "timeline_segment" not in clips[0]
 
 
 async def test_ffmpeg_timeline_renders_voice_bgm_and_subtitles(tmp_path):

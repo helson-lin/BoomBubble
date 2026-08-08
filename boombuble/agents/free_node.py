@@ -112,6 +112,65 @@ def _image_data_url(data: bytes) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
+def _timeline_render_clips(
+    clips: list[dict[str, Any]],
+    operation_config: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Expand durable timeline segments into ordered render inputs.
+
+    A source node may appear more than once after split/duplicate operations.
+    The source media remains immutable; each expanded item carries its own edit
+    decision for the renderer and timeline artifact.
+    """
+
+    raw_segments = operation_config.get("timeline_segments")
+    if not isinstance(raw_segments, list):
+        return [dict(item) for item in clips]
+    if len(raw_segments) > 500:
+        raise RuntimeError("时间线片段不能超过 500 个")
+
+    source_by_id = {str(item.get("node_id") or ""): item for item in clips}
+    expanded: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, raw in enumerate(raw_segments):
+        if not isinstance(raw, dict):
+            raise RuntimeError("时间线包含无效片段，请重新打开剪辑器")
+        source_node_id = str(raw.get("source_node_id") or "")
+        source = source_by_id.get(source_node_id)
+        if source is None:
+            raise RuntimeError("时间线引用的视频已断开，请重新连接后再剪辑")
+        segment_id = str(raw.get("id") or f"segment:{source_node_id}:{index}")
+        if segment_id in seen_ids:
+            raise RuntimeError("时间线包含重复片段，请重新打开剪辑器")
+        seen_ids.add(segment_id)
+        try:
+            trim_start = max(0.0, float(raw.get("trim_start_sec") or 0))
+            trim_end = min(86400.0, float(raw.get("trim_end_sec") or 0))
+            volume = max(0.0, min(1.0, float(raw.get("volume", 1))))
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("时间线片段参数无效，请检查入点和出点") from exc
+        if trim_end - trim_start < 0.1:
+            raise RuntimeError("每个时间线片段至少保留 0.1 秒")
+        segment = {
+            "id": segment_id,
+            "source_node_id": source_node_id,
+            "trim_start_sec": trim_start,
+            "trim_end_sec": trim_end,
+            "volume": volume,
+            "transition": "none" if raw.get("transition") == "none" else "crossfade",
+        }
+        expanded.append(
+            {
+                **source,
+                "segment_id": segment_id,
+                "timeline_segment": segment,
+            }
+        )
+    if not expanded:
+        raise RuntimeError("时间线至少需要保留一个视频片段")
+    return expanded
+
+
 def _resolve_image_size(
     *,
     image_size: str | None,
@@ -790,15 +849,23 @@ async def run_canvas_media_operation(
         ]
     if not clips:
         raise RuntimeError("时间线至少需要连接一个视频节点")
+    render_clips = _timeline_render_clips(clips, operation_config)
     voice = next((item for item in inputs if item.get("port") == "voice"), None)
     bgm = next((item for item in inputs if item.get("port") == "bgm"), None)
     subtitle = next((item for item in inputs if item.get("port") == "subtitle"), None)
     with tempfile.TemporaryDirectory(prefix="bb_canvas_timeline_") as tmp:
         directory = Path(tmp)
-        clip_paths = [
-            await _materialize_media(str(item["uri"]), directory, f"clip_{index}", ".mp4")
-            for index, item in enumerate(clips)
-        ]
+        materialized: dict[str, Path] = {}
+        for index, item in enumerate(render_clips):
+            uri = str(item["uri"])
+            if uri not in materialized:
+                materialized[uri] = await _materialize_media(
+                    uri,
+                    directory,
+                    f"clip_source_{index}",
+                    ".mp4",
+                )
+        clip_paths = [materialized[str(item["uri"])] for item in render_clips]
         voice_path = (
             await _materialize_media(str(voice["uri"]), directory, "voice", ".mp3")
             if voice
@@ -815,6 +882,11 @@ async def run_canvas_media_operation(
         output_path = directory / "final.mp4"
         settings = get_settings()
         render_engine = str(operation_config.get("render_engine") or "ffmpeg")
+        has_precise_segments = isinstance(operation_config.get("timeline_segments"), list)
+        if has_precise_segments and (
+            render_engine != "hyperframes" or not settings.hyperframes_enabled
+        ):
+            raise RuntimeError("专业剪辑需要启用 HyperFrames 渲染服务，剪辑工程已保留")
         use_hyperframes = render_engine == "hyperframes" and settings.hyperframes_enabled
         if use_hyperframes:
             from boombuble.media.hyperframes import (
@@ -826,7 +898,7 @@ async def run_canvas_media_operation(
                 result = await render_timeline_with_hyperframes(
                     clip_paths,
                     output_path,
-                    clip_sources=clips,
+                    clip_sources=render_clips,
                     voice_path=voice_path,
                     bgm_path=bgm_path,
                     subtitle_path=subtitle_path,
@@ -835,6 +907,10 @@ async def run_canvas_media_operation(
                     settings=settings,
                 )
             except HyperFramesRenderError as exc:
+                if has_precise_segments:
+                    raise HyperFramesRenderError(
+                        "专业剪辑渲染失败；为避免丢失拆分和裁剪，没有回退普通拼接"
+                    ) from exc
                 if not settings.hyperframes_fallback_to_ffmpeg:
                     raise
                 log.warning("hyperframes_render_fallback", error=str(exc))
@@ -864,8 +940,8 @@ async def run_canvas_media_operation(
             content_type="video/mp4",
         )
     timeline = timeline_document(
-        clips=[str(item["uri"]) for item in clips],
-        clip_sources=clips,
+        clips=[str(item["uri"]) for item in render_clips],
+        clip_sources=render_clips,
         voice=str(voice["uri"]) if voice else None,
         bgm=str(bgm["uri"]) if bgm else None,
         subtitle=str(subtitle["uri"]) if subtitle else None,
@@ -906,7 +982,7 @@ async def run_canvas_media_operation(
                 preview=timeline,
             ),
         ],
-        "message": f"成片完成 · {len(clips)} 段视频 · {engine_label}",
+        "message": f"成片完成 · {len(render_clips)} 个剪辑片段 · {engine_label}",
     }
 
 

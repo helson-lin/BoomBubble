@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -100,6 +101,7 @@ async def test_hyperframes_client_sends_authenticated_edit_manifest(tmp_path, mo
     assert manifest["clips"][0] == {
         "field": "clip_0",
         "node_id": "a",
+        "segment_id": "segment:a:0",
         "label": "开场",
         "duration_sec": 5.0,
         "trim_start_sec": 1.0,
@@ -111,6 +113,51 @@ async def test_hyperframes_client_sends_authenticated_edit_manifest(tmp_path, mo
     assert output.read_bytes() == response.content
     assert result.method == "hyperframes"
     assert result.meta["request_id"] == "hf-test"
+
+
+async def test_hyperframes_manifest_preserves_two_splits_of_one_source(tmp_path, monkeypatch):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    monkeypatch.setattr("boombuble.media.hyperframes.probe_duration_sec", AsyncMock(return_value=8))
+    response = httpx.Response(200, content=b"video" * 200, headers={"content-type": "video/mp4"})
+    client = FakeRenderClient(response)
+
+    await render_timeline_with_hyperframes(
+        [source, source],
+        tmp_path / "out.mp4",
+        clip_sources=[
+            {
+                "node_id": "source",
+                "segment_id": "left",
+                "timeline_segment": {
+                    "trim_start_sec": 0,
+                    "trim_end_sec": 3.5,
+                    "volume": 1,
+                    "transition": "crossfade",
+                },
+            },
+            {
+                "node_id": "source",
+                "segment_id": "right",
+                "timeline_segment": {
+                    "trim_start_sec": 3.5,
+                    "trim_end_sec": 8,
+                    "volume": 0.5,
+                    "transition": "none",
+                },
+            },
+        ],
+        settings=_settings(),
+        client=client,
+    )
+
+    manifest = json.loads(client.calls[0]["data"]["manifest"])
+    assert [item["segment_id"] for item in manifest["clips"]] == ["left", "right"]
+    assert [(item["trim_start_sec"], item["trim_end_sec"]) for item in manifest["clips"]] == [
+        (0, 3.5),
+        (3.5, 8),
+    ]
+    assert manifest["clips"][1]["volume"] == 0.5
 
 
 async def test_hyperframes_client_requires_enabled_service_and_strong_token(tmp_path):

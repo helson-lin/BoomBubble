@@ -300,6 +300,7 @@
 - [x] 时间线运行进入现有持久任务、取消、重试、历史和资产链路
 - [x] 前端提供剪辑节点入口、轨道顺序和 BGM 音量配置
 - [x] 集成 HyperFrames 专业剪辑面板，支持片段排序、入/出点、原声音量和交叉淡化
+- [x] 增加可持久化剪辑片段模型，支持播放头拆分、复制、删除、移动和连续预览
 - [x] 增加独立的 Node 22 + Chrome + FFmpeg HyperFrames Producer 渲染服务
 - [x] HyperFrames 成片继续进入 Canvas Task、Artifact、历史与画布结果同步链路
 - [x] 渲染服务使用强制服务令牌、请求体上限、loopback/private network 和临时目录清理

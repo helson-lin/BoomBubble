@@ -52,13 +52,21 @@ async def _clip_manifest(
         duration = await probe_duration_sec(path) or 1.0
         source = clip_sources[index] if index < len(clip_sources) else {}
         node_id = str(source.get("node_id") or f"clip_{index}")
-        edit = edits.get(node_id) if isinstance(edits.get(node_id), dict) else {}
+        segment = source.get("timeline_segment")
+        edit = (
+            segment
+            if isinstance(segment, dict)
+            else edits.get(node_id)
+            if isinstance(edits.get(node_id), dict)
+            else {}
+        )
         trim_start = _number(edit.get("trim_start_sec"), 0, 0, max(0, duration - 0.05))
         trim_end = _number(edit.get("trim_end_sec"), duration, trim_start + 0.05, duration)
         clips.append(
             {
                 "field": f"clip_{index}",
                 "node_id": node_id,
+                "segment_id": str(source.get("segment_id") or f"segment:{node_id}:{index}"),
                 "label": str(source.get("title") or node_id),
                 "duration_sec": duration,
                 "trim_start_sec": trim_start,

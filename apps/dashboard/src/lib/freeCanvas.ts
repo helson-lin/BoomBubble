@@ -43,6 +43,15 @@ export type TimelineClipEdit = {
   transition?: "none" | "crossfade"
 }
 
+export type TimelineSegment = {
+  id: string
+  source_node_id: string
+  trim_start_sec: number
+  trim_end_sec: number
+  volume: number
+  transition: "none" | "crossfade"
+}
+
 export type FreeNodeOperationConfig = {
   bgm_volume?: number
   burn_subtitles?: boolean
@@ -58,6 +67,7 @@ export type FreeNodeOperationConfig = {
   quality?: "draft" | "standard" | "high"
   transition_seconds?: number
   clip_edits?: Record<string, TimelineClipEdit>
+  timeline_segments?: TimelineSegment[]
 }
 
 export const DEFAULT_CAMERA_CONTROL: CameraControl = {
