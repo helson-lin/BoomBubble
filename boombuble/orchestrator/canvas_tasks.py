@@ -644,6 +644,10 @@ class CanvasTaskService:
         await self._skip_downstream(task, "blocked by cancelled batch task")
         await record_canvas_dispatch(self.session, task.id, control="cancel")
         await self.session.commit()
+        # API adapters serialize the returned row immediately. AsyncSession
+        # expires attributes on commit, so refresh explicitly instead of
+        # triggering an implicit async load from synchronous attribute access.
+        await self.session.refresh(task)
         return task
 
     async def retry(
