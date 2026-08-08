@@ -1,0 +1,19 @@
+{
+  "name": "@boombuble/hyperframes-renderer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "check": "node --check src/server.js && node --test"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.0",
+    "@hyperframes/producer": "0.7.101",
+    "gsap": "3.14.2",
+    "hono": "^4.10.7"
+  }
+}

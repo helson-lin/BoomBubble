@@ -768,7 +768,11 @@ export function estimateFreeNodes(jobId: string, nodeIds: string[], nodes?: unkn
 }
 
 export function healthz() {
-  return request<{ status: string; version: string }>("/healthz")
+  return request<{
+    status: string
+    version: string
+    capabilities?: { hyperframes?: boolean }
+  }>("/healthz")
 }
 
 export async function uploadProductImages(files: FileList | File[]) {

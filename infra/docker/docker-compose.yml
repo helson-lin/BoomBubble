@@ -56,6 +56,39 @@ services:
       exit 0;
       "
 
+  hyperframes-renderer:
+    profiles: ["hyperframes"]
+    build:
+      context: ../../services/hyperframes-renderer
+    container_name: boombuble-hyperframes-renderer
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8788
+      HYPERFRAMES_RENDER_TOKEN: ${HYPERFRAMES_RENDER_TOKEN:-}
+      HYPERFRAMES_MAX_UPLOAD_MB: ${HYPERFRAMES_MAX_UPLOAD_MB:-512}
+      HYPERFRAMES_WORKERS: ${HYPERFRAMES_WORKERS:-1}
+    ports:
+      # Loopback-only: the authenticated renderer must not be internet-facing.
+      - "127.0.0.1:18788:8788"
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    shm_size: "1gb"
+    tmpfs:
+      - /tmp:size=2147483648,mode=1777
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8788/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
 volumes:
   boombuble_pg:
   boombuble_redis:

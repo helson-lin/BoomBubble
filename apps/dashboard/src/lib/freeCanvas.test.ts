@@ -58,6 +58,21 @@ describe("createContextNode", () => {
   })
 })
 
+describe("timeline defaults", () => {
+  it("creates a deployable HyperFrames edit configuration", () => {
+    const node = createFreeNode("timeline", { x: 0, y: 0 })
+
+    expect(node.operationConfig).toMatchObject({
+      render_engine: "hyperframes",
+      fps: 30,
+      quality: "standard",
+      transition_seconds: 0.35,
+      bgm_volume: 0.2,
+      burn_subtitles: true,
+    })
+  })
+})
+
 describe("createImportedMediaNode", () => {
   it.each([
     ["image", "image_asset", "image"],

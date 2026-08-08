@@ -111,8 +111,13 @@ app.include_router(auth_router)
     description="返回 API 服务是否可用以及当前 BoomBuble 版本。",
     responses={200: {"description": "服务正常"}},
 )
-async def healthz() -> dict[str, str]:
-    return {"status": "ok", "version": __version__}
+async def healthz() -> dict[str, object]:
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "version": __version__,
+        "capabilities": {"hyperframes": settings.hyperframes_enabled},
+    }
 
 
 # Routers must be mounted before applying the centralized operation metadata.

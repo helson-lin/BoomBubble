@@ -47,6 +47,14 @@ class Settings(BaseSettings):
     canvas_project_concurrency: int = Field(default=2, ge=1)
     canvas_task_max_attempts: int = Field(default=3, ge=1)
 
+    # HyperFrames runs as an isolated Node/Chrome/FFmpeg service. The Python
+    # worker sends only timeline media and never exposes this service publicly.
+    hyperframes_enabled: bool = False
+    hyperframes_renderer_url: str = "http://127.0.0.1:8788"
+    hyperframes_render_token: str = ""
+    hyperframes_timeout_sec: float = Field(default=1800.0, ge=30, le=7200)
+    hyperframes_fallback_to_ffmpeg: bool = True
+
     storage_backend: Literal["local", "s3", "r2"] = "local"
     storage_local_root: str = "./data/storage"
     s3_endpoint_url: str | None = "http://localhost:9000"
@@ -274,6 +282,10 @@ class Settings(BaseSettings):
                 raise ValueError("AUTH_PASSWORD must be changed in production")
             if self.auth_secret == "boombuble-local-session-secret-change-me":
                 raise ValueError("AUTH_SECRET must be changed in production")
+        if self.hyperframes_enabled and len(self.hyperframes_render_token) < 24:
+            raise ValueError(
+                "HYPERFRAMES_RENDER_TOKEN must contain at least 24 characters when enabled"
+            )
         if self.llm_provider == "volcengine":
             if self.volc_llm_api_key:
                 self.llm_api_key = self.volc_llm_api_key

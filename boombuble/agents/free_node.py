@@ -813,15 +813,51 @@ async def run_canvas_media_operation(
             else None
         )
         output_path = directory / "final.mp4"
-        result = await compose_timeline(
-            clip_paths,
-            output_path,
-            voice_path=voice_path,
-            bgm_path=bgm_path,
-            subtitle_path=subtitle_path,
-            bgm_volume=float(operation_config.get("bgm_volume", 0.2)),
-            target_duration_sec=operation_config.get("target_duration_sec"),
-        )
+        settings = get_settings()
+        render_engine = str(operation_config.get("render_engine") or "ffmpeg")
+        use_hyperframes = render_engine == "hyperframes" and settings.hyperframes_enabled
+        if use_hyperframes:
+            from boombuble.media.hyperframes import (
+                HyperFramesRenderError,
+                render_timeline_with_hyperframes,
+            )
+
+            try:
+                result = await render_timeline_with_hyperframes(
+                    clip_paths,
+                    output_path,
+                    clip_sources=clips,
+                    voice_path=voice_path,
+                    bgm_path=bgm_path,
+                    subtitle_path=subtitle_path,
+                    bgm_volume=float(operation_config.get("bgm_volume", 0.2)),
+                    options=operation_config,
+                    settings=settings,
+                )
+            except HyperFramesRenderError as exc:
+                if not settings.hyperframes_fallback_to_ffmpeg:
+                    raise
+                log.warning("hyperframes_render_fallback", error=str(exc))
+                result = await compose_timeline(
+                    clip_paths,
+                    output_path,
+                    voice_path=voice_path,
+                    bgm_path=bgm_path,
+                    subtitle_path=subtitle_path,
+                    bgm_volume=float(operation_config.get("bgm_volume", 0.2)),
+                    target_duration_sec=operation_config.get("target_duration_sec"),
+                )
+                result.meta["fallback_from"] = "hyperframes"
+        else:
+            result = await compose_timeline(
+                clip_paths,
+                output_path,
+                voice_path=voice_path,
+                bgm_path=bgm_path,
+                subtitle_path=subtitle_path,
+                bgm_volume=float(operation_config.get("bgm_volume", 0.2)),
+                target_duration_sec=operation_config.get("target_duration_sec"),
+            )
         video_uri = await storage.put_file(
             f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4",
             output_path,
@@ -829,10 +865,12 @@ async def run_canvas_media_operation(
         )
     timeline = timeline_document(
         clips=[str(item["uri"]) for item in clips],
+        clip_sources=clips,
         voice=str(voice["uri"]) if voice else None,
         bgm=str(bgm["uri"]) if bgm else None,
         subtitle=str(subtitle["uri"]) if subtitle else None,
         options=operation_config,
+        actual_engine=result.method,
     )
     timeline_uri = await storage.put_bytes(
         f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.timeline.json",
@@ -848,6 +886,7 @@ async def run_canvas_media_operation(
         "method": result.method,
         "timeline_uri": timeline_uri,
     }
+    engine_label = "HyperFrames" if result.method == "hyperframes" else "FFmpeg"
     return {
         "ok": True,
         "kind": kind,
@@ -867,7 +906,7 @@ async def run_canvas_media_operation(
                 preview=timeline,
             ),
         ],
-        "message": f"成片完成 · {len(clips)} 段视频",
+        "message": f"成片完成 · {len(clips)} 段视频 · {engine_label}",
     }
 
 

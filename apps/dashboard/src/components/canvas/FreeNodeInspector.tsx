@@ -145,6 +145,7 @@ export function FreeNodeInspector({
   onAddReferences,
   onPreview,
   onRemoveReference,
+  onOpenProfessionalEditor,
   onRun,
   onClose,
 }: {
@@ -157,7 +158,20 @@ export function FreeNodeInspector({
   ugcTemplates?: TemplateItem[];
   ugcSlots?: UgcPresetSlots;
   upstreamReferences?: FreeNodeReference[];
-  upstreamNodes?: Array<Pick<FreeNode, "id" | "kind" | "title">>;
+  upstreamNodes?: Array<
+    Pick<
+      FreeNode,
+      | "id"
+      | "kind"
+      | "title"
+      | "durationSec"
+      | "previewUrl"
+      | "remoteUrl"
+      | "outputUri"
+      | "variants"
+      | "selectedVariantId"
+    >
+  >;
   x: number;
   y: number;
   width?: number;
@@ -167,6 +181,7 @@ export function FreeNodeInspector({
   onAddReferences?: (files: File[]) => Promise<string[]>;
   onPreview?: (reference: ReferenceStackItem) => void;
   onRemoveReference?: (reference: ReferenceStackItem) => void;
+  onOpenProfessionalEditor?: () => void;
   onRun: (id: string) => void;
   onClose: () => void;
 }) {
@@ -351,7 +366,7 @@ export function FreeNodeInspector({
     !referenceUploading;
   const [atPickerOpen, setAtPickerOpen] = useState(false);
   const timelineVideos = upstreamNodes.filter((item) =>
-    ["gen_video", "timeline"].includes(item.kind),
+    ["video_asset", "gen_video", "timeline"].includes(item.kind),
   );
   const orderedTimelineVideos = [
     ...(node.operationConfig?.clip_order || [])
@@ -819,7 +834,12 @@ export function FreeNodeInspector({
             )}
             <div className="mt-1.5 flex flex-wrap gap-1">
               {upstreamNodes
-                .filter((item) => !["gen_video", "timeline"].includes(item.kind))
+                .filter(
+                  (item) =>
+                    !["video_asset", "gen_video", "timeline"].includes(
+                      item.kind,
+                    ),
+                )
                 .map((item) => (
                   <span
                     key={item.id}
@@ -835,6 +855,15 @@ export function FreeNodeInspector({
                   </span>
                 ))}
             </div>
+            <button
+              type="button"
+              disabled={!orderedTimelineVideos.length}
+              onClick={onOpenProfessionalEditor}
+              className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-primary/22 bg-primary/8 text-[10px] font-medium text-primary transition hover:bg-primary/14 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Sparkles className="size-3" />
+              打开 HyperFrames 专业剪辑
+            </button>
           </div>
         )}
         {supportsReferences && (

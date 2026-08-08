@@ -60,11 +60,18 @@ def test_subtitle_and_timeline_documents_are_durable_and_ordered():
         voice="voice.mp3",
         bgm="music.mp3",
         subtitle="copy.srt",
-        options={"bgm_volume": 0.18, "burn_subtitles": True},
+        options={
+            "bgm_volume": 0.18,
+            "burn_subtitles": True,
+            "render_engine": "hyperframes",
+        },
+        actual_engine="hyperframes",
     )
     assert [item["uri"] for item in timeline["clips"]] == ["clip-1.mp4", "clip-2.mp4"]
     assert timeline["bgm"]["volume"] == 0.18
     assert timeline["subtitle"]["burned_in"] is True
+    assert timeline["version"] == 2
+    assert timeline["render"]["actual_engine"] == "hyperframes"
 
 
 async def test_ffmpeg_timeline_renders_voice_bgm_and_subtitles(tmp_path):
@@ -206,6 +213,7 @@ def test_canvas_task_snapshot_preserves_typed_media_and_edit_settings():
             {
                 "id": "final",
                 "kind": "timeline",
+                "aspectRatio": "16:9",
                 "bgmVolume": 0.15,
                 "burnSubtitles": True,
                 "operationConfig": {"clip_order": ["clip2", "clip"]},
@@ -228,6 +236,7 @@ def test_canvas_task_snapshot_preserves_typed_media_and_edit_settings():
     assert [item["node_id"] for item in request.input_media[:2]] == ["clip2", "clip"]
     assert request.operation_config == {
         "clip_order": ["clip2", "clip"],
+        "aspect_ratio": "16:9",
         "bgm_volume": 0.15,
         "burn_subtitles": True,
     }

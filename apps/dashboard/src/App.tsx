@@ -61,6 +61,7 @@ import {
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
+import { HyperFramesTimelineEditor } from "@/components/canvas/HyperFramesTimelineEditor";
 import {
   NodeContextToolbar,
   type NodeContextAction,
@@ -768,6 +769,7 @@ function DashboardShell() {
   const [apiHealth, setApiHealth] = useState<{
     ok: boolean;
     version?: string;
+    hyperframes?: boolean;
     error?: string;
   }>({ ok: false });
   const [loggingOut, setLoggingOut] = useState(false);
@@ -828,6 +830,9 @@ function DashboardShell() {
   /** Path B: UGC master prompts for free-canvas gen_video presets */
   const [ugcTemplates, setUgcTemplates] = useState<TemplateItem[]>([]);
   const [selectedFreeNode, setSelectedFreeNode] = useState<string | null>(null);
+  const [editingTimelineNodeId, setEditingTimelineNodeId] = useState<
+    string | null
+  >(null);
   const [expandedVariantNode, setExpandedVariantNode] = useState<string | null>(
     null,
   );
@@ -2477,7 +2482,11 @@ function DashboardShell() {
   const refreshHealth = useCallback(async () => {
     try {
       const h = await healthz();
-      setApiHealth({ ok: true, version: h.version });
+      setApiHealth({
+        ok: true,
+        version: h.version,
+        hyperframes: Boolean(h.capabilities?.hyperframes),
+      });
     } catch (e) {
       setApiHealth({
         ok: false,
@@ -4275,6 +4284,12 @@ function DashboardShell() {
                   id: item.id,
                   kind: item.kind,
                   title: item.title,
+                  durationSec: item.durationSec,
+                  previewUrl: item.previewUrl,
+                  remoteUrl: item.remoteUrl,
+                  outputUri: item.outputUri,
+                  variants: item.variants,
+                  selectedVariantId: item.selectedVariantId,
                 }));
               const nodeCenterX = node.x + FREE_NODE_W / 2;
               const desiredPx = nodeCenterX - panelW / 2;
@@ -4320,6 +4335,9 @@ function DashboardShell() {
                   anchorX={anchorX}
                   upstreamReferences={upstreamReferences}
                   upstreamNodes={upstreamNodes}
+                  onOpenProfessionalEditor={() =>
+                    setEditingTimelineNodeId(node.id)
+                  }
                   onChange={(patch) => updateFreeNode(node.id, patch)}
                   onAddReferences={async (files) => {
                     const result = await uploadProductImages(files);
@@ -4837,6 +4855,42 @@ function DashboardShell() {
           </div>
         </div>
       )}
+
+      {editingTimelineNodeId &&
+        (() => {
+          const timelineNode = freeNodes.find(
+            (item) => item.id === editingTimelineNodeId,
+          );
+          if (!timelineNode || timelineNode.kind !== "timeline") return null;
+          const parentIds = new Set(
+            freeEdges
+              .filter((edge) => edge.to === timelineNode.id)
+              .map((edge) => edge.from),
+          );
+          const clips = freeNodes.filter(
+            (item) =>
+              parentIds.has(item.id) &&
+              ["video_asset", "gen_video", "timeline"].includes(item.kind),
+          );
+          return (
+            <HyperFramesTimelineEditor
+              open
+              node={timelineNode}
+              clips={clips}
+              rendererEnabled={Boolean(apiHealth.hyperframes)}
+              onClose={() => setEditingTimelineNodeId(null)}
+              onSave={(operationConfig) => {
+                updateFreeNode(timelineNode.id, { operationConfig });
+                setEditingTimelineNodeId(null);
+                if (apiHealth.hyperframes) {
+                  message.success("HyperFrames 剪辑参数已保存");
+                } else {
+                  message.warning("剪辑参数已保存；启用渲染服务后才会应用专业剪辑效果");
+                }
+              }}
+            />
+          );
+        })()}
 
       {mediaPreview && (
         <div

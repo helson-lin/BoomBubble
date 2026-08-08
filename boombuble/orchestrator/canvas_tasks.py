@@ -339,6 +339,8 @@ class CanvasTaskService:
         ):
             video_mode = "reference"
         operation_config = dict(node.get("operationConfig") or {})
+        if kind == "timeline" and node.get("aspectRatio"):
+            operation_config["aspect_ratio"] = str(node["aspectRatio"])
         for source_key, target_key in (
             ("bgmVolume", "bgm_volume"),
             ("burnSubtitles", "burn_subtitles"),

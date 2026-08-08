@@ -32,6 +32,10 @@ Agent 工具清单：`docs/agent-tools.md`
 
 ## 快速开始
 
+专业时间线剪辑可选用独立 HyperFrames 渲染 Worker，启用方式见
+[HyperFrames 部署说明](docs/hyperframes-deployment.md)。未启用时继续使用
+现有 FFmpeg 成片链路。
+
 ### 1. 依赖服务
 
 ```bash

@@ -36,6 +36,30 @@ export type CameraControl = {
   preset?: string
 }
 
+export type TimelineClipEdit = {
+  trim_start_sec?: number
+  trim_end_sec?: number
+  volume?: number
+  transition?: "none" | "crossfade"
+}
+
+export type FreeNodeOperationConfig = {
+  bgm_volume?: number
+  burn_subtitles?: boolean
+  target_duration_sec?: number
+  scale_factor?: 2 | 4
+  expand_pixels?: number
+  fill_mode?: "blur" | "transparent"
+  background_threshold?: number
+  repair_radius?: number
+  clip_order?: string[]
+  render_engine?: "ffmpeg" | "hyperframes"
+  fps?: 24 | 30 | 60
+  quality?: "draft" | "standard" | "high"
+  transition_seconds?: number
+  clip_edits?: Record<string, TimelineClipEdit>
+}
+
 export const DEFAULT_CAMERA_CONTROL: CameraControl = {
   horizontalAngle: 0,
   verticalAngle: 0,
@@ -95,17 +119,7 @@ export type FreeNode = {
   /** TTS only: voice id e.g. "101001" */
   voice?: string
   /** Local professional-editing options; never contains provider credentials. */
-  operationConfig?: {
-    bgm_volume?: number
-    burn_subtitles?: boolean
-    target_duration_sec?: number
-    scale_factor?: 2 | 4
-    expand_pixels?: number
-    fill_mode?: "blur" | "transparent"
-    background_threshold?: number
-    repair_radius?: number
-    clip_order?: string[]
-  }
+  operationConfig?: FreeNodeOperationConfig
   status?: "idle" | "running" | "success" | "failed"
   message?: string
   artifactIds?: string[]
@@ -257,7 +271,14 @@ export function createFreeNode(
     voice: kind === "tts" ? "101001" : undefined,
     operationConfig:
       kind === "timeline"
-        ? { bgm_volume: 0.2, burn_subtitles: true }
+        ? {
+            bgm_volume: 0.2,
+            burn_subtitles: true,
+            render_engine: "hyperframes",
+            fps: 30,
+            quality: "standard",
+            transition_seconds: 0.35,
+          }
         : kind === "remove_background"
           ? { background_threshold: 36 }
           : kind === "outpaint"
