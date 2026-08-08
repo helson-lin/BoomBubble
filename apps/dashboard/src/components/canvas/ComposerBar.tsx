@@ -103,19 +103,17 @@ function applyAgentStreamEvent(
     }
     return next;
   }
-  if (event.type === "trace" || event.type === "tool.call") {
+  // Internal observe/decide traces are useful for diagnostics, but they are
+  // not conversation content. Keep them out of the user-facing chat log.
+  if (event.type === "trace") return messages;
+  if (event.type === "tool.call") {
     return [
       ...messages,
       {
         role: "trace",
         id: event.id || `trace-${envelope.sequence}`,
-        label:
-          event.type === "tool.call"
-            ? event.label || event.name || "调用能力"
-            : event.stage === "observe"
-              ? "观察"
-              : "决策",
-        status: event.type === "tool.call" ? "running" : "success",
+        label: event.label || event.name || "调用能力",
+        status: "running",
         text: event.summary || "",
         details: event.arguments
           ? JSON.stringify(event.arguments, null, 2)
@@ -437,7 +435,9 @@ export function ComposerBar({
     messages.length || agentReply || agentQuestions.length || toolCalls.length,
   );
   const showStarters = expanded || !hasConversation;
-  const statusText = error || agentStatus || (busy ? "Agent 正在处理…" : "");
+  // Progress belongs to the stream mechanics, not the composer chrome. Keep
+  // only actionable errors beside the input.
+  const statusText = error || "";
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) || null;
   const agentModelOptions = useMemo(

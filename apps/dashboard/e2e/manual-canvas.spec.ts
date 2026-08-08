@@ -232,10 +232,13 @@ test("a stalled Agent turn can be stopped and the composer recovers", async ({
   await page.getByPlaceholder(/描述你想完成的任务/).fill("保持 Agent 等待")
   await page.getByRole("button", { name: "发送给 Agent" }).click()
 
-  await expect(page.getByText("Agent 已连接，正在读取项目上下文…", { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "停止 Agent" })).toBeVisible()
+  await expect(
+    page.getByText("已读取当前对话、项目素材和可用领域能力。", { exact: true }),
+  ).toHaveCount(0)
   await page.getByRole("button", { name: "停止 Agent" }).click()
 
-  await expect(page.getByText("已停止本轮 Agent", { exact: true })).toBeVisible()
+  await expect(page.getByText("已停止本轮 Agent", { exact: true })).toHaveCount(0)
   await expect(page.getByPlaceholder(/描述你想完成的任务/)).toBeEnabled()
   await page.getByPlaceholder(/描述你想完成的任务/).fill("继续对话")
   await expect(page.getByRole("button", { name: "发送给 Agent" })).toBeEnabled()
