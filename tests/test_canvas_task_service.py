@@ -145,6 +145,35 @@ def test_graph_orchestration_builds_the_shared_execution_snapshot(kind):
         assert request.voice == "voice-1"
 
 
+@pytest.mark.parametrize(
+    ("kind", "expected_model"),
+    [
+        ("gen_image", "image-default"),
+        ("gen_video", "video-default"),
+        ("text", None),
+        ("tts", None),
+    ],
+)
+def test_graph_orchestration_does_not_leak_media_defaults_into_text_or_tts(
+    kind, expected_model
+):
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        current_version=1,
+        meta={"image_model": "image-default", "video_model": "video-default"},
+        product_brief={},
+    )
+    node = {"id": "target", "kind": kind, "prompt": "prompt"}
+
+    request = CanvasTaskService.request_from_node(
+        job=job,
+        graph={"nodes": [node], "edges": []},
+        node=node,
+    )
+
+    assert request.model == expected_model
+
+
 def test_activity_contract_is_stable_and_truthful():
     now = datetime.now(UTC)
     task = SimpleNamespace(

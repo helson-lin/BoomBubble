@@ -176,3 +176,6 @@ TENCENT_TTS_SPEED=0             # -2~2
 ```bash
 pytest -q
 ```
+
+画布自动保存、持久化任务、取消/恢复语义和发布故障检查见
+[`docs/reliable-canvas-operations.md`](docs/reliable-canvas-operations.md)。

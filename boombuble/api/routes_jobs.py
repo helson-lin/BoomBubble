@@ -683,8 +683,9 @@ async def create_canvas_tasks(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    task_payloads = [canvas_task_out(task) for task in tasks]
     await _dispatch_canvas_outbox(session, limit=len(tasks))
-    return {"batch_id": str(batch_id), "tasks": [canvas_task_out(task) for task in tasks]}
+    return {"batch_id": str(batch_id), "tasks": task_payloads}
 
 
 @router.get("/{job_id}/canvas-tasks")
@@ -728,8 +729,9 @@ async def cancel_canvas_task_route(
         task = await CanvasTaskService(session).cancel(jid, uuid.UUID(task_id))
     except (LookupError, ValueError) as exc:
         raise HTTPException(status_code=404, detail="canvas task not found") from exc
+    task_payload = canvas_task_out(task)
     await _dispatch_canvas_outbox(session)
-    return canvas_task_out(task)
+    return task_payload
 
 
 @router.post("/{job_id}/canvas-tasks/{task_id}/retry", response_model=CanvasTaskOut)
@@ -753,8 +755,9 @@ async def retry_canvas_task_route(
         raise HTTPException(status_code=404, detail="canvas task not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    task_payload = canvas_task_out(task)
     await _dispatch_canvas_outbox(session)
-    return canvas_task_out(task)
+    return task_payload
 
 
 @router.post("/{job_id}/canvas-tasks/{task_id}/restore")
@@ -800,8 +803,9 @@ async def rerun_canvas_task_from_history(
         raise HTTPException(status_code=404, detail="canvas task not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    task_payload = canvas_task_out(task)
     await _dispatch_canvas_outbox(session)
-    return canvas_task_out(task)
+    return task_payload
 
 
 @router.post("/{job_id}/free-nodes/run", response_model=FreeNodeRunResponse)
@@ -951,11 +955,12 @@ async def run_free_node(
         created_by_user_id=uuid.UUID(user.id),
         source="agent" if body.agent_message else "manual",
     )
+    task_id = task.id
     await _dispatch_canvas_outbox(session)
     deadline = asyncio.get_running_loop().time() + LEGACY_RUN_WAIT_SECONDS
     while asyncio.get_running_loop().time() < deadline:
         session.expire_all()
-        current = await CanvasTaskService(session).get(jid, task.id)
+        current = await CanvasTaskService(session).get(jid, task_id)
         if current.status in {
             TaskStatus.SUCCESS.value,
             TaskStatus.CACHED.value,
@@ -986,7 +991,7 @@ async def run_free_node(
         kind=body.kind,
         ok=True,
         message="任务已进入后台队列",
-        output={"task_id": str(task.id), "status": "pending"},
+        output={"task_id": str(task_id), "status": "pending"},
         artifact_ids=[],
     )
     return JSONResponse(status_code=202, content=pending.model_dump(mode="json"))

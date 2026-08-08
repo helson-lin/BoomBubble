@@ -64,7 +64,7 @@ async def _serve_uri(uri: str) -> Response:
             filename=path.name,
             headers={"Cache-Control": "private, max-age=60"},
         )
-    except HTTPException:
+    except (HTTPException, OSError, ValueError):
         pass
 
     # object storage (s3/r2) without a public domain: stream from the backend

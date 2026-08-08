@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { executionOrder } from "@/lib/canvasP0"
+import { CANVAS_P0_CONTROLS_CLASSNAME, executionOrder } from "@/lib/canvasP0"
 import type { FreeGraph, FreeNodeKind } from "@/lib/freeCanvas"
 
 function graph(): FreeGraph {
@@ -38,5 +38,12 @@ describe("manual canvas execution scopes", () => {
       "node-2",
       "node-3",
     ])
+  })
+})
+
+describe("canvas control accessibility", () => {
+  it("keeps task and history controls above and clear of the Agent dock", () => {
+    expect(CANVAS_P0_CONTROLS_CLASSNAME).toContain("top-14 z-40")
+    expect(CANVAS_P0_CONTROLS_CLASSNAME).toContain("lg:right-[24rem]")
   })
 })

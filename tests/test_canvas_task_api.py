@@ -81,6 +81,72 @@ async def test_canvas_task_write_roles_enqueue_without_agent(monkeypatch, role):
     assert "agent_message" not in service.enqueue_nodes.await_args.kwargs
 
 
+async def test_enqueue_serializes_response_before_outbox_commit_expires_rows(monkeypatch):
+    service = _Service()
+    task_id = str(service.task.id)
+    monkeypatch.setattr(routes_jobs, "CanvasTaskService", lambda _session: service)
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock())
+
+    async def expire_rows_after_dispatch(*_args, **_kwargs):
+        service.task.__dict__.clear()
+
+    monkeypatch.setattr(routes_jobs, "_dispatch_canvas_outbox", expire_rows_after_dispatch)
+
+    result = await routes_jobs.create_canvas_tasks(
+        str(uuid.uuid4()),
+        CanvasTaskCreateRequest(node_ids=["node-a"], client_request_id="request-expire"),
+        object(),
+        _user(),
+    )
+
+    assert result["tasks"][0]["id"] == task_id
+    assert result["tasks"][0]["node_id"] == "node-a"
+
+
+@pytest.mark.parametrize("operation", ["cancel", "retry", "rerun"])
+async def test_task_mutations_serialize_before_outbox_commit_expires_rows(
+    monkeypatch, operation
+):
+    service = _Service()
+    result_task = {
+        "cancel": service.task,
+        "retry": service.retry.return_value,
+        "rerun": service.rerun_from_history.return_value,
+    }[operation]
+    expected_id = str(result_task.id)
+    monkeypatch.setattr(routes_jobs, "CanvasTaskService", lambda _session: service)
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock())
+
+    async def expire_rows_after_dispatch(*_args, **_kwargs):
+        result_task.__dict__.clear()
+
+    monkeypatch.setattr(routes_jobs, "_dispatch_canvas_outbox", expire_rows_after_dispatch)
+    job_id = str(uuid.uuid4())
+    task_id = str(service.task.id)
+    user = _user("editor")
+
+    if operation == "cancel":
+        result = await routes_jobs.cancel_canvas_task_route(job_id, task_id, object(), user)
+    elif operation == "retry":
+        result = await routes_jobs.retry_canvas_task_route(
+            job_id,
+            task_id,
+            CanvasTaskRetryRequest(client_request_id="retry-expire"),
+            object(),
+            user,
+        )
+    else:
+        result = await routes_jobs.rerun_canvas_task_from_history(
+            job_id,
+            task_id,
+            CanvasTaskRetryRequest(client_request_id="rerun-expire"),
+            object(),
+            user,
+        )
+
+    assert result["id"] == expected_id
+
+
 async def test_viewer_can_list_and_detail_but_not_write(monkeypatch):
     service = _Service()
     monkeypatch.setattr(routes_jobs, "CanvasTaskService", lambda _session: service)
@@ -217,7 +283,13 @@ async def test_legacy_run_enqueues_worker_task_and_keeps_response_shape(monkeypa
     monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
     monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
     monkeypatch.setattr(routes_jobs, "ensure_uris_access", AsyncMock())
-    monkeypatch.setattr(routes_jobs, "_dispatch_canvas_outbox", AsyncMock())
+    expected_task_id = str(task.id)
+
+    async def dispatch_and_expire(*_args, **_kwargs):
+        if not terminal:
+            task.__dict__.clear()
+
+    monkeypatch.setattr(routes_jobs, "_dispatch_canvas_outbox", dispatch_and_expire)
     monkeypatch.setattr(
         routes_jobs,
         "provider_runtime_snapshot",
@@ -240,4 +312,4 @@ async def test_legacy_run_enqueues_worker_task_and_keeps_response_shape(monkeypa
     else:
         assert isinstance(response, JSONResponse)
         assert response.status_code == 202
-        assert str(task.id).encode() in response.body
+        assert expected_task_id.encode() in response.body

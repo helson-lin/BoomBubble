@@ -24,6 +24,7 @@ import type {
   CanvasP0Node,
   FreeNodeRunRecord,
 } from "@/lib/canvasP0"
+import { CANVAS_P0_CONTROLS_CLASSNAME } from "@/lib/canvasP0"
 import {
   canvasTaskStatusLabel,
   canvasTaskFailureHint,
@@ -112,7 +113,7 @@ export function CanvasP0Controls({
   )
 
   return (
-    <div className="absolute right-2 top-14 z-30 flex items-start gap-2 sm:right-4 sm:top-4">
+    <div className={CANVAS_P0_CONTROLS_CLASSNAME}>
       <div className="glass-deep flex min-h-10 items-center gap-2 rounded-lg border border-white/12 px-2.5 text-[10px] text-muted-foreground shadow-xl shadow-black/25">
         {saveStatus === "saving" ? <Clock3 className="size-3 animate-pulse" /> : saveStatus === "saved" ? <Check className="size-3 text-emerald-400" /> : <CloudAlert className={cn("size-3", saveStatus === "conflict" || saveStatus === "failed" ? "text-amber-400" : "text-muted-foreground")} />}
         <span>{saveStatusLabel(saveStatus)}</span>

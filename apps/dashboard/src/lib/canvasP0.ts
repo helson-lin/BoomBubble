@@ -1,6 +1,9 @@
 import type { FreeEdge, FreeGraph, FreeNode } from "@/lib/freeCanvas"
 import type { RunStatus } from "@/lib/runStatus"
 
+export const CANVAS_P0_CONTROLS_CLASSNAME =
+  "absolute right-2 top-14 z-40 flex items-start gap-2 sm:right-4 sm:top-4 lg:right-[24rem]"
+
 export type FreeNodeRunRecord = {
   id: string
   createdAt: string

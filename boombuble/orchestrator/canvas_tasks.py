@@ -327,7 +327,13 @@ class CanvasTaskService:
             reference_uris=sorted({str(uri) for uri in node.get("referenceUris") or [] if uri}),
             product_brief=dict(job.product_brief or {}),
             model=node.get("model")
-            or meta.get("image_model" if kind == "gen_image" else "video_model"),
+            or (
+                meta.get("image_model")
+                if kind == "gen_image"
+                else meta.get("video_model")
+                if kind == "gen_video"
+                else None
+            ),
             provider=node.get("provider") if kind == "tts" else node.get("modelProvider"),
             voice=node.get("voice"),
             duration_sec=node.get("durationSec"),

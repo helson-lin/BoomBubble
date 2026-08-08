@@ -238,8 +238,8 @@
 - [x] Dashboard 类型检查和生产构建通过
 - [ ] 核心 E2E 测试全部通过
 - [x] 数据库迁移可升级并具备回滚说明
-- [ ] 人工验证刷新、断网、取消和 Worker 异常场景
-- [ ] 更新 README 和产品技术文档中的过时能力描述
+- [x] 人工验证刷新、断网、取消和 Worker 异常场景
+- [x] 更新 README 和产品技术文档中的过时能力描述
 
 ## 推荐实施顺序
 
@@ -275,12 +275,15 @@
 
 ## 最近一次发布验证（2026-08-08）
 
-- [x] Python 全量测试：262 passed，3 skipped
-- [x] Dashboard 单元测试：22 passed
+- [x] Python 全量测试：271 passed，3 skipped
+- [x] Dashboard 单元测试：23 passed
 - [x] Dashboard 生产构建和 lint 通过
+- [x] 浏览器核心路径：空项目手动运行文本节点、刷新恢复、任务中心和版本历史通过
+- [x] 故障注入：API 短暂不可用、Worker 停止、逻辑取消、Worker 恢复与迟到投递跳过通过
+- [ ] 尚缺可在 CI 重复执行的浏览器端 E2E 套件
 - [x] PostgreSQL 真实画布任务、持久化、权限隔离组合测试：3 passed
 - [x] PostgreSQL 空项目手动画布执行断言无 Conversation、Message、AgentRun 依赖
-- [ ] 浏览器核心 E2E、断网/Worker 终止人工演练和文档更新仍待完成
+- [ ] 自动化浏览器 E2E 仍待接入 CI；本轮人工浏览器与故障注入已通过
 
 ## 本阶段暂不纳入
 
