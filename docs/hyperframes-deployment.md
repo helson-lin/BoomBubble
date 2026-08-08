@@ -6,24 +6,18 @@ FFmpeg 成片仍作为故障回退。
 
 ## 本地启动
 
-生成服务令牌并写入 `.env`：
+直接启动渲染服务：
 
 ```bash
-openssl rand -hex 32
-```
-
-```dotenv
-HYPERFRAMES_ENABLED=true
-HYPERFRAMES_RENDERER_URL=http://127.0.0.1:18788
-HYPERFRAMES_RENDER_TOKEN=<上一步生成的值>
-HYPERFRAMES_FALLBACK_TO_FFMPEG=true
-```
-
-Compose 读取的是 shell 环境变量，启动前导出同一个值：
-
-```bash
-export HYPERFRAMES_RENDER_TOKEN='<同一个值>'
 make hyperframes
+```
+
+首次运行会自动生成权限为 `0600` 的 `.env.hyperframes`，写入独立随机令牌并
+启用渲染能力。Python API 和 Worker 会在 `.env` 之后加载这个文件，因此无需
+复制令牌或手动 `export`。随后重启 API 与 Worker，让缓存配置生效：
+
+```bash
+make start-api
 make start-worker
 ```
 

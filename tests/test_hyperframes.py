@@ -11,6 +11,24 @@ from boombuble.media.hyperframes import (
 )
 
 
+def test_settings_load_hyperframes_overlay_after_base_env(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text(
+        "HYPERFRAMES_ENABLED=false\nHYPERFRAMES_RENDER_TOKEN=\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".env.hyperframes").write_text(
+        "HYPERFRAMES_ENABLED=true\n"
+        "HYPERFRAMES_RENDER_TOKEN=local-render-token-at-least-24-chars\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    settings = Settings()
+
+    assert settings.hyperframes_enabled is True
+    assert settings.hyperframes_render_token == "local-render-token-at-least-24-chars"
+
+
 class FakeRenderClient:
     def __init__(self, response: httpx.Response):
         self.response = response
