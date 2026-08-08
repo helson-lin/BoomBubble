@@ -84,6 +84,18 @@ async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
                 await session.commit()
             return {"ok": True, "skipped": True}
         request = NodeExecutionRequest.model_validate(task.input_json)
+        snapshot = task.input_json.get("snapshot") if isinstance(task.input_json, dict) else None
+        if isinstance(snapshot, dict):
+            provider_snapshot = snapshot.get("provider")
+            request = request.model_copy(
+                update={
+                    "input_fingerprint": snapshot.get("input_fingerprint"),
+                    "provider_config_version": int(
+                        (provider_snapshot or {}).get("config_version") or 0
+                    ),
+                    "provider_config_snapshot": dict(provider_snapshot or {}),
+                }
+            )
         lease_token = str(task.lease_token)
 
     stop = asyncio.Event()

@@ -15,7 +15,9 @@ from boombuble.config import get_settings
 from boombuble.db.models import Artifact, JobTask, JobTaskAttempt, Project, VideoJob
 from boombuble.media.visual_style import looks_like_character_reference
 from boombuble.orchestrator.canvas import CanvasService
+from boombuble.orchestrator.canvas_runtime import append_run_history
 from boombuble.orchestrator.node_execution import NodeExecutionRequest, NodeExecutionResult
+from boombuble.orchestrator.run_snapshot import build_run_snapshot
 from boombuble.outbox import record_canvas_dispatch
 from boombuble.schemas.enums import TaskStatus
 
@@ -40,6 +42,9 @@ def _utcnow() -> datetime:
 
 def canvas_task_out(task: JobTask) -> dict[str, Any]:
     attempts = sorted(task.__dict__.get("attempts", []) or [], key=lambda item: item.attempt_no)
+    input_json = getattr(task, "input_json", {})
+    snapshot = (input_json or {}).get("snapshot") if isinstance(input_json, dict) else None
+    provider_snapshot = dict((snapshot or {}).get("provider") or {})
     return {
         "id": str(task.id),
         "source": task.source,
@@ -60,6 +65,11 @@ def canvas_task_out(task: JobTask) -> dict[str, Any]:
         "retryable": task.status in {TaskStatus.FAILED.value, TaskStatus.CANCELLED.value},
         "retry_of_task_id": str(task.retry_of_task_id) if task.retry_of_task_id else None,
         "error": task.error_message,
+        "input_fingerprint": (snapshot or {}).get("input_fingerprint")
+        or (input_json or {}).get("input_fingerprint"),
+        "provider": provider_snapshot.get("name"),
+        "model": provider_snapshot.get("model"),
+        "config_version": int(provider_snapshot.get("config_version") or 0),
         "output": dict(task.output_json or {}),
         "attempts": [
             {
@@ -132,6 +142,7 @@ class CanvasTaskService:
             if str(edge.get("to") or "") == node_id
         }
         parent_uris: list[str] = []
+        parent_artifact_ids: list[str] = []
         parent_texts: list[str] = []
         for candidate in graph.get("nodes") or []:
             if str(candidate.get("id") or "") not in parents:
@@ -139,6 +150,22 @@ class CanvasTaskService:
             uri = candidate.get("outputUri") or candidate.get("remoteUrl")
             if uri and str(uri) not in parent_uris:
                 parent_uris.append(str(uri))
+            selected_variant = next(
+                (
+                    variant
+                    for variant in candidate.get("variants") or []
+                    if str(variant.get("id") or "")
+                    == str(candidate.get("selectedVariantId") or "")
+                ),
+                None,
+            )
+            artifact_id = (selected_variant or {}).get("artifactId")
+            if artifact_id:
+                parent_artifact_ids.append(str(artifact_id))
+            else:
+                parent_artifact_ids.extend(
+                    str(item) for item in candidate.get("artifactIds") or [] if item
+                )
             content = candidate.get("content")
             if content:
                 parent_texts.append(str(content))
@@ -177,6 +204,8 @@ class CanvasTaskService:
             prompt=prompt,
             content=str(node.get("content") or prompt) if kind == "text" else None,
             parent_uris=parent_uris,
+            parent_artifact_ids=sorted(set(parent_artifact_ids)),
+            reference_uris=sorted({str(uri) for uri in node.get("referenceUris") or [] if uri}),
             product_brief=dict(job.product_brief or {}),
             model=node.get("model")
             or meta.get("image_model" if kind == "gen_image" else "video_model"),
@@ -284,10 +313,40 @@ class CanvasTaskService:
         batch_id = uuid.uuid4()
         tasks: list[JobTask] = []
         now = _utcnow()
+        cached_by_fingerprint: dict[str, JobTask] = {}
+        if not force:
+            candidates = list(
+                (
+                    await self.session.scalars(
+                        select(JobTask)
+                        .where(
+                            JobTask.job_id == job.id,
+                            JobTask.source.in_(["manual", "agent"]),
+                            JobTask.status.in_(
+                                [TaskStatus.SUCCESS.value, TaskStatus.CACHED.value]
+                            ),
+                        )
+                        .order_by(JobTask.ended_at.desc())
+                    )
+                ).all()
+            )
+            for candidate in candidates:
+                fingerprint = str((candidate.input_json or {}).get("input_fingerprint") or "")
+                if fingerprint and candidate.node_id:
+                    cached_by_fingerprint[f"{candidate.node_id}:{fingerprint}"] = candidate
         for sequence, request in enumerate(requests):
             task_id = uuid.uuid4()
             input_json = request.model_dump(mode="json")
             input_json["force"] = force
+            snapshot = build_run_snapshot(request, force=force)
+            input_json["snapshot"] = snapshot
+            input_json["input_fingerprint"] = snapshot["input_fingerprint"]
+            cached = cached_by_fingerprint.get(
+                f"{request.node_id}:{snapshot['input_fingerprint']}"
+            )
+            if cached is not None:
+                tasks.append(cached)
+                continue
             task = JobTask(
                 id=task_id,
                 job_id=job.id,
@@ -548,6 +607,43 @@ class CanvasTaskService:
             await register_artifact_asset(self.session, row, job)
             artifact_ids.append(str(row.id))
         patch = result.patch_with_artifacts(artifact_ids)
+        snapshot = task.input_json.get("snapshot") if isinstance(task.input_json, dict) else None
+        if isinstance(snapshot, dict):
+            provider_snapshot = dict(snapshot.get("provider") or {})
+            patch.update(
+                {
+                    "inputFingerprint": snapshot.get("input_fingerprint"),
+                    "provider": provider_snapshot.get("name"),
+                    "model": provider_snapshot.get("model"),
+                    "configVersion": int(provider_snapshot.get("config_version") or 0),
+                    "cacheHit": False,
+                }
+            )
+            current_graph = await CanvasService(self.session).get_graph(task.job_id)
+            current_node = next(
+                (
+                    node
+                    for node in current_graph.get("nodes") or []
+                    if str(node.get("id") or "") == str(task.node_id or "")
+                ),
+                {},
+            )
+            patch["runHistory"] = append_run_history(
+                current_node.get("runHistory"),
+                status=TaskStatus.SUCCESS.value,
+                input_fingerprint=str(snapshot.get("input_fingerprint") or ""),
+                provider=provider_snapshot.get("name"),
+                model=provider_snapshot.get("model"),
+                config_version=int(provider_snapshot.get("config_version") or 0),
+                message=str(result.output.get("message") or ""),
+                variants=patch.get("variants"),
+                selected_variant_id=patch.get("selectedVariantId"),
+                artifact_ids=artifact_ids,
+                output_uri=patch.get("outputUri"),
+                remote_url=patch.get("remoteUrl"),
+                preview_kind=patch.get("previewKind"),
+                content=patch.get("content"),
+            )
         task.status = TaskStatus.SUCCESS.value
         task.output_json = {**result.output, "artifact_ids": artifact_ids, "node_patch": patch}
         task.progress = 100

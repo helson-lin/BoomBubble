@@ -299,8 +299,10 @@ async def test_manual_adapter_forwards_all_inputs_without_agent_state(monkeypatc
         "node_id": "node",
         "kind": kind,
         "prompt": "提示词",
-        "content": "正文",
-        "parent_uris": ["file:///parent.png"],
+            "content": "正文",
+            "parent_uris": ["file:///parent.png"],
+            "parent_artifact_ids": [],
+            "reference_uris": [],
         "product_brief": {"product_name": "商品"},
         "model": "model-1",
         "provider": "provider-1",
@@ -313,8 +315,11 @@ async def test_manual_adapter_forwards_all_inputs_without_agent_state(monkeypatc
         "required_reference_count": 2,
         "camera_control": {"movement": "push"},
         "variant_count": 3,
-        "voice": "voice-1",
-    }
+            "voice": "voice-1",
+            "provider_config_version": 0,
+            "provider_config_snapshot": {},
+            "input_fingerprint": None,
+        }
     assert "agent_message" not in type(request).model_fields
 
 

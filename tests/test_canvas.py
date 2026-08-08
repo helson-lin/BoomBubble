@@ -126,7 +126,13 @@ async def test_connect_and_delete_edge():
 
     graph = await svc.add_edge(job.id, a_id, b_id)
     assert graph["edges"] == [
-        {"id": f"e_{a_id}_{b_id}", "from": a_id, "to": b_id}
+        {
+            "id": f"e_{a_id}_{b_id}",
+            "from": a_id,
+            "to": b_id,
+            "fromPort": "image",
+            "toPort": "first_frame",
+        }
     ]
 
     # duplicate edge rejected
@@ -163,12 +169,15 @@ async def test_get_graph_and_replace_graph():
 
     await svc.replace_graph(
         job.id,
-        [{"kind": "gen_image", "prompt": "x"}],
+        [
+            {"id": "a", "kind": "text", "prompt": "x"},
+            {"id": "b", "kind": "tts", "prompt": ""},
+        ],
         [{"from": "a", "to": "b"}],
     )
     graph = await svc.get_graph(job.id)
     assert graph["job_id"] == str(job.id)
-    assert len(graph["nodes"]) == 1
+    assert len(graph["nodes"]) == 2
     assert graph["nodes"][0]["prompt"] == "x"
     assert graph["edges"][0]["from"] == "a"
 

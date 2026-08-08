@@ -23,6 +23,7 @@ from boombuble.media.visual_style import (
     has_explicit_style_lock,
     looks_like_character_reference,
 )
+from boombuble.orchestrator.canvas_ports import validate_and_normalize_graph
 
 NODE_KINDS = ("gen_image", "gen_video", "tts", "text")
 MAX_GRAPH_REVISIONS = 30
@@ -346,6 +347,7 @@ class CanvasService:
             if has_explicit_style_lock(previous_style_lock)
             else None
         )
+        nodes, edges = validate_and_normalize_graph(nodes, edges)
         current_revision = await self._project_revision(job)
         if base_revision is not None and base_revision != current_revision:
             raise CanvasRevisionConflict(base_revision, current_revision)
@@ -620,19 +622,7 @@ class CanvasService:
                 raise ValueError("节点已锁定，请先解锁再删除")
             if _locked_editable_projection(previous_node) != _locked_editable_projection(next_node):
                 raise ValueError("节点已锁定，请先解锁再修改配置")
-        canon_edges: list[dict[str, Any]] = []
-        for edge in edges:
-            edge_id = str(
-                edge.get("id")
-                or f"e_{edge.get('from')}_{edge.get('to')}"
-            )
-            canon_edges.append(
-                {
-                    "id": edge_id,
-                    "from": str(edge.get("from") or ""),
-                    "to": str(edge.get("to") or ""),
-                }
-            )
+        _, canon_edges = validate_and_normalize_graph(canon_nodes, edges)
         for node_id, previous_node in previous_by_id.items():
             if not previous_node.get("locked"):
                 continue
@@ -824,7 +814,13 @@ class CanvasService:
         return await self._commit_graph(job, nodes, edges)
 
     async def add_edge(
-        self, job_id: uuid.UUID, from_id: str, to_id: str, edge_id: str | None = None
+        self,
+        job_id: uuid.UUID,
+        from_id: str,
+        to_id: str,
+        edge_id: str | None = None,
+        from_port: str | None = None,
+        to_port: str | None = None,
     ) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
         graph = await self._current_graph(job)
@@ -847,6 +843,8 @@ class CanvasService:
                 "id": edge_id or f"e_{from_id}_{to_id}",
                 "from": from_id,
                 "to": to_id,
+                **({"fromPort": from_port} if from_port else {}),
+                **({"toPort": to_port} if to_port else {}),
             },
         ]
         return await self._commit_graph(job, graph["nodes"], edges)

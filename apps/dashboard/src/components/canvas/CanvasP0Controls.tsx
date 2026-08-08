@@ -228,6 +228,11 @@ export function CanvasP0Controls({
                       <div className="h-full bg-primary transition-[width]" style={{ width: `${Math.max(0, Math.min(100, item.progress))}%` }} />
                     </div>
                   )}
+                  {(item.provider || item.model || item.config_version) && (
+                    <p className="mt-1 truncate text-[8px] text-muted-foreground/80">
+                      {item.provider || "默认渠道"} · {item.model || "默认模型"} · 配置 v{item.config_version || 0}
+                    </p>
+                  )}
                   {item.error && <p className="mt-1 line-clamp-2 text-[9px] text-red-300">{item.error}</p>}
                 </div>
               ))}

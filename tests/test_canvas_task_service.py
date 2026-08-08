@@ -386,7 +386,11 @@ async def test_batch_and_retry_requests_are_idempotent_with_one_outbox_each(monk
     }
     session = _Session(
         [job, job],
-        scalar_lists=[[], lambda: [row for row in session.added if isinstance(row, JobTask)]],
+        scalar_lists=[
+            [],
+            [],
+            lambda: [row for row in session.added if isinstance(row, JobTask)],
+        ],
     )
     canvas = SimpleNamespace(get_graph=AsyncMock(return_value=graph))
     dispatch = AsyncMock()
@@ -438,6 +442,44 @@ async def test_batch_and_retry_requests_are_idempotent_with_one_outbox_each(monk
     assert replayed is created
     assert retry_dispatch.await_count == 1
     assert retry_session.commits == 1
+
+
+async def test_same_snapshot_reuses_completed_task_without_dispatch(monkeypatch):
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        current_version=1,
+        meta={"work_mode": "free"},
+        product_brief={},
+    )
+    session = _Session(scalar_lists=[[], lambda: [row for row in session.added if isinstance(row, JobTask)]])
+    dispatch = AsyncMock()
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
+    service = CanvasTaskService(session)
+    request = NodeExecutionRequest(
+        job_id=str(job.id), node_id="node", kind="text", content="same input"
+    )
+    _, first = await service.enqueue_requests(
+        job,
+        [request],
+        scope="selected",
+        force=False,
+        client_request_id="first",
+        created_by_user_id=None,
+        source="manual",
+    )
+    first[0].status = TaskStatus.SUCCESS.value
+    _, replay = await service.enqueue_requests(
+        job,
+        [request],
+        scope="selected",
+        force=False,
+        client_request_id="second",
+        created_by_user_id=None,
+        source="manual",
+    )
+    assert replay[0].id == first[0].id
+    assert dispatch.await_count == 1
 
 
 def test_canvas_runtime_defaults():

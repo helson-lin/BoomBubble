@@ -38,6 +38,7 @@ from boombuble.orchestrator.canvas import (
     CanvasService,
 )
 from boombuble.orchestrator.canvas_estimates import estimate_nodes
+from boombuble.orchestrator.canvas_ports import CanvasGraphValidationError
 from boombuble.orchestrator.canvas_runtime import (
     execution_payload,
     node_input_fingerprint,
@@ -995,6 +996,11 @@ async def save_free_graph(
             reason="autosave",
             created_by_user_id=uuid.UUID(user.id),
         )
+    except CanvasGraphValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": exc.code, "message": str(exc), "edge_ids": exc.edges},
+        ) from exc
     except CanvasBaseRevisionRequired as exc:
         raise HTTPException(
             status_code=422,
@@ -1192,9 +1198,21 @@ async def add_free_graph_edge(
     await get_authorized_job(session, jid, user, write=True, with_details=False)
     canvas = CanvasService(session)
     try:
-        graph = await canvas.add_edge(jid, body.from_, body.to, body.id)
+        graph = await canvas.add_edge(
+            jid,
+            body.from_,
+            body.to,
+            body.id,
+            body.from_port,
+            body.to_port,
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CanvasGraphValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": exc.code, "message": str(exc), "edge_ids": exc.edges},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return FreeGraphMutationResponse(job_id=job_id, **graph)

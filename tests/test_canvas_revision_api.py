@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from boombuble.api import routes_jobs
 from boombuble.orchestrator.canvas import CanvasBaseRevisionRequired, CanvasRevisionConflict
+from boombuble.orchestrator.canvas_ports import CanvasGraphValidationError
 
 
 class _Canvas:
@@ -57,6 +58,37 @@ async def test_stale_save_returns_structured_conflict_without_agent_state(monkey
         "current": 3,
     }
     assert authorize.await_args.kwargs["write"] is True
+
+
+async def test_invalid_edge_save_returns_structured_port_error(monkeypatch):
+    canvas = _Canvas()
+    canvas.replace_graph.side_effect = CanvasGraphValidationError(
+        "incompatible_ports", "输出 audio 不能连接到输入 first_frame", edges=["e1"]
+    )
+    monkeypatch.setattr(routes_jobs, "CanvasService", lambda _session: canvas)
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock())
+    with pytest.raises(HTTPException) as caught:
+        await routes_jobs.save_free_graph(
+            str(uuid.uuid4()),
+            {
+                "graph": {
+                    "nodes": [
+                        {"id": "a", "kind": "tts"},
+                        {"id": "b", "kind": "gen_video"},
+                    ],
+                    "edges": [{"id": "e1", "from": "a", "to": "b"}],
+                },
+                "base_revision": 1,
+            },
+            object(),
+            _user("editor"),
+        )
+    assert caught.value.status_code == 422
+    assert caught.value.detail == {
+        "code": "incompatible_ports",
+        "message": "输出 audio 不能连接到输入 first_frame",
+        "edge_ids": ["e1"],
+    }
 
 
 async def test_version_read_is_immutable_and_read_authorized(monkeypatch):

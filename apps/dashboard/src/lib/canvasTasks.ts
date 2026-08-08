@@ -29,6 +29,10 @@ export type CanvasTaskActivity = {
   retryable: boolean
   retry_of_task_id: string | null
   error: string | null
+  input_fingerprint?: string | null
+  provider?: string | null
+  model?: string | null
+  config_version?: number
   output?: Record<string, unknown>
   attempts: Array<{
     attempt_no: number

@@ -19,6 +19,8 @@ class NodeExecutionRequest(BaseModel):
     prompt: str = ""
     content: str | None = None
     parent_uris: list[str] = Field(default_factory=list)
+    parent_artifact_ids: list[str] = Field(default_factory=list)
+    reference_uris: list[str] = Field(default_factory=list)
     product_brief: dict[str, Any] = Field(default_factory=dict)
     model: str | None = None
     provider: str | None = None
@@ -32,6 +34,9 @@ class NodeExecutionRequest(BaseModel):
     camera_control: dict[str, Any] | None = None
     variant_count: int = Field(default=1, ge=1, le=8)
     voice: str | None = None
+    provider_config_version: int = 0
+    provider_config_snapshot: dict[str, Any] = Field(default_factory=dict)
+    input_fingerprint: str | None = None
 
 
 class NodeExecutionResult(BaseModel):

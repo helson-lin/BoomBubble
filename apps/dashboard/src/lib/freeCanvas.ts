@@ -1,5 +1,7 @@
 /** Free-canvas graph model (local + job.meta.free_graph). */
 
+import { resolveCanvasPorts } from "@/lib/canvasPorts"
+
 export type FreeNodeKind = "gen_image" | "gen_video" | "tts" | "text" | "task"
 
 export type FreeNodeVariant = {
@@ -91,6 +93,8 @@ export type FreeEdge = {
   id: string
   from: string
   to: string
+  fromPort?: string
+  toPort?: string
 }
 
 export type FreeGraph = {
@@ -238,8 +242,9 @@ export function canConnect(
   const a = graph.nodes.find((n) => n.id === from)
   const b = graph.nodes.find((n) => n.id === to)
   if (!a || !b) return false
-  if (b.kind === "gen_video" && a.kind !== "gen_image") return false
-  return true
+  return Boolean(
+    resolveCanvasPorts(a.kind, b.kind, graph.edges, to, undefined, undefined),
+  )
 }
 
 export function freeCanvasSize(graph: FreeGraph) {

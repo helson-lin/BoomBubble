@@ -34,6 +34,7 @@ import {
   type FreeNode,
   type FreeNodeKind,
 } from "@/lib/freeCanvas"
+import { resolveCanvasPorts } from "@/lib/canvasPorts"
 import { cn } from "@/lib/utils"
 import { buildCanvasNodeRunRequest } from "@/lib/canvasExecution"
 
@@ -643,9 +644,23 @@ export function FreeCanvas({
   function connect(from: string, to: string) {
     const g = graphRef.current
     if (!canConnect(g, from, to)) return
+    const source = g.nodes.find((node) => node.id === from)
+    const target = g.nodes.find((node) => node.id === to)
+    if (!source || !target) return
+    const ports = resolveCanvasPorts(source.kind, target.kind, g.edges, to)
+    if (!ports) return
     persist({
       ...g,
-      edges: [...g.edges, { id: `e_${from}_${to}`, from, to }],
+      edges: [
+        ...g.edges,
+        {
+          id: `e_${from}_${to}`,
+          from,
+          to,
+          fromPort: ports.fromPort.name,
+          toPort: ports.toPort.name,
+        },
+      ],
     })
   }
 
@@ -715,7 +730,19 @@ export function FreeCanvas({
       edges: [...g.edges],
     }
     if (canConnect(next, from, n.id)) {
-      next.edges.push({ id: `e_${from}_${n.id}`, from, to: n.id })
+      const source = next.nodes.find((node) => node.id === from)
+      const ports = source
+        ? resolveCanvasPorts(source.kind, n.kind, next.edges, n.id)
+        : null
+      if (ports) {
+        next.edges.push({
+          id: `e_${from}_${n.id}`,
+          from,
+          to: n.id,
+          fromPort: ports.fromPort.name,
+          toPort: ports.toPort.name,
+        })
+      }
     }
     persist(next)
     setSelected(n.id)
