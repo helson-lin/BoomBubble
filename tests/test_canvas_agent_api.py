@@ -97,6 +97,7 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
         scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
         add=MagicMock(),
         add_all=MagicMock(),
+        flush=AsyncMock(),
         commit=AsyncMock(),
     )
     merged: dict[str, object] = {}
@@ -150,10 +151,54 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
     assert '"type": "session"' in first_event
     assert merged["llm_provider"] == "deepseek"
     assert merged["llm_model"] == "deepseek-reasoner"
+    session.flush.assert_awaited_once()
     agent_run = session.add.call_args.args[0]
     assert agent_run.provider == "deepseek"
     assert agent_run.model == "deepseek-reasoner"
     await response.body_iterator.aclose()
+
+
+async def test_agent_stream_turns_setup_failure_into_sse_error(monkeypatch):
+    project_id = uuid.uuid4()
+    conversation = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=project_id,
+        updated_at=datetime.now(UTC),
+    )
+    job = SimpleNamespace(
+        meta={"work_mode": "free"},
+        project_id=project_id,
+        trace_id=str(uuid.uuid4()),
+        product_brief={},
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[conversation, -1]),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+        add=MagicMock(),
+        add_all=MagicMock(),
+        flush=AsyncMock(side_effect=RuntimeError("database unavailable")),
+        rollback=AsyncMock(),
+    )
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
+    monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(
+        routes_jobs,
+        "_project_conversation",
+        AsyncMock(return_value=conversation),
+    )
+
+    response = await routes_jobs.stream_agent_message(
+        str(uuid.uuid4()),
+        AgentMessageRequest(message="继续处理当前画布"),
+        SimpleNamespace(base_url="http://testserver/"),
+        session,
+        _user(),
+    )
+    event = await response.body_iterator.__anext__()
+
+    assert '"type": "error"' in event
+    assert "Agent 会话初始化失败，请重试。" in event
+    session.rollback.assert_awaited_once()
 
 
 @pytest.mark.parametrize("meta", [{"work_mode": "pipeline"}, {}])

@@ -626,7 +626,7 @@ async def stream_agent_message(
     else:
         selected_conversation_id = conversation.id
 
-    async def event_stream():
+    async def run_event_stream():
         nonlocal job, meta
         message = body.message.strip()
         trace_id = job_trace_id
@@ -710,6 +710,10 @@ async def stream_agent_message(
         history.append({"role": "user", "content": message})
         conversation.updated_at = now
         session.add_all([user_message, assistant_message])
+        # AgentRun.message_id has a database foreign key to Message. Flush the
+        # messages first because no ORM relationship links these pending rows,
+        # so SQLAlchemy cannot reliably infer their insert order.
+        await session.flush()
         llm_snapshot = provider_runtime_snapshot()["llm"]
         agent_run = AgentRun(
             id=uuid.uuid4(),
@@ -960,6 +964,22 @@ async def stream_agent_message(
             )
             await session.commit()
             error_event = {"type": "error", "message": safe_error}
+            yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+
+    async def event_stream():
+        try:
+            async for chunk in run_event_stream():
+                yield chunk
+        except Exception:  # noqa: BLE001
+            # Headers are already committed when a StreamingResponse iterator
+            # starts. Convert setup failures into a valid terminal SSE event
+            # instead of making the proxy report a misleading 502.
+            await session.rollback()
+            log.exception("agent_stream_setup_failed", job_id=str(jid))
+            error_event = {
+                "type": "error",
+                "message": "Agent 会话初始化失败，请重试。",
+            }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
