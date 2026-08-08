@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.responses import JSONResponse
 
 from boombuble.agents import react_agent
 from boombuble.agents.react_agent import ReactAgentRuntime
@@ -12,6 +13,7 @@ from boombuble.api import routes_jobs
 from boombuble.db.models import Artifact
 from boombuble.orchestrator import node_execution
 from boombuble.orchestrator.canvas_runtime import sanitize_run_message
+from boombuble.orchestrator.canvas_tasks import CanvasTaskService
 from boombuble.orchestrator.node_execution import (
     NodeExecutionRequest,
     NodeExecutionResult,
@@ -200,27 +202,15 @@ class _Canvas:
 async def test_react_agent_auto_wires_characters_before_shared_execution(monkeypatch):
     seen: list[NodeExecutionRequest] = []
 
-    async def fake_execute(request):
-        seen.append(request)
-        return NodeExecutionResult(
-            kind="gen_video",
-            output={"message": "done"},
-            artifacts=[{"artifact_type": "video", "uri": "file:///video.mp4"}],
-            node_patch={
-                "id": "video",
-                "kind": "gen_video",
-                "status": "success",
-                "message": "done",
-                "variantCount": 1,
-                "variants": [],
-                "selectedVariantId": None,
-                "outputUri": "file:///video.mp4",
-                "previewUrl": "file:///video.mp4",
-                "previewKind": "video",
-            },
-        )
+    class TaskService:
+        def __init__(self, _session):
+            pass
 
-    monkeypatch.setattr(react_agent, "execute_node", fake_execute)
+        async def enqueue_explicit(self, _job_id, request, **_kwargs):
+            seen.append(request)
+            return SimpleNamespace(id=uuid.uuid4(), status="pending")
+
+    monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
     runtime = ReactAgentRuntime(
         job_id=uuid.uuid4(),
         version=1,
@@ -237,8 +227,20 @@ async def test_react_agent_auto_wires_characters_before_shared_execution(monkeyp
     assert canvas.graph["edges"] == [{"from": "character", "to": "video"}]
     assert seen[0].parent_uris == ["file:///character.jpg"]
     assert seen[0].required_reference_count == 1
-    assert artifacts == [{"artifact_type": "video", "uri": "file:///video.mp4"}]
-    assert output["nodes"][1]["outputUri"] == "file:///video.mp4"
+    assert artifacts == []
+    assert output["status"] == "pending"
+    assert output["nodes"][1].get("outputUri") is None
+    manual_snapshot = CanvasTaskService.request_from_node(
+        job=SimpleNamespace(
+            id=runtime.job_id,
+            current_version=1,
+            meta={},
+            product_brief={},
+        ),
+        graph=canvas.graph,
+        node=canvas.graph["nodes"][1],
+    )
+    assert seen[0].model_dump() == manual_snapshot.model_dump()
 
 
 def test_adapters_do_not_call_provider_runners_directly():
@@ -316,22 +318,23 @@ async def test_manual_adapter_forwards_all_inputs_without_agent_state(monkeypatc
     assert "agent_message" not in type(request).model_fields
 
 
-def test_manual_route_uses_extracted_execution_adapter():
+def test_manual_route_uses_durable_task_adapter():
     source = (
         Path(__file__).resolve().parents[1] / "boombuble/api/routes_jobs.py"
     ).read_text(encoding="utf-8")
-    assert "result = await execute_manual_node(" in source
+    assert "CanvasTaskService(session).enqueue_explicit(" in source
+    assert "execute_manual_node(" not in source
+    assert "execute_node(" not in source
 
 
-def test_manual_route_sanitizes_provider_error_before_non_exception_logging():
+def test_worker_sanitizes_provider_error_before_persisting_failure():
     source = (
-        Path(__file__).resolve().parents[1] / "boombuble/api/routes_jobs.py"
+        Path(__file__).resolve().parents[1] / "boombuble/worker.py"
     ).read_text(encoding="utf-8")
-    handler = source[source.index("except Exception as exc", source.index("run_free_node")) :]
+    handler = source[source.index("except Exception as exc", source.index("run_canvas_task")) :]
     safe_index = handler.index("safe_error = sanitize_run_message(str(exc))")
-    log_index = handler.index('log.warning(\n            "free_node_run_failed"')
-    assert safe_index < log_index
-    assert 'log.exception("free_node_run_failed"' not in handler
+    persist_index = handler.index("CanvasTaskService(session).fail")
+    assert safe_index < persist_index
 
 
 def test_agent_sse_outer_failure_sanitizes_all_persisted_and_streamed_errors():
@@ -387,6 +390,9 @@ class _RouteSession:
         return None
 
     async def commit(self):
+        return None
+
+    def expire_all(self):
         return None
 
 
@@ -464,21 +470,23 @@ async def test_run_free_node_route_executes_without_agent_and_persists_artifacts
     else:
         patch.update({"outputUri": f"file:///{kind}", "previewKind": kind})
 
-    async def fake_manual_execute(**kwargs):
-        captured.append(kwargs)
-        return NodeExecutionResult(
-            kind=kind,
-            output={"ok": True, "kind": kind, "message": "done"},
-            artifacts=descriptors,
-            node_patch=patch,
-        )
+    task = SimpleNamespace(id=uuid.uuid4(), status="pending")
+
+    class TaskService:
+        def __init__(self, _session):
+            pass
+
+        async def enqueue_explicit(self, _job_id, request, **_kwargs):
+            captured.append(request)
+            return task
 
     monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
     monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
     monkeypatch.setattr(routes_jobs, "ensure_uris_access", AsyncMock())
     monkeypatch.setattr(routes_jobs, "CanvasService", lambda _session: canvas)
-    monkeypatch.setattr(routes_jobs, "execute_manual_node", fake_manual_execute)
-    monkeypatch.setattr(routes_jobs, "register_artifact_asset", AsyncMock())
+    monkeypatch.setattr(routes_jobs, "CanvasTaskService", TaskService)
+    monkeypatch.setattr(routes_jobs, "_dispatch_canvas_outbox", AsyncMock())
+    monkeypatch.setattr(routes_jobs, "LEGACY_RUN_WAIT_SECONDS", 0)
     monkeypatch.setattr(
         routes_jobs,
         "provider_runtime_snapshot",
@@ -508,25 +516,24 @@ async def test_run_free_node_route_executes_without_agent_and_persists_artifacts
     )
 
     assert body.agent_message is None
-    assert captured[0]["kind"] == kind
-    assert captured[0]["content"] == ("正文" if kind == "text" else None)
-    assert captured[0]["parent_uris"] == [
+    assert captured[0].kind == kind
+    assert captured[0].content == ("正文" if kind == "text" else None)
+    assert captured[0].parent_uris == [
         "file:///parent.png",
         "file:///reference.png",
     ]
     assert len(canvas.graph["nodes"]) == 1
     assert canvas.graph["nodes"][0]["id"] == "target"
-    assert canvas.graph["nodes"][0]["status"] == "success"
-    assert canvas.patches and all(item["id"] == "target" for item in canvas.patches)
+    assert canvas.graph["nodes"][0]["status"] == "idle"
+    assert canvas.patches == []
     persisted = [row for row in session.added if isinstance(row, Artifact)]
-    assert len(persisted) == artifact_count
-    assert session.added == persisted
-    assert len({row.id for row in persisted}) == artifact_count
-    assert routes_jobs.register_artifact_asset.await_count == artifact_count
-    assert len(response.artifact_ids) == artifact_count
+    assert persisted == []
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 202
+    assert artifact_count == len(descriptors)
 
 
-async def test_agent_execution_returns_artifacts_without_persisting_rows(monkeypatch):
+async def test_agent_enqueues_without_persisting_artifacts(monkeypatch):
     class NoPersistenceSession:
         def add(self, _row):
             raise AssertionError("Agent execution adapter must not persist artifacts")
@@ -544,27 +551,17 @@ async def test_agent_execution_returns_artifacts_without_persisting_rows(monkeyp
         job_meta={},
         session=NoPersistenceSession(),
     )
-    descriptors = [{"artifact_type": "video", "uri": "file:///video.mp4"}]
+    captured = []
 
-    async def fake_execute(_request):
-        return NodeExecutionResult(
-            kind="gen_video",
-            output={"message": "done"},
-            artifacts=descriptors,
-            node_patch={
-                "id": "video",
-                "kind": "gen_video",
-                "status": "success",
-                "message": "done",
-                "variantCount": 1,
-                "variants": [],
-                "selectedVariantId": None,
-                "outputUri": "file:///video.mp4",
-                "previewUrl": "file:///video.mp4",
-                "previewKind": "video",
-            },
-        )
+    class TaskService:
+        def __init__(self, _session):
+            pass
 
-    monkeypatch.setattr(react_agent, "execute_node", fake_execute)
+        async def enqueue_explicit(self, _job_id, request, **_kwargs):
+            captured.append(request)
+            return SimpleNamespace(id=uuid.uuid4(), status="pending")
+
+    monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
     _output, artifacts = await runtime._run_canvas_node(canvas, "video")
-    assert artifacts == descriptors
+    assert artifacts == []
+    assert captured[0].kind == "gen_video"

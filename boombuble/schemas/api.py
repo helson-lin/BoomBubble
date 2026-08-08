@@ -112,6 +112,41 @@ class FreeNodeRunResponse(BaseModel):
     artifact_ids: list[str] = Field(default_factory=list)
 
 
+class CanvasTaskCreateRequest(BaseModel):
+    node_ids: list[str] = Field(min_length=1)
+    scope: str = Field(default="selected", pattern="^(selected|all|downstream)$")
+    force: bool = False
+    client_request_id: str = Field(min_length=1, max_length=120)
+
+
+class CanvasTaskRetryRequest(BaseModel):
+    client_request_id: str = Field(min_length=1, max_length=120)
+
+
+class CanvasTaskOut(BaseModel):
+    id: str
+    source: str
+    node_id: str
+    kind: str
+    batch_id: str | None = None
+    batch_sequence: int
+    run_scope: str
+    status: str
+    progress: int
+    stage: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    cancel_requested_at: datetime | None = None
+    cancellation_mode: str | None = None
+    cancellable: bool
+    retryable: bool
+    retry_of_task_id: str | None = None
+    error: str | None = None
+    output: dict[str, Any] = Field(default_factory=dict)
+    attempts: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class FreeGraphNodeIn(BaseModel):
     """Create/update one canvas node (model node or skill node)."""
 

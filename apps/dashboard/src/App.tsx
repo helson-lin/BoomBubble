@@ -87,6 +87,7 @@ import { ProviderSettingsPanel } from "@/components/shell/ProviderSettingsPanel"
 import type { ReferenceStackItem } from "@/components/ui/reference-stack";
 import {
   artifactContentUrl,
+  cancelCanvasTask,
   createVideoJob,
   deleteAsset,
   deleteVideoJob,
@@ -99,6 +100,7 @@ import {
   logout,
   isPreviewableMedia,
   listAssets,
+  listCanvasTasks,
   listProjects,
   listMediaModels,
   listFreeGraphVersions,
@@ -108,7 +110,8 @@ import {
   renameVideoJob,
   restoreFreeGraphVersion,
   rerunVideoJob,
-  runFreeNode,
+  retryCanvasTask,
+  enqueueCanvasTasks,
   estimateFreeNodes,
   saveFreeGraph,
   streamAgentMessage,
@@ -124,9 +127,24 @@ import {
   type TaskSummary,
   type TemplateItem,
   type CanvasGraphVersion,
+  type CanvasTaskActivity,
 } from "@/lib/api";
 import { message } from "@/lib/message";
-import { buildCanvasNodeRunRequest } from "@/lib/canvasExecution";
+import {
+  canvasCancellationMessage,
+  canvasRetryMessage,
+  canvasTaskPollDelay,
+  canSubmitCanvasTasks,
+  createCanvasClientRequestId,
+  markCanvasTasksOffline,
+  reconcileCanvasTasks,
+  type CanvasTaskActivityState,
+} from "@/lib/canvasTasks";
+import {
+  CanvasPersistenceConflictError,
+  CanvasPersistenceController,
+  type CanvasPersistenceSnapshot,
+} from "@/lib/canvasPersistence";
 import {
   createEditableSnapshot,
   executionOrder,
@@ -137,7 +155,6 @@ import {
   type CanvasEditableSnapshot,
   type CanvasEstimate,
   type CanvasP0Node,
-  type CanvasQueueItem,
   type FreeNodeRunRecord,
 } from "@/lib/canvasP0";
 import {
@@ -832,23 +849,54 @@ function DashboardShell() {
   const freeEdgesRef = useRef(freeEdges);
   freeNodesRef.current = freeNodes;
   freeEdgesRef.current = freeEdges;
+  const [canvasPersistence] = useState(
+    () =>
+      new CanvasPersistenceController<FreeGraph>({
+        storage: window.localStorage,
+        debounceMs: 600,
+        adapter: {
+          async save({ projectId, graph, baseRevision }) {
+            try {
+              const saved = await saveFreeGraph(projectId, graph, baseRevision);
+              return {
+                graph,
+                revision: saved.revision,
+              };
+            } catch (error) {
+              const text = error instanceof Error ? error.message : String(error);
+              if (!text.includes("canvas_revision_conflict")) throw error;
+              const server = await getFreeGraph(projectId);
+              throw new CanvasPersistenceConflictError({
+                graph: normalizeFreeGraph(server, projectId),
+                revision: server.revision,
+              });
+            }
+          },
+        },
+      }),
+  );
+  const [canvasPersistenceState, setCanvasPersistenceState] = useState<
+    CanvasPersistenceSnapshot<FreeGraph>
+  >(() => canvasPersistence.getSnapshot());
+  const lastPersistenceStatusRef = useRef(canvasPersistenceState.status);
   const undoStackRef = useRef<CanvasEditableSnapshot[]>([]);
   const redoStackRef = useRef<CanvasEditableSnapshot[]>([]);
   const lastHistoryEditRef = useRef<{ key: string; at: number } | null>(null);
   const localRecoveryNoticeRef = useRef<string | null>(null);
   const canvasEditSeqRef = useRef(0);
   const [historyTick, setHistoryTick] = useState(0);
-  const [canvasQueue, setCanvasQueue] = useState<CanvasQueueItem[]>([]);
-  const canvasQueueRef = useRef(canvasQueue);
-  canvasQueueRef.current = canvasQueue;
+  const [canvasTaskState, setCanvasTaskState] = useState<CanvasTaskActivityState>({
+    tasks: [],
+    connection: navigator.onLine ? "online" : "offline",
+    loaded: false,
+    lastSyncedAt: null,
+  });
+  const canvasTasksRef = useRef<CanvasTaskActivity[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
-  const queuePausedRef = useRef(queuePaused);
-  queuePausedRef.current = queuePaused;
-  const queueProcessingRef = useRef(false);
-  const queueForceRef = useRef(new Map<string, boolean>());
   const [canvasVersions, setCanvasVersions] = useState<CanvasGraphVersion[]>([]);
   const [pendingCanvasRun, setPendingCanvasRun] = useState<{
     nodeIds: string[];
+    scope: "all" | "downstream" | "selected";
     estimate: CanvasEstimate;
   } | null>(null);
   // A new canvas is intentionally usable before a Project/Job exists. The
@@ -858,6 +906,30 @@ function DashboardShell() {
   // True only when the user edits the canvas — server-side Agent changes are
   // synced in without re-persisting (avoids clobbering job.meta.free_graph).
   const userEditedCanvasRef = useRef(false);
+
+  useEffect(
+    () =>
+      canvasPersistence.subscribe((snapshot) => {
+        setCanvasPersistenceState(snapshot);
+        if (
+          snapshot.projectId === activeProjectIdRef.current &&
+          snapshot.baseRevision !== null
+        ) {
+          setCanvasRevision(snapshot.baseRevision);
+        }
+        if (snapshot.status === "saved") userEditedCanvasRef.current = false;
+        const previous = lastPersistenceStatusRef.current;
+        lastPersistenceStatusRef.current = snapshot.status;
+        if (snapshot.status === "failed" && previous !== "failed") {
+          message.error(`画布保存失败：${snapshot.error || "请稍后重试"}`);
+        }
+        if (snapshot.status === "conflict" && previous !== "conflict") {
+          message.warning("服务器画布已有更新，请选择保留本地或加载服务器版本");
+        }
+      }),
+    [canvasPersistence],
+  );
+
   useEffect(() => {
     if (
       !userEditedCanvasRef.current ||
@@ -865,74 +937,19 @@ function DashboardShell() {
       layoutKeyRef.current !== layoutKey
     )
       return;
-    const t = window.setTimeout(() => {
-      const savingEditSeq = canvasEditSeqRef.current;
-      const persist = async () => {
-        try {
-          const saved = await saveFreeGraph(
-            jobId,
-            {
-              nodes: freeNodes,
-              edges: freeEdges,
-              styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
-            },
-            canvasRevisionRef.current,
-          );
-          setCanvasRevision(saved.revision);
-          if (canvasEditSeqRef.current === savingEditSeq) {
-            userEditedCanvasRef.current = false;
-            try {
-              writeLocalSnapshot({
-                schemaVersion: 1,
-                projectKey: layoutKey,
-                revision: saved.revision,
-                savedAt: Date.now(),
-                dirty: false,
-                graph: {
-                  nodes: freeNodes,
-                  edges: freeEdges,
-                  styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
-                },
-              });
-            } catch {
-              /* ignore unavailable local storage */
-            }
-          }
-        } catch (error) {
-          const text = error instanceof Error ? error.message : String(error);
-          if (!text.includes("canvas_revision_conflict")) {
-            message.error(`画布保存失败：${text}`);
-            return;
-          }
-          try {
-            const authoritative = await getFreeGraph(jobId);
-            const serverGraph = normalizeFreeGraph(authoritative, jobId);
-            setFreeNodes(serverGraph.nodes);
-            setFreeEdges(serverGraph.edges);
-            setCanvasRevision(authoritative.revision);
-            userEditedCanvasRef.current = false;
-            writeLocalSnapshot({
-              schemaVersion: 1,
-              projectKey: layoutKey,
-              revision: authoritative.revision,
-              savedAt: Date.now(),
-              dirty: false,
-              graph: serverGraph,
-            });
-            message.warning("服务器画布已有更新，本次过期编辑未保存，请重新操作");
-          } catch (rebaseError) {
-            message.error(
-              `画布存在并发更新，请刷新后重试：${
-                rebaseError instanceof Error ? rebaseError.message : String(rebaseError)
-              }`,
-            );
-          }
-        }
-      };
-      void persist();
-    }, 600);
-    return () => window.clearTimeout(t);
-  }, [freeNodes, freeEdges, jobId, layoutKey]);
+    const graph = {
+      nodes: freeNodes,
+      edges: freeEdges,
+      styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
+    };
+    if (canvasPersistence.getSnapshot().projectId !== jobId) {
+      canvasPersistence.openProject(jobId, {
+        graph,
+        revision: canvasRevisionRef.current,
+      });
+    }
+    canvasPersistence.setGraph(graph);
+  }, [canvasPersistence, freeNodes, freeEdges, jobId, layoutKey]);
 
   useEffect(() => {
     // On navigation, layoutKey changes one render before the incoming graph is
@@ -945,7 +962,7 @@ function DashboardShell() {
         projectKey: layoutKey,
         revision: canvasRevision,
         savedAt: Date.now(),
-        dirty: userEditedCanvasRef.current,
+        dirty: canvasPersistenceState.status !== "saved",
         graph: {
           nodes: freeNodes,
           edges: freeEdges,
@@ -955,7 +972,7 @@ function DashboardShell() {
     } catch {
       /* storage can be unavailable in private mode */
     }
-  }, [layoutKey, canvasRevision, freeNodes, freeEdges]);
+  }, [layoutKey, canvasRevision, canvasPersistenceState.status, freeNodes, freeEdges]);
   // Measured card heights so the inspector anchors below the right card.
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
   // Full-screen media preview opened from a free node's result.
@@ -1939,208 +1956,6 @@ function DashboardShell() {
     }
   }
 
-  /** Run a free node; wired upstream artifacts flow in as parent media. */
-  async function runFreeNodeForNode(
-    id: string,
-    force = true,
-  ): Promise<"success" | "cached" | "failed"> {
-    const node = freeNodesRef.current.find((n) => n.id === id);
-    if (!node || node.kind === "task" || node.status === "running") return "failed";
-    if (node.locked) {
-      message.warning("节点已锁定，请先解锁再运行");
-      return "failed";
-    }
-    const parents = freeEdgesRef.current
-      .filter((e) => e.to === id)
-      .map((e) => freeNodesRef.current.find((n) => n.id === e.from))
-      .filter(Boolean) as CanvasP0Node[];
-    const parent_uris: string[] = [];
-    const parent_artifact_ids: string[] = [];
-    const parent_texts: string[] = [];
-    for (const p of parents) {
-      if (p.kind === "text") {
-        const value = (p.content ?? p.prompt).trim();
-        if (value) parent_texts.push(value);
-      }
-      const selected = p.variants?.find(
-        (variant) => variant.id === p.selectedVariantId,
-      );
-      if (selected?.remoteUrl) parent_uris.push(selected.remoteUrl);
-      else if (selected?.outputUri) parent_uris.push(selected.outputUri);
-      else if (p.remoteUrl) parent_uris.push(p.remoteUrl);
-      else if (p.outputUri) parent_uris.push(p.outputUri);
-      if (selected?.artifactId) {
-        parent_artifact_ids.push(selected.artifactId);
-      } else {
-        for (const aid of p.artifactIds || []) parent_artifact_ids.push(aid);
-      }
-    }
-    updateFreeNode(id, { status: "running", message: "运行中…", cacheHit: false }, { runtime: true });
-    let targetJobId = jobId;
-    try {
-      targetJobId = await ensureCanvasJob();
-      const res = await runFreeNode(
-        targetJobId,
-        buildCanvasNodeRunRequest({
-          node,
-          graph: {
-            styleLock: freeNodesRef.current.find((item) => item.styleLock)?.styleLock,
-          },
-          force,
-          parentUris: parent_uris,
-          parentArtifactIds: parent_artifact_ids,
-          upstreamText: parent_texts[0],
-          referenceUris: lines(form.images),
-          defaultImageModel: form.image_model,
-          defaultVideoModel: form.video_model,
-        }),
-      );
-      const out = (res.output || {}) as Record<string, unknown>;
-      if (out.cache_hit || out.skipped) {
-        updateFreeNode(
-          id,
-          { status: "success", message: res.message, cacheHit: true },
-          { runtime: true },
-        );
-        return "cached";
-      }
-      const outputVariants =
-        ((out.variants || out.images || out.clips) as
-          | Array<Record<string, unknown>>
-          | undefined) || [];
-      const selectedVariantId = String(
-        out.selected_variant_id || outputVariants[0]?.id || "",
-      );
-      const selectedVariant =
-        outputVariants.find(
-          (item) => String(item.id || "") === selectedVariantId,
-        ) ||
-        outputVariants[0] ||
-        {};
-      const artId = res.artifact_ids[0];
-      let previewUrl: string | null = null;
-      let previewKind: "image" | "video" | "audio" | null = null;
-      let outputUri: string | null = null;
-      let remoteUrl: string | null = null;
-      if (node.kind === "gen_image") {
-        const img = (
-          selectedVariant.id
-            ? selectedVariant
-            : out.image || (out.images as unknown[])?.[0]
-        ) as Record<string, unknown> | undefined;
-        outputUri = img ? String(img.local_uri || "") : null;
-        remoteUrl = img?.remote_url ? String(img.remote_url) : null;
-        if (artId) {
-          previewUrl = `${artifactContentUrl(targetJobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`;
-          previewKind = "image";
-        }
-      } else if (node.kind === "gen_video") {
-        const clip = (
-          selectedVariant.id
-            ? selectedVariant
-            : (out.clips as Array<Record<string, unknown>>)?.[0]
-        ) as Record<string, unknown> | undefined;
-        outputUri = clip
-          ? String(clip.local_uri || out.primary_video_uri || "")
-          : null;
-        remoteUrl = clip?.remote_url ? String(clip.remote_url) : null;
-        if (artId) {
-          previewUrl = `${artifactContentUrl(targetJobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`;
-          previewKind = "video";
-        }
-      } else {
-        // TTS → audio artifact
-        const audio = out.audio as Record<string, unknown> | undefined;
-        outputUri = audio ? String(audio.local_uri || "") : null;
-        if (artId) {
-          previewUrl = `${artifactContentUrl(targetJobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`;
-          previewKind = "audio";
-        }
-      }
-      updateFreeNode(id, {
-        status: "success",
-        message: res.message,
-        artifactIds: artId ? [artId] : [],
-        previewUrl,
-        previewKind,
-        outputUri,
-        remoteUrl,
-        variants: outputVariants.map((item, index) => ({
-          id: String(item.id || `${id}_variant_${index + 1}`),
-          status: "success",
-          previewUrl:
-            item.remote_url || item.local_uri
-              ? item.remote_url
-                ? String(item.remote_url)
-                : mediaUriUrl(String(item.local_uri))
-              : null,
-          previewKind: node.kind === "gen_video" ? "video" : "image",
-          outputUri: item.local_uri ? String(item.local_uri) : null,
-          remoteUrl: item.remote_url ? String(item.remote_url) : null,
-          artifactId: res.artifact_ids[index] || null,
-        })),
-        selectedVariantId: selectedVariantId || undefined,
-        cacheHit: false,
-      }, { runtime: true });
-      try {
-        const authoritative = await getFreeGraph(targetJobId);
-        const stored = (authoritative.nodes as CanvasP0Node[]).find(
-          (item) => item.id === id,
-        );
-        if (stored) {
-          updateFreeNode(
-            id,
-            {
-              inputFingerprint: stored.inputFingerprint,
-              runHistory: stored.runHistory,
-            },
-            { runtime: true },
-          );
-        }
-        setCanvasRevision(authoritative.revision);
-      } catch {
-        /* the visible result is already available; polling can reconcile metadata */
-      }
-      return "success";
-    } catch (e) {
-      updateFreeNode(id, {
-        status: "failed",
-        message: e instanceof Error ? e.message : String(e),
-      }, { runtime: true });
-      message.error(e instanceof Error ? e.message : String(e));
-      if (targetJobId) {
-        try {
-          const authoritative = await getFreeGraph(targetJobId);
-          const stored = (authoritative.nodes as CanvasP0Node[]).find(
-            (item) => item.id === id,
-          );
-          if (stored) {
-            updateFreeNode(
-              id,
-              {
-                runHistory: stored.runHistory,
-                inputFingerprint: stored.inputFingerprint,
-              },
-              { runtime: true },
-            );
-          }
-          setCanvasRevision(authoritative.revision);
-        } catch {
-          /* keep the visible failure; history can be reconciled on reload */
-        }
-      }
-      return "failed";
-    }
-  }
-
-  function updateCanvasQueue(
-    updater: (items: CanvasQueueItem[]) => CanvasQueueItem[],
-  ) {
-    const next = updater(canvasQueueRef.current);
-    canvasQueueRef.current = next;
-    setCanvasQueue(next);
-  }
-
   async function refreshCanvasVersions() {
     if (!jobId) return;
     try {
@@ -2187,149 +2002,96 @@ function DashboardShell() {
         message.info("渠道未配置估算费率，本次将显示未知费用和耗时");
       }
     }
-    setPendingCanvasRun({ nodeIds: ordered.nodeIds, estimate });
+    setPendingCanvasRun({ nodeIds: ordered.nodeIds, scope, estimate });
   }
 
-  function enqueueCanvasRun(nodeIds: string[], force = false) {
-    const nodes = freeNodesRef.current;
-    const requestedIds = [...new Set(nodeIds)];
-    const activeItems = canvasQueueRef.current.filter(
-      (item) => item.status === "pending" || item.status === "running",
-    );
-    const activeById = new Map(activeItems.map((item) => [item.nodeId, item]));
-
-    // A node-level run is an explicit user action. If the node is already
-    // waiting behind a batch item, make it the next pending item instead of
-    // reporting it as though it were currently executing.
-    if (force && requestedIds.length === 1) {
-      const active = activeById.get(requestedIds[0]);
-      if (active?.status === "running") {
-        message.info(`「${active.title}」正在运行中`);
-        return;
-      }
-      if (active?.status === "pending") {
-        const running = activeItems.find((item) => item.status === "running");
-        updateCanvasQueue((current) => [
-          ...current.filter((item) => item.status === "running"),
-          active,
-          ...current.filter(
-            (item) => item.status === "pending" && item.nodeId !== active.nodeId,
-          ),
-          ...current.filter(
-            (item) => item.status !== "pending" && item.status !== "running",
-          ),
-        ]);
-        message.info(
-          running
-            ? `「${active.title}」正在等待，已提升为下一项；「${running.title}」完成后自动运行`
-            : `「${active.title}」已提升为下一项`,
-        );
-        void processCanvasQueue();
-        return;
-      }
-    }
-
-    const uniqueIds = requestedIds.filter((nodeId) => !activeById.has(nodeId));
-    if (uniqueIds.length === 0) {
-      message.info("所选节点已在运行或等待队列中");
+  async function enqueueCanvasRun(
+    nodeIds: string[],
+    force = false,
+    scope: "all" | "downstream" | "selected" = "selected",
+  ) {
+    if (!canSubmitCanvasTasks({ online: navigator.onLine, paused: queuePaused })) {
+      message.info(
+        queuePaused
+          ? "已暂停提交新任务；服务器中已派发的任务会继续运行"
+          : "当前离线，无法提交新任务；服务器活动会在联网后恢复同步",
+      );
       return;
     }
-    const items: CanvasQueueItem[] = uniqueIds.map((nodeId) => ({
-      nodeId,
-      title: nodes.find((node) => node.id === nodeId)?.title || nodeId,
-      status: "pending",
-    }));
-    for (const id of uniqueIds) queueForceRef.current.set(id, force);
-    updateCanvasQueue((current) =>
-      current.some((item) => item.status === "pending" || item.status === "running")
-        ? [
-            ...current.filter((item) => !uniqueIds.includes(item.nodeId)),
-            ...items,
-          ]
-        : items,
-    );
-    queuePausedRef.current = false;
-    setQueuePaused(false);
-    void processCanvasQueue();
-  }
-
-  async function processCanvasQueue() {
-    if (queueProcessingRef.current || queuePausedRef.current) return;
-    queueProcessingRef.current = true;
     try {
-      while (!queuePausedRef.current) {
-        const next = canvasQueueRef.current.find((item) => item.status === "pending");
-        if (!next) break;
-        updateCanvasQueue((items) =>
-          items.map((item) =>
-            item.nodeId === next.nodeId ? { ...item, status: "running" } : item,
-          ),
-        );
-        const result = await runFreeNodeForNode(
-          next.nodeId,
-          queueForceRef.current.get(next.nodeId) || false,
-        );
-        updateCanvasQueue((items) =>
-          items.map((item) =>
-            item.nodeId === next.nodeId
-              ? {
-                  ...item,
-                  status:
-                    result === "success"
-                      ? "success"
-                      : result === "cached"
-                        ? "cached"
-                        : "failed",
-                }
-              : item,
-          ),
-        );
-        if (result === "failed") {
-          updateCanvasQueue((items) =>
-            items.map((item) =>
-              item.status === "pending"
-                ? { ...item, status: "cancelled", message: "上游运行失败" }
-                : item,
-            ),
-          );
-          message.error("批量运行已停止，请修复失败节点后重试");
-          break;
-        }
-      }
-      const completed = canvasQueueRef.current;
-      if (
-        completed.length > 0 &&
-        completed.every((item) =>
-          ["success", "cached", "cancelled"].includes(item.status),
-        )
-      ) {
-        const succeeded = completed.filter((item) =>
-          ["success", "cached"].includes(item.status),
-        ).length;
-        message.success(`批量运行完成：${succeeded}/${completed.length} 个节点可用`);
-      }
-    } finally {
-      queueProcessingRef.current = false;
+      const targetJobId = await ensureCanvasJob();
+      const response = await enqueueCanvasTasks(targetJobId, {
+        node_ids: [...new Set(nodeIds)],
+        scope,
+        force,
+        client_request_id: createCanvasClientRequestId("run"),
+      });
+      canvasTasksRef.current = reconcileCanvasTasks(
+        { ...canvasTaskState, tasks: canvasTasksRef.current },
+        response.tasks,
+      ).tasks;
+      setCanvasTaskState((current) => reconcileCanvasTasks(current, response.tasks));
+      message.success(`已提交 ${response.tasks.length} 个画布任务`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "画布任务提交失败");
     }
   }
 
   function toggleCanvasQueuePause() {
-    const next = !queuePausedRef.current;
-    queuePausedRef.current = next;
+    const next = !queuePaused;
     setQueuePaused(next);
-    message.info(next ? "队列将在当前节点完成后暂停" : "运行队列已继续");
-    if (!next) void processCanvasQueue();
+    message.info(
+      next
+        ? "已暂停提交新任务；服务器中已派发的任务会继续运行"
+        : "已恢复提交新任务",
+    );
   }
 
-  function cancelQueuedCanvasRuns(nodeId?: string) {
-    updateCanvasQueue((items) =>
-      items.map((item) =>
-        item.status === "pending" && (!nodeId || item.nodeId === nodeId)
-          ? { ...item, status: "cancelled" }
-          : item,
-      ),
+  async function cancelCanvasRun(taskId?: string) {
+    if (!jobId) return;
+    const targets = canvasTasksRef.current.filter(
+      (task) => task.cancellable && (!taskId || task.id === taskId),
     );
-    message.info(nodeId ? "已取消该待运行节点" : "已取消全部待运行节点");
+    if (targets.length === 0) {
+      message.info("没有可取消的服务器任务");
+      return;
+    }
+    try {
+      const cancelled = await Promise.all(
+        targets.map((task) => cancelCanvasTask(jobId, task.id)),
+      );
+      canvasTasksRef.current = reconcileCanvasTasks(
+        { ...canvasTaskState, tasks: canvasTasksRef.current },
+        cancelled,
+      ).tasks;
+      setCanvasTaskState((current) => reconcileCanvasTasks(current, cancelled));
+      if (cancelled.length === 1) message.info(canvasCancellationMessage(cancelled[0]));
+      else
+        message.info(
+          `已取消 ${cancelled.length} 个平台任务；渠道可能仍在处理，但结果不会写回画布`,
+        );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "取消任务失败");
+    }
+  }
+
+  async function retryCanvasRun(taskId: string) {
+    if (!jobId) return;
+    try {
+      const retried = await retryCanvasTask(
+        jobId,
+        taskId,
+        createCanvasClientRequestId("retry"),
+      );
+      canvasTasksRef.current = reconcileCanvasTasks(
+        { ...canvasTaskState, tasks: canvasTasksRef.current },
+        [retried],
+      ).tasks;
+      setCanvasTaskState((current) => reconcileCanvasTasks(current, [retried]));
+      message.success(canvasRetryMessage());
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "重试任务失败");
+    }
   }
 
   function toggleSelectedNodeLock() {
@@ -2378,9 +2140,17 @@ function DashboardShell() {
     if (!jobId) return;
     try {
       rememberCanvasEdit(`restore-version:${version}`);
-      const restored = await restoreFreeGraphVersion(jobId, version);
+      const restored = await restoreFreeGraphVersion(
+        jobId,
+        version,
+        canvasRevisionRef.current,
+      );
       const graph = normalizeFreeGraph(restored, jobId);
       userEditedCanvasRef.current = false;
+      canvasPersistence.acceptServer(jobId, {
+        graph,
+        revision: restored.revision,
+      });
       setFreeNodes(graph.nodes);
       setFreeEdges(graph.edges);
       setCanvasRevision(restored.revision);
@@ -2389,6 +2159,28 @@ function DashboardShell() {
     } catch (error) {
       message.error(error instanceof Error ? error.message : "版本恢复失败");
     }
+  }
+
+
+  function retryCanvasSave() {
+    void canvasPersistence.retry();
+  }
+
+  function loadServerCanvas() {
+    canvasPersistence.loadServer();
+    const snapshot = canvasPersistence.getSnapshot();
+    if (!snapshot.graph || snapshot.baseRevision === null) return;
+    const graph = normalizeFreeGraph(snapshot.graph, jobId);
+    userEditedCanvasRef.current = false;
+    setFreeNodes(graph.nodes);
+    setFreeEdges(graph.edges);
+    setCanvasRevision(snapshot.baseRevision);
+    message.info("已加载服务器版本，本地冲突草稿已放弃");
+  }
+
+  function keepLocalCanvas() {
+    userEditedCanvasRef.current = true;
+    void canvasPersistence.keepLocal();
   }
 
   function onFreeNodeDragStart(e: React.PointerEvent, id: string) {
@@ -2454,95 +2246,196 @@ function DashboardShell() {
         return false;
       const graph = normalizeFreeGraph(raw, targetJobId);
       const activeQueueByNode = new Map(
-        canvasQueueRef.current
-          .filter(
-            (item) => item.status === "pending" || item.status === "running",
-          )
-          .map((item) => [item.nodeId, item]),
+        canvasTasksRef.current
+          .filter((task) => task.status === "pending" || task.status === "running")
+          .map((task) => [task.node_id, task]),
       );
       if (activeQueueByNode.size > 0) {
         graph.nodes = graph.nodes.map((serverNode) => {
-          const queueItem = activeQueueByNode.get(serverNode.id);
-          if (!queueItem) return serverNode;
+          const task = activeQueueByNode.get(serverNode.id);
+          if (!task) return serverNode;
           const restored = restoreEditableSnapshot(
             { nodes: [serverNode], edges: [] },
             freeNodesRef.current,
           ).nodes[0];
-          if (queueItem.status !== "running") return restored;
+          if (task.status !== "running") return restored;
           return {
             ...restored,
             status: "running",
-            message: "运行中…",
+            message: task.stage
+              ? `${task.stage}${task.progress == null ? "" : ` ${Math.round(task.progress)}%`}`
+              : "运行中…",
           };
         });
       }
       const serverRevision = Math.max(1, Number(revision) || 1);
-      if (
-        userEditedCanvasRef.current &&
-        serverRevision < canvasRevisionRef.current
-      ) {
-        if (localRecoveryNoticeRef.current !== targetJobId) {
-          localRecoveryNoticeRef.current = targetJobId;
-          message.info("检测到更新的本地画布草稿，已保留本地版本而未覆盖");
+      if (canvasPersistence.getSnapshot().projectId !== targetJobId) {
+        if (userEditedCanvasRef.current) {
+          const localGraph = {
+            nodes: freeNodesRef.current,
+            edges: freeEdgesRef.current,
+            styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
+          };
+          canvasPersistence.openProject(targetJobId, {
+            graph: localGraph,
+            revision: canvasRevisionRef.current,
+          });
+          canvasPersistence.setGraph(localGraph);
+        } else {
+          canvasPersistence.openProject(targetJobId, {
+            graph,
+            revision: serverRevision,
+          });
         }
-        return false;
-      }
-      if (
+      } else if (
         userEditedCanvasRef.current &&
-        serverRevision > canvasRevisionRef.current
+        serverRevision === canvasRevisionRef.current
       ) {
-        userEditedCanvasRef.current = false;
-        setFreeNodes(graph.nodes);
-        setFreeEdges(graph.edges);
-        setCanvasRevision(serverRevision);
-        message.warning("服务器画布版本更新，已忽略过期的本地草稿");
-        return true;
-      }
-      // This state came from the Agent/server and must not trigger the
-      // user-edit debounce that writes a possibly stale graph back.
-      if (userEditedCanvasRef.current) {
         const localEditable = createEditableSnapshot(
           freeNodesRef.current,
           freeEdgesRef.current,
         );
         const rebased = restoreEditableSnapshot(localEditable, graph.nodes);
-        setFreeNodes(rebased.nodes);
-        setFreeEdges(rebased.edges);
-      } else {
-        setFreeNodes(graph.nodes);
-        setFreeEdges(graph.edges);
+        canvasPersistence.setGraph({
+          ...graph,
+          nodes: rebased.nodes,
+          edges: rebased.edges,
+        });
       }
-      setCanvasRevision(serverRevision);
+      canvasPersistence.reconcileServer(targetJobId, {
+        graph,
+        revision: serverRevision,
+      });
+      const persistence = canvasPersistence.getSnapshot();
+      const displayGraph = normalizeFreeGraph(
+        persistence.graph || graph,
+        targetJobId,
+      );
+      const hasLocalEdit = persistence.status !== "saved";
+      userEditedCanvasRef.current = hasLocalEdit;
+      setFreeNodes(displayGraph.nodes);
+      setFreeEdges(displayGraph.edges);
+      setCanvasRevision(persistence.baseRevision ?? serverRevision);
+      if (hasLocalEdit && localRecoveryNoticeRef.current !== targetJobId) {
+        localRecoveryNoticeRef.current = targetJobId;
+        message.info("检测到本地画布草稿，已保留并等待保存或冲突处理");
+      }
       try {
-        localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
+        localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(displayGraph));
       } catch {
         /* ignore */
       }
-      return true;
+      return !hasLocalEdit;
     },
-    [],
+    [canvasPersistence],
   );
+
+  const refreshCanvasActivity = useCallback(
+    async (id?: string) => {
+      const target = (id ?? jobId).trim();
+      if (!target) return;
+      try {
+        const result = await listCanvasTasks(target);
+        if (target !== activeProjectIdRef.current) return;
+        const previous = new Map(
+          canvasTasksRef.current.map((task) => [task.id, task.status]),
+        );
+        const hasCompletion = result.tasks.some(
+          (task) =>
+            previous.get(task.id) !== task.status &&
+            ["success", "cached", "skipped", "failed", "cancelled"].includes(
+              task.status,
+            ),
+        );
+        setCanvasTaskState((current) => {
+          const next = reconcileCanvasTasks(current, result.tasks);
+          canvasTasksRef.current = next.tasks;
+          return next;
+        });
+        if (hasCompletion) {
+          const [graph, artifactResult] = await Promise.all([
+            getFreeGraph(target),
+            getJobArtifacts(target),
+          ]);
+          if (target !== activeProjectIdRef.current) return;
+          applyServerFreeGraph(target, graph, graph.revision);
+          setArtifacts(artifactResult.artifacts);
+        }
+      } catch {
+        setCanvasTaskState((current) => markCanvasTasksOffline(current));
+      }
+    },
+    [applyServerFreeGraph, jobId],
+  );
+
+  useEffect(() => {
+    const latestByNode = new Map<string, CanvasTaskActivity>();
+    for (const task of canvasTaskState.tasks) {
+      const previous = latestByNode.get(task.node_id);
+      if (!previous || Date.parse(task.created_at) > Date.parse(previous.created_at)) {
+        latestByNode.set(task.node_id, task);
+      }
+    }
+    setFreeNodes((current) =>
+      current.map((node) => {
+        const task = latestByNode.get(node.id);
+        if (!task) return node;
+        if (task.status === "pending") {
+          return { ...node, status: "idle", message: "等待服务器派发…" };
+        }
+        if (task.status === "running") {
+          return {
+            ...node,
+            status: "running",
+            message: task.stage
+              ? `${task.stage}${task.progress == null ? "" : ` ${task.progress}%`}`
+              : "服务器正在运行…",
+          };
+        }
+        if (task.status === "failed") {
+          return { ...node, status: "failed", message: task.error || "任务失败" };
+        }
+        if (task.status === "cancelled" && node.status === "running") {
+          return { ...node, status: "idle", message: "任务已取消，结果不会写回" };
+        }
+        return node;
+      }),
+    );
+  }, [canvasTaskState.tasks]);
 
   const refreshJob = useCallback(
     async (id?: string) => {
       const target = (id ?? jobId).trim();
       if (!target) return;
       try {
-        const [j, a] = await Promise.all([
+        const [j, a, authoritativeGraph, activity] = await Promise.all([
           getVideoJob(target),
           getJobArtifacts(target),
+          getFreeGraph(target),
+          listCanvasTasks(target),
         ]);
         // Navigation may have happened while these requests were in flight.
         // Discarding the late response avoids cross-project canvas replacement.
         if (target !== activeProjectIdRef.current) return;
         setJob(j);
         setArtifacts(a.artifacts);
+        const nextActivity = reconcileCanvasTasks(
+          {
+            tasks: canvasTasksRef.current,
+            connection: "online",
+            loaded: canvasTasksRef.current.length > 0,
+            lastSyncedAt: null,
+          },
+          activity.tasks,
+        );
+        canvasTasksRef.current = nextActivity.tasks;
+        setCanvasTaskState(nextActivity);
         setJobId(j.job_id);
         const metadata = j.metadata || {};
         applyServerFreeGraph(
           j.job_id,
-          metadata.free_graph || { nodes: [], edges: [] },
-          Number(metadata.free_graph_revision || 1),
+          authoritativeGraph,
+          authoritativeGraph.revision,
         );
         const plan = metadata.workflow_plan;
         const questions = Array.isArray(metadata.agent_questions)
@@ -2721,12 +2614,26 @@ function DashboardShell() {
       setJob(null);
       setJobId("");
       setArtifacts([]);
+      canvasTasksRef.current = [];
+      setCanvasTaskState({
+        tasks: [],
+        connection: navigator.onLine ? "online" : "offline",
+        loaded: false,
+        lastSyncedAt: null,
+      });
       setProjectNameDraft("");
       setEditingProjectName(false);
       return;
     }
     if (!routeJobId) return;
     if (routeJobId === jobId && job) return;
+    canvasTasksRef.current = [];
+    setCanvasTaskState({
+      tasks: [],
+      connection: navigator.onLine ? "online" : "offline",
+      loaded: false,
+      lastSyncedAt: null,
+    });
     setJobId(routeJobId);
     void refreshJob(routeJobId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-load when route id changes
@@ -2748,6 +2655,50 @@ function DashboardShell() {
     const t = window.setInterval(() => void refreshJob(jobId), 900);
     return () => window.clearInterval(t);
   }, [jobId, autoRefresh, terminal, refreshJob, nav]);
+
+  useEffect(() => {
+    if (!jobId || nav !== "canvas") return;
+    const delay = canvasTaskPollDelay(canvasTaskState.tasks, {
+      online: navigator.onLine,
+      visible: document.visibilityState !== "hidden",
+    });
+    if (delay === null) return;
+    const timer = window.setTimeout(
+      () => void refreshCanvasActivity(jobId),
+      delay,
+    );
+    return () => window.clearTimeout(timer);
+  }, [
+    canvasTaskState.connection,
+    canvasTaskState.lastSyncedAt,
+    canvasTaskState.tasks,
+    jobId,
+    nav,
+    refreshCanvasActivity,
+  ]);
+
+  useEffect(() => {
+    if (!jobId || nav !== "canvas") return;
+    const reconcile = () => {
+      if (document.visibilityState === "hidden") return;
+      void getFreeGraph(jobId)
+        .then((graph) => applyServerFreeGraph(jobId, graph, graph.revision))
+        .catch(() => {
+          /* the persistent save state remains actionable while offline */
+        });
+      void refreshCanvasActivity(jobId);
+    };
+    const markOffline = () =>
+      setCanvasTaskState((current) => markCanvasTasksOffline(current));
+    window.addEventListener("online", reconcile);
+    window.addEventListener("offline", markOffline);
+    document.addEventListener("visibilitychange", reconcile);
+    return () => {
+      window.removeEventListener("online", reconcile);
+      window.removeEventListener("offline", markOffline);
+      document.removeEventListener("visibilitychange", reconcile);
+    };
+  }, [applyServerFreeGraph, jobId, nav, refreshCanvasActivity]);
 
   function updateField<K extends keyof ComposerForm>(
     key: K,
@@ -3504,20 +3455,30 @@ function DashboardShell() {
           selectedCount={marqueeIds.filter((id) =>
             freeNodes.some((node) => node.id === id),
           ).length}
-          queue={canvasQueue}
+          tasks={canvasTaskState.tasks}
+          taskTitles={Object.fromEntries(
+            freeNodes.map((node) => [node.id, node.title]),
+          )}
+          activityConnection={canvasTaskState.connection}
+          activityLoaded={canvasTaskState.loaded}
           paused={queuePaused}
           versions={canvasVersions}
+          saveStatus={canvasPersistenceState.status}
           onUndo={undoCanvasEdit}
           onRedo={redoCanvasEdit}
           onRunAll={() => void prepareCanvasRun("all")}
           onRunDownstream={() => void prepareCanvasRun("downstream")}
           onRunSelected={() => void prepareCanvasRun("selected")}
           onTogglePause={toggleCanvasQueuePause}
-          onCancelQueued={cancelQueuedCanvasRuns}
+          onCancelTask={(taskId) => void cancelCanvasRun(taskId)}
+          onRetryTask={(taskId) => void retryCanvasRun(taskId)}
           onToggleLock={toggleSelectedNodeLock}
           onRestoreRun={restoreNodeRun}
           onRestoreVersion={(version) => void restoreCanvasVersion(version)}
           onRefreshVersions={() => void refreshCanvasVersions()}
+          onRetrySave={retryCanvasSave}
+          onKeepLocal={keepLocalCanvas}
+          onLoadServer={loadServerCanvas}
         />
         <div
           ref={canvasLayerRef}
@@ -4019,7 +3980,7 @@ function DashboardShell() {
                       );
                     }
                   }}
-                  onRun={(id) => enqueueCanvasRun([id], true)}
+                  onRun={(id) => void enqueueCanvasRun([id], true, "selected")}
                   onClose={() => setSelectedFreeNode(null)}
                 />
               );
@@ -4175,8 +4136,9 @@ function DashboardShell() {
           onCancel={() => setPendingCanvasRun(null)}
           onConfirm={() => {
             const nodeIds = pendingCanvasRun.nodeIds;
+            const scope = pendingCanvasRun.scope;
             setPendingCanvasRun(null);
-            enqueueCanvasRun(nodeIds, false);
+            void enqueueCanvasRun(nodeIds, false, scope);
           }}
         />
       )}

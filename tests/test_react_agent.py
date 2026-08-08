@@ -6,15 +6,25 @@ from unittest.mock import AsyncMock
 from boombuble.agents import react_agent
 from boombuble.agents.react_agent import ReactAgentRuntime, ReactDecision
 from boombuble.orchestrator.canvas import CanvasService
-from boombuble.orchestrator.node_execution import normalize_node_output
 
 
 def _mock_node_execution(monkeypatch, output):
-    async def execute(request):
-        return normalize_node_output(request, output)
+    del output
+    mock = AsyncMock(
+        return_value=SimpleNamespace(id=uuid.uuid4(), status="pending")
+    )
 
-    mock = AsyncMock(side_effect=execute)
-    monkeypatch.setattr(react_agent, "execute_node", mock)
+    class Service:
+        def __init__(self, _session):
+            pass
+
+        async def enqueue_explicit(self, *args, **kwargs):
+            return await mock(*args, **kwargs)
+
+        async def list(self, _job_id):
+            return []
+
+    monkeypatch.setattr(react_agent, "CanvasTaskService", Service)
     return mock
 
 
@@ -497,8 +507,7 @@ async def test_react_runtime_skips_successful_node_without_running_generator(mon
         job_meta=job.meta,
         session=session,
     )
-    execute = AsyncMock()
-    monkeypatch.setattr(react_agent, "execute_node", execute)
+    execute = _mock_node_execution(monkeypatch, {})
 
     output, artifacts = await runtime._run_canvas_node(CanvasService(session), node_id)
 
@@ -613,9 +622,9 @@ async def test_canvas_run_node_writes_media_back_to_agent_node(monkeypatch):
     assert [node["id"] for node in graph["nodes"]] == [node_id]
     updated = graph["nodes"][0]
     assert updated["title"] == "产品关键帧"
-    assert updated["status"] == "success"
-    assert updated["outputUri"] == "jobs/j1/keyframe.jpg"
-    assert updated["remoteUrl"] == "https://cdn.example/keyframe.jpg"
+    assert graph["status"] == "pending"
+    assert graph["task_id"]
+    assert updated.get("outputUri") is None
 
 
 async def test_canvas_run_node_accepts_text_nodes(monkeypatch):
@@ -660,8 +669,8 @@ async def test_canvas_run_node_accepts_text_nodes(monkeypatch):
     assert [node["id"] for node in graph["nodes"]] == [node_id]
     updated = graph["nodes"][0]
     assert updated["kind"] == "text"
-    assert updated["status"] == "success"
-    assert updated["message"] == "文本已就绪（15 字）"
+    assert graph["status"] == "pending"
+    assert updated.get("status") != "success"
     assert updated["prompt"] == "镜头缓慢推进，突出产品细节。"
 
 
@@ -704,7 +713,7 @@ async def test_text_node_uses_content_instead_of_breakdown_prompt(monkeypatch):
     graph, _artifacts = await runtime._run_canvas_node(CanvasService(session), node_id)
 
     execute_mock.assert_awaited_once()
-    assert execute_mock.await_args.args[0].content == breakdown
+    assert execute_mock.await_args.args[1].content == breakdown
     updated = graph["nodes"][0]
     assert updated["prompt"] == "请将剧本拆解为场景、动作和对白"
     assert updated["content"] == breakdown
@@ -860,7 +869,7 @@ async def test_multiple_character_nodes_are_connected_to_video(monkeypatch):
         ("role_xiaomi", video_id),
         ("role_ajie", video_id),
     }
-    request = execute.await_args.args[0]
+    request = execute.await_args.args[1]
     assert request.parent_uris == [
         "https://cdn.example/xiaomi.jpg",
         "https://cdn.example/ajie.jpg",

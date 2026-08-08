@@ -124,10 +124,51 @@ class CanvasRevisionConflict(ValueError):
         self.actual = actual
 
 
+class CanvasBaseRevisionRequired(ValueError):
+    """Raised when a normalized canvas is saved without an optimistic base."""
+
+
+def _retained_graph_ids(
+    version_rows: list[Any], protected_versions: set[int], limit: int = MAX_GRAPH_REVISIONS
+) -> set[Any]:
+    """Choose a bounded history while retaining explicitly protected revisions."""
+
+    keep = list(version_rows[:limit])
+    kept_versions = {int(item.version) for item in keep}
+    for candidate in version_rows[limit:]:
+        if int(candidate.version) not in protected_versions:
+            continue
+        replace_index = next(
+            (
+                index
+                for index in range(len(keep) - 1, -1, -1)
+                if int(keep[index].version) not in protected_versions
+            ),
+            None,
+        )
+        if replace_index is not None:
+            kept_versions.discard(int(keep[replace_index].version))
+            keep[replace_index] = candidate
+            kept_versions.add(int(candidate.version))
+    return {item.id for item in keep}
+
+
 def _graph_digest(graph: dict[str, Any]) -> str:
     payload = {
-        "nodes": graph.get("nodes") or [],
-        "edges": graph.get("edges") or [],
+        "nodes": sorted(
+            graph.get("nodes") or [],
+            key=lambda item: str(item.get("id") or "") if isinstance(item, dict) else "",
+        ),
+        "edges": sorted(
+            graph.get("edges") or [],
+            key=lambda item: (
+                str(item.get("from") or ""),
+                str(item.get("to") or ""),
+                str(item.get("id") or ""),
+            )
+            if isinstance(item, dict)
+            else ("", "", ""),
+        ),
         "styleLock": graph.get("styleLock") or None,
     }
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -198,7 +239,51 @@ class CanvasService:
                 CanvasGraph.project_id == job.project_id
             )
         )
-        return max(meta_revision, int(stored or 1))
+        # Once normalized history exists it is the project authority. Legacy
+        # job metadata remains a compatibility mirror and may be stale.
+        return int(stored) if stored is not None else meta_revision
+
+    async def _normalized_head(self, job: VideoJob) -> CanvasGraph | None:
+        if not isinstance(self.session, AsyncSession):
+            return None
+        return await self.session.scalar(
+            select(CanvasGraph)
+            .where(CanvasGraph.project_id == job.project_id)
+            .options(selectinload(CanvasGraph.nodes), selectinload(CanvasGraph.edges))
+            .order_by(CanvasGraph.version.desc())
+            .limit(1)
+        )
+
+    @staticmethod
+    def _graph_from_row(row: CanvasGraph, *, historical: bool = False) -> dict[str, Any]:
+        nodes: list[dict[str, Any]] = []
+        for stored in row.nodes:
+            node = dict(stored.config_json or {})
+            if historical and str(node.get("status") or "") in {"pending", "running"}:
+                node["status"] = "idle"
+                if str(node.get("message") or "").strip() in {"等待运行", "运行中…"}:
+                    node.pop("message", None)
+            nodes.append(node)
+        nodes.sort(key=lambda item: str(item.get("id") or ""))
+        edges = [
+            {"id": item.client_id, "from": item.from_node_id, "to": item.to_node_id}
+            for item in row.edges
+        ]
+        edges.sort(key=lambda item: (item["from"], item["to"], item["id"]))
+        return {
+            "nodes": nodes,
+            "edges": edges,
+            "styleLock": row.style_lock,
+            "revision": int(row.version),
+        }
+
+    async def _current_graph(self, job: VideoJob) -> dict[str, Any]:
+        head = await self._normalized_head(job)
+        return self._graph_from_row(head) if head is not None else self._graph_of(job)
+
+    async def has_normalized_head(self, job_id: uuid.UUID) -> bool:
+        job = await self._load_job(job_id)
+        return await self._normalized_head(job) is not None
 
     @staticmethod
     def _graph_of(job: VideoJob) -> dict[str, Any]:
@@ -241,9 +326,17 @@ class CanvasService:
         *,
         base_revision: int | None = None,
         reason: str = "edit",
+        created_by_user_id: uuid.UUID | None = None,
+        force_revision: bool = False,
+        protected_versions: set[int] | None = None,
+        require_base_revision: bool = False,
     ) -> dict[str, Any]:
         meta = dict(job.meta or {})
-        previous = meta.get("free_graph") if isinstance(meta.get("free_graph"), dict) else {}
+        head = await self._normalized_head(job)
+        if require_base_revision and base_revision is None and head is not None:
+            raise CanvasBaseRevisionRequired("canvas base revision required")
+        previous_graph = self._graph_from_row(head) if head is not None else self._graph_of(job)
+        previous = previous_graph
         requested_style_lock = str(style_lock or "").strip() or None
         previous_style_lock = str(previous.get("styleLock") or "").strip() or None
         resolved_style_lock = (
@@ -259,8 +352,19 @@ class CanvasService:
         graph: dict[str, Any] = {"nodes": nodes, "edges": edges}
         if resolved_style_lock:
             graph["styleLock"] = resolved_style_lock
-        previous_graph = self._graph_of(job)
-        if _graph_digest(previous_graph) == _graph_digest(graph):
+        if head is None and isinstance(self.session, AsyncSession):
+            await self._persist_normalized_graph(
+                job,
+                previous_graph["nodes"],
+                previous_graph["edges"],
+                previous_graph.get("styleLock"),
+                revision=current_revision,
+                reason="bootstrap",
+                created_by_user_id=created_by_user_id,
+            )
+        if not force_revision and _graph_digest(previous_graph) == _graph_digest(graph):
+            if head is None and isinstance(self.session, AsyncSession):
+                await self.session.commit()
             return {**graph, "revision": current_revision}
         next_revision = current_revision + 1
         meta["free_graph"] = graph
@@ -272,6 +376,9 @@ class CanvasService:
             edges,
             resolved_style_lock,
             revision=next_revision,
+            reason=reason,
+            created_by_user_id=created_by_user_id,
+            protected_versions=protected_versions,
         )
         await self.session.commit()
         return {**graph, "revision": next_revision}
@@ -284,6 +391,9 @@ class CanvasService:
         style_lock: str | None,
         *,
         revision: int,
+        reason: str = "edit",
+        created_by_user_id: uuid.UUID | None = None,
+        protected_versions: set[int] | None = None,
     ) -> None:
         """Persist one immutable, bounded, queryable graph revision."""
 
@@ -296,6 +406,8 @@ class CanvasService:
             project_id=job.project_id,
             version=revision,
             style_lock=style_lock,
+            reason=reason,
+            created_by_user_id=created_by_user_id,
         )
         self.session.add(graph)
         await self.session.flush()
@@ -317,16 +429,18 @@ class CanvasService:
                     position_y=float(node.get("y") or 0),
                 )
             )
-        stale_ids = list(
+        version_rows = list(
             (
-                await self.session.scalars(
-                    select(CanvasGraph.id)
+                await self.session.execute(
+                    select(CanvasGraph.id, CanvasGraph.version)
                     .where(CanvasGraph.project_id == job.project_id)
                     .order_by(CanvasGraph.version.desc())
-                    .offset(MAX_GRAPH_REVISIONS)
                 )
             ).all()
         )
+        protected = set(protected_versions or ()) | {revision}
+        keep_ids = _retained_graph_ids(version_rows, protected)
+        stale_ids = [item.id for item in version_rows if item.id not in keep_ids]
         if stale_ids:
             await self.session.execute(delete(CanvasGraph).where(CanvasGraph.id.in_(stale_ids)))
         for edge in edges:
@@ -343,7 +457,7 @@ class CanvasService:
 
     async def get_graph(self, job_id: uuid.UUID) -> dict[str, Any]:
         job = await self._load_job(job_id)
-        graph = self._graph_of(job)
+        graph = await self._current_graph(job)
         graph["revision"] = await self._project_revision(job)
         return {"job_id": str(job_id), **graph}
 
@@ -358,6 +472,8 @@ class CanvasService:
                     "node_count": len(graph["nodes"]),
                     "edge_count": len(graph["edges"]),
                     "is_head": True,
+                    "reason": "legacy",
+                    "created_by_user_id": None,
                 }
             ]
         rows = list(
@@ -379,11 +495,41 @@ class CanvasService:
                 "node_count": len(row.nodes),
                 "edge_count": len(row.edges),
                 "is_head": row.version == head,
+                "reason": row.reason,
+                "created_by_user_id": (
+                    str(row.created_by_user_id) if row.created_by_user_id else None
+                ),
             }
             for row in rows
         ]
 
-    async def restore_version(self, job_id: uuid.UUID, version: int) -> dict[str, Any]:
+    async def get_version(self, job_id: uuid.UUID, version: int) -> dict[str, Any]:
+        job = await self._load_job(job_id)
+        if not isinstance(self.session, AsyncSession):
+            graph = self._graph_of(job)
+            if graph["revision"] != version:
+                raise LookupError("canvas version not found")
+            return graph
+        row = await self.session.scalar(
+            select(CanvasGraph)
+            .where(
+                CanvasGraph.project_id == job.project_id,
+                CanvasGraph.version == version,
+            )
+            .options(selectinload(CanvasGraph.nodes), selectinload(CanvasGraph.edges))
+        )
+        if row is None:
+            raise LookupError("canvas version not found")
+        return self._graph_from_row(row, historical=True)
+
+    async def restore_version(
+        self,
+        job_id: uuid.UUID,
+        version: int,
+        *,
+        base_revision: int,
+        created_by_user_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
         if not isinstance(self.session, AsyncSession):
             raise LookupError("canvas version not found")
@@ -397,16 +543,17 @@ class CanvasService:
         )
         if row is None:
             raise LookupError("canvas version not found")
-        nodes = [dict(item.config_json or {}) for item in row.nodes]
-        edges = [
-            {"id": item.client_id, "from": item.from_node_id, "to": item.to_node_id}
-            for item in row.edges
-        ]
-        return await self.replace_graph(
-            job_id,
-            nodes,
-            edges,
-            row.style_lock,
+        source = self._graph_from_row(row, historical=True)
+        return await self._commit_graph(
+            job,
+            source["nodes"],
+            source["edges"],
+            source.get("styleLock"),
+            base_revision=base_revision,
+            reason="restore",
+            created_by_user_id=created_by_user_id,
+            force_revision=True,
+            protected_versions={version},
         )
 
     async def replace_graph(
@@ -417,9 +564,11 @@ class CanvasService:
         style_lock: str | None = None,
         *,
         base_revision: int | None = None,
+        reason: str = "edit",
+        created_by_user_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
-        previous_graph = self._graph_of(job)
+        previous_graph = await self._current_graph(job)
         canon_nodes: list[dict[str, Any]] = []
         requested_style_lock = str(style_lock or "").strip() or None
         stored_style_lock = previous_graph.get("styleLock")
@@ -505,6 +654,9 @@ class CanvasService:
             canon_edges,
             style_lock=resolved_style_lock,
             base_revision=base_revision,
+            reason=reason,
+            created_by_user_id=created_by_user_id,
+            require_base_revision=True,
         )
 
     async def upsert_node(
@@ -512,7 +664,7 @@ class CanvasService:
     ) -> dict[str, Any]:
         """Add a node, or merge-update it in place when id already exists."""
         job = await self._load_job(job_id, for_update=True)
-        graph = self._graph_of(job)
+        graph = await self._current_graph(job)
         node = _canonical_node(_node_payload(payload))
         existing_style_lock = str(graph.get("styleLock") or "").strip() or None
         if node.get("kind") in ("gen_image", "gen_video") and not node.get("referenceRole"):
@@ -575,7 +727,7 @@ class CanvasService:
         # Always rebuild from the locked row so a style update cannot resurrect
         # deleted nodes, old edges, or an obsolete locked state.
         _ = graph
-        current = self._graph_of(job)
+        current = await self._current_graph(job)
         nodes = [
             {
                 **node,
@@ -659,7 +811,7 @@ class CanvasService:
 
     async def delete_node(self, job_id: uuid.UUID, node_id: str) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
-        graph = self._graph_of(job)
+        graph = await self._current_graph(job)
         target = next((n for n in graph["nodes"] if n.get("id") == node_id), None)
         if target and target.get("locked"):
             raise ValueError("节点已锁定，请先解锁再删除")
@@ -675,7 +827,7 @@ class CanvasService:
         self, job_id: uuid.UUID, from_id: str, to_id: str, edge_id: str | None = None
     ) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
-        graph = self._graph_of(job)
+        graph = await self._current_graph(job)
         node_ids = {n.get("id") for n in graph["nodes"]}
         if from_id not in node_ids or to_id not in node_ids:
             raise ValueError("edge references unknown node")
@@ -701,7 +853,7 @@ class CanvasService:
 
     async def delete_edge(self, job_id: uuid.UUID, edge_id: str) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
-        graph = self._graph_of(job)
+        graph = await self._current_graph(job)
         target = next((edge for edge in graph["edges"] if edge.get("id") == edge_id), None)
         if target:
             locked_ids = {str(n.get("id")) for n in graph["nodes"] if n.get("locked")}

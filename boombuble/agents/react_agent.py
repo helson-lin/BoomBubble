@@ -17,7 +17,8 @@ from boombuble.media.visual_style import (
     looks_like_character_reference,
 )
 from boombuble.orchestrator.canvas_runtime import sanitize_run_message
-from boombuble.orchestrator.node_execution import NodeExecutionRequest, execute_node
+from boombuble.orchestrator.canvas_tasks import CanvasTaskService
+from boombuble.orchestrator.node_execution import NodeExecutionRequest
 
 
 class ReactDecision(BaseModel):
@@ -252,6 +253,12 @@ class ReactAgentRuntime:
                     self.last_query_fingerprint = None
                     self.repeat_query_streak = 0
                 self.outputs[tool_name] = output
+                if output.get("task_id") and output.get("status") == "pending":
+                    yield {
+                        "type": "task.pending",
+                        "task_id": str(output["task_id"]),
+                        "node_id": str(output.get("node_id") or ""),
+                    }
                 observation = {
                     "tool": tool_name,
                     "ok": output.get("ok", True) is not False,
@@ -475,7 +482,22 @@ class ReactAgentRuntime:
             # node's status/output without changing nodes or edges; reusing a
             # previous query snapshot would make async progress invisible.
             graph = await canvas.get_graph(self.job_id)
-            pending_node_ids = self._pending_node_ids(graph)
+            durable_tasks = (
+                await CanvasTaskService(self.session).list(self.job_id)
+                if hasattr(self.session, "scalars")
+                else []
+            )
+            active_tasks = [
+                task
+                for task in durable_tasks
+                if task.status in {"pending", "running"}
+            ]
+            pending_node_ids = list(
+                dict.fromkeys(
+                    self._pending_node_ids(graph)
+                    + [str(task.node_id) for task in active_tasks if task.node_id]
+                )
+            )
             fingerprint = json.dumps(
                 {
                     "node_id": node_id,
@@ -767,38 +789,47 @@ class ReactAgentRuntime:
             ):
                 video_mode = "reference"
 
-        result = await execute_node(
-            NodeExecutionRequest(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                kind=kind,
-                prompt=node_prompt,
-                content=node_content if kind == "text" else None,
-                parent_uris=parent_uris,
-                product_brief=brief,
-                model=(
-                    node.get("model")
-                    or self.job_meta.get("image_model" if kind == "gen_image" else "video_model")
-                ),
-                provider=(node.get("provider") if kind == "tts" else node.get("modelProvider")),
-                voice=node.get("voice"),
-                duration_sec=node.get("durationSec"),
-                aspect_ratio=node.get("aspectRatio"),
-                image_size=node.get("imageSize"),
-                video_resolution=node.get("videoResolution"),
-                video_mode=video_mode,
-                style_lock=node.get("styleLock"),
-                required_reference_count=character_parent_count,
-                camera_control=node.get("cameraControl"),
-                variant_count=int(node.get("variantCount") or 1),
-            )
+        request = NodeExecutionRequest(
+            job_id=str(self.job_id),
+            version=version,
+            node_id=node_id,
+            kind=kind,
+            prompt=node_prompt,
+            content=node_content if kind == "text" else None,
+            parent_uris=parent_uris,
+            product_brief=brief,
+            model=(
+                node.get("model")
+                or self.job_meta.get("image_model" if kind == "gen_image" else "video_model")
+            ),
+            provider=(node.get("provider") if kind == "tts" else node.get("modelProvider")),
+            voice=node.get("voice"),
+            duration_sec=node.get("durationSec"),
+            aspect_ratio=node.get("aspectRatio"),
+            image_size=node.get("imageSize"),
+            video_resolution=node.get("videoResolution"),
+            video_mode=video_mode,
+            style_lock=node.get("styleLock"),
+            required_reference_count=character_parent_count,
+            camera_control=node.get("cameraControl"),
+            variant_count=int(node.get("variantCount") or 1),
         )
-        graph = await canvas.upsert_node(self.job_id, result.node_patch)
+        task = await CanvasTaskService(self.session).enqueue_explicit(
+            self.job_id,
+            request,
+            force=force,
+            client_request_id=f"agent:{uuid.uuid4()}",
+            created_by_user_id=None,
+            source="agent",
+        )
         return {
-            **result.output,
+            "ok": True,
+            "message": "节点任务已进入后台队列",
+            "task_id": str(task.id),
+            "node_id": node_id,
+            "status": "pending",
             **graph,
-        }, result.artifacts
+        }, []
 
     @staticmethod
     def _node_is_complete(node: dict[str, Any]) -> bool:

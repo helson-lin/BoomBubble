@@ -18,9 +18,13 @@ from boombuble.config import get_settings
 from boombuble.db.base import get_session_factory
 from boombuble.db.models import Artifact, JobTask, JobTaskAttempt, VideoJob
 from boombuble.logging_setup import configure_logging, get_logger
+from boombuble.orchestrator.canvas_runtime import sanitize_run_message
+from boombuble.orchestrator.canvas_tasks import CanvasTaskService
+from boombuble.orchestrator.node_execution import NodeExecutionRequest, cancel_node, execute_node
 from boombuble.orchestrator.service import OrchestratorService
 from boombuble.outbox import (
     dispatch_pending_events,
+    record_canvas_dispatch,
     record_task_dispatch,
     record_task_dispatches,
 )
@@ -33,6 +37,91 @@ _AGENTS = build_agent_registry()
 
 def _redis_settings() -> RedisSettings:
     return RedisSettings.from_dsn(get_settings().redis_url)
+
+
+async def _canvas_heartbeat_loop(
+    task_id: uuid.UUID, lease_token: str, stop: asyncio.Event, *, interval_seconds: int = 30
+) -> None:
+    factory = get_session_factory()
+    while True:
+        if stop.is_set():
+            return
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval_seconds)
+            return
+        except TimeoutError:
+            pass
+        try:
+            async with factory() as session:
+                if not await CanvasTaskService(session).heartbeat(task_id, lease_token):
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            # A transient heartbeat database failure is observable but must
+            # not discard a provider result. Completion still checks the lease
+            # atomically and rejects stale ownership.
+            log.exception("canvas_task_heartbeat_failed", task_id=str(task_id))
+            if stop.is_set():
+                return
+
+
+async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
+    """Claim and execute one durable canvas task exactly once per lease."""
+
+    configure_logging()
+    tid = uuid.UUID(task_id)
+    factory = get_session_factory()
+    async with factory() as session:
+        await refresh_provider_overrides(session)
+        task = await CanvasTaskService(session).claim(
+            tid, worker_id=str(ctx.get("worker_id") or "")
+        )
+        if task is None:
+            pending = await session.get(JobTask, tid)
+            if pending is not None and pending.status == TaskStatus.PENDING.value:
+                await record_canvas_dispatch(session, tid, redelivery=True)
+                await session.commit()
+            return {"ok": True, "skipped": True}
+        request = NodeExecutionRequest.model_validate(task.input_json)
+        lease_token = str(task.lease_token)
+
+    stop = asyncio.Event()
+    heartbeat = asyncio.create_task(_canvas_heartbeat_loop(tid, lease_token, stop))
+    try:
+        result = await execute_node(request)
+    except Exception as exc:  # noqa: BLE001
+        safe_error = sanitize_run_message(str(exc))
+        async with factory() as session:
+            await CanvasTaskService(session).fail(tid, lease_token, safe_error)
+        return {"ok": False, "error": safe_error}
+    finally:
+        stop.set()
+        await heartbeat
+
+    async with factory() as session:
+        committed = await CanvasTaskService(session).complete(tid, lease_token, result)
+    return {"ok": committed, "stale": not committed}
+
+
+async def cancel_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
+    """Attempt physical provider cancellation only from the worker process."""
+
+    del ctx
+    tid = uuid.UUID(task_id)
+    factory = get_session_factory()
+    async with factory() as session:
+        task = await session.get(JobTask, tid)
+        if task is None or task.status != TaskStatus.CANCELLED.value:
+            return {"ok": True, "skipped": True}
+        acknowledged = False
+        if task.provider_task_id:
+            request = NodeExecutionRequest.model_validate(task.input_json)
+            acknowledged = await cancel_node(request, task.provider_task_id)
+        if acknowledged:
+            task.cancellation_mode = "physical"
+            await session.commit()
+        return {"ok": True, "mode": "physical" if acknowledged else "logical"}
 
 
 async def _load_prior_outputs(
@@ -432,6 +521,7 @@ async def _recover_stale_tasks(ctx: dict[str, Any]) -> None:
             )
             .where(
                 JobTask.status == TaskStatus.RUNNING.value,
+                JobTask.source == "pipeline",
                 or_(
                     JobTaskAttempt.lease_expires_at <= now,
                     JobTaskAttempt.id.is_(None) & (JobTask.started_at < threshold),
@@ -440,6 +530,23 @@ async def _recover_stale_tasks(ctx: dict[str, Any]) -> None:
             .order_by(JobTask.started_at)
         )
         stale = (await session.execute(stmt)).scalars().all()
+        canvas_stale_ids = list(
+            (
+                await session.scalars(
+                    select(JobTask.id)
+                    .join(
+                        JobTaskAttempt,
+                        (JobTaskAttempt.task_id == JobTask.id)
+                        & (JobTaskAttempt.status == "running"),
+                    )
+                    .where(
+                        JobTask.source.in_(["manual", "agent"]),
+                        JobTask.status == TaskStatus.RUNNING.value,
+                        JobTaskAttempt.lease_expires_at <= now,
+                    )
+                )
+            ).all()
+        )
 
     for task in stale:
         log.warning(
@@ -466,6 +573,13 @@ async def _recover_stale_tasks(ctx: dict[str, Any]) -> None:
                 continue
         except Exception:  # noqa: BLE001
             log.exception("recover_enqueue_failed", job_id=str(task.job_id))
+
+    for canvas_task_id in canvas_stale_ids:
+        try:
+            async with factory() as recovery_session:
+                await CanvasTaskService(recovery_session).recover_expired(canvas_task_id)
+        except Exception:  # noqa: BLE001
+            log.exception("canvas_task_recovery_failed", task_id=str(canvas_task_id))
 
     redis = ctx.get("redis")
     if redis is not None:
@@ -513,14 +627,15 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    functions = [run_pipeline_task]
+    functions = [run_pipeline_task, run_canvas_task, cancel_canvas_task]
     on_startup = startup
     on_shutdown = shutdown
     # Poll transactional dispatch intents while the worker is alive. The
     # polling job is deliberately separate from provider tasks so an outbox
     # retry never depends on a model task being available.
     cron_jobs = [
-        cron(_dispatch_outbox, second={0, 10, 20, 30, 40, 50}, run_at_startup=True)
+        cron(_dispatch_outbox, second={0, 10, 20, 30, 40, 50}, run_at_startup=True),
+        cron(_recover_stale_tasks, second={5, 35}),
     ]
     redis_settings = _redis_settings()
     # Seedance 2.0 mini often needs 2–4+ minutes per clip

@@ -312,6 +312,12 @@ class JobTask(Base):
     __tablename__ = "job_tasks"
     __table_args__ = (
         UniqueConstraint("job_id", "task_name", "version", name="uq_job_tasks_job_task_version"),
+        UniqueConstraint(
+            "job_id",
+            "client_request_id",
+            "batch_sequence",
+            name="uq_job_tasks_job_client_request_batch_sequence",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
@@ -324,6 +330,29 @@ class JobTask(Base):
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     lease_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(Text, nullable=False, default="pipeline")
+    node_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kind: Mapped[str | None] = mapped_column(Text, nullable=True)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    batch_sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    run_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_request_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    retry_of_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("job_tasks.id", ondelete="SET NULL"), nullable=True
+    )
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancellation_mode: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provider_task_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stage: Mapped[str | None] = mapped_column(Text, nullable=True)
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     input_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     output_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -334,6 +363,10 @@ class JobTask(Base):
     )
 
     job: Mapped[VideoJob] = relationship(back_populates="tasks")
+    created_by_user: Mapped[User | None] = relationship(foreign_keys=[created_by_user_id])
+    retry_of_task: Mapped[JobTask | None] = relationship(
+        foreign_keys=[retry_of_task_id], remote_side=[id]
+    )
     attempts: Mapped[list[JobTaskAttempt]] = relationship(
         back_populates="task", cascade="all, delete-orphan"
     )
@@ -552,6 +585,10 @@ class CanvasGraph(Base):
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     style_lock: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="edit")
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

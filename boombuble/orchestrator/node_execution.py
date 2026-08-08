@@ -195,6 +195,23 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
     return normalize_node_output(request, output)
 
 
+async def cancel_node(request: NodeExecutionRequest, provider_task_id: str) -> bool:
+    """Worker-only optional physical cancellation hook."""
+
+    from boombuble.agents import free_node
+
+    adapter = getattr(free_node, "cancel_generation", None)
+    if not callable(adapter) or not provider_task_id:
+        return False
+    return bool(
+        await adapter(
+            kind=request.kind,
+            provider=request.provider,
+            provider_task_id=provider_task_id,
+        )
+    )
+
+
 async def execute_manual_node(
     *,
     job_id: str,
