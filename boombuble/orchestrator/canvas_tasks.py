@@ -186,7 +186,7 @@ class CanvasTaskService:
                 "runHistory": list(history_by_id.values()),
             }
         )
-        await canvas.upsert_node(job_id, patch)
+        await canvas.upsert_node(job_id, patch, reason="history_restore")
         await self.session.commit()
         return patch
 
@@ -855,7 +855,11 @@ class CanvasTaskService:
         # CanvasService commits the task, artifacts and immutable graph revision
         # together in this same session. A cancelled/stale lease returned above
         # never reaches this mutation boundary.
-        await CanvasService(self.session).upsert_node(task.job_id, patch)
+        await CanvasService(self.session).upsert_node(
+            task.job_id,
+            patch,
+            reason="generation_result",
+        )
         # An identical graph patch is deliberately deduplicated by CanvasService
         # and may not commit. Task/attempt/artifact/outbox state still must.
         await self.session.commit()

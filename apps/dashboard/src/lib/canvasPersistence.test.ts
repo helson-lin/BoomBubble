@@ -225,6 +225,33 @@ describe("CanvasPersistenceController", () => {
     controller.dispose()
   })
 
+  it("rebases a dirty draft onto a server-owned runtime revision without conflict", async () => {
+    vi.useFakeTimers()
+    const save = vi.fn(async (request: CanvasSaveRequest<Graph>) => ({
+      graph: request.graph,
+      revision: request.baseRevision + 1,
+    }))
+    const controller = new CanvasPersistenceController({
+      adapter: { save },
+      debounceMs: 10,
+    })
+    controller.openProject("p", server("base", 4))
+    const merged = { nodes: [{ id: "local", prompt: "未保存提示词" }], edges: [] }
+    controller.setGraph(merged)
+
+    controller.rebaseLocal("p", merged, 5)
+
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "unsaved",
+      graph: merged,
+      baseRevision: 5,
+      serverGraph: null,
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(save).toHaveBeenCalledWith({ projectId: "p", graph: merged, baseRevision: 5 })
+    expect(controller.getSnapshot()).toMatchObject({ status: "saved", baseRevision: 6 })
+  })
+
   it("drains a new project's edit after switching during an in-flight save", async () => {
     vi.useFakeTimers()
     const first = deferred<CanvasServerRevision<Graph>>()

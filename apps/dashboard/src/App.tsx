@@ -155,6 +155,7 @@ import {
 import {
   createEditableSnapshot,
   executionOrder,
+  mergeServerRuntimeGraph,
   readLocalSnapshot,
   restoreEditableSnapshot,
   unknownEstimate,
@@ -2291,7 +2292,12 @@ function DashboardShell() {
   }, []);
 
   const applyServerFreeGraph = useCallback(
-    (targetJobId: string, raw: unknown, revision?: number): boolean => {
+    (
+      targetJobId: string,
+      raw: unknown,
+      revision?: number,
+      options: { runtimeUpdate?: boolean } = {},
+    ): boolean => {
       if (targetJobId !== activeProjectIdRef.current) return false;
       if (
         !raw ||
@@ -2299,7 +2305,12 @@ function DashboardShell() {
         !Array.isArray((raw as { nodes?: unknown }).nodes)
       )
         return false;
-      const graph = normalizeFreeGraph(raw, targetJobId);
+      let graph = normalizeFreeGraph(raw, targetJobId);
+      const serverReason = String((raw as { reason?: unknown }).reason || "");
+      const runtimeRevision =
+        options.runtimeUpdate ||
+        serverReason === "generation_result" ||
+        serverReason === "history_restore";
       const activeQueueByNode = new Map(
         canvasTasksRef.current
           .filter((task) => task.status === "pending" || task.status === "running")
@@ -2342,6 +2353,33 @@ function DashboardShell() {
             revision: serverRevision,
           });
         }
+      }
+
+      const currentPersistence = canvasPersistence.getSnapshot();
+      const shouldRebaseRuntime =
+        userEditedCanvasRef.current &&
+        currentPersistence.projectId === targetJobId &&
+        runtimeRevision &&
+        (serverRevision > (currentPersistence.baseRevision || 0) ||
+          (currentPersistence.status === "conflict" &&
+            currentPersistence.serverRevision === serverRevision));
+      let runtimeRebased = false;
+      if (shouldRebaseRuntime) {
+        const localGraph: FreeGraph = {
+          nodes: freeNodesRef.current,
+          edges: freeEdgesRef.current,
+          styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
+        };
+        graph = mergeServerRuntimeGraph(localGraph, graph);
+        if (JSON.stringify(graph) === JSON.stringify(normalizeFreeGraph(raw, targetJobId))) {
+          canvasPersistence.acceptServer(targetJobId, {
+            graph,
+            revision: serverRevision,
+          });
+        } else {
+          canvasPersistence.rebaseLocal(targetJobId, graph, serverRevision);
+        }
+        runtimeRebased = true;
       } else if (
         userEditedCanvasRef.current &&
         serverRevision === canvasRevisionRef.current
@@ -2357,10 +2395,12 @@ function DashboardShell() {
           edges: rebased.edges,
         });
       }
-      canvasPersistence.reconcileServer(targetJobId, {
-        graph,
-        revision: serverRevision,
-      });
+      if (!runtimeRebased) {
+        canvasPersistence.reconcileServer(targetJobId, {
+          graph,
+          revision: serverRevision,
+        });
+      }
       const persistence = canvasPersistence.getSnapshot();
       const displayGraph = normalizeFreeGraph(
         persistence.graph || graph,
@@ -2413,7 +2453,9 @@ function DashboardShell() {
             getJobArtifacts(target),
           ]);
           if (target !== activeProjectIdRef.current) return;
-          applyServerFreeGraph(target, graph, graph.revision);
+          applyServerFreeGraph(target, graph, graph.revision, {
+            runtimeUpdate: true,
+          });
           setArtifacts(artifactResult.artifacts);
         }
       } catch {

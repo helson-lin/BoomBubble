@@ -202,6 +202,36 @@ export class CanvasPersistenceController<T> {
     this.replaceState(projectId, "saved", graphJson, server.revision)
   }
 
+  /**
+   * Rebase a retained local edit onto a server-owned runtime revision.
+   *
+   * Generation results advance the authoritative canvas head, but they are
+   * not competing user edits. The caller has already merged server runtime
+   * fields into the local editable graph; persist that graph against the new
+   * head without entering the manual conflict flow.
+   */
+  rebaseLocal(projectId: string, graph: T, serverRevision: number): void {
+    if (this.state.projectId !== projectId) {
+      throw new Error("Open the project before rebasing its canvas")
+    }
+    this.clearTimer()
+    this.projectEpoch += 1
+    const graphJson = JSON.stringify(graph)
+    this.state = {
+      projectId,
+      status: "unsaved",
+      graph: cloneFromJson<T>(graphJson),
+      graphJson,
+      baseRevision: serverRevision,
+      serverGraph: null,
+      serverRevision: null,
+      error: null,
+    }
+    this.writeDraft(projectId, serverRevision, graphJson)
+    this.emit()
+    this.scheduleSave()
+  }
+
   /** Store the dirty graph synchronously before scheduling network persistence. */
   setGraph(graph: T): void {
     const projectId = this.state.projectId

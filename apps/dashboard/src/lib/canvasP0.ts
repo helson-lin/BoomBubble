@@ -132,6 +132,31 @@ export function restoreEditableSnapshot(
   }
 }
 
+/** Preserve local configuration while accepting server-owned runtime output. */
+export function mergeServerRuntimeGraph(
+  local: FreeGraph,
+  server: FreeGraph,
+): FreeGraph {
+  const editable = createEditableSnapshot(
+    local.nodes as CanvasP0Node[],
+    local.edges,
+  )
+  const restored = restoreEditableSnapshot(
+    editable,
+    server.nodes as CanvasP0Node[],
+  )
+  const localIds = new Set(restored.nodes.map((node) => node.id))
+  return {
+    ...server,
+    nodes: [
+      ...restored.nodes,
+      ...(server.nodes as CanvasP0Node[]).filter((node) => !localIds.has(node.id)),
+    ],
+    edges: restored.edges,
+    styleLock: local.styleLock || server.styleLock,
+  }
+}
+
 export function snapshotKey(projectKey: string) {
   return `boombuble:canvas-p0:${projectKey}`
 }

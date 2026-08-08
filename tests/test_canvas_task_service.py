@@ -241,6 +241,7 @@ async def test_identical_patch_completion_commits_all_state(monkeypatch):
     assert len([row for row in session.added if isinstance(row, Artifact)]) == 1
     dispatch.assert_awaited_once_with(session, next_task.id, redelivery=True)
     upsert.assert_awaited_once()
+    assert upsert.await_args.kwargs["reason"] == "generation_result"
 
 
 async def test_stale_lease_completion_rejects_every_mutation(monkeypatch):
@@ -305,6 +306,7 @@ async def test_restore_historical_result_never_executes_provider(monkeypatch):
     assert patch["restoredFromTaskId"] == str(task.id)
     assert [item["id"] for item in patch["runHistory"]] == ["new-run", "old-run"]
     canvas.upsert_node.assert_awaited_once()
+    assert canvas.upsert_node.await_args.kwargs["reason"] == "history_restore"
     assert session.commits == 1
 
 

@@ -670,6 +670,7 @@ export function getFreeGraph(jobId: string) {
     edges: unknown[]
     styleLock?: string
     revision: number
+    reason?: string
   }>(`/api/v1/video-jobs/${jobId}/free-graph`)
 }
 

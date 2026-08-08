@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import { CANVAS_P0_CONTROLS_CLASSNAME, executionOrder } from "@/lib/canvasP0"
+import {
+  CANVAS_P0_CONTROLS_CLASSNAME,
+  executionOrder,
+  mergeServerRuntimeGraph,
+} from "@/lib/canvasP0"
 import type { FreeGraph, FreeNodeKind } from "@/lib/freeCanvas"
 
 function graph(): FreeGraph {
@@ -45,5 +49,40 @@ describe("canvas control accessibility", () => {
   it("keeps task and history controls above and clear of the Agent dock", () => {
     expect(CANVAS_P0_CONTROLS_CLASSNAME).toContain("top-14 z-40")
     expect(CANVAS_P0_CONTROLS_CLASSNAME).toContain("lg:right-[24rem]")
+  })
+})
+
+describe("server runtime result reconciliation", () => {
+  it("keeps local editable fields while importing server output and history", () => {
+    const local = graph()
+    local.nodes[1] = { ...local.nodes[1], prompt: "本地尚未保存的新提示词" }
+    const server = graph()
+    server.nodes[1] = {
+      ...server.nodes[1],
+      prompt: "服务器执行时的旧提示词",
+      status: "success",
+      outputUri: "s3://bucket/result.png",
+      artifactIds: ["artifact-1"],
+      runHistory: [
+        {
+          id: "run-1",
+          createdAt: "2026-08-08T00:00:00Z",
+          status: "success",
+          inputFingerprint: "fingerprint",
+          taskId: "task-1",
+        },
+      ],
+    } as unknown as FreeGraph["nodes"][number]
+
+    const merged = mergeServerRuntimeGraph(local, server)
+    const node = merged.nodes.find((item) => item.id === "node-2")
+
+    expect(node).toMatchObject({
+      prompt: "本地尚未保存的新提示词",
+      status: "success",
+      outputUri: "s3://bucket/result.png",
+      artifactIds: ["artifact-1"],
+    })
+    expect((node as { runHistory?: unknown[] }).runHistory).toHaveLength(1)
   })
 })

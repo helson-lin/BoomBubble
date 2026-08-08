@@ -21,6 +21,7 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   await page.getByRole("button", { name: /运行队列/ }).click()
   await expect(page.getByRole("heading", { name: "运行队列" })).toBeVisible()
   await expect(page.getByText("已完成", { exact: true })).toBeVisible({ timeout: 8_000 })
+  await expect(page.getByText("服务器画布已有更新，请选择保留本地或加载服务器版本")).toHaveCount(0)
 
   await page.reload()
   await expect(page.getByText(content, { exact: true })).toBeVisible()

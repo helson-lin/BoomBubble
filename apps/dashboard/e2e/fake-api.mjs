@@ -8,6 +8,7 @@ const now = () => new Date().toISOString()
 const state = {
   graph: { nodes: [], edges: [] },
   revision: 0,
+  reason: "legacy",
   versions: [],
   tasks: [],
   createPayloads: [],
@@ -17,6 +18,7 @@ const state = {
 function resetState() {
   state.graph = { nodes: [], edges: [] }
   state.revision = 0
+  state.reason = "legacy"
   state.versions = []
   state.tasks = []
   state.createPayloads = []
@@ -107,6 +109,7 @@ function completeTaskIfReady() {
     ),
   }
   state.revision += 1
+  state.reason = "generation_result"
   state.versions.unshift({
     version: state.revision,
     created_at: completedAt,
@@ -174,6 +177,7 @@ const server = http.createServer(async (request, response) => {
       if (JSON.stringify(nextGraph) !== JSON.stringify(state.graph)) {
         state.graph = nextGraph
         state.revision = Math.max(1, state.revision + 1)
+        state.reason = "edit"
         state.versions.unshift({
           version: state.revision,
           created_at: now(),
@@ -188,7 +192,12 @@ const server = http.createServer(async (request, response) => {
     }
     if (path === `/api/v1/video-jobs/${jobId}/free-graph` && request.method === "GET") {
       completeTaskIfReady()
-      return json(response, 200, { job_id: jobId, ...state.graph, revision: state.revision })
+      return json(response, 200, {
+        job_id: jobId,
+        ...state.graph,
+        revision: state.revision,
+        reason: state.reason,
+      })
     }
     if (
       path === `/api/v1/video-jobs/${jobId}/free-graph/versions` &&

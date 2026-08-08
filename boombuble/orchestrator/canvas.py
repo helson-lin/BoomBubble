@@ -324,6 +324,7 @@ class CanvasService:
             "edges": edges,
             "styleLock": row.style_lock,
             "revision": int(row.version),
+            "reason": str(getattr(row, "reason", None) or "edit"),
         }
 
     async def _current_graph(self, job: VideoJob) -> dict[str, Any]:
@@ -367,6 +368,7 @@ class CanvasService:
             "styleLock": str(graph.get("styleLock") or graph.get("style_lock") or "").strip()
             or None,
             "revision": int(meta.get("free_graph_revision") or 1),
+            "reason": "legacy",
         }
 
     async def _commit_graph(
@@ -701,7 +703,13 @@ class CanvasService:
             require_base_revision=True,
         )
 
-    async def upsert_node(self, job_id: uuid.UUID, payload: dict[str, Any]) -> dict[str, Any]:
+    async def upsert_node(
+        self,
+        job_id: uuid.UUID,
+        payload: dict[str, Any],
+        *,
+        reason: str = "edit",
+    ) -> dict[str, Any]:
         """Add a node, or merge-update it in place when id already exists."""
         job = await self._load_job(job_id, for_update=True)
         graph = await self._current_graph(job)
@@ -749,6 +757,7 @@ class CanvasService:
                 if has_explicit_style_lock(node.get("styleLock"))
                 else None
             ),
+            reason=reason,
         )
 
     async def set_style_lock(

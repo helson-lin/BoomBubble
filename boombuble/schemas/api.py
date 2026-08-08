@@ -219,6 +219,7 @@ class FreeGraphResponse(BaseModel):
     edges: list[dict[str, Any]] = Field(default_factory=list)
     style_lock: str | None = Field(default=None, alias="styleLock")
     revision: int = 1
+    reason: str = "edit"
 
     model_config = {"populate_by_name": True}
 
