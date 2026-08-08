@@ -63,6 +63,31 @@ def _canvas_job(nodes):
     )
 
 
+def test_react_decision_normalizes_excess_clarifying_options():
+    decision = ReactDecision.model_validate(
+        {
+            "action": "ask",
+            "message": "你想推广哪类产品？",
+            "options": [
+                "智能手表/手环",
+                "手机/平板",
+                "耳机/音箱",
+                "智能家居",
+                "其他产品",
+                "智能家居",
+                " ",
+            ],
+        }
+    )
+
+    assert decision.options == [
+        "智能手表/手环",
+        "手机/平板",
+        "耳机/音箱",
+        "其他产品",
+    ]
+
+
 async def test_react_runtime_observes_tool_result_before_responding(monkeypatch):
     decisions = iter(
         [

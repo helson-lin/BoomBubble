@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from boombuble.llm.factory import get_llm_client
 from boombuble.llm.service import chat_structured
@@ -32,6 +32,25 @@ class ReactDecision(BaseModel):
     tool_input: dict[str, Any] = Field(default_factory=dict)
     message: str = ""
     options: list[str] = Field(default_factory=list, max_length=4)
+
+    @field_validator("options", mode="before")
+    @classmethod
+    def normalize_options(cls, value: Any) -> Any:
+        """Keep an otherwise valid decision usable when an LLM overproduces choices."""
+
+        if not isinstance(value, list):
+            return value
+        unique: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                continue
+            option = item.strip()
+            if option and option not in unique:
+                unique.append(option)
+        if len(unique) <= 4:
+            return unique
+        fallback = next((item for item in reversed(unique) if item.startswith("其他")), None)
+        return [*unique[:3], fallback] if fallback else unique[:4]
 
 
 TOOL_LABELS: dict[str, str] = {
