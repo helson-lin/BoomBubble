@@ -113,6 +113,9 @@ export type FreeNode = {
   previewKind?: "image" | "video" | "audio" | null
   outputUri?: string | null
   remoteUrl?: string | null
+  /** Provenance for stills extracted from a video node. */
+  sourceNodeId?: string
+  sourceTimestampSec?: number
 }
 
 export type FreeEdge = {
@@ -343,6 +346,41 @@ export function createImportedMediaNode(
     outputUri: media.uri,
     remoteUrl: media.url,
   }
+}
+
+export function createKeyframeMediaNodes(
+  source: FreeNode,
+  frames: Array<{
+    uri: string
+    url: string
+    kind: "image"
+    name: string
+    timestamp_sec: number
+  }>,
+  existingNodes: FreeNode[],
+): FreeNode[] {
+  const created: FreeNode[] = []
+  for (const [index, frame] of frames.entries()) {
+    const column = index % 3
+    const row = Math.floor(index / 3)
+    const x = source.x + FREE_NODE_W + 72 + column * (FREE_NODE_W + 40)
+    let y = source.y + row * (FREE_NODE_H + 40)
+    while (
+      [...existingNodes, ...created].some(
+        (node) =>
+          Math.abs(node.x - x) < FREE_NODE_W + 24 &&
+          Math.abs(node.y - y) < FREE_NODE_H + 24,
+      )
+    ) {
+      y += FREE_NODE_H + 40
+    }
+    created.push({
+      ...createImportedMediaNode(frame, { x, y }),
+      sourceNodeId: source.id,
+      sourceTimestampSec: frame.timestamp_sec,
+    })
+  }
+  return created
 }
 
 export function emptyFreeGraph(): FreeGraph {

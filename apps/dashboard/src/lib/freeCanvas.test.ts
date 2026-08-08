@@ -6,6 +6,7 @@ import {
   createContextNode,
   createFreeNode,
   createImportedMediaNode,
+  createKeyframeMediaNodes,
 } from "@/lib/freeCanvas"
 
 describe("createContextNode", () => {
@@ -82,5 +83,40 @@ describe("createImportedMediaNode", () => {
       y: 180,
     })
     expect(node.outputUri).toContain("source")
+  })
+})
+
+describe("createKeyframeMediaNodes", () => {
+  it("lays extracted frames out as ordered image assets with provenance", () => {
+    const source = createImportedMediaNode(
+      {
+        uri: "file:///uploads/source.mp4",
+        url: "/api/v1/media/source.mp4",
+        kind: "video",
+        name: "source.mp4",
+      },
+      { x: 80, y: 100 },
+    )
+    const frames = createKeyframeMediaNodes(
+      source,
+      [0.1, 2.5, 4.9].map((timestamp, index) => ({
+        uri: `file:///keyframes/frame_${index + 1}.jpg`,
+        url: `/api/v1/media/frame_${index + 1}.jpg`,
+        kind: "image" as const,
+        name: `关键帧 0${index + 1} · ${timestamp}s.jpg`,
+        timestamp_sec: timestamp,
+      })),
+      [source],
+    )
+
+    expect(frames).toHaveLength(3)
+    expect(frames.map((node) => node.kind)).toEqual([
+      "image_asset",
+      "image_asset",
+      "image_asset",
+    ])
+    expect(frames.map((node) => node.sourceTimestampSec)).toEqual([0.1, 2.5, 4.9])
+    expect(frames.every((node) => node.sourceNodeId === source.id)).toBe(true)
+    expect(new Set(frames.map((node) => `${node.x}:${node.y}`)).size).toBe(3)
   })
 })

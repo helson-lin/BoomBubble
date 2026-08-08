@@ -123,4 +123,22 @@ test("dropping image and video files creates ready nodes at the canvas", async (
     video.dispatchEvent(new Event("loadedmetadata"))
   })
   await expect(videoNode.getByText("7.3s", { exact: true })).toBeVisible()
+
+  await page.getByRole("button", { name: "提取关键帧" }).click()
+  await expect(
+    page.getByRole("status").filter({ hasText: "已提取 3 张关键帧" }),
+  ).toBeVisible()
+  await expect(
+    page.locator("[data-free-node]").filter({ hasText: /关键帧 0[1-3]/ }),
+  ).toHaveCount(3)
+
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  const state = await stateResponse.json()
+  expect(state.keyframePayloads).toEqual([
+    {
+      uri: "file:///uploads/e2e-drop.mp4",
+      project_id: null,
+      max_frames: 6,
+    },
+  ])
 })

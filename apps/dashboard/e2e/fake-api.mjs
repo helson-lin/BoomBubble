@@ -13,6 +13,7 @@ const state = {
   tasks: [],
   createPayloads: [],
   enqueuePayloads: [],
+  keyframePayloads: [],
 }
 
 function resetState() {
@@ -23,6 +24,7 @@ function resetState() {
   state.tasks = []
   state.createPayloads = []
   state.enqueuePayloads = []
+  state.keyframePayloads = []
 }
 
 function json(response, status, value) {
@@ -195,6 +197,25 @@ const server = http.createServer(async (request, response) => {
         urls: items.map((item) => item.url),
         count: items.length,
         storage: "local",
+      })
+    }
+    if (request.method === "POST" && path === "/api/v1/uploads/video-keyframes") {
+      state.keyframePayloads.push(await readJson(request))
+      const pixel =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+Wn0YAAAAAElFTkSuQmCC"
+      const items = [0.1, 2.5, 4.9].map((timestamp, index) => ({
+        id: `00000000-0000-4000-8000-00000000001${index}`,
+        uri: `file:///keyframes/e2e-${index + 1}.jpg`,
+        url: pixel,
+        kind: "image",
+        mime_type: "image/jpeg",
+        name: `关键帧 0${index + 1} · ${timestamp}s.jpg`,
+        timestamp_sec: timestamp,
+      }))
+      return json(response, 200, {
+        items,
+        count: items.length,
+        source_uri: "file:///uploads/e2e-drop.mp4",
       })
     }
     if (request.method === "POST" && path === "/api/v1/video-jobs") {

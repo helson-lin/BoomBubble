@@ -5,7 +5,7 @@ import type { FreeNode, FreeNodeKind } from "@/lib/freeCanvas"
 
 import { NodeContextToolbar } from "./NodeContextToolbar"
 
-function renderToolbar(kind: FreeNodeKind) {
+function renderToolbar(kind: FreeNodeKind, busy = false) {
   const node: FreeNode = {
     id: `node-${kind}`,
     kind,
@@ -15,7 +15,11 @@ function renderToolbar(kind: FreeNodeKind) {
     prompt: "",
   }
   return renderToStaticMarkup(
-    <NodeContextToolbar node={node} onAction={vi.fn()} />,
+    <NodeContextToolbar
+      node={node}
+      busyAction={busy ? "extract_keyframes" : null}
+      onAction={vi.fn()}
+    />,
   )
 }
 
@@ -29,12 +33,18 @@ describe("NodeContextToolbar", () => {
 
   it("shows editing tools above video nodes", () => {
     const html = renderToolbar("video_asset")
-    for (const label of ["字幕", "BGM", "剪辑成片"]) {
+    for (const label of ["提取关键帧", "字幕", "BGM", "剪辑成片"]) {
       expect(html).toContain(`aria-label="${label}"`)
     }
   })
 
   it("does not add manual tools to Agent task nodes", () => {
     expect(renderToolbar("task")).toBe("")
+  })
+
+  it("announces and disables the keyframe action while extracting", () => {
+    const html = renderToolbar("video_asset", true)
+    expect(html).toContain('aria-label="正在提取关键帧"')
+    expect(html).toContain("disabled")
   })
 })

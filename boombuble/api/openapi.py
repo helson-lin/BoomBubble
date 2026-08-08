@@ -146,6 +146,11 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
         "summary": "上传画布图片或视频",
         "description": "上传图片或视频素材，用于在拖放位置创建可继续编排的画布节点。",
     },
+    ("POST", "/api/v1/uploads/video-keyframes"): {
+        "operation_id": "extractVideoKeyframes",
+        "summary": "提取视频关键帧",
+        "description": "从已保存的视频中提取代表帧，并登记为可复用的图片素材。",
+    },
     ("GET", "/api/v1/video-jobs/{job_id}/artifacts/{artifact_id}/content"): {
         "operation_id": "getArtifactContent",
         "summary": "读取产物内容",

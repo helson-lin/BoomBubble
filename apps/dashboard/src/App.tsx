@@ -61,7 +61,10 @@ import {
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
-import { NodeContextToolbar } from "@/components/canvas/NodeContextToolbar";
+import {
+  NodeContextToolbar,
+  type NodeContextAction,
+} from "@/components/canvas/NodeContextToolbar";
 import { NodeGenerationOverlay } from "@/components/canvas/NodeGenerationOverlay";
 import { VariantStackOverlay } from "@/components/canvas/VariantStackOverlay";
 import {
@@ -79,6 +82,7 @@ import {
   createContextNode,
   createFreeNode,
   createImportedMediaNode,
+  createKeyframeMediaNodes,
   freeNodePortPosition,
   isMediaAssetNode,
   type FreeEdge,
@@ -120,6 +124,7 @@ import {
   retryCanvasTask,
   enqueueCanvasTasks,
   estimateFreeNodes,
+  extractVideoKeyframes,
   saveFreeGraph,
   streamAgentMessage,
   uploadProductImages,
@@ -786,6 +791,10 @@ function DashboardShell() {
   const agentStreamSequence = useRef(0);
   const [uploading, setUploading] = useState(false);
   const [canvasMediaUploading, setCanvasMediaUploading] = useState(false);
+  const [extractingKeyframeNodeId, setExtractingKeyframeNodeId] = useState<
+    string | null
+  >(null);
+  const extractingKeyframeNodeIdRef = useRef<string | null>(null);
   const [canvasFileDragActive, setCanvasFileDragActive] = useState(false);
   const canvasFileDragDepth = useRef(0);
   const [error, setError] = useState<string | null>(null);
@@ -1790,6 +1799,83 @@ function DashboardShell() {
     setSelectedNode(null);
     setMarqueeIds([]);
     setSelectedFreeNode(created.node.id);
+  }
+
+  async function extractNodeKeyframes(sourceId: string) {
+    if (extractingKeyframeNodeIdRef.current) return;
+    const source = freeNodesRef.current.find((node) => node.id === sourceId);
+    if (
+      !source ||
+      !["video_asset", "gen_video", "timeline"].includes(source.kind)
+    ) {
+      message.warning("请选择可预览的视频节点");
+      return;
+    }
+    if (source.locked) {
+      message.warning("节点已锁定，请先解锁再提取关键帧");
+      return;
+    }
+    const selectedVariant = source.variants?.find(
+      (variant) => variant.id === source.selectedVariantId,
+    );
+    const sourceUri = selectedVariant?.outputUri || source.outputUri;
+    if (!sourceUri) {
+      message.warning("请先将视频生成或上传到素材库");
+      return;
+    }
+
+    const startedProjectId = activeProjectIdRef.current;
+    extractingKeyframeNodeIdRef.current = sourceId;
+    setExtractingKeyframeNodeId(sourceId);
+    const closeProgress = message.info("正在提取视频关键帧…", 0);
+    try {
+      const result = await extractVideoKeyframes(sourceUri, job?.project_id, 6);
+      if (activeProjectIdRef.current !== startedProjectId) {
+        message.info("关键帧已保存到素材库，当前画布未发生变化");
+        return;
+      }
+      const currentSource = freeNodesRef.current.find(
+        (node) => node.id === sourceId,
+      );
+      if (!currentSource) {
+        message.warning("源视频节点已被删除，关键帧已保存到素材库");
+        void refreshAssets();
+        return;
+      }
+      const keyframeNodes = createKeyframeMediaNodes(
+        currentSource,
+        result.items,
+        freeNodesRef.current,
+      );
+      if (!keyframeNodes.length) {
+        message.warning("该视频没有可提取的关键帧");
+        return;
+      }
+      rememberCanvasEdit(`extract-keyframes:${sourceId}`);
+      userEditedCanvasRef.current = true;
+      setFreeNodes((nodes) => [...nodes, ...keyframeNodes]);
+      setSelectedNode(null);
+      setMarqueeIds([]);
+      setSelectedFreeNode(keyframeNodes[0].id);
+      void refreshAssets();
+      message.success(`已提取 ${keyframeNodes.length} 张关键帧`);
+    } catch (extractError) {
+      message.error(
+        extractError instanceof Error ? extractError.message : "关键帧提取失败",
+      );
+    } finally {
+      closeProgress();
+      extractingKeyframeNodeIdRef.current = null;
+      setExtractingKeyframeNodeId(null);
+    }
+  }
+
+  function onNodeContextAction(sourceId: string, action: NodeContextAction) {
+    if (action === "extract_keyframes") {
+      void extractNodeKeyframes(sourceId);
+      return;
+    }
+    addContextNode(sourceId, action);
   }
 
   async function importDroppedMedia(event: React.DragEvent<HTMLDivElement>) {
@@ -4079,7 +4165,12 @@ function DashboardShell() {
                 <NodeContextToolbar
                   node={node}
                   disabled={node.locked}
-                  onAction={(kind) => addContextNode(node.id, kind)}
+                  busyAction={
+                    extractingKeyframeNodeId === node.id
+                      ? "extract_keyframes"
+                      : null
+                  }
+                  onAction={(action) => onNodeContextAction(node.id, action)}
                 />
               ) : null;
             })()}

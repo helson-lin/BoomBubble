@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,16 +22,18 @@ from fastapi import (
     status,
 )
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from boombuble.api.auth import UserOut, current_user
-from boombuble.api.authorization import audit, ensure_project_access
+from boombuble.api.authorization import audit, ensure_project_access, ensure_uri_access
 from boombuble.api.deps import session_dep
 from boombuble.assets import asset_kind, checksum_bytes, register_asset
 from boombuble.config import get_settings
 from boombuble.db.models import Artifact, Asset, ProjectMember, VideoJob
+from boombuble.media.keyframes import extract_representative_keyframes
 from boombuble.media.uri_resolver import consume_url
 from boombuble.schemas.api import AssetItem, AssetListResponse
 from boombuble.storage import get_storage
@@ -43,6 +46,12 @@ _IMAGE_MAX = 8 * 1024 * 1024
 _VIDEO_MAX = 200 * 1024 * 1024
 _IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 _VID_EXT = {".mp4", ".webm", ".mov"}
+
+
+class ExtractVideoKeyframesRequest(BaseModel):
+    uri: str = Field(min_length=1, max_length=2048)
+    project_id: uuid.UUID | None = None
+    max_frames: int = Field(default=6, ge=1, le=12)
 
 
 def _upload_kind(filename: str, content_type: str) -> str | None:
@@ -477,4 +486,141 @@ async def upload_canvas_media(
         "urls": [item["url"] for item in items],
         "count": len(items),
         "storage": settings.storage_backend,
+    }
+
+
+@router.post(
+    "/uploads/video-keyframes",
+    summary="提取视频关键帧",
+    description="从已保存且有权限访问的视频中提取代表帧，并登记为图片素材。",
+    response_description="按时间顺序返回提取出的图片素材和时间点",
+    responses={
+        400: {"description": "视频来源无效、无法读取或不受支持"},
+        404: {"description": "视频或项目不存在，或当前用户无权访问"},
+        422: {"description": "视频无法解码或没有可提取画面"},
+    },
+)
+async def extract_video_keyframes(
+    body: ExtractVideoKeyframesRequest,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> dict:
+    source_uri = body.uri.strip()
+    if source_uri.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="请先将视频保存到素材库再提取关键帧")
+    await ensure_uri_access(session, source_uri, user)
+
+    source_project_id = await session.scalar(
+        select(Asset.project_id).where(
+            Asset.uri == source_uri,
+            Asset.deleted_at.is_(None),
+        )
+    )
+    if source_project_id is None:
+        source_project_id = await session.scalar(
+            select(VideoJob.project_id)
+            .join(Artifact, Artifact.job_id == VideoJob.id)
+            .where(Artifact.uri == source_uri)
+        )
+
+    source_project = None
+    if source_project_id is not None:
+        source_project = await ensure_project_access(
+            session, source_project_id, user, write=True
+        )
+    target_project = None
+    target_project_id = body.project_id or source_project_id
+    if target_project_id == source_project_id:
+        target_project = source_project
+    elif target_project_id is not None:
+        target_project = await ensure_project_access(
+            session, target_project_id, user, write=True
+        )
+
+    storage = get_storage()
+    try:
+        local_path = storage.resolve_local_path(source_uri)
+    except (OSError, ValueError):
+        local_path = None
+
+    batch_id = uuid.uuid4().hex
+    items: list[dict[str, object]] = []
+    with tempfile.TemporaryDirectory(prefix="boombuble-keyframes-") as temp_root:
+        temp_dir = Path(temp_root)
+        video_path = local_path if local_path and local_path.is_file() else None
+        if video_path is None:
+            try:
+                source_bytes = await storage.get_bytes(source_uri)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise HTTPException(status_code=400, detail="无法读取视频素材") from exc
+            suffix = Path(source_uri.split("?", 1)[0]).suffix.lower()
+            input_path = temp_dir / f"source{suffix if suffix in _VID_EXT else '.mp4'}"
+            input_path.write_bytes(source_bytes)
+            video_path = input_path
+
+        try:
+            frames = await extract_representative_keyframes(
+                video_path,
+                temp_dir / "frames",
+                max_frames=body.max_frames,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+        for frame in frames:
+            frame_bytes = frame.path.read_bytes()
+            storage_key = f"keyframes/{batch_id}/{frame.path.name}"
+            uri = await storage.put_file(storage_key, frame.path, content_type="image/jpeg")
+            timestamp_label = f"{frame.timestamp_sec:.1f}".rstrip("0").rstrip(".")
+            name = f"关键帧 {frame.index:02d} · {timestamp_label}s.jpg"
+            asset = register_asset(
+                session,
+                uri=uri,
+                name=name,
+                source="keyframe",
+                owner_user_id=uuid.UUID(user.id),
+                project_id=target_project.id if target_project else None,
+                original_filename=frame.path.name,
+                mime_type="image/jpeg",
+                size_bytes=len(frame_bytes),
+                checksum=checksum_bytes(frame_bytes),
+                metadata={
+                    "source_uri": source_uri,
+                    "timestamp_sec": frame.timestamp_sec,
+                    "frame_index": frame.index,
+                },
+            )
+            await session.flush()
+            items.append(
+                {
+                    "id": str(asset.id),
+                    "uri": uri,
+                    "url": consume_url(uri, request_base=str(request.base_url)),
+                    "kind": "image",
+                    "mime_type": "image/jpeg",
+                    "name": name,
+                    "timestamp_sec": frame.timestamp_sec,
+                }
+            )
+
+    await audit(
+        session,
+        action="asset.keyframes.extract",
+        user=user,
+        resource_type="asset",
+        resource_id=uuid.UUID(str(items[0]["id"])) if items else None,
+        detail={
+            "project_id": str(target_project.id) if target_project else None,
+            "source_uri": source_uri,
+            "count": len(items),
+        },
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    await session.commit()
+    return {
+        "items": items,
+        "count": len(items),
+        "source_uri": source_uri,
     }

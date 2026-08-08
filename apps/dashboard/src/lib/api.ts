@@ -827,3 +827,30 @@ export async function uploadCanvasMedia(
     count: number
   }>
 }
+
+export async function extractVideoKeyframes(
+  uri: string,
+  projectId?: string,
+  maxFrames = 6,
+) {
+  return request<{
+    items: Array<{
+      id: string
+      uri: string
+      url: string
+      kind: "image"
+      mime_type: "image/jpeg"
+      name: string
+      timestamp_sec: number
+    }>
+    count: number
+    source_uri: string
+  }>("/api/v1/uploads/video-keyframes", {
+    method: "POST",
+    body: JSON.stringify({
+      uri,
+      project_id: projectId || null,
+      max_frames: maxFrames,
+    }),
+  })
+}
