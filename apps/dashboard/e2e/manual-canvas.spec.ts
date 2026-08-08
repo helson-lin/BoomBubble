@@ -270,6 +270,7 @@ test("a stalled Agent turn can be stopped and the composer recovers", async ({
   await page.getByRole("button", { name: "发送给 Agent" }).click()
 
   await expect(page.getByRole("button", { name: "停止 Agent" })).toBeVisible()
+  await expect(page.getByText("提交任务…", { exact: true })).toHaveCount(0)
   await expect(
     page.getByText("已读取当前对话、项目素材和可用领域能力。", { exact: true }),
   ).toHaveCount(0)

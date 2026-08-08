@@ -4995,15 +4995,6 @@ function DashboardShell() {
         />
       )}
 
-      {busy && (
-        <div className="pointer-events-none absolute left-1/2 top-16 z-40 -translate-x-1/2">
-          <div className="flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-xs shadow-md">
-            <Loader2 className="size-3.5 animate-spin text-primary" />
-            提交任务…
-          </div>
-        </div>
-      )}
-
       {spawnMenu &&
         (() => {
           const fromNode = freeNodes.find((n) => n.id === spawnMenu.from);
