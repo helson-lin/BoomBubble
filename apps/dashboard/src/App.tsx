@@ -3209,8 +3209,23 @@ function DashboardShell() {
     setError(null);
     setSelectedNode(null);
     try {
-      let targetJobId =
-        jobId && job?.metadata?.work_mode === "agent" ? jobId : "";
+      const currentWorkMode = job
+        ? String(job.metadata?.work_mode || "pipeline")
+        : "";
+      if (
+        jobId &&
+        currentWorkMode &&
+        currentWorkMode !== "agent" &&
+        currentWorkMode !== "free"
+      ) {
+        throw new Error(
+          "当前项目使用旧版流水线，暂不支持在原画布中启动 Agent；当前画布不会切换。",
+        );
+      }
+      // Agent assists the active canvas; it is not a separate project mode.
+      // Reuse every existing free/Agent canvas job so a conversation never
+      // switches a manual (`free`) project to a new, empty Agent project.
+      let targetJobId = jobId;
       if (!targetJobId) {
         const hasProjectContext = Boolean(
           form.product_name.trim() ||
@@ -3246,20 +3261,46 @@ function DashboardShell() {
           work_mode: "agent",
         });
         targetJobId = created.job_id;
+        const graph = {
+          nodes: freeNodesRef.current,
+          edges: freeEdgesRef.current,
+          styleLock: freeNodesRef.current.find((node) => node.styleLock)
+            ?.styleLock,
+        };
+        const saved = await saveFreeGraph(targetJobId, graph);
+        setCanvasRevision(saved.revision);
+        canvasPersistence.openProject(targetJobId, {
+          graph,
+          revision: saved.revision,
+        });
+        userEditedCanvasRef.current = false;
         activeProjectIdRef.current = targetJobId;
         try {
-          localStorage.setItem(
-            FREE_KEY(targetJobId),
-            JSON.stringify({
-              nodes: freeNodes,
-              edges: freeEdges,
-              styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
-            }),
-          );
+          localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
         } catch {
           /* ignore */
         }
+        setJobId(targetJobId);
         navigate(`/projects/${targetJobId}`, { replace: true });
+      }
+
+      const persistence = canvasPersistence.getSnapshot();
+      if (
+        persistence.projectId === targetJobId &&
+        persistence.status !== "saved"
+      ) {
+        await canvasPersistence.retry();
+        const latest = canvasPersistence.getSnapshot();
+        if (latest.status === "conflict") {
+          throw new Error(
+            "画布存在版本冲突，请先选择保留本地或加载服务器版本，再让 Agent 继续。",
+          );
+        }
+        if (latest.status === "failed") {
+          throw new Error(
+            `画布尚未保存，Agent 未启动：${latest.error || "请稍后重试"}`,
+          );
+        }
       }
 
       await streamAgentMessage(targetJobId, message, (event) => {

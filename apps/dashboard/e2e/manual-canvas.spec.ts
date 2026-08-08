@@ -45,6 +45,88 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content, status: "success" })
 })
 
+test("Agent conversation stays on the populated manual canvas", async ({ page, request }) => {
+  const content = "Agent 对话必须保留当前画布"
+  const editedContent = "Agent 必须读取刚刚修改的当前画布"
+  const resetResponse = await request.post("http://127.0.0.1:18100/__e2e/reset")
+  expect(resetResponse.ok()).toBe(true)
+
+  await page.goto("/projects/new")
+  await page.getByRole("button", { name: "添加文本节点" }).click()
+  const node = page.locator("[data-free-node]").first()
+  await node.click()
+  await page.getByPlaceholder("输入文本内容…").fill(content)
+  await page.getByRole("button", { name: "发送生成请求" }).click()
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
+
+  await node.click()
+  await page.getByPlaceholder("输入文本内容…").fill(editedContent)
+  await page.getByRole("button", { name: "关闭配置" }).click()
+
+  const projectUrl = page.url()
+  await page.getByRole("button", { name: "收起 Agent" }).click()
+  await page.getByRole("button", { name: "展开创作 Agent" }).click()
+  await page
+    .getByPlaceholder(/描述你想完成的任务/)
+    .fill("请继续处理当前画布，不要创建新项目")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+
+  await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(projectUrl)
+  await expect(page.locator("[data-free-node]")).toHaveCount(1)
+  await expect(node).toContainText(editedContent)
+
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  expect(stateResponse.ok()).toBe(true)
+  const state = await stateResponse.json()
+  expect(state.createPayloads).toHaveLength(1)
+  expect(state.agentMessages).toEqual([
+    { message: "请继续处理当前画布，不要创建新项目" },
+  ])
+  expect(state.agentGraphSnapshots[0].nodes[0]).toMatchObject({
+    kind: "text",
+    content: editedContent,
+  })
+})
+
+test("Agent conversation materializes a populated draft without blanking it", async ({
+  page,
+  request,
+}) => {
+  const content = "尚未运行的草稿节点也必须保留"
+  const resetResponse = await request.post("http://127.0.0.1:18100/__e2e/reset")
+  expect(resetResponse.ok()).toBe(true)
+
+  await page.goto("/projects/new")
+  await page.getByRole("button", { name: "添加文本节点" }).click()
+  const node = page.locator("[data-free-node]").first()
+  await node.click()
+  await page.getByPlaceholder("输入文本内容…").fill(content)
+  await page.getByRole("button", { name: "关闭配置" }).click()
+
+  await page.getByRole("button", { name: "收起 Agent" }).click()
+  await page.getByRole("button", { name: "展开创作 Agent" }).click()
+  await page
+    .getByPlaceholder(/描述你想完成的任务/)
+    .fill("基于当前草稿继续，不要清空节点")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
+  await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+  await expect(page.locator("[data-free-node]")).toHaveCount(1)
+  await expect(node).toContainText(content)
+
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  expect(stateResponse.ok()).toBe(true)
+  const state = await stateResponse.json()
+  expect(state.createPayloads).toHaveLength(1)
+  expect(state.createPayloads[0]).toMatchObject({ work_mode: "agent" })
+  expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content })
+  expect(state.agentMessages).toEqual([
+    { message: "基于当前草稿继续，不要清空节点" },
+  ])
+})
+
 test("professional editing and media-processing nodes are available on an empty canvas", async ({
   page,
   request,

@@ -14,6 +14,8 @@ const state = {
   createPayloads: [],
   enqueuePayloads: [],
   keyframePayloads: [],
+  agentMessages: [],
+  agentGraphSnapshots: [],
 }
 
 function resetState() {
@@ -25,6 +27,8 @@ function resetState() {
   state.createPayloads = []
   state.enqueuePayloads = []
   state.keyframePayloads = []
+  state.agentMessages = []
+  state.agentGraphSnapshots = []
 }
 
 function json(response, status, value) {
@@ -169,6 +173,9 @@ const server = http.createServer(async (request, response) => {
         defaults: { image_model: "", video_model: "" },
       })
     }
+    if (request.method === "GET" && path === "/api/v1/video-jobs") {
+      return json(response, 200, { projects: [], total: 0 })
+    }
     if (request.method === "POST" && path === "/api/v1/uploads/media") {
       const body = await readBuffer(request)
       const text = body.toString("latin1")
@@ -227,6 +234,28 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}/artifacts`) {
       return json(response, 200, { job_id: jobId, artifacts: [] })
+    }
+    if (request.method === "POST" && path === `/api/v1/video-jobs/${jobId}/agent-stream`) {
+      const body = await readJson(request)
+      state.agentMessages.push(body)
+      state.agentGraphSnapshots.push(JSON.parse(JSON.stringify(state.graph)))
+      const events = [
+        { type: "message.start" },
+        { type: "message.delta", delta: "我会继续使用当前画布。" },
+        { type: "message.done", message: "我会继续使用当前画布。" },
+        { type: "done", status: "complete" },
+      ]
+      response.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+      })
+      events.forEach((event, index) => {
+        setTimeout(() => {
+          response.write(`data: ${JSON.stringify(event)}\n\n`)
+          if (index === events.length - 1) response.end()
+        }, index * 15)
+      })
+      return
     }
     if (path === `/api/v1/video-jobs/${jobId}/free-graph` && request.method === "PUT") {
       const body = await readJson(request)

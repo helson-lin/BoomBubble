@@ -423,8 +423,8 @@ async def stream_agent_message(
     job = await get_authorized_job(session, jid, user, write=True, with_details=False)
     await refresh_provider_overrides(session)
     meta = dict(job.meta or {})
-    if meta.get("work_mode") != "agent":
-        raise HTTPException(status_code=400, detail="job is not an agent project")
+    if (meta.get("work_mode") or "pipeline") not in {"agent", "free"}:
+        raise HTTPException(status_code=400, detail="job is not canvas mode")
 
     async def event_stream():
         nonlocal job, meta
