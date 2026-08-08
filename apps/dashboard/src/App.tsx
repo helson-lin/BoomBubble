@@ -4923,10 +4923,10 @@ function DashboardShell() {
                   <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-lg border border-white/12 p-1 shadow-xl">
                   {(
                     [
-                      ["remove_background", "抠图", "边缘背景估计 · 本地"],
-                      ["outpaint", "扩图", "模糊/透明扩边 · 本地"],
-                      ["upscale", "高清放大", "Lanczos 2×/4× · 本地"],
-                      ["inpaint", "局部修复", "原图 + 遮罩 · 本地"],
+                      ["remove_background", "抠图", "RunningHub AI · 本地备用"],
+                      ["outpaint", "扩图", "RunningHub 生成式扩图 · 本地备用"],
+                      ["upscale", "超分", "RunningHub AI 超分 · 本地备用"],
+                      ["inpaint", "局部重绘", "RunningHub 生成式重绘 · 本地备用"],
                     ] as const
                   ).map(([kind, label, hint]) => (
                     <button
@@ -5071,13 +5071,13 @@ function DashboardShell() {
             },
             {
               kind: "upscale",
-              label: "高清放大",
+              label: "超分",
               hint: "2× / 4× 放大",
               disabled: !canSpawn("upscale"),
             },
             {
               kind: "inpaint",
-              label: "局部修复",
+              label: "局部重绘",
               hint: "原图与遮罩输入",
               disabled: !canSpawn("inpaint"),
             },

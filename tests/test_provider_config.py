@@ -167,3 +167,32 @@ def test_model_discovery_draft_preserves_existing_secret(monkeypatch):
 def test_provider_patch_accepts_large_remote_catalog():
     patch = ProviderConfigPatch(models=[f"model-{index}" for index in range(129)])
     assert len(patch.models) == 129
+
+
+def test_runninghub_processing_provider_requires_default_and_successful_test(monkeypatch):
+    config = {
+        "provider": "runninghub",
+        "capability": "processing",
+        "enabled": True,
+        "is_default": True,
+        "version": 2,
+        "api_key": "rh-secret",
+        "base_url": "https://www.runninghub.cn",
+        "default_model": "workflow",
+        "config": {"workflows": {}},
+        "last_test_status": "success",
+    }
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("runninghub", "processing"),
+        config,
+    )
+
+    assert provider_available("runninghub", "processing") is True
+    assert get_default_provider("processing", "local") == "runninghub"
+    assert provider_runtime_snapshot()["processing"] == {
+        "provider": "runninghub",
+        "model": "workflow",
+        "config_version": 2,
+        "source": "database",
+    }

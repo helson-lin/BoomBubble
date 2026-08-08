@@ -22,6 +22,7 @@ from boombuble.media.product_images import fit_product_to_portrait, parse_size
 from boombuble.media.uri_resolver import public_url
 from boombuble.media.visual_style import apply_style_lock, has_explicit_style_lock
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
+from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
 from boombuble.schemas.enums import ArtifactType
 from boombuble.storage import get_storage
 
@@ -699,6 +700,71 @@ async def _materialize_media(uri: str, directory: Path, name: str, default_suffi
     return path
 
 
+async def _persist_runninghub_processing(
+    *,
+    job_id: str,
+    version: int,
+    node_id: str,
+    kind: str,
+    prompt: str,
+    task_id: str,
+    remote_url: str,
+) -> dict[str, Any]:
+    import uuid as _uuid
+
+    from boombuble.media.canvas_processing import suffix_for_uri
+
+    suffix = suffix_for_uri(remote_url, ".png")
+    content_type = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }.get(suffix, "image/png")
+    result_bytes = await download_bytes(remote_url, timeout=180.0, retries=2)
+    run_token = _uuid.uuid4().hex[:12]
+    storage = get_storage()
+    uri = await storage.put_bytes(
+        f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}{suffix}",
+        result_bytes,
+        content_type=content_type,
+    )
+    method = {
+        "remove_background": "RunningHub AI 抠图",
+        "outpaint": "RunningHub 生成式扩图",
+        "upscale": "RunningHub AI 超分",
+        "inpaint": "RunningHub 生成式局部重绘",
+    }[kind]
+    item = {
+        "id": f"{node_id}_variant_1_{run_token}",
+        "node_id": node_id,
+        "kind": kind,
+        "prompt": prompt,
+        "local_uri": uri,
+        "remote_url": remote_url,
+        "method": method,
+        "provider": "runninghub",
+        "provider_task_id": task_id,
+    }
+    return {
+        "ok": True,
+        "kind": kind,
+        "node_id": node_id,
+        "image": item,
+        "variants": [item],
+        "selected_variant_id": item["id"],
+        "provider_task_id": task_id,
+        "artifacts": [
+            _artifact(
+                ArtifactType.COVER.value,
+                uri,
+                summary=f"素材处理 · {method} · {node_id}",
+                preview=item,
+            )
+        ],
+        "message": f"处理完成 · {method}",
+    }
+
+
 async def run_canvas_media_operation(
     *,
     job_id: str,
@@ -710,8 +776,10 @@ async def run_canvas_media_operation(
     input_media: list[dict[str, Any]],
     operation_config: dict[str, Any],
     duration_sec: int | None = None,
+    provider: str | None = None,
+    provider_config_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute one local professional-editing node and persist its output."""
+    """Execute one professional-editing node and persist its output."""
 
     import json
     import tempfile
@@ -782,6 +850,56 @@ async def run_canvas_media_operation(
         if not source:
             raise RuntimeError("素材处理节点需要连接一张上游图片")
         source_bytes = await _media_bytes(str(source["uri"]))
+        selected_provider = str(
+            provider or get_default_provider("processing", "local") or "local"
+        ).lower()
+        mask = next((item for item in inputs if item.get("port") == "mask"), None)
+        if mask is None and kind == "inpaint" and len(inputs) > 1:
+            mask = inputs[1]
+        if selected_provider == "runninghub":
+            from boombuble.media.runninghub import RunningHubClient
+
+            ensure_enabled("runninghub", "processing")
+            provider_config = effective_config("runninghub", "processing")
+            api_key = str(provider_config.get("api_key") or "")
+            snapshot = dict(provider_config_snapshot or {})
+            workflows = dict(
+                snapshot.get("config") or provider_config.get("config") or {}
+            )
+            if not api_key:
+                raise RuntimeError("RunningHub API Key 未配置")
+            client = RunningHubClient(
+                api_key=api_key,
+                base_url=str(
+                    snapshot.get("base_url")
+                    or provider_config.get("base_url")
+                    or "https://www.runninghub.cn"
+                ),
+                timeout_sec=float(workflows.get("timeout_sec") or 600),
+                poll_interval_sec=float(workflows.get("poll_interval_sec") or 3),
+            )
+            result = await client.run_processing_workflow(
+                kind=kind,
+                config=workflows,
+                source_bytes=source_bytes,
+                mask_bytes=(
+                    await _media_bytes(str(mask["uri"])) if mask is not None else None
+                ),
+                prompt=prompt,
+                operation_config=operation_config,
+                access_password=str(provider_config.get("secret_key") or "") or None,
+            )
+            return await _persist_runninghub_processing(
+                job_id=job_id,
+                version=version,
+                node_id=node_id,
+                kind=kind,
+                prompt=prompt,
+                task_id=result.task_id,
+                remote_url=result.urls[0],
+            )
+        if selected_provider != "local":
+            raise RuntimeError(f"不支持的素材处理渠道：{selected_provider}")
         if kind == "remove_background":
             result_bytes = remove_background(
                 source_bytes,
@@ -801,9 +919,6 @@ async def run_canvas_media_operation(
             )
             method = "Lanczos 高清放大"
         else:
-            mask = next((item for item in inputs if item.get("port") == "mask"), None)
-            if mask is None and len(inputs) > 1:
-                mask = inputs[1]
             if mask is None:
                 raise RuntimeError("局部修复节点需要连接原图和遮罩图")
             result_bytes = repair_masked_area(
@@ -995,7 +1110,43 @@ async def query_generation(
     Unsupported providers return ``None`` and remain manually retryable.
     """
 
-    if request.get("kind") != "gen_video" or not provider_task_id:
+    kind = str(request.get("kind") or "")
+    if not provider_task_id:
+        return None
+    if kind in {"remove_background", "outpaint", "upscale", "inpaint"}:
+        snapshot = request.get("provider_config_snapshot") or {}
+        provider = str(
+            request.get("provider")
+            or (snapshot.get("name") if isinstance(snapshot, dict) else "")
+            or get_default_provider("processing", "local")
+        ).lower()
+        if provider != "runninghub":
+            return None
+        from boombuble.media.runninghub import RunningHubClient
+
+        config = effective_config("runninghub", "processing")
+        client = RunningHubClient(
+            api_key=str(config.get("api_key") or ""),
+            base_url=str(
+                (snapshot.get("base_url") if isinstance(snapshot, dict) else "")
+                or config.get("base_url")
+                or "https://www.runninghub.cn"
+            ),
+            timeout_sec=30,
+        )
+        result = await client.query_task(provider_task_id)
+        if result.status not in {"SUCCESS", "SUCCEEDED", "COMPLETED", "DONE"} or not result.urls:
+            return None
+        return await _persist_runninghub_processing(
+            job_id=str(request.get("job_id") or ""),
+            version=int(request.get("version") or 1),
+            node_id=str(request.get("node_id") or ""),
+            kind=kind,
+            prompt=str(request.get("prompt") or ""),
+            task_id=provider_task_id,
+            remote_url=result.urls[0],
+        )
+    if kind != "gen_video":
         return None
     provider = str(request.get("provider") or "").strip().lower() or None
     client = get_video_client(provider)
@@ -1051,3 +1202,33 @@ async def query_generation(
         ],
         "message": "已通过渠道任务查询恢复结果，未重复提交生成请求",
     }
+
+
+async def cancel_generation(
+    *,
+    kind: str,
+    provider: str | None,
+    provider_task_id: str,
+    provider_config_snapshot: dict[str, Any] | None = None,
+) -> bool:
+    """Physically cancel supported provider tasks when a task id is available."""
+
+    if kind not in {"remove_background", "outpaint", "upscale", "inpaint"}:
+        return False
+    selected = str(provider or get_default_provider("processing", "local")).lower()
+    if selected != "runninghub" or not provider_task_id:
+        return False
+    from boombuble.media.runninghub import RunningHubClient
+
+    config = effective_config("runninghub", "processing")
+    snapshot = dict(provider_config_snapshot or {})
+    client = RunningHubClient(
+        api_key=str(config.get("api_key") or ""),
+        base_url=str(
+            snapshot.get("base_url")
+            or config.get("base_url")
+            or "https://www.runninghub.cn"
+        ),
+        timeout_sec=30,
+    )
+    return await client.cancel_task(provider_task_id)

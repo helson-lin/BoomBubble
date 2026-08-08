@@ -44,7 +44,16 @@ def classify_canvas_error(error: BaseException | str) -> dict[str, Any]:
         "provider_task_id": provider_task_id,
         "technical_message": safe,
     }
-    if _contains(safe, "429", "rate limit", "too many requests", "限流"):
+    if _contains(
+        safe,
+        "429",
+        "rate limit",
+        "too many requests",
+        "限流",
+        "api error 421",
+        "task_queue_maxed",
+        "task_instance_maxed",
+    ):
         diagnostic.update(
             error_code="rate_limited",
             error_category="rate_limit",
@@ -59,14 +68,36 @@ def classify_canvas_error(error: BaseException | str) -> dict[str, Any]:
             retryable=False,
             user_message="模型渠道鉴权失败，请联系管理员检查渠道凭据。",
         )
-    elif _contains(safe, "402", "quota", "insufficient balance", "insufficient credit", "余额不足", "额度不足"):
+    elif _contains(
+        safe,
+        "402",
+        "quota",
+        "insufficient balance",
+        "insufficient credit",
+        "余额不足",
+        "额度不足",
+        "api error 416",
+        "not_enough_wallet",
+    ):
         diagnostic.update(
             error_code="provider_quota_exhausted",
             error_category="quota",
             retryable=False,
             user_message="模型渠道额度不足，请联系管理员充值或切换渠道。",
         )
-    elif _contains(safe, "400", "validation", "invalid parameter", "bad request", "参数错误"):
+    elif _contains(
+        safe,
+        "400",
+        "validation",
+        "invalid parameter",
+        "bad request",
+        "参数错误",
+        "api error 380",
+        "workflow_not_exists",
+        "api error 433",
+        "validate_prompt_failed",
+        "node info error",
+    ):
         diagnostic.update(
             error_code="invalid_request",
             error_category="parameter",

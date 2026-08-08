@@ -237,8 +237,37 @@ async def test_shared_executor_dispatches_local_professional_nodes(monkeypatch):
         )
     )
     assert runner.await_args.kwargs["operation_config"] == {"scale_factor": 4}
+    assert runner.await_args.kwargs["provider"] is None
+    assert runner.await_args.kwargs["provider_config_snapshot"] == {}
     assert result.node_patch["previewKind"] == "image"
     assert result.node_patch["outputUri"] == "file:///upscaled.png"
+
+
+async def test_shared_executor_uses_snapshotted_runninghub_processing_provider(monkeypatch):
+    runner = AsyncMock(
+        return_value={
+            "ok": True,
+            "kind": "upscale",
+            "image": {"local_uri": "file:///upscaled.png"},
+            "variants": [{"id": "v1", "local_uri": "file:///upscaled.png"}],
+            "selected_variant_id": "v1",
+            "artifacts": [],
+        }
+    )
+    from boombuble.agents import free_node
+
+    monkeypatch.setattr(free_node, "run_canvas_media_operation", runner)
+    await execute_node(
+        NodeExecutionRequest(
+            job_id="job",
+            node_id="upscale",
+            kind="upscale",
+            parent_uris=["file:///source.png"],
+            provider_config_snapshot={"name": "runninghub"},
+        )
+    )
+
+    assert runner.await_args.kwargs["provider"] == "runninghub"
 
 
 def test_canvas_task_snapshot_preserves_typed_media_and_edit_settings():

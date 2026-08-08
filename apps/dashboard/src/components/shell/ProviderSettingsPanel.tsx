@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  Sparkles,
   Video,
   type LucideIcon,
 } from "lucide-react"
@@ -43,16 +44,61 @@ const CAPABILITY_LABELS: Record<ProviderConfigItem["capability"], string> = {
   image: "生图",
   video: "生视频",
   tts: "配音",
+  processing: "素材处理",
 }
 
-const CAPABILITY_ORDER: ProviderConfigItem["capability"][] = ["llm", "image", "video", "tts"]
+const CAPABILITY_ORDER: ProviderConfigItem["capability"][] = ["llm", "image", "video", "processing", "tts"]
 
 const CAPABILITY_ICONS: Record<ProviderConfigItem["capability"], LucideIcon> = {
   llm: Bot,
   image: ImageIcon,
   video: Video,
   tts: AudioLines,
+  processing: Sparkles,
 }
+
+const RUNNINGHUB_WORKFLOWS = [
+  {
+    kind: "remove_background",
+    label: "AI 抠图",
+    fields: [
+      ["workflow_id", "工作流 ID", "1980…"],
+      ["input", "输入图映射", "10.image"],
+      ["parameters.background_threshold", "阈值映射（可选）", "12.threshold"],
+    ],
+  },
+  {
+    kind: "outpaint",
+    label: "生成式扩图",
+    fields: [
+      ["workflow_id", "工作流 ID", "1980…"],
+      ["input", "输入图映射", "10.image"],
+      ["prompt", "提示词映射（可选）", "11.text"],
+      ["parameters.expand_pixels", "扩展像素映射（可选）", "12.pixels"],
+      ["parameters.fill_mode", "填充方式映射（可选）", "13.mode"],
+    ],
+  },
+  {
+    kind: "upscale",
+    label: "AI 超分",
+    fields: [
+      ["workflow_id", "工作流 ID", "1980…"],
+      ["input", "输入图映射", "10.image"],
+      ["parameters.scale_factor", "倍率映射（可选）", "12.scale_by"],
+    ],
+  },
+  {
+    kind: "inpaint",
+    label: "生成式局部重绘",
+    fields: [
+      ["workflow_id", "工作流 ID", "1980…"],
+      ["input", "原图映射", "10.image"],
+      ["mask", "遮罩映射", "11.image"],
+      ["prompt", "提示词映射", "12.text"],
+      ["parameters.repair_radius", "修复半径映射（可选）", "13.radius"],
+    ],
+  },
+] as const
 
 const PROVIDER_ICONS: Record<string, string> = {
   deepseek: deepseekIcon,
@@ -129,6 +175,37 @@ export function ProviderSettingsPanel({
       ...current,
       [key]: { ...getDraft(item), ...patch },
     }))
+  }
+
+  function runningHubValue(item: ProviderConfigItem, kind: string, path: string) {
+    const config = getDraft(item).config || {}
+    const workflows = (config.workflows || {}) as Record<string, Record<string, unknown>>
+    const workflow = workflows[kind] || {}
+    if (!path.startsWith("parameters.")) return String(workflow[path] || "")
+    const key = path.slice("parameters.".length)
+    const parameters = (workflow.parameters || {}) as Record<string, unknown>
+    return String(parameters[key] || "")
+  }
+
+  function updateRunningHubValue(item: ProviderConfigItem, kind: string, path: string, value: string) {
+    const draft = getDraft(item)
+    const config = { ...(draft.config || {}) }
+    const workflows = { ...((config.workflows || {}) as Record<string, Record<string, unknown>>) }
+    const workflow = { ...(workflows[kind] || {}) }
+    if (path.startsWith("parameters.")) {
+      const key = path.slice("parameters.".length)
+      const parameters = { ...((workflow.parameters || {}) as Record<string, unknown>) }
+      if (value.trim()) parameters[key] = value
+      else delete parameters[key]
+      workflow.parameters = parameters
+    } else if (value.trim()) {
+      workflow[path] = value
+    } else {
+      delete workflow[path]
+    }
+    workflows[kind] = workflow
+    config.workflows = workflows
+    updateDraft(item, { config })
   }
 
   async function save(item: ProviderConfigItem) {
@@ -311,7 +388,8 @@ export function ProviderSettingsPanel({
                     const expanded = expandedKey === key
                     const providerIcon = PROVIDER_ICONS[item.provider]
                     const supportsRemoteCatalog = !(
-                      item.provider === "tencent" && ["video", "tts"].includes(item.capability)
+                      item.capability === "processing" ||
+                      (item.provider === "tencent" && ["video", "tts"].includes(item.capability))
                     )
                     const availableModels = Array.from(
                       new Set([...(modelOptions[key] || []), ...draft.models, draft.default_model].filter(Boolean)),
@@ -452,7 +530,7 @@ export function ProviderSettingsPanel({
                                   />
                                 </label>
                               )}
-                              <div className="grid gap-1.5 sm:col-span-2">
+                              {item.capability !== "processing" && <div className="grid gap-1.5 sm:col-span-2">
                                 <span className="flex items-center justify-between gap-3 text-[11px] font-medium text-muted-foreground">
                                   <span>默认模型 / 音色</span>
                                   <button
@@ -475,7 +553,7 @@ export function ProviderSettingsPanel({
                                   disabled={availableModels.length === 0 || modelLoadingKey === key}
                                   variant="form"
                                 />
-                              </div>
+                              </div>}
                               <label className="grid gap-1.5">
                                 <span className="text-[11px] font-medium text-muted-foreground">已保存凭据</span>
                                 <div className="flex h-9 items-center rounded-md border border-input bg-black/15 px-3 text-xs text-muted-foreground">
@@ -526,6 +604,50 @@ export function ProviderSettingsPanel({
                                     placeholder="留空则保持当前凭据"
                                   />
                                 </label>
+                              )}
+                              {item.provider === "runninghub" && item.capability === "processing" && (
+                                <div className="grid gap-3 sm:col-span-2">
+                                  <label className="grid gap-1.5">
+                                    <span className="text-[11px] font-medium text-muted-foreground">
+                                      工作流访问密码（可选）
+                                    </span>
+                                    <Input
+                                      type={secretVisible ? "text" : "password"}
+                                      value={draft.secret_key}
+                                      onChange={(event) =>
+                                        updateDraft(item, { secret_key: event.target.value })
+                                      }
+                                      placeholder="留空则保持当前访问密码"
+                                    />
+                                  </label>
+                                  <div>
+                                    <p className="text-[11px] font-medium text-foreground">RunningHub 工作流映射</p>
+                                    <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
+                                      从 RunningHub 导出 Workflow API 后，将节点字段写成 nodeId.fieldName。启用、设为默认并通过连接测试后，画布素材处理节点会自动使用 RunningHub。
+                                    </p>
+                                  </div>
+                                  <div className="grid gap-3 lg:grid-cols-2">
+                                    {RUNNINGHUB_WORKFLOWS.map((workflow) => (
+                                      <section key={workflow.kind} className="rounded-lg bg-white/[0.035] p-3">
+                                        <h4 className="text-xs font-medium">{workflow.label}</h4>
+                                        <div className="mt-3 grid gap-2">
+                                          {workflow.fields.map(([path, label, placeholder]) => (
+                                            <label key={path} className="grid gap-1">
+                                              <span className="text-[10px] text-muted-foreground">{label}</span>
+                                              <Input
+                                                value={runningHubValue(item, workflow.kind, path)}
+                                                onChange={(event) =>
+                                                  updateRunningHubValue(item, workflow.kind, path, event.target.value)
+                                                }
+                                                placeholder={placeholder}
+                                              />
+                                            </label>
+                                          ))}
+                                        </div>
+                                      </section>
+                                    ))}
+                                  </div>
+                                </div>
                               )}
                               {item.capability === "tts" && (
                                 <label className="grid gap-1.5">

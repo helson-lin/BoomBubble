@@ -162,6 +162,19 @@ async def cancel_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any
         acknowledged = False
         if task.provider_task_id:
             request = NodeExecutionRequest.model_validate(task.input_json)
+            snapshot = (
+                task.input_json.get("snapshot")
+                if isinstance(task.input_json, dict)
+                else None
+            )
+            if isinstance(snapshot, dict):
+                request = request.model_copy(
+                    update={
+                        "provider_config_snapshot": dict(
+                            snapshot.get("provider") or {}
+                        )
+                    }
+                )
             acknowledged = await cancel_node(request, task.provider_task_id)
         if acknowledged:
             task.cancellation_mode = "physical"

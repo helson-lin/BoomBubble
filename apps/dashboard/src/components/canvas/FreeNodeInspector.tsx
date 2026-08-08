@@ -972,8 +972,8 @@ export function FreeNodeInspector({
                 : node.kind === "bgm"
                   ? "连接一个音频节点，将其标记为背景音乐后接入时间线。"
                   : node.kind === "inpaint"
-                    ? "依次连接原图与黑白遮罩图；白色区域会执行本地邻域修复。"
-                    : "连接一张上游图片后执行本地素材处理。该节点不调用生成模型。"}
+                    ? "依次连接原图与黑白遮罩图；白色区域会执行局部重绘。配置 RunningHub 后使用生成式工作流，未配置时使用本地修复。"
+                    : "连接上游图片后执行素材处理。配置 RunningHub 后使用对应 AI 工作流，未配置时使用本地处理。"}
             </div>
           )}
           {atPickerOpen && (
@@ -1273,7 +1273,7 @@ export function FreeNodeInspector({
                   { value: "4", label: "放大 4×" },
                 ]}
                 className="w-24 shrink-0"
-                ariaLabel="高清放大倍数"
+                ariaLabel="超分倍率"
                 variant="toolbar"
               />
             )}
@@ -1357,7 +1357,7 @@ export function FreeNodeInspector({
                   label: `修复半径 ${value}`,
                 }))}
                 className="w-28 shrink-0"
-                ariaLabel="局部修复半径"
+                ariaLabel="局部重绘半径"
                 variant="toolbar"
               />
             )}

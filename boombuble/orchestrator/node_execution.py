@@ -228,6 +228,9 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
             voice=request.voice,
         )
     else:
+        processing_provider = request.provider or str(
+            request.provider_config_snapshot.get("name") or ""
+        ) or None
         output = await free_node.run_canvas_media_operation(
             **common,
             kind=request.kind,
@@ -236,6 +239,8 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
             input_media=request.input_media,
             operation_config=request.operation_config,
             duration_sec=request.duration_sec,
+            provider=processing_provider,
+            provider_config_snapshot=request.provider_config_snapshot,
         )
     return normalize_node_output(request, output)
 
@@ -251,8 +256,11 @@ async def cancel_node(request: NodeExecutionRequest, provider_task_id: str) -> b
     return bool(
         await adapter(
             kind=request.kind,
-            provider=request.provider,
+            provider=request.provider
+            or str(request.provider_config_snapshot.get("name") or "")
+            or None,
             provider_task_id=provider_task_id,
+            provider_config_snapshot=request.provider_config_snapshot,
         )
     )
 

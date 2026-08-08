@@ -56,8 +56,8 @@ DEFAULT_TITLES = {
     "timeline": "时间线成片",
     "remove_background": "抠图",
     "outpaint": "扩图",
-    "upscale": "高清放大",
-    "inpaint": "局部修复",
+    "upscale": "超分",
+    "inpaint": "局部重绘",
 }
 # snake_case API fields → camelCase free-graph node fields (frontend format)
 _FIELD_MAP: dict[str, str] = {

@@ -298,12 +298,12 @@ test("professional editing and media-processing nodes are available on an empty 
 
   await page.getByRole("button", { name: "关闭配置" }).click()
   await page.getByRole("button", { name: "打开素材处理节点菜单" }).click()
-  await page.getByRole("button", { name: /高清放大/ }).click()
-  await page.locator("[data-free-node]").filter({ hasText: "高清放大" }).click()
-  await expect(page.getByRole("button", { name: "高清放大倍数" })).toBeVisible()
-  await expect(page.getByText("该节点不调用生成模型。")).toBeVisible()
+  await page.getByRole("button", { name: /超分/ }).click()
+  await page.locator("[data-free-node]").filter({ hasText: "超分" }).click()
+  await expect(page.getByRole("button", { name: "超分倍率" })).toBeVisible()
+  await expect(page.getByText(/配置 RunningHub 后使用对应 AI 工作流/)).toBeVisible()
 
-  const toolbar = page.getByRole("toolbar", { name: "高清放大快捷工具" })
+  const toolbar = page.getByRole("toolbar", { name: "超分快捷工具" })
   await expect(toolbar).toBeVisible()
   await toolbar.getByRole("button", { name: "扩图" }).click()
   await expect(page.locator("[data-free-node]").filter({ hasText: "扩图" })).toBeVisible()

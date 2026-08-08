@@ -60,3 +60,36 @@ def test_snapshot_changes_when_execution_affecting_input_changes(monkeypatch):
     base = NodeExecutionRequest(job_id="job", node_id="node", kind="text", content="one")
     changed = base.model_copy(update={"content": "two"})
     assert build_run_snapshot(base)["input_fingerprint"] != build_run_snapshot(changed)["input_fingerprint"]
+
+
+def test_processing_snapshot_uses_runninghub_capability(monkeypatch):
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.provider_runtime_snapshot",
+        lambda: {
+            "processing": {
+                "provider": "runninghub",
+                "model": "workflow",
+                "config_version": 3,
+            }
+        },
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.get_provider_override",
+        lambda *_: {"version": 3},
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.effective_config",
+        lambda *_: {
+            "default_model": "workflow",
+            "base_url": "https://www.runninghub.cn",
+            "config": {"workflows": {"upscale": {"workflow_id": "wf-1"}}},
+        },
+    )
+
+    snapshot = build_run_snapshot(
+        NodeExecutionRequest(job_id="job", node_id="upscale", kind="upscale")
+    )
+
+    assert snapshot["provider"]["name"] == "runninghub"
+    assert snapshot["provider"]["capability"] == "processing"
+    assert snapshot["provider"]["config_version"] == 3

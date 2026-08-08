@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from boombuble.config import get_settings
 from boombuble.db.models import ProviderConfig
 
-CAPABILITIES = ("llm", "image", "video", "tts")
+CAPABILITIES = ("llm", "image", "video", "tts", "processing")
 PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"provider": "volcengine", "label": "火山方舟", "capability": "llm"},
     {"provider": "tencent", "label": "腾讯混元", "capability": "llm"},
@@ -35,6 +35,7 @@ PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"provider": "tencent", "label": "腾讯云", "capability": "video"},
     {"provider": "minimax", "label": "MiniMax", "capability": "video"},
     {"provider": "tencent", "label": "腾讯云", "capability": "tts"},
+    {"provider": "runninghub", "label": "RunningHub", "capability": "processing"},
 )
 
 _OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {}
@@ -189,6 +190,15 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             "secret_id": s.tencent_secret_id,
             "secret_key": s.tencent_secret_key,
         }
+    if capability == "processing" and provider == "runninghub":
+        return {
+            "base_url": "https://www.runninghub.cn",
+            "api_key": "",
+            "default_model": "workflow",
+            "configured": False,
+            "is_default": False,
+            "config": {},
+        }
     return {
         "base_url": "",
         "api_key": "",
@@ -253,6 +263,7 @@ def provider_runtime_snapshot() -> dict[str, dict[str, Any]]:
         "image": settings.image_provider,
         "video": settings.video_provider,
         "tts": settings.tts_provider,
+        "processing": "local",
     }
     snapshot: dict[str, dict[str, Any]] = {}
     for capability, fallback in fallbacks.items():
@@ -287,7 +298,7 @@ def effective_config(provider: str, capability: str) -> dict[str, Any]:
     merged["config"] = {**env.get("config", {}), **override.get("config", {})}
     merged["configured"] = bool(
         merged.get("api_key") or (merged.get("secret_id") and merged.get("secret_key"))
-    ) and bool(merged.get("default_model") or capability == "tts") and bool(
+    ) and bool(merged.get("default_model") or capability in {"tts", "processing"}) and bool(
         merged.get("enabled", True)
     )
     return merged

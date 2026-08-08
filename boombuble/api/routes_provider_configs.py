@@ -447,7 +447,24 @@ async def test_provider_config(
     await refresh_provider_overrides(session)
     config = effective_config(provider, capability)
     try:
-        if capability == "llm":
+        if provider == "runninghub" and capability == "processing":
+            from boombuble.media.runninghub import (
+                RunningHubClient,
+                validate_processing_config,
+            )
+
+            validate_processing_config(dict(config.get("config") or {}))
+            client = RunningHubClient(
+                api_key=str(config.get("api_key") or ""),
+                base_url=str(config.get("base_url") or "https://www.runninghub.cn"),
+                timeout_sec=30,
+            )
+            account = await client.account_status()
+            message = (
+                "RunningHub 连接成功"
+                f"（余额 {account.get('remainCoins') or account.get('remainMoney') or '可用'}）"
+            )
+        elif capability == "llm":
             message = await _test_llm(config)
         elif capability == "tts" and provider == "tencent":
             if not config.get("secret_id") or not config.get("secret_key"):

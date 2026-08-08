@@ -26,6 +26,10 @@ def _capability(kind: str) -> str:
         "gen_video": "video",
         "tts": "tts",
         "text": "llm",
+        "remove_background": "processing",
+        "outpaint": "processing",
+        "upscale": "processing",
+        "inpaint": "processing",
     }.get(kind, "local")
 
 

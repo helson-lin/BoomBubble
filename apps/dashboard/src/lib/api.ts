@@ -310,7 +310,7 @@ export interface AuthResponse {
 export interface ProviderConfigItem {
   provider: string
   label: string
-  capability: "llm" | "image" | "video" | "tts"
+  capability: "llm" | "image" | "video" | "tts" | "processing"
   version: number
   enabled: boolean
   is_default: boolean
