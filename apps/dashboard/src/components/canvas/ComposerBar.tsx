@@ -14,6 +14,7 @@ import {
   Minimize2,
   MessageSquarePlus,
   Minus,
+  Square,
   Sparkles,
   Video,
   XCircle,
@@ -231,6 +232,7 @@ export function ComposerBar({
   form,
   onChange,
   onSend,
+  onStop,
   onUpload,
   busy,
   uploading,
@@ -258,6 +260,7 @@ export function ComposerBar({
     value: ComposerForm[K],
   ) => void;
   onSend: (message: string) => void;
+  onStop?: () => void;
   onUpload: (files: FileList) => void;
   busy: boolean;
   uploading: boolean;
@@ -1037,27 +1040,27 @@ export function ComposerBar({
                 </div>
                 <Button
                   type="button"
-                  onClick={submitMessage}
-                  disabled={busy || !draft.trim()}
+                  onClick={busy ? onStop : submitMessage}
+                  disabled={busy ? !onStop : !draft.trim()}
                   size="icon"
                   className="size-9 shrink-0 rounded-lg bg-foreground text-background shadow-lg shadow-black/20 hover:bg-white disabled:bg-white/20 disabled:text-white/35"
                   aria-label={
                     busy
-                      ? "Agent 处理中"
+                      ? "停止 Agent"
                       : agentQuestions.length > 0
                         ? "回答 Agent"
                         : "发送给 Agent"
                   }
                   title={
                     busy
-                      ? "Agent 处理中"
+                      ? "停止 Agent"
                       : agentQuestions.length > 0
                         ? "回答 Agent"
                         : "发送给 Agent"
                   }
                 >
                   {busy ? (
-                    <Loader2 className="size-4 animate-spin" />
+                    <Square className="size-3.5 fill-current" />
                   ) : (
                     <ArrowUp className="size-4" />
                   )}

@@ -109,6 +109,9 @@ class Settings(BaseSettings):
     # ReAct safety ceiling. Normal runs should stop by task completion or a
     # loop guard; this is only a last-resort cost/runaway protection.
     react_max_steps: int = Field(default=32, ge=8, le=64)
+    # Interactive Agent decisions must fail visibly instead of holding an SSE
+    # turn open for the full provider retry budget.
+    react_step_timeout_sec: float = Field(default=75.0, ge=10.0, le=300.0)
     # HTTP-layer retries inside OpenAI-compatible client (524/502/timeout)
     llm_http_retries: int = Field(default=3, ge=1, le=6)
 

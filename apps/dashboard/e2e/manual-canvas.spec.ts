@@ -222,6 +222,25 @@ test("Agent uses a configured LLM model selected in the composer", async ({
   await expect(modelSelect).toHaveValue("deepseek\u001fdeepseek-reasoner")
 })
 
+test("a stalled Agent turn can be stopped and the composer recovers", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+
+  await page.getByPlaceholder(/描述你想完成的任务/).fill("保持 Agent 等待")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+
+  await expect(page.getByText("Agent 已连接，正在读取项目上下文…", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "停止 Agent" }).click()
+
+  await expect(page.getByText("已停止本轮 Agent", { exact: true })).toBeVisible()
+  await expect(page.getByPlaceholder(/描述你想完成的任务/)).toBeEnabled()
+  await page.getByPlaceholder(/描述你想完成的任务/).fill("继续对话")
+  await expect(page.getByRole("button", { name: "发送给 Agent" })).toBeEnabled()
+})
+
 test("professional editing and media-processing nodes are available on an empty canvas", async ({
   page,
   request,

@@ -107,6 +107,7 @@ export interface CreateJobPayload {
 export type AgentStreamEvent = {
   type:
     | "session"
+    | "heartbeat"
     | "trace"
     | "tool.call"
     | "tool.result"
@@ -264,6 +265,12 @@ export interface LlmChannelItem extends MediaChannelItem {
 export interface AgentLlmSelection {
   provider: string
   model: string
+}
+
+export interface AgentStreamOptions {
+  signal?: AbortSignal
+  firstEventTimeoutMs?: number
+  idleTimeoutMs?: number
 }
 
 export interface MediaChannelItem {
@@ -520,52 +527,90 @@ export async function streamAgentMessage(
   sessionId: string | null,
   onEvent: (event: AgentStreamEvent) => void,
   llmSelection?: AgentLlmSelection,
+  options?: AgentStreamOptions,
 ) {
-  const response = await fetch(`/api/v1/video-jobs/${jobId}/agent-stream`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
-    body: JSON.stringify({
-      message,
-      ...(sessionId ? { session_id: sessionId } : {}),
-      ...(llmSelection
-        ? {
-            llm_provider: llmSelection.provider,
-            llm_model: llmSelection.model,
-          }
-        : {}),
-    }),
-    credentials: "include",
-  })
-  if (response.status === 401) {
-    window.dispatchEvent(new Event("boombuble:auth-required"))
+  const requestController = new AbortController()
+  const firstEventTimeoutMs = options?.firstEventTimeoutMs ?? 15_000
+  const idleTimeoutMs = options?.idleTimeoutMs ?? 45_000
+  let watchdog: number | null = null
+  let timeoutMessage = ""
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+  const abortFromCaller = () => requestController.abort(options?.signal?.reason)
+  const armWatchdog = (delay: number, message: string) => {
+    if (watchdog !== null) window.clearTimeout(watchdog)
+    watchdog = window.setTimeout(() => {
+      timeoutMessage = message
+      requestController.abort()
+    }, delay)
   }
-  if (!response.ok) {
-    const detail = await response.text()
-    throw new Error(detail || `${response.status} ${response.statusText}`)
-  }
-  if (!response.body) throw new Error("Agent 流式响应不可用")
 
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ""
-  while (true) {
-    const { value, done } = await reader.read()
-    buffer += decoder.decode(value, { stream: !done })
-    const frames = buffer.split("\n\n")
-    buffer = frames.pop() || ""
-    for (const frame of frames) {
-      const data = frame
-        .split("\n")
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trim())
-        .join("")
-      if (!data) continue
-      onEvent(JSON.parse(data) as AgentStreamEvent)
+  if (options?.signal?.aborted) abortFromCaller()
+  else options?.signal?.addEventListener("abort", abortFromCaller, { once: true })
+  armWatchdog(firstEventTimeoutMs, "Agent 连接超时，请检查服务状态后重试。")
+
+  try {
+    const response = await fetch(`/api/v1/video-jobs/${jobId}/agent-stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify({
+        message,
+        ...(sessionId ? { session_id: sessionId } : {}),
+        ...(llmSelection
+          ? {
+              llm_provider: llmSelection.provider,
+              llm_model: llmSelection.model,
+            }
+          : {}),
+      }),
+      credentials: "include",
+      signal: requestController.signal,
+    })
+    if (response.status === 401) {
+      window.dispatchEvent(new Event("boombuble:auth-required"))
     }
-    if (done) break
+    if (!response.ok) throw new Error(await responseErrorMessage(response))
+    if (!response.body) throw new Error("Agent 流式响应不可用")
+
+    reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+    let terminalEventReceived = false
+    while (true) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+      const frames = buffer.split("\n\n")
+      buffer = frames.pop() || ""
+      for (const frame of frames) {
+        const data = frame
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trim())
+          .join("")
+        if (!data) continue
+        const event = JSON.parse(data) as AgentStreamEvent
+        terminalEventReceived ||= event.type === "done" || event.type === "error"
+        armWatchdog(idleTimeoutMs, "Agent 响应中断，请检查所选模型后重试。")
+        onEvent(event)
+      }
+      if (done) break
+    }
+    if (!terminalEventReceived) {
+      throw new Error("Agent 连接提前结束，请重试本轮对话。")
+    }
+  } catch (error) {
+    if (timeoutMessage) throw new Error(timeoutMessage)
+    if (options?.signal?.aborted) throw new Error("已停止本轮 Agent")
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("Agent 连接已中断，请重试。")
+    }
+    throw error
+  } finally {
+    if (watchdog !== null) window.clearTimeout(watchdog)
+    options?.signal?.removeEventListener("abort", abortFromCaller)
+    if (requestController.signal.aborted) await reader?.cancel().catch(() => undefined)
   }
 }
 

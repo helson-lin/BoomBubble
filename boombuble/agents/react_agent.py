@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -21,6 +22,7 @@ from boombuble.orchestrator.canvas_runtime import sanitize_run_message
 from boombuble.orchestrator.canvas_tasks import CanvasTaskService
 
 _request_from_canvas_node = CanvasTaskService.request_from_node
+REACT_HEARTBEAT_INTERVAL_SECONDS = 10.0
 
 
 class ReactDecision(BaseModel):
@@ -107,6 +109,8 @@ class ReactAgentRuntime:
         job_meta: dict[str, Any],
         session: Any = None,
         max_steps: int = 32,
+        step_timeout_sec: float = 75.0,
+        heartbeat_interval_sec: float = REACT_HEARTBEAT_INTERVAL_SECONDS,
     ) -> None:
         self.job_id = job_id
         self.version = version
@@ -116,6 +120,11 @@ class ReactAgentRuntime:
         self.job_meta = job_meta
         self.session = session
         self.max_steps = max_steps
+        # Settings enforce production-safe lower bounds. Keeping the runtime
+        # injectable at millisecond scale makes timeout behavior deterministic
+        # in unit tests without sleeping for a full production interval.
+        self.step_timeout_sec = max(0.01, float(step_timeout_sec))
+        self.heartbeat_interval_sec = max(0.01, float(heartbeat_interval_sec))
         self.llm_provider = str(job_meta.get("llm_provider") or "").strip() or None
         self.llm_model = str(job_meta.get("llm_model") or "").strip() or None
         self.llm_client = get_llm_client(self.llm_provider)
@@ -134,35 +143,69 @@ class ReactAgentRuntime:
         }
         for step in range(1, self.max_steps + 1):
             completed_nodes = self._completed_nodes(self.job_meta.get("free_graph") or {})
-            decision, _meta = await chat_structured(
-                system=REACT_SYSTEM,
-                user=json.dumps(
-                    {
-                        "conversation": self.conversation[-20:],
-                        "project": self.product_brief,
-                        "current_canvas": _slim(self.job_meta.get("free_graph") or {}),
-                        "observations": self.observations[-8:],
-                        "completed_tools": list(self.outputs),
-                        "completed_nodes": completed_nodes,
-                        "pending_node_ids": self._pending_node_ids(
-                            self.job_meta.get("free_graph") or {}
-                        ),
-                        "query_guard": {
-                            "repeated": self.repeat_query_streak,
-                            "same_canvas": self.repeat_query_streak > 0,
+            decision_task = asyncio.create_task(
+                chat_structured(
+                    system=REACT_SYSTEM,
+                    user=json.dumps(
+                        {
+                            "conversation": self.conversation[-20:],
+                            "project": self.product_brief,
+                            "current_canvas": _slim(self.job_meta.get("free_graph") or {}),
+                            "observations": self.observations[-8:],
+                            "completed_tools": list(self.outputs),
+                            "completed_nodes": completed_nodes,
+                            "pending_node_ids": self._pending_node_ids(
+                                self.job_meta.get("free_graph") or {}
+                            ),
+                            "query_guard": {
+                                "repeated": self.repeat_query_streak,
+                                "same_canvas": self.repeat_query_streak > 0,
+                            },
+                            "continuation": bool(self.job_meta.get("agent_continuation")),
+                            "previous_trace": _slim(
+                                (self.job_meta.get("agent_trace") or [])[-20:]
+                            ),
+                            "step": step,
                         },
-                        "continuation": bool(self.job_meta.get("agent_continuation")),
-                        "previous_trace": _slim((self.job_meta.get("agent_trace") or [])[-20:]),
-                        "step": step,
-                    },
-                    ensure_ascii=False,
-                ),
-                schema=ReactDecision,
-                client=self.llm_client,
-                model=self.llm_model,
-                image_urls=self._project_image_urls(),
-                max_retries=1,
+                        ensure_ascii=False,
+                    ),
+                    schema=ReactDecision,
+                    client=self.llm_client,
+                    model=self.llm_model,
+                    image_urls=self._project_image_urls(),
+                    max_retries=1,
+                )
             )
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.step_timeout_sec
+            try:
+                while True:
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        raise RuntimeError(
+                            "Agent 模型响应超时，请检查当前模型配置后重试。"
+                        )
+                    try:
+                        decision, _meta = await asyncio.wait_for(
+                            asyncio.shield(decision_task),
+                            timeout=min(self.heartbeat_interval_sec, remaining),
+                        )
+                        break
+                    except TimeoutError:
+                        if loop.time() >= deadline:
+                            raise RuntimeError(
+                                "Agent 模型响应超时，请检查当前模型配置后重试。"
+                            ) from None
+                        yield {
+                            "type": "heartbeat",
+                            "stage": "decide",
+                            "status": "running",
+                            "summary": "模型仍在生成回复…",
+                        }
+            finally:
+                if not decision_task.done():
+                    decision_task.cancel()
+                    await asyncio.gather(decision_task, return_exceptions=True)
             yield {
                 "type": "trace",
                 "stage": "decide",

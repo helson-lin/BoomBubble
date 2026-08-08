@@ -382,6 +382,7 @@ const server = http.createServer(async (request, response) => {
         "Cache-Control": "no-cache, no-transform",
       })
       response.write(frame({ type: "session", session_id: session.id }))
+      if (body.message === "保持 Agent 等待") return
       setTimeout(() => {
         // Intentionally coalesce multiple SSE frames into one network write.
         // The dashboard must preserve every delta even when React batches state.

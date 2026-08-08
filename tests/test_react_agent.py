@@ -1,7 +1,10 @@
+import asyncio
 import json
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+
+import pytest
 
 from boombuble.agents import react_agent
 from boombuble.agents.react_agent import ReactAgentRuntime, ReactDecision
@@ -115,6 +118,36 @@ async def test_react_runtime_observes_tool_result_before_responding(monkeypatch)
         )
         == "画布节点已就绪，可以继续调整。"
     )
+
+
+async def test_react_runtime_heartbeats_then_times_out_stalled_model(monkeypatch):
+    cancelled = asyncio.Event()
+
+    async def stalled_chat(**_kwargs):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(react_agent, "chat_structured", stalled_chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-timeout",
+        product_brief={},
+        conversation=[{"role": "user", "content": "hi"}],
+        job_meta={},
+        step_timeout_sec=0.04,
+        heartbeat_interval_sec=0.01,
+    )
+    events = []
+
+    with pytest.raises(RuntimeError, match="Agent 模型响应超时"):
+        async for event in runtime.run():
+            events.append(event)
+
+    assert any(event.get("type") == "heartbeat" for event in events)
+    assert cancelled.is_set()
 
 
 async def test_canvas_add_node_returns_authoritative_node_id():

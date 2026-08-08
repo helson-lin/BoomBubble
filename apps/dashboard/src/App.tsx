@@ -862,6 +862,7 @@ function DashboardShell() {
     event: AgentStreamEvent;
   }>>([]);
   const agentStreamSequence = useRef(0);
+  const agentStreamAbortController = useRef<AbortController | null>(null);
   const [uploading, setUploading] = useState(false);
   const [canvasMediaUploading, setCanvasMediaUploading] = useState(false);
   const [extractingKeyframeNodeId, setExtractingKeyframeNodeId] = useState<
@@ -3432,6 +3433,8 @@ function DashboardShell() {
     setAgentStreamEvents([]);
     setError(null);
     setSelectedNode(null);
+    const streamController = new AbortController();
+    agentStreamAbortController.current = streamController;
     try {
       const currentWorkMode = job
         ? String(job.metadata?.work_mode || "pipeline")
@@ -3544,6 +3547,9 @@ function DashboardShell() {
           if (event.type === "session") {
             streamedSessionId = event.session_id || streamedSessionId;
             if (streamedSessionId) setActiveAgentSessionId(streamedSessionId);
+            setAgentStatus("Agent 已连接，正在读取项目上下文…");
+          } else if (event.type === "heartbeat") {
+            setAgentStatus(event.summary || "模型仍在生成回复…");
           } else if (event.type === "tool.result") {
             // canvas_add_node/connect/query/run all return the authoritative
             // graph. Apply it immediately so nodes appear while Agent is still
@@ -3581,21 +3587,32 @@ function DashboardShell() {
           }
         },
         agentLlmSelection || undefined,
+        { signal: streamController.signal },
       );
       await refreshJob(targetJobId);
       await loadAgentSessions(targetJobId, streamedSessionId);
       void refreshProjects();
     } catch (e) {
-      setAgentStatus(null);
+      const stopped = streamController.signal.aborted;
+      setAgentStatus(stopped ? "已停止本轮 Agent" : null);
       setAgentQuestions([]);
       setAgentQuestionOptions([]);
       setAgentReply(null);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(stopped ? null : e instanceof Error ? e.message : String(e));
     } finally {
+      if (agentStreamAbortController.current === streamController) {
+        agentStreamAbortController.current = null;
+      }
       setBusy(false);
       setAutoRefresh(true);
       setAgentSessionsLoading(false);
     }
+  }
+
+  function stopAgent() {
+    if (!agentStreamAbortController.current) return;
+    setAgentStatus("正在停止本轮 Agent…");
+    agentStreamAbortController.current.abort();
   }
 
   function openProject(id: string) {
@@ -4918,6 +4935,7 @@ function DashboardShell() {
           form={form}
           onChange={updateField}
           onSend={(message) => void onSend(message)}
+          onStop={stopAgent}
           onUpload={(f) => void onUpload(f)}
           busy={busy}
           uploading={uploading}

@@ -768,18 +768,20 @@ async def stream_agent_message(
         session_event = {"type": "session", "session_id": str(conversation_id)}
         yield f"data: {json.dumps(session_event, ensure_ascii=False)}\n\n"
 
-        runtime = ReactAgentRuntime(
-            job_id=jid,
-            version=version,
-            trace_id=trace_id,
-            product_brief=product_brief,
-            conversation=history[-20:],
-            # job.meta is expired after commit — use the snapshot we built
-            job_meta=dict(next_meta),
-            session=session,
-            max_steps=get_settings().react_max_steps,
-        )
         try:
+            settings = get_settings()
+            runtime = ReactAgentRuntime(
+                job_id=jid,
+                version=version,
+                trace_id=trace_id,
+                product_brief=product_brief,
+                conversation=history[-20:],
+                # job.meta is expired after commit — use the snapshot we built
+                job_meta=dict(next_meta),
+                session=session,
+                max_steps=settings.react_max_steps,
+                step_timeout_sec=settings.react_step_timeout_sec,
+            )
             async for raw_event in runtime.run():
                 event = dict(raw_event)
                 artifacts = event.pop("_artifacts", [])
@@ -883,6 +885,47 @@ async def stream_agent_message(
                 finish_turn,
                 status=JobStatus.READY.value,
             )
+        except asyncio.CancelledError:
+            # Browser-side Stop closes the SSE request. Finalize the persisted
+            # turn so it does not remain "streaming"/"running" in history.
+            await session.rollback()
+            cancelled_at = datetime.now(UTC)
+            await session.execute(
+                update(Message)
+                .where(Message.id == assistant_message_id)
+                .values(status="cancelled", completed_at=cancelled_at)
+            )
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id)
+                .values(updated_at=cancelled_at)
+            )
+            await session.execute(
+                update(AgentRun)
+                .where(AgentRun.id == agent_run_id)
+                .values(
+                    status="cancelled",
+                    error_message="用户已停止本轮 Agent",
+                    finished_at=cancelled_at,
+                )
+            )
+            await session.commit()
+
+            def cancel_turn(current: dict[str, Any]) -> dict[str, Any]:
+                return {
+                    **current,
+                    "agent_response": "",
+                    "agent_questions": [],
+                    "agent_question_options": [],
+                    "agent_continuation": False,
+                }
+
+            await CanvasService(session).merge_job_meta(
+                jid,
+                cancel_turn,
+                status=JobStatus.READY.value,
+            )
+            raise
         except Exception as exc:  # noqa: BLE001
             safe_error = sanitize_run_message(str(exc))
             await session.rollback()
