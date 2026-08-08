@@ -14,7 +14,6 @@ import {
   Minimize2,
   MessageSquarePlus,
   Minus,
-  SlidersHorizontal,
   Sparkles,
   Video,
   XCircle,
@@ -59,6 +58,90 @@ export type ChatMsg =
       text: string;
       details?: string;
     };
+
+export type AgentStreamEnvelope = {
+  sequence: number;
+  event: AgentStreamEvent;
+};
+
+function applyAgentStreamEvent(
+  messages: ChatMsg[],
+  envelope: AgentStreamEnvelope,
+): ChatMsg[] {
+  const event = envelope.event;
+  if (event.type === "message.start") {
+    return [...messages, { role: "assistant", text: "", streaming: true }];
+  }
+  if (event.type === "message.delta") {
+    const next = [...messages];
+    const last = next.at(-1);
+    if (last?.role === "assistant" && last.streaming) {
+      next[next.length - 1] = {
+        ...last,
+        text: last.text + (event.delta || ""),
+      };
+    } else {
+      next.push({
+        role: "assistant",
+        text: event.delta || "",
+        streaming: true,
+      });
+    }
+    return next;
+  }
+  if (event.type === "message.done") {
+    const next = [...messages];
+    const last = next.at(-1);
+    if (last?.role === "assistant" && last.streaming) {
+      next[next.length - 1] = {
+        role: "assistant",
+        text: event.message || last.text,
+      };
+    }
+    return next;
+  }
+  if (event.type === "trace" || event.type === "tool.call") {
+    return [
+      ...messages,
+      {
+        role: "trace",
+        id: event.id || `trace-${envelope.sequence}`,
+        label:
+          event.type === "tool.call"
+            ? event.label || event.name || "调用能力"
+            : event.stage === "observe"
+              ? "观察"
+              : "决策",
+        status: event.type === "tool.call" ? "running" : "success",
+        text: event.summary || "",
+        details: event.arguments
+          ? JSON.stringify(event.arguments, null, 2)
+          : undefined,
+      },
+    ];
+  }
+  if (event.type === "tool.result") {
+    const id = event.id || `trace-${envelope.sequence}`;
+    const existing = messages.findIndex(
+      (message) => message.role === "trace" && message.id === id,
+    );
+    const trace: ChatMsg = {
+      role: "trace",
+      id,
+      label: event.label || event.name || "能力结果",
+      status: event.status === "failed" ? "failed" : "success",
+      text: event.summary || "调用完成",
+      details: event.output
+        ? JSON.stringify(event.output, null, 2)
+        : undefined,
+    };
+    if (existing < 0) return [...messages, trace];
+    const next = [...messages];
+    next[existing] = trace;
+    return next;
+  }
+  return messages;
+}
 
 function toolStatusIcon(status: AgentToolCall["status"]) {
   switch (status) {
@@ -161,7 +244,7 @@ export function ComposerBar({
   historyVersion = 0,
   onSelectSession,
   onNewSession,
-  streamEvent,
+  streamEvents = [],
   toolCalls = [],
 }: {
   form: ComposerForm;
@@ -185,7 +268,7 @@ export function ComposerBar({
   historyVersion?: number;
   onSelectSession?: (sessionId: string) => void;
   onNewSession?: () => void;
-  streamEvent?: { sequence: number; event: AgentStreamEvent } | null;
+  streamEvents?: AgentStreamEnvelope[];
   toolCalls?: AgentToolCall[];
 }) {
   const [open, setOpen] = useState(() => {
@@ -220,7 +303,6 @@ export function ComposerBar({
   } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
@@ -228,6 +310,7 @@ export function ComposerBar({
   const answerRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const toolEventSeenRef = useRef<Record<string, string>>({});
+  const lastStreamSequenceRef = useRef(0);
   const composerRef = useRef<HTMLDivElement>(null);
   const dragPositionRef = useRef<{ x: number; y: number } | null>(null);
   const dragListenersRef = useRef<{
@@ -282,93 +365,15 @@ export function ComposerBar({
   }, [toolCalls]);
 
   useEffect(() => {
-    if (!streamEvent) return;
-    const event = streamEvent.event;
-    if (event.type === "message.start") {
-      setMessages((prev) => [
-        ...prev,
-        { role: "assistant", text: "", streaming: true },
-      ]);
-      return;
-    }
-    if (event.type === "message.delta") {
-      setMessages((prev) => {
-        const next = [...prev];
-        const last = next.at(-1);
-        if (last?.role === "assistant" && last.streaming) {
-          next[next.length - 1] = {
-            ...last,
-            text: last.text + (event.delta || ""),
-          };
-        } else {
-          next.push({
-            role: "assistant",
-            text: event.delta || "",
-            streaming: true,
-          });
-        }
-        return next;
-      });
-      return;
-    }
-    if (event.type === "message.done") {
-      setMessages((prev) => {
-        const next = [...prev];
-        const last = next.at(-1);
-        if (last?.role === "assistant" && last.streaming) {
-          next[next.length - 1] = {
-            role: "assistant",
-            text: event.message || last.text,
-          };
-        }
-        return next;
-      });
-      return;
-    }
-    if (event.type === "trace" || event.type === "tool.call") {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "trace",
-          id: event.id || `trace-${streamEvent.sequence}`,
-          label:
-            event.type === "tool.call"
-              ? event.label || event.name || "调用能力"
-              : event.stage === "observe"
-                ? "观察"
-                : "决策",
-          status: event.type === "tool.call" ? "running" : "success",
-          text: event.summary || "",
-          details: event.arguments
-            ? JSON.stringify(event.arguments, null, 2)
-            : undefined,
-        },
-      ]);
-      return;
-    }
-    if (event.type === "tool.result") {
-      setMessages((prev) => {
-        const id = event.id || `trace-${streamEvent.sequence}`;
-        const existing = prev.findIndex(
-          (message) => message.role === "trace" && message.id === id,
-        );
-        const trace: ChatMsg = {
-          role: "trace",
-          id,
-          label: event.label || event.name || "能力结果",
-          status: event.status === "failed" ? "failed" : "success",
-          text: event.summary || "调用完成",
-          details: event.output
-            ? JSON.stringify(event.output, null, 2)
-            : undefined,
-        };
-        if (existing < 0) return [...prev, trace];
-        const next = [...prev];
-        next[existing] = trace;
-        return next;
-      });
-    }
-  }, [streamEvent]);
+    const pending = streamEvents.filter(
+      (envelope) => envelope.sequence > lastStreamSequenceRef.current,
+    );
+    if (pending.length === 0) return;
+    lastStreamSequenceRef.current = pending.at(-1)?.sequence || 0;
+    setMessages((current) =>
+      pending.reduce(applyAgentStreamEvent, current),
+    );
+  }, [streamEvents]);
 
   useEffect(() => {
     if (agentQuestions.length > 0 && !busy) answerRef.current?.focus();
@@ -849,23 +854,6 @@ export function ComposerBar({
             </div>
           )}
 
-          {more && (
-            <div className="grid shrink-0 grid-cols-1 gap-2 border-t border-white/8 px-6 py-3 text-[11px] sm:grid-cols-3 sm:px-8">
-              <div className="rounded-lg border border-white/8 bg-white/[0.025] px-3 py-2 text-muted-foreground">
-                <span className="mr-2 text-foreground/80">参考素材</span>
-                {imageList.length ? `${imageList.length} 项` : "未添加"}
-              </div>
-              <div className="rounded-lg border border-white/8 bg-white/[0.025] px-3 py-2 text-muted-foreground">
-                <span className="mr-2 text-foreground/80">能力调用</span>
-                {toolCalls.length ? `${toolCalls.length} 项` : "尚未调用"}
-              </div>
-              <div className="rounded-lg border border-white/8 bg-white/[0.025] px-3 py-2 text-muted-foreground">
-                <span className="mr-2 text-foreground/80">状态</span>
-                {agentStatus || "等待你的目标"}
-              </div>
-            </div>
-          )}
-
           {/* Bordered input field pinned to the bottom of the panel; attachment
             button, attachment previews and the send button all live inside. */}
           <div
@@ -951,7 +939,7 @@ export function ComposerBar({
                 }}
               />
 
-              {/* Bottom row: attach / config on the left, send on the right. */}
+              {/* Bottom row: attachment/status on the left, send on the right. */}
               <div className="flex shrink-0 items-center justify-between gap-2 px-2.5 pb-2 pt-1">
                 <div className="flex min-w-0 items-center gap-1">
                   <input
@@ -974,20 +962,6 @@ export function ComposerBar({
                   >
                     <ImagePlus className="size-3.5 text-primary" />
                     参考素材
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMore((value) => !value)}
-                    className={cn(
-                      "flex size-7 shrink-0 items-center justify-center rounded-lg transition",
-                      more
-                        ? "bg-white/10 text-foreground"
-                        : "text-muted-foreground hover:bg-white/8 hover:text-foreground",
-                    )}
-                    title="查看配置摘要"
-                    aria-label="查看配置摘要"
-                  >
-                    <SlidersHorizontal className="size-3.5" />
                   </button>
                   {statusText && (
                     <span

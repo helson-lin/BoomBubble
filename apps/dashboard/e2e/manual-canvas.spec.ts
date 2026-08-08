@@ -99,9 +99,10 @@ test("Agent sessions persist, switch, continue, and default to the latest", asyn
     page.getByRole("paragraph").filter({ hasText: text })
 
   const input = page.getByPlaceholder(/描述你想完成的任务/)
+  await expect(page.getByRole("button", { name: "查看配置摘要" })).toHaveCount(0)
   await input.fill("第一会话：分析当前项目")
   await page.getByRole("button", { name: "发送给 Agent" }).click()
-  await expect(page.getByText("我会继续", { exact: true })).toBeVisible()
+  await expect(page.getByText("我会继续使用", { exact: true })).toBeVisible()
   await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
 
   let stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")

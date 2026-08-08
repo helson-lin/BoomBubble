@@ -73,6 +73,9 @@ async def test_agent_stream_reuses_canvas_projects(monkeypatch, work_mode):
 
     assert isinstance(response, StreamingResponse)
     assert authorize.await_args.kwargs["write"] is True
+    assert response.headers["cache-control"] == "no-cache, no-transform"
+    assert response.headers["x-accel-buffering"] == "no"
+    assert routes_jobs.AGENT_STREAM_DELTA_INTERVAL_SECONDS > 0
     await response.body_iterator.aclose()
 
 

@@ -18,9 +18,11 @@ const state = {
   agentGraphSnapshots: [],
   agentSessions: [],
   agentSessionCounter: 0,
+  generation: 0,
 }
 
 function resetState() {
+  state.generation += 1
   state.graph = { nodes: [], edges: [] }
   state.revision = 0
   state.reason = "legacy"
@@ -312,6 +314,7 @@ const server = http.createServer(async (request, response) => {
       })
     }
     if (request.method === "POST" && path === `/api/v1/video-jobs/${jobId}/agent-stream`) {
+      const streamGeneration = state.generation
       const body = await readJson(request)
       state.agentMessages.push(body)
       state.agentGraphSnapshots.push(JSON.parse(JSON.stringify(state.graph)))
@@ -321,25 +324,37 @@ const server = http.createServer(async (request, response) => {
         createSession()
       appendSessionMessage(session, "user", body.message)
       const reply = "我会继续使用当前画布。"
-      const events = [
-        { type: "session", session_id: session.id },
-        { type: "message.start" },
-        { type: "message.delta", delta: "我会继续" },
-        { type: "message.delta", delta: "使用当前画布。" },
-        { type: "message.done", message: reply },
-        { type: "done", status: "complete" },
-      ]
+      const frame = (event) => `data: ${JSON.stringify(event)}\n\n`
       response.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-cache, no-transform",
       })
-      events.forEach((event, index) => {
-        setTimeout(() => {
-          if (index === events.length - 1) appendSessionMessage(session, "assistant", reply)
-          response.write(`data: ${JSON.stringify(event)}\n\n`)
-          if (index === events.length - 1) response.end()
-        }, index * 100)
-      })
+      response.write(frame({ type: "session", session_id: session.id }))
+      setTimeout(() => {
+        // Intentionally coalesce multiple SSE frames into one network write.
+        // The dashboard must preserve every delta even when React batches state.
+        response.write(
+          [
+            { type: "message.start" },
+            { type: "message.delta", delta: "我会继续" },
+            { type: "message.delta", delta: "使用" },
+          ]
+            .map(frame)
+            .join(""),
+        )
+      }, 100)
+      setTimeout(() => {
+        response.write(frame({ type: "message.delta", delta: "当前画布。" }))
+      }, 300)
+      setTimeout(() => {
+        response.write(frame({ type: "message.done", message: reply }))
+      }, 500)
+      setTimeout(() => {
+        if (streamGeneration === state.generation) {
+          appendSessionMessage(session, "assistant", reply)
+        }
+        response.end(frame({ type: "done", status: "complete" }))
+      }, 600)
       return
     }
     if (path === `/api/v1/video-jobs/${jobId}/free-graph` && request.method === "PUT") {

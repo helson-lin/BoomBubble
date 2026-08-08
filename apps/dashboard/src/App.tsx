@@ -804,10 +804,10 @@ function DashboardShell() {
   const [savingProjectName, setSavingProjectName] = useState(false);
   const projectNameInputRef = useRef<HTMLInputElement>(null);
   const projectNameCommitRef = useRef(false);
-  const [agentStreamEvent, setAgentStreamEvent] = useState<{
+  const [agentStreamEvents, setAgentStreamEvents] = useState<Array<{
     sequence: number;
     event: AgentStreamEvent;
-  } | null>(null);
+  }>>([]);
   const agentStreamSequence = useRef(0);
   const [uploading, setUploading] = useState(false);
   const [canvasMediaUploading, setCanvasMediaUploading] = useState(false);
@@ -3353,6 +3353,7 @@ function DashboardShell() {
     setAgentQuestions([]);
     setAgentQuestionOptions([]);
     setAgentReply(null);
+    setAgentStreamEvents([]);
     setError(null);
     setSelectedNode(null);
     try {
@@ -3457,10 +3458,11 @@ function DashboardShell() {
         streamedSessionId,
         (event) => {
           agentStreamSequence.current += 1;
-          setAgentStreamEvent({
+          const envelope = {
             sequence: agentStreamSequence.current,
             event,
-          });
+          };
+          setAgentStreamEvents((current) => [...current, envelope]);
           if (event.type === "session") {
             streamedSessionId = event.session_id || streamedSessionId;
             if (streamedSessionId) setActiveAgentSessionId(streamedSessionId);
@@ -4848,7 +4850,7 @@ function DashboardShell() {
           historyVersion={agentSessionHistoryVersion}
           onSelectSession={(sessionId) => void selectAgentSession(sessionId)}
           onNewSession={() => void startAgentSession()}
-          streamEvent={agentStreamEvent}
+          streamEvents={agentStreamEvents}
           toolCalls={agentToolCalls}
         />
       )}

@@ -85,6 +85,7 @@ from boombuble.schemas.enums import ArtifactType, JobStatus, TaskName, TaskStatu
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/video-jobs", tags=["video-jobs"])
 LEGACY_RUN_WAIT_SECONDS = 900
+AGENT_STREAM_DELTA_INTERVAL_SECONDS = 0.035
 
 
 def _canvas_base_revision(raw: Any) -> int:
@@ -800,7 +801,14 @@ async def stream_agent_message(
                 elif event.get("type") == "done":
                     final_status = str(event.get("status") or "")
                 yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
-                await asyncio.sleep(0)
+                # A zero-length yield lets ASGI drain but is still commonly
+                # coalesced into one network read. Briefly pace visible text
+                # deltas so browsers and reverse proxies flush each SSE frame.
+                await asyncio.sleep(
+                    AGENT_STREAM_DELTA_INTERVAL_SECONDS
+                    if event.get("type") == "message.delta"
+                    else 0
+                )
 
             completed_at = datetime.now(UTC)
             history.append({"role": "assistant", "content": final_message})
@@ -890,7 +898,7 @@ async def stream_agent_message(
         event_stream(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },
