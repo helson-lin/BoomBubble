@@ -219,6 +219,10 @@ export function FreeNodeCard({
   onRename: (title: string) => void
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
+  const [videoMetadata, setVideoMetadata] = useState<{
+    src: string
+    duration: number
+  } | null>(null)
 
   useEffect(() => {
     const el = cardRef.current
@@ -257,6 +261,18 @@ export function FreeNodeCard({
     )
   const isTask = node.kind === "task"
   const isAsset = isMediaAssetNode(node.kind)
+  const actualVideoDuration =
+    videoMetadata && videoMetadata.src === node.previewUrl
+      ? videoMetadata.duration
+      : null
+  const videoDurationLabel =
+    actualVideoDuration === null
+      ? null
+      : actualVideoDuration < 60
+        ? `${Number(actualVideoDuration.toFixed(1))}s`
+        : `${Math.floor(actualVideoDuration / 60)}:${String(
+            Math.round(actualVideoDuration) % 60,
+          ).padStart(2, "0")}`
   const emptyState = nodeEmptyState(node.kind)
   const EmptyStateIcon = emptyState.Icon
 
@@ -443,6 +459,17 @@ export function FreeNodeCard({
                   loop
                   playsInline
                   preload="metadata"
+                  onLoadedMetadata={(event) => {
+                    const duration = event.currentTarget.duration
+                    if (!Number.isFinite(duration) || duration <= 0) {
+                      setVideoMetadata(null)
+                      return
+                    }
+                    setVideoMetadata({
+                      src: node.previewUrl!,
+                      duration,
+                    })
+                  }}
                 />
               ) : (
                 <img
@@ -455,10 +482,14 @@ export function FreeNodeCard({
               <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 transition group-hover:opacity-100">
                 <Maximize2 className="size-4 text-white" />
               </span>
-              {node.previewKind === "video" && (
-                <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-sm bg-black/65 px-1.5 py-0.5 text-[8px] tabular-nums text-white/80 backdrop-blur-sm">
-                  {node.durationSec ?? 10}s
-                </span>
+              {node.previewKind === "video" && videoDurationLabel && (
+                <time
+                  dateTime={`PT${actualVideoDuration}S`}
+                  title={`实际时长 ${videoDurationLabel}`}
+                  className="pointer-events-none absolute right-1.5 top-1.5 rounded-sm bg-black/65 px-1.5 py-0.5 text-[8px] tabular-nums text-white/80 backdrop-blur-sm"
+                >
+                  {videoDurationLabel}
+                </time>
               )}
             </button>
           )

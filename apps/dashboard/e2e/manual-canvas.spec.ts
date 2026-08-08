@@ -111,4 +111,16 @@ test("dropping image and video files creates ready nodes at the canvas", async (
     page.getByRole("toolbar", { name: "拖入视频快捷工具" }),
   ).toBeVisible()
   await expect(page.locator("[data-free-inspector]")).toHaveCount(0)
+
+  const videoNode = page
+    .locator("[data-free-node]")
+    .filter({ hasText: "拖入视频" })
+  await videoNode.locator("video").evaluate((video) => {
+    Object.defineProperty(video, "duration", {
+      configurable: true,
+      value: 7.25,
+    })
+    video.dispatchEvent(new Event("loadedmetadata"))
+  })
+  await expect(videoNode.getByText("7.3s", { exact: true })).toBeVisible()
 })

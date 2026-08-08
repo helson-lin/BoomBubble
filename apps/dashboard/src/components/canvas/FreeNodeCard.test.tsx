@@ -53,6 +53,18 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("打开配置")
   })
 
+  it("does not show configured video duration before real metadata loads", () => {
+    const html = renderNode("gen_video", {
+      previewUrl: "/api/v1/media/result.mp4",
+      previewKind: "video",
+      durationSec: 10,
+      status: "success",
+    })
+
+    expect(html).not.toContain("10s")
+    expect(html).not.toContain("实际时长")
+  })
+
   it.each([
     ["subtitle", "等待生成字幕"],
     ["bgm", "等待添加 BGM"],
