@@ -32,6 +32,60 @@ const TASK_ICONS: Record<string, typeof Bot> = {
   qa_check: CheckCircle2,
 }
 
+function nodeEmptyState(kind: FreeNode["kind"]): {
+  Icon: typeof ImageIcon
+  idle: string
+  running: string
+  failed: string
+} {
+  if (kind === "gen_video") {
+    return {
+      Icon: Film,
+      idle: "待生成视频",
+      running: "视频生成中…",
+      failed: "视频生成失败",
+    }
+  }
+  if (kind === "subtitle") {
+    return {
+      Icon: FileText,
+      idle: "等待生成字幕",
+      running: "字幕生成中…",
+      failed: "字幕生成失败",
+    }
+  }
+  if (kind === "bgm") {
+    return {
+      Icon: AudioLines,
+      idle: "等待添加 BGM",
+      running: "BGM 处理中…",
+      failed: "BGM 处理失败",
+    }
+  }
+  if (kind === "timeline") {
+    return {
+      Icon: Clapperboard,
+      idle: "等待合成视频",
+      running: "成片合成中…",
+      failed: "成片合成失败",
+    }
+  }
+  if (["remove_background", "outpaint", "upscale", "inpaint"].includes(kind)) {
+    return {
+      Icon: ImageIcon,
+      idle: "等待处理图片",
+      running: "图片处理中…",
+      failed: "图片处理失败",
+    }
+  }
+  return {
+    Icon: ImageIcon,
+    idle: "待生成图片",
+    running: "图片生成中…",
+    failed: "图片生成失败",
+  }
+}
+
 /**
  * WeChat-style voice bar: tap the whole bar to play / pause.
  * Native <audio> is kept hidden; playback state is shown by the breathing
@@ -182,6 +236,8 @@ export function FreeNodeCard({
       <Bot className="size-3" />
     )
   const isTask = node.kind === "task"
+  const emptyState = nodeEmptyState(node.kind)
+  const EmptyStateIcon = emptyState.Icon
 
   return (
     <div
@@ -369,15 +425,19 @@ export function FreeNodeCard({
               )}
             </button>
           )
-        ) : node.kind === "text" ? (
-          /* Text node: the node body is the text content itself */
+        ) : node.kind === "text" ||
+          (node.kind === "subtitle" && Boolean(node.content)) ? (
+          /* Text and completed subtitle nodes render their readable content. */
           <div className="flex size-full items-start justify-start overflow-hidden rounded-md border border-dashed border-white/12 bg-black/25 p-1.5">
             <p className="line-clamp-6 w-full whitespace-pre-wrap text-[10px] leading-snug text-muted-foreground">
-              {(node.content ?? node.prompt) || "点击下方输入文本内容"}
+              {(node.content ?? node.prompt) ||
+                (node.kind === "subtitle"
+                  ? "等待生成字幕"
+                  : "点击下方输入文本内容")}
             </p>
           </div>
         ) : node.kind !== "tts" ? (
-          /* Media placeholder: idle icon, running animation, or failure state */
+          /* Type-aware placeholder: never mislabel editing/audio nodes as image generation. */
           <div
             className={cn(
               "flex size-full flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-black/25",
@@ -389,16 +449,14 @@ export function FreeNodeCard({
             {node.status === "running" ? (
               <DotMatrixLoader size={4} className="text-[color:var(--warning)]" />
             ) : (
-              <ImageIcon className="size-5 opacity-40" />
+              <EmptyStateIcon className="size-5 opacity-40" />
             )}
             <span className="text-[10px]">
               {node.status === "running"
-                ? "生成中…"
+                ? emptyState.running
                 : node.status === "failed"
-                  ? "生成失败"
-                  : node.kind === "gen_video"
-                    ? "待生成视频"
-                    : "待生成图片"}
+                  ? emptyState.failed
+                  : emptyState.idle}
             </span>
           </div>
         ) : (
