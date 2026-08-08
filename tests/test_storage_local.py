@@ -1,6 +1,7 @@
 import pytest
 
-from boombuble.storage.base import LocalStorage
+from boombuble.storage import base as storage_base
+from boombuble.storage.base import LocalStorage, S3Storage
 
 
 @pytest.mark.asyncio
@@ -13,3 +14,76 @@ async def test_local_put_get(tmp_path):
     path = store.resolve_local_path(uri)
     assert path is not None
     assert path.read_text() == "hello"
+
+
+def _fake_settings(backend: str, **overrides):
+    from boombuble.config import Settings
+
+    values = {
+        "storage_backend": backend,
+        "storage_local_root": "./data/storage",
+        "s3_endpoint_url": "http://localhost:9000",
+        "s3_access_key": "ak",
+        "s3_secret_key": "sk",
+        "s3_bucket": "bkt",
+        "s3_region": "us-east-1",
+        "r2_account_id": "acct123",
+        "r2_endpoint_url": None,
+        "r2_access_key": "r2ak",
+        "r2_secret_key": "r2sk",
+        "r2_bucket": "r2bkt",
+        **overrides,
+    }
+    return Settings(**values)
+
+
+def _patch_boto3(monkeypatch, calls):
+    import sys
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            calls.append(kwargs)
+
+    class _FakeBoto3:
+        def client(self, *args, **kwargs):
+            return _FakeClient(*args, **kwargs)
+
+    monkeypatch.setitem(sys.modules, "boto3", _FakeBoto3())
+
+
+def test_get_storage_r2_uses_r2_endpoint(monkeypatch):
+    calls = []
+    _patch_boto3(monkeypatch, calls)
+    monkeypatch.setattr(
+        storage_base, "get_settings", lambda: _fake_settings("r2")
+    )
+    storage_base.get_storage.cache_clear()
+    store = storage_base.get_storage()
+    assert isinstance(store, S3Storage)
+    assert store.bucket == "r2bkt"
+    assert calls[0]["endpoint_url"] == "https://acct123.r2.cloudflarestorage.com"
+    assert calls[0]["region_name"] == "auto"
+
+
+def test_get_storage_s3_uses_s3_config(monkeypatch):
+    calls = []
+    _patch_boto3(monkeypatch, calls)
+    monkeypatch.setattr(
+        storage_base, "get_settings", lambda: _fake_settings("s3")
+    )
+    storage_base.get_storage.cache_clear()
+    store = storage_base.get_storage()
+    assert isinstance(store, S3Storage)
+    assert calls[0]["endpoint_url"] == "http://localhost:9000"
+    assert calls[0]["region_name"] == "us-east-1"
+
+
+def test_get_storage_r2_missing_credentials_raises(monkeypatch):
+    monkeypatch.setattr(
+        storage_base,
+        "get_settings",
+        lambda: _fake_settings("r2", r2_account_id="", r2_access_key=""),
+    )
+    storage_base.get_storage.cache_clear()
+    with pytest.raises(RuntimeError, match="R2 storage requires"):
+        storage_base.get_storage()

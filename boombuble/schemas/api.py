@@ -153,6 +153,10 @@ class FreeGraphEdgeIn(BaseModel):
     from_: str = Field(alias="from")
     to: str
     id: str | None = None
+    # Optional for legacy clients; the server resolves omitted ports from the
+    # node kinds and persists the resulting typed connection.
+    from_port: str | None = Field(default=None, alias="fromPort")
+    to_port: str | None = Field(default=None, alias="toPort")
 
     model_config = {"populate_by_name": True}
 

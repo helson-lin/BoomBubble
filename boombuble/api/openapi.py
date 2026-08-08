@@ -101,7 +101,10 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", "/api/v1/video-jobs/{job_id}/free-graph/edges"): {
         "operation_id": "createCanvasEdge",
         "summary": "连接画布节点",
-        "description": "创建一条上游到下游的有向连线。",
+        "description": (
+            "创建一条上游到下游的有向连线；服务端会校验并补齐 fromPort/toPort，"
+            "兼容旧版仅提交 from/to 的连线。"
+        ),
     },
     ("DELETE", "/api/v1/video-jobs/{job_id}/free-graph/edges/{edge_id}"): {
         "operation_id": "deleteCanvasEdge",

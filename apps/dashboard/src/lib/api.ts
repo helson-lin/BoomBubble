@@ -31,7 +31,9 @@ export interface TaskSummary {
 }
 
 export interface JobStatusResponse {
+  project_id: string
   job_id: string
+  project_name: string
   status: JobStatus
   product_id: string
   platform: string
@@ -56,6 +58,8 @@ export interface ArtifactOut {
 }
 
 export interface CreateJobPayload {
+  project_id?: string
+  project_name?: string
   product?: {
     product_id: string
     product_name: string
@@ -88,10 +92,38 @@ export interface CreateJobPayload {
   variant_count?: number
   /** false = skip TTS, use Seedance native audio; true = external TTS mix */
   tts_enabled?: boolean
-  /** Natural-language intake submitted to the Planner Agent. */
+  /** Natural-language intake submitted to the creative Agent. */
   agent_message?: string
-  /** agent = planner-directed smart canvas; legacy modes remain API-compatible */
+  /** Simple requests invoke one real capability and skip Planner. */
+  agent_action?: "gen_image"
+  agent_runtime?: "react" | "planner"
+  /** agent = goal-directed smart canvas; legacy modes remain API-compatible */
   work_mode?: "agent" | "pipeline" | "free"
+}
+
+export type AgentStreamEvent = {
+  type:
+    | "trace"
+    | "tool.call"
+    | "tool.result"
+    | "message.start"
+    | "message.delta"
+    | "message.done"
+    | "question"
+    | "done"
+    | "error"
+  id?: string
+  stage?: string
+  name?: string
+  label?: string
+  status?: string
+  summary?: string
+  message?: string
+  delta?: string
+  options?: string[]
+  arguments?: Record<string, unknown>
+  output?: Record<string, unknown>
+  artifact_ids?: string[]
 }
 
 export interface TemplateItem {
@@ -102,6 +134,8 @@ export interface TemplateItem {
   shot_count: number
   script_beats: string[]
   compliance_flags: string[]
+  /** Path B: free-canvas gen_video master prompt with [placeholders] */
+  master_prompt_en?: string
 }
 
 export interface HookItem {
@@ -114,12 +148,41 @@ export interface TemplatesResponse {
   version: string
   aspect_ratio: string
   default_template_id: string
+  free_canvas_mode?: string
   hooks: HookItem[]
   templates: TemplateItem[]
 }
 
 export function listTemplates() {
   return request<TemplatesResponse>("/api/v1/templates")
+}
+
+export type ApplyTemplateBody = {
+  template_id: string
+  product_name?: string
+  pain_points?: string[]
+  selling_points?: string[]
+  category?: string
+  extra?: Record<string, string>
+}
+
+export type ApplyTemplateResult = {
+  template_id: string
+  label: string
+  best_use: string
+  aspect_ratio: string
+  master_prompt_en: string
+  prompt: string
+  slots: Record<string, string>
+  compliance_flags: string[]
+}
+
+/** Server-side fill of UGC master prompt for free-canvas gen_video. */
+export function applyUgcTemplate(body: ApplyTemplateBody) {
+  return request<ApplyTemplateResult>("/api/v1/templates/apply", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
 }
 
 export interface MediaModelItem {
@@ -289,6 +352,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export interface ProjectSummary {
+  project_id: string
   job_id: string
   name: string
   product_id: string
@@ -318,7 +382,7 @@ export interface AssetItem {
 }
 
 export function createVideoJob(body: CreateJobPayload) {
-  return request<{ job_id: string; status: JobStatus }>("/api/v1/video-jobs", {
+  return request<{ project_id: string; job_id: string; status: JobStatus }>("/api/v1/video-jobs", {
     method: "POST",
     body: JSON.stringify(body),
   })
@@ -332,6 +396,50 @@ export function sendAgentMessage(jobId: string, message: string) {
       body: JSON.stringify({ message }),
     },
   )
+}
+
+export async function streamAgentMessage(
+  jobId: string,
+  message: string,
+  onEvent: (event: AgentStreamEvent) => void,
+) {
+  const response = await fetch(`/api/v1/video-jobs/${jobId}/agent-stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify({ message }),
+    credentials: "include",
+  })
+  if (response.status === 401) {
+    window.dispatchEvent(new Event("boombuble:auth-required"))
+  }
+  if (!response.ok) {
+    const detail = await response.text()
+    throw new Error(detail || `${response.status} ${response.statusText}`)
+  }
+  if (!response.body) throw new Error("Agent 流式响应不可用")
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ""
+  while (true) {
+    const { value, done } = await reader.read()
+    buffer += decoder.decode(value, { stream: !done })
+    const frames = buffer.split("\n\n")
+    buffer = frames.pop() || ""
+    for (const frame of frames) {
+      const data = frame
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trim())
+        .join("")
+      if (!data) continue
+      onEvent(JSON.parse(data) as AgentStreamEvent)
+    }
+    if (done) break
+  }
 }
 
 export function listProjects(limit = 50, offset = 0) {
@@ -361,6 +469,13 @@ export function deleteAsset(assetId: string) {
 
 export function getVideoJob(jobId: string) {
   return request<JobStatusResponse>(`/api/v1/video-jobs/${jobId}`)
+}
+
+export function renameVideoJob(jobId: string, name: string) {
+  return request<JobStatusResponse>(`/api/v1/video-jobs/${jobId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  })
 }
 
 export function getJobArtifacts(jobId: string) {
@@ -534,10 +649,19 @@ export async function uploadProductImages(files: FileList | File[]) {
   const res = await fetch("/api/v1/uploads/images", {
     method: "POST",
     body: form,
+    credentials: "include",
   })
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("boombuble:auth-required"))
+  }
   if (!res.ok) {
     const text = await res.text()
     throw new Error(text || `${res.status} ${res.statusText}`)
   }
-  return res.json() as Promise<{ uris: string[]; count: number }>
+  return res.json() as Promise<{
+    uris: string[]
+    /** Consumable URLs (CDN / API proxy) for LLM / Agent / external APIs. */
+    urls: string[]
+    count: number
+  }>
 }

@@ -4,7 +4,6 @@ import {
   Circle,
   Film,
   Image as ImageIcon,
-  Loader2,
   Mic,
   Package,
   Pause,
@@ -18,6 +17,7 @@ import {
   XCircle,
 } from "lucide-react"
 
+import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { cn } from "@/lib/utils"
 import type { TaskStatus } from "@/lib/api"
 import { isMediaNode, nodeSize } from "@/lib/pipeline"
@@ -52,7 +52,7 @@ function StatusGlyph({ status }: { status: NodeVisualStatus }) {
     return <CheckCircle2 className="size-3.5 text-emerald-500" />
   if (status === "failed") return <XCircle className="size-3.5 text-red-500" />
   if (status === "running" || status === "active")
-    return <Loader2 className="size-3.5 animate-spin text-amber-500" />
+    return <DotMatrixLoader size={3.5} className="text-amber-500" />
   if (status === "skipped")
     return <Circle className="size-3.5 text-slate-400" />
   return <Circle className="size-3.5 text-slate-300" />
@@ -148,7 +148,7 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 bg-black/40 text-muted-foreground">
         <ImageIcon className="size-6 opacity-40" />
-        <span className="text-[9px]">暂无预览</span>
+        <span className="text-[10px]">暂无预览</span>
       </div>
     )
   }
@@ -241,7 +241,7 @@ export function PipelineNodeCard({
       }}
       style={{ left: x, top: y, width: w, height: h }}
       className={cn(
-        "glass-soft absolute flex cursor-grab flex-col overflow-hidden rounded-xl text-left transition active:cursor-grabbing",
+            "glass-node absolute flex cursor-grab flex-col overflow-hidden rounded-md text-left transition active:cursor-grabbing",
         "hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         "touch-none select-none",
         selected && "border-primary ring-2 ring-primary/35 z-10",
@@ -254,10 +254,10 @@ export function PipelineNodeCard({
       <div className="flex shrink-0 items-center gap-1.5 border-b border-white/6 px-2 py-1.5">
         <div
           className={cn(
-            "flex size-6 shrink-0 items-center justify-center rounded-md",
+            "flex size-6 shrink-0 items-center justify-center rounded-full",
             running
               ? "bg-[color:oklch(0.78_0.12_85/0.18)] text-[color:var(--warning)]"
-              : "bg-muted text-muted-foreground",
+              : "bg-primary/15 text-primary",
             ok &&
               "bg-[color:oklch(0.72_0.12_155/0.18)] text-[color:var(--success)]",
             bad && "bg-destructive/15 text-destructive",
@@ -272,7 +272,7 @@ export function PipelineNodeCard({
             </span>
             <StatusGlyph status={status} />
           </div>
-          <p className="truncate text-[9px] text-muted-foreground">
+          <p className="truncate text-[10px] text-muted-foreground">
             {showMedia
               ? message?.includes("模型")
                 ? message
@@ -286,7 +286,7 @@ export function PipelineNodeCard({
         <>
           <MediaBody media={media} />
           <div className="shrink-0 border-t border-white/6 px-2 py-1">
-            <p className="line-clamp-1 text-[9px] text-muted-foreground">
+            <p className="line-clamp-1 text-[10px] text-muted-foreground">
               {message ||
                 (running
                   ? "生成中…"
@@ -310,7 +310,7 @@ export function PipelineNodeCard({
               draggable={false}
             />
           ) : null}
-          <p className="line-clamp-2 min-w-0 flex-1 text-[9px] leading-snug text-muted-foreground">
+          <p className="line-clamp-2 min-w-0 flex-1 text-[10px] leading-snug text-muted-foreground">
             {message ||
               (status === "pending" || status === "idle"
                 ? "等待中"

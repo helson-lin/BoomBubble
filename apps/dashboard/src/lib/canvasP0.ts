@@ -25,12 +25,27 @@ export type FreeNodeRunRecord = {
   remoteUrl?: string | null
   previewKind?: "image" | "video" | "audio" | null
   content?: string | null
+  snapshot?: {
+    schemaVersion?: number
+    fingerprint?: string
+    kind?: string
+    prompt?: string
+    content?: string | null
+    provider?: string | null
+    model?: string | null
+    providerConfigVersion?: number
+    variantCount?: number
+    parameters?: Record<string, unknown>
+    references?: Record<string, unknown>
+    styleLock?: string | null
+  }
 }
 
 export type CanvasP0Node = FreeNode & {
   locked?: boolean
   inputFingerprint?: string
   cacheHit?: boolean
+  cacheSourceRunId?: string | null
   runHistory?: FreeNodeRunRecord[]
 }
 
@@ -46,6 +61,7 @@ const RUNTIME_FIELDS = new Set([
   "selectedVariantId",
   "inputFingerprint",
   "cacheHit",
+  "cacheSourceRunId",
   "runHistory",
 ])
 

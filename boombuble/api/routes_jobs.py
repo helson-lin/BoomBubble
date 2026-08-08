@@ -34,8 +34,10 @@ from boombuble.db.models import (
 from boombuble.logging_setup import get_logger
 from boombuble.orchestrator.canvas import CanvasRevisionConflict, CanvasService
 from boombuble.orchestrator.canvas_estimates import estimate_nodes
+from boombuble.orchestrator.canvas_ports import CanvasGraphValidationError, validate_graph
 from boombuble.orchestrator.canvas_runtime import (
     append_run_history,
+    build_run_snapshot,
     execution_payload,
     node_input_fingerprint,
 )
@@ -43,6 +45,7 @@ from boombuble.orchestrator.dag import parallel_siblings
 from boombuble.orchestrator.service import OrchestratorService
 from boombuble.outbox import dispatch_pending_events, record_task_dispatches
 from boombuble.provider_config import (
+    effective_config,
     get_provider_override,
     provider_runtime_snapshot,
     refresh_provider_overrides,
@@ -646,6 +649,17 @@ async def run_free_node(
 
     canvas = CanvasService(session)
     graph = await canvas.get_graph(jid)
+    try:
+        validate_graph(graph["nodes"], graph["edges"])
+    except CanvasGraphValidationError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "canvas_graph_invalid",
+                "message": "画布连线无效，请修复后再运行",
+                "errors": exc.errors,
+            },
+        ) from exc
     graph_style_lock = graph.get("styleLock")
     target_node = next(
         (item for item in graph["nodes"] if item.get("id") == body.node_id),
@@ -692,6 +706,12 @@ async def run_free_node(
         "text": "llm",
     }[body.kind]
     runtime_provider = provider_runtime_snapshot()[capability]
+    effective_provider = (
+        body.model_provider or (target_node or {}).get("modelProvider")
+        if body.kind in ("gen_image", "gen_video")
+        else body.provider or (target_node or {}).get("provider")
+    ) or runtime_provider.get("provider")
+    selected_provider_config = effective_config(str(effective_provider), capability)
     effective_model = (
         body.image_model or (target_node or {}).get("model") or meta.get("image_model")
         if body.kind == "gen_image"
@@ -700,12 +720,7 @@ async def run_free_node(
         else body.voice or (target_node or {}).get("voice")
         if body.kind == "tts"
         else None
-    ) or runtime_provider.get("model")
-    effective_provider = (
-        body.model_provider or (target_node or {}).get("modelProvider")
-        if body.kind in ("gen_image", "gen_video")
-        else body.provider or (target_node or {}).get("provider")
-    ) or runtime_provider.get("provider")
+    ) or selected_provider_config.get("default_model") or runtime_provider.get("model")
     effective_duration = body.duration_sec or int(
         (target_node or {}).get("durationSec") or job.duration_sec
     )
@@ -714,28 +729,35 @@ async def run_free_node(
         or runtime_provider.get("config_version")
         or 0
     )
-    fingerprint = node_input_fingerprint(
-        execution_payload(
-            kind=body.kind,
-            prompt=body.prompt,
-            content=body.content,
-            model_provider=effective_provider,
-            model=effective_model,
-            variant_count=body.variant_count,
-            parent_uris=parent_uris,
-            parent_artifact_ids=body.parent_artifact_ids,
-            reference_uris=body.reference_uris,
-            style_lock=effective_style_lock,
-            settings={
-                "durationSec": effective_duration if body.kind == "gen_video" else None,
-                "aspectRatio": body.aspect_ratio,
-                "imageSize": body.image_size,
-                "videoResolution": body.video_resolution,
-                "videoMode": body.video_mode,
-                "cameraControl": body.camera_control,
-                "providerConfigVersion": config_version,
-            },
-        )
+    execution_input = execution_payload(
+        kind=body.kind,
+        prompt=body.prompt,
+        content=body.content,
+        model_provider=effective_provider,
+        model=effective_model,
+        variant_count=body.variant_count
+        or int((target_node or {}).get("variantCount") or 1),
+        parent_uris=parent_uris,
+        parent_artifact_ids=body.parent_artifact_ids,
+        reference_uris=body.reference_uris,
+        style_lock=effective_style_lock,
+        settings={
+            "durationSec": effective_duration if body.kind == "gen_video" else None,
+            "aspectRatio": body.aspect_ratio,
+            "imageSize": body.image_size,
+            "videoResolution": body.video_resolution,
+            "videoMode": body.video_mode,
+            "cameraControl": body.camera_control,
+            "providerConfigVersion": config_version,
+        },
+    )
+    fingerprint = node_input_fingerprint(execution_input)
+    run_snapshot = build_run_snapshot(
+        fingerprint=fingerprint,
+        payload=execution_input,
+        provider=effective_provider,
+        model=effective_model,
+        config_version=config_version,
     )
 
     brief = job.product_brief if isinstance(job.product_brief, dict) else {}
@@ -768,9 +790,24 @@ async def run_free_node(
             and target_node.get("inputFingerprint") == fingerprint
             and not body.force
         ):
+            source_run = next(
+                (
+                    item
+                    for item in target_node.get("runHistory") or []
+                    if isinstance(item, dict)
+                    and item.get("inputFingerprint") == fingerprint
+                ),
+                None,
+            )
+            source_run_id = str((source_run or {}).get("id") or "") or None
             await CanvasService(session).upsert_node(
                 jid,
-                {"id": body.node_id, "cacheHit": True, "message": "输入未变化，已复用上次结果"},
+                {
+                    "id": body.node_id,
+                    "cacheHit": True,
+                    "cacheSourceRunId": source_run_id,
+                    "message": "输入未变化，已复用上次结果",
+                },
             )
             return FreeNodeRunResponse(
                 job_id=str(jid),
@@ -778,7 +815,13 @@ async def run_free_node(
                 kind=body.kind,
                 ok=True,
                 message="输入未变化，已复用上次结果",
-                output={"skipped": True, "cache_hit": True, "node": target_node},
+                output={
+                    "skipped": True,
+                    "cache_hit": True,
+                    "cache_source_run_id": source_run_id,
+                    "snapshot": run_snapshot,
+                    "node": target_node,
+                },
                 artifact_ids=list(target_node.get("artifactIds") or []),
             )
         if body.kind == "text":
@@ -854,6 +897,7 @@ async def run_free_node(
                 model=effective_model,
                 config_version=config_version,
                 message=str(exc),
+                snapshot=run_snapshot,
             )
             await CanvasService(session).upsert_node(
                 jid,
@@ -935,7 +979,15 @@ async def run_free_node(
                 "outputUri": v.get("local_uri"),
                 "remoteUrl": v.get("remote_url"),
                 "artifactId": artifact_ids[index] if index < len(artifact_ids) else None,
-                "previewKind": "video" if body.kind == "gen_video" else "image",
+                "previewKind": (
+                    "video"
+                    if body.kind == "gen_video"
+                    else "image"
+                    if body.kind == "gen_image"
+                    else "audio"
+                    if body.kind == "tts"
+                    else None
+                ),
             }
             for index, v in enumerate(output_variants)
             if isinstance(v, dict) and v.get("id")
@@ -955,6 +1007,7 @@ async def run_free_node(
             remote_url=selected_remote_url,
             preview_kind=preview_kind,
             content=str(out.get("text") or "") or None,
+            snapshot=run_snapshot,
         )
         node_patch: dict[str, Any] = {
             "id": body.node_id,
@@ -971,8 +1024,13 @@ async def run_free_node(
             "previewKind": preview_kind,
             "inputFingerprint": fingerprint,
             "cacheHit": False,
+            "cacheSourceRunId": None,
             "runHistory": history,
         }
+        if body.kind == "text":
+            node_patch["content"] = str(
+                out.get("text") or body.content or body.prompt or ""
+            )
         if selected_output_uri:
             # Provider URLs are short-lived signed links. Persist the durable
             # storage URI for previews and keep the remote URL separately.
@@ -1078,6 +1136,11 @@ async def save_free_graph(
                 "expected": exc.expected,
                 "current": exc.actual,
             },
+        ) from exc
+    except CanvasGraphValidationError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "canvas_graph_invalid", "errors": exc.errors},
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1225,10 +1288,20 @@ async def add_free_graph_edge(
     canvas = CanvasService(session)
     try:
         graph = await canvas.add_edge(
-            jid, body.from_, body.to, body.id
+            jid,
+            body.from_,
+            body.to,
+            body.id,
+            body.from_port,
+            body.to_port,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CanvasGraphValidationError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "canvas_graph_invalid", "errors": exc.errors},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return FreeGraphMutationResponse(job_id=job_id, **graph)

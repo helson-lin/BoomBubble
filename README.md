@@ -1,23 +1,34 @@
 # BoomBuble
 
-通用任务 Agent — 用一句话描述目标，由 Agent 理解意图、必要时追问并规划节点；商品营销视频是当前已接入的能力域。
+通用 AI 视频与图片制作平台 — 用户描述目标并提供素材，Agent 自主分析、调用创作能力、检查结果并持续迭代；复杂任务才按需呈现节点计划。
 
-设计文档：`docs/product-video-agent-design.md`  
+Agent 与产品架构：`docs/agent-planner.md`
+商品视频能力域：`docs/product-video-agent-design.md`
 技术选型：`docs/mvp-tech-stack.md`
+Agent 工具清单：`docs/agent-tools.md`
 
 ## 当前进度（骨架）
 
 - [x] 统一 Schema（ProductBrief / Script / Storyboard / Job API）
 - [x] Postgres 表结构 + Alembic 迁移
-- [x] 通用 Planner Agent + 受约束 WorkflowPlan + 动态节点编排
-- [x] Orchestrator 状态机（固定 DAG 作为 legacy fallback）
+- [x] 通用创作 Agent + 可选 WorkflowPlan + 能力调用
+- [x] Orchestrator 状态机（复杂任务执行与 legacy DAG fallback）
 - [x] FastAPI：`POST/GET video-jobs`、artifacts、rerun
-- [x] Arq Worker：Planner Agent 规划后驱动已注册能力 Agent
+- [x] Arq Worker：执行 Agent 选择的已注册图片、视频、文本与音频能力
 - [x] 本地 / S3 存储适配器
 - [x] Script / Compliance / Storyboard 真实 LLM（OpenAI-compatible / 火山方舟）
 - [x] 腾讯云 TTS（精品音色）
 - [x] 火山 Seedream 生图 + Seedance 图生视频
 - [ ] FFmpeg 混流成片 / QA
+
+## 计划列表
+
+- [ ] **镜头控制（生图 / 生视频）**
+  - 在生图、生视频节点配置中增加水平角度、垂直角度和镜头距离控制。
+  - 提供正面、左前 45°、右前 45°、侧面、特写、全身等快捷预设。
+  - 将镜头参数持久化到 `free_graph`，并随节点执行传入后端。
+  - 首期将参数编译为结构化镜头提示词，兼容当前 Seedream / Seedance 链路。
+  - 后续根据模型能力接入原生相机参数，并为生视频增加推近、拉远和环绕等镜头运动。
 
 ## 快速开始
 
@@ -41,11 +52,42 @@ cp .env.example .env
 
 默认使用本地文件存储（`STORAGE_BACKEND=local`），可不依赖 MinIO。
 
+### 对象存储：Cloudflare R2（可切换其他 S3 兼容厂商）
+
+Agent 对话内上传的附件 / 参考图统一走 `get_storage()`。`STORAGE_BACKEND=r2` 时上传到
+Cloudflare R2；S3 兼容协议使得切换厂商（AWS S3 / MinIO / 阿里云 OSS / 腾讯 COS）只需
+修改配置，无需改代码：
+
+```bash
+STORAGE_BACKEND=r2
+R2_ACCOUNT_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+R2_ACCESS_KEY=xxx
+R2_SECRET_KEY=xxx
+R2_BUCKET=boombuble
+```
+
+> R2 的 Access Key 在 Cloudflare 控制台 → R2 → 管理 R2 API 令牌 创建；Bucket 需提前创建。
+> 媒体预览通过 API 代理（`/api/v1/media?uri=...`）拉取，无需配置 R2 公网访问域名。
+
+**R2 自定义域名（公网直出，推荐）**：R2 Bucket → 设置 → 自定义域 绑定域名后设置
+`STORAGE_PUBLIC_BASE_URL`（如 `https://media.example.com`）。此后：
+
+- 上传接口返回 `urls`（`https://media.example.com/<key>`），可直接交给 LLM / Agent / 其他 API
+- 生图/生视频的上游参考图优先走 CDN URL 直传模型（避免 base64 膨胀）
+- `/api/v1/media` 与 artifact 预览对 `s3://` URI 返回 302 跳转到 CDN
+- Agent 上下文的项目素材（`assets.images`）自动转换为可访问 URL 再交给 LLM
+
+未配置时自动回退：API 代理 URL / data URL，功能不受影响。
+
 ### 3. 数据库迁移
 
 ```bash
 alembic upgrade head
 ```
+
+首次登录时，如果 `users` 表为空且提交的账号密码仍匹配 `AUTH_USERNAME` 和 `AUTH_PASSWORD`，API 会创建唯一的初始管理员用户。
+这两个配置只用于初始化，登录校验会读取数据库 `users` 表中的密码哈希；修改环境变量不会自动修改已有用户密码。
+迁移 `003` 会创建 `projects` 表，并把已有的 `video_jobs` 回填为项目及其执行记录；新建工作区时会先创建项目，再创建首个 job。
 
 ### 4. 启动 API 与 Worker
 
@@ -67,9 +109,9 @@ npm run dev
 
 浏览器打开：**http://localhost:5180**
 
-- 新建项目后直接描述任务目标
-- 信息不足时继续回答 Agent 的关键追问
-- 自动轮询 Agent 计划与节点状态
+- 新建项目后直接描述图片或视频创作目标
+- Agent 可直接调用单项能力，也可在信息不足时追问
+- 复杂任务可查看 Agent 计划、节点状态和中间产物
 - 查看 artifacts / 触发 rerun
 - 通过 Vite 代理访问 `/api` → `http://127.0.0.1:8000`
 
@@ -100,7 +142,7 @@ curl -s -X POST http://localhost:8000/api/v1/video-jobs \
   }'
 ```
 
-`product` 可以省略。上面的示例展示的是当前已接入的商品视频能力域；通用任务只需提交 `agent_message`，信息不足时可继续调用：
+`product` 可以省略。上面的示例展示的是当前已接入的商品视频能力域；通用图片或视频任务只需提交 `agent_message`，信息不足时可继续调用：
 
 ```text
 POST /api/v1/video-jobs/{job_id}/agent-messages
@@ -115,7 +157,7 @@ OpenAPI：http://localhost:8000/docs
 boombuble/
   api/              # FastAPI
   orchestrator/     # 状态机 + 动态计划推进
-  agents/           # Planner 与能力 Agent
+  agents/           # 通用创作 Agent、可选 Planner 与能力实现
   schemas/          # Pydantic 契约
   db/               # SQLAlchemy 模型
   storage/          # local / S3

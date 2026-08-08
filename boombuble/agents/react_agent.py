@@ -22,6 +22,18 @@ from boombuble.media.visual_style import (
     infer_style_lock,
     looks_like_character_reference,
 )
+from boombuble.orchestrator.canvas_ports import validate_graph
+from boombuble.orchestrator.canvas_runtime import (
+    append_run_history,
+    build_run_snapshot,
+    execution_payload,
+    node_input_fingerprint,
+)
+from boombuble.provider_config import (
+    effective_config,
+    get_provider_override,
+    provider_runtime_snapshot,
+)
 
 
 class ReactDecision(BaseModel):
@@ -641,14 +653,6 @@ class ReactAgentRuntime:
         if kind not in ("gen_image", "gen_video", "tts", "text"):
             raise ValueError(f"节点类型不可执行: {kind}")
 
-        if not force and self._node_is_complete(node):
-            return {
-                "message": "节点已完成，已跳过重复执行",
-                "skipped": True,
-                "node": node,
-                **graph,
-            }, []
-
         if kind == "gen_video":
             character_nodes = [
                 candidate
@@ -677,7 +681,13 @@ class ReactAgentRuntime:
                         )
                         existing_edges.add(pair)
 
+        # Agent execution shares the same final graph contract as the REST
+        # runner. This catches malformed legacy/local graphs before a provider
+        # request is made.
+        validate_graph(graph["nodes"], graph["edges"])
+
         parent_uris: list[str] = []
+        parent_artifact_ids: list[str] = []
         parent_texts: list[str] = []
         for edge in graph["edges"]:
             if edge.get("to") != node_id:
@@ -755,6 +765,7 @@ class ReactAgentRuntime:
                 else parent.get("artifactIds") or []
             )
             for aid in artifact_ids:
+                parent_artifact_ids.append(str(aid))
                 try:
                     au = uuid.UUID(str(aid))
                 except ValueError:
@@ -780,30 +791,9 @@ class ReactAgentRuntime:
         if not node_prompt and parent_texts and kind in ("tts", "gen_image", "gen_video"):
             node_prompt = parent_texts[0]
 
-        if kind == "text":
-            out = await run_text(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_content,
-            )
-        elif kind == "gen_image":
-            out = await run_gen_image(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_prompt,
-                parent_uris=parent_uris,
-                product_brief=brief,
-                image_model=node.get("model") or self.job_meta.get("image_model"),
-                image_provider=node.get("modelProvider"),
-                aspect_ratio=node.get("aspectRatio"),
-                image_size=node.get("imageSize"),
-                style_lock=node.get("styleLock"),
-                camera_control=node.get("cameraControl"),
-                variant_count=node.get("variantCount") or 1,
-            )
-        elif kind == "gen_video":
+        video_mode = node.get("videoMode") if kind == "gen_video" else None
+        character_parent_count = 0
+        if kind == "gen_video":
             character_parent_count = sum(
                 1
                 for edge in graph["edges"]
@@ -820,13 +810,150 @@ class ReactAgentRuntime:
                     for candidate in graph["nodes"]
                 )
             )
-            video_mode = node.get("videoMode")
             if character_parent_count >= 2 and video_mode in (
                 None,
                 "",
                 "first_frame",
             ):
                 video_mode = "reference"
+
+        capability = {
+            "gen_image": "image",
+            "gen_video": "video",
+            "tts": "tts",
+            "text": "llm",
+        }[kind]
+        runtime_provider = provider_runtime_snapshot()[capability]
+        effective_provider = (
+            str(node.get("modelProvider") or "").strip()
+            if kind in ("gen_image", "gen_video")
+            else str(node.get("provider") or "").strip()
+        ) or str(runtime_provider.get("provider") or "") or None
+        effective_model = (
+            str(node.get("model") or "").strip()
+            if kind in ("gen_image", "gen_video")
+            else str(node.get("voice") or "").strip()
+            if kind == "tts"
+            else None
+        ) or str(
+            self.job_meta.get(
+                "image_model" if kind == "gen_image" else "video_model"
+            )
+            if kind in ("gen_image", "gen_video")
+            else ""
+        ) or str(
+            effective_config(
+                effective_provider or str(runtime_provider.get("provider") or ""),
+                capability,
+            ).get("default_model")
+            or runtime_provider.get("model")
+            or ""
+        ) or None
+        config_version = int(
+            (
+                get_provider_override(effective_provider or "", capability) or {}
+            ).get("version")
+            or runtime_provider.get("config_version")
+            or 0
+        )
+        execution_input = execution_payload(
+            kind=kind,
+            prompt=node_prompt,
+            content=node_content if kind == "text" else None,
+            model_provider=effective_provider,
+            model=effective_model,
+            variant_count=int(node.get("variantCount") or 1),
+            parent_uris=parent_uris,
+            parent_artifact_ids=parent_artifact_ids,
+            reference_uris=[str(item) for item in node.get("referenceUris") or []],
+            style_lock=str(node.get("styleLock") or graph.get("styleLock") or "") or None,
+            settings={
+                "durationSec": node.get("durationSec") if kind == "gen_video" else None,
+                "aspectRatio": node.get("aspectRatio"),
+                "imageSize": node.get("imageSize"),
+                "videoResolution": node.get("videoResolution"),
+                "videoMode": video_mode if kind == "gen_video" else None,
+                "cameraControl": node.get("cameraControl"),
+                "providerConfigVersion": config_version,
+            },
+        )
+        fingerprint = node_input_fingerprint(execution_input)
+        run_snapshot = build_run_snapshot(
+            fingerprint=fingerprint,
+            payload=execution_input,
+            provider=effective_provider,
+            model=effective_model,
+            config_version=config_version,
+        )
+        if (
+            not force
+            and self._node_is_complete(node)
+        ):
+            if not node.get("inputFingerprint"):
+                # Nodes created before deterministic cache metadata existed
+                # remain idempotent, but cannot claim an exact cache match.
+                return {
+                    "message": "节点已完成，已跳过重复执行",
+                    "skipped": True,
+                    "node": node,
+                    **graph,
+                }, []
+            if node.get("inputFingerprint") != fingerprint:
+                pass
+            else:
+                source_run = next(
+                    (
+                        item
+                        for item in node.get("runHistory") or []
+                        if isinstance(item, dict)
+                        and item.get("inputFingerprint") == fingerprint
+                    ),
+                    None,
+                )
+                source_run_id = str((source_run or {}).get("id") or "") or None
+                await canvas.upsert_node(
+                    self.job_id,
+                    {
+                        "id": node_id,
+                        "cacheHit": True,
+                        "cacheSourceRunId": source_run_id,
+                        "message": "输入未变化，已复用上次结果",
+                    },
+                )
+                return {
+                    "message": "输入未变化，已复用上次结果",
+                    "skipped": True,
+                    "cache_hit": True,
+                    "cache_source_run_id": source_run_id,
+                    "snapshot": run_snapshot,
+                    "node": node,
+                    **graph,
+                }, []
+
+        if kind == "text":
+            out = await run_text(
+                job_id=str(self.job_id),
+                version=version,
+                node_id=node_id,
+                prompt=node_content,
+            )
+        elif kind == "gen_image":
+            out = await run_gen_image(
+                job_id=str(self.job_id),
+                version=version,
+                node_id=node_id,
+                prompt=node_prompt,
+                parent_uris=parent_uris,
+                product_brief=brief,
+                image_model=effective_model,
+                image_provider=effective_provider,
+                aspect_ratio=node.get("aspectRatio"),
+                image_size=node.get("imageSize"),
+                style_lock=node.get("styleLock"),
+                camera_control=node.get("cameraControl"),
+                variant_count=node.get("variantCount") or 1,
+            )
+        elif kind == "gen_video":
             out = await run_gen_video(
                 job_id=str(self.job_id),
                 version=version,
@@ -834,8 +961,8 @@ class ReactAgentRuntime:
                 prompt=node_prompt,
                 parent_uris=parent_uris,
                 product_brief=brief,
-                video_model=node.get("model") or self.job_meta.get("video_model"),
-                video_provider=node.get("modelProvider"),
+                video_model=effective_model,
+                video_provider=effective_provider,
                 duration_sec=node.get("durationSec"),
                 aspect_ratio=node.get("aspectRatio"),
                 resolution=node.get("videoResolution"),
@@ -851,8 +978,8 @@ class ReactAgentRuntime:
                 version=version,
                 node_id=node_id,
                 prompt=node_prompt,
-                provider=node.get("provider"),
-                voice=node.get("voice"),
+                provider=effective_provider,
+                voice=effective_model,
             )
 
         # 写回节点状态（产物 uri 供下游节点消费）
@@ -890,6 +1017,45 @@ class ReactAgentRuntime:
             or ""
         )
         selected_remote_url = str(selected_variant.get("remote_url") or remote_url or "") or None
+        persisted_variants = [
+            {
+                "id": str(item.get("id") or ""),
+                "status": "success",
+                "outputUri": item.get("local_uri"),
+                "remoteUrl": item.get("remote_url"),
+                "previewKind": (
+                    "video"
+                    if kind == "gen_video"
+                    else "image"
+                    if kind == "gen_image"
+                    else "audio"
+                    if kind == "tts"
+                    else None
+                ),
+            }
+            for item in variants
+            if isinstance(item, dict) and item.get("id")
+        ]
+        history = append_run_history(
+            node.get("runHistory"),
+            status="success",
+            input_fingerprint=fingerprint,
+            provider=effective_provider,
+            model=effective_model,
+            config_version=config_version,
+            message=str(out.get("message") or ""),
+            variants=persisted_variants,
+            selected_variant_id=selected_variant_id or None,
+            output_uri=selected_output_uri or None,
+            remote_url=selected_remote_url,
+            preview_kind={
+                "gen_image": "image",
+                "gen_video": "video",
+                "tts": "audio",
+            }.get(kind),
+            content=str(out.get("text") or "") or None,
+            snapshot=run_snapshot,
+        )
         patch: dict[str, Any] = {
             # This is a merge update of the node selected by the Agent.  If
             # the id is omitted CanvasService treats the status/output patch
@@ -901,17 +1067,11 @@ class ReactAgentRuntime:
             "message": str(out.get("message") or ""),
             "variantCount": int(node.get("variantCount") or 1),
             "selectedVariantId": selected_variant_id or None,
-            "variants": [
-                {
-                    "id": str(item.get("id") or ""),
-                    "status": "success",
-                    "outputUri": item.get("local_uri"),
-                    "remoteUrl": item.get("remote_url"),
-                    "previewKind": "video" if kind == "gen_video" else "image",
-                }
-                for item in variants
-                if isinstance(item, dict) and item.get("id")
-            ],
+            "variants": persisted_variants,
+            "inputFingerprint": fingerprint,
+            "cacheHit": False,
+            "cacheSourceRunId": None,
+            "runHistory": history,
         }
         if kind == "text":
             # Text body is the actual readable result. Keep prompt separate so

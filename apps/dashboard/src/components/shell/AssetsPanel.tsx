@@ -56,7 +56,7 @@ function CircleBtn({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "glass-soft inline-flex size-9 items-center justify-center rounded-full transition",
+        "glass-soft inline-flex size-9 items-center justify-center rounded-md transition",
         "text-foreground hover:bg-white/10",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         "disabled:pointer-events-none disabled:opacity-40",
@@ -90,6 +90,9 @@ export function AssetsPanel({
 }) {
   const [filter, setFilter] = useState<Filter>("all")
   const [preview, setPreview] = useState<AssetItem | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<AssetItem | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [cols, setCols] = useState<(typeof COL_OPTIONS)[number]>(() => {
     try {
       const raw = localStorage.getItem(COLS_STORAGE_KEY)
@@ -117,6 +120,20 @@ export function AssetsPanel({
   }, [assets, filter])
 
   const assetTotal = Math.max(total, assets.length)
+
+  async function confirmDelete() {
+    if (!deleteTarget?.id || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await onDelete(deleteTarget.id)
+      setDeleteTarget(null)
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -158,7 +175,7 @@ export function AssetsPanel({
 
           {/* Layout columns control */}
           <div
-            className="glass-soft flex items-center gap-0.5 rounded-full p-0.5"
+            className="glass-soft flex items-center gap-0.5 rounded-lg p-0.5"
             title="每行显示数量"
           >
             <span className="flex size-7 items-center justify-center text-muted-foreground">
@@ -195,24 +212,12 @@ export function AssetsPanel({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-6">
-        {uploadError && (
-          <div className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground" role="alert">
-            <span>{uploadError}</span>
-            <button
-              type="button"
-              className="shrink-0 text-[11px] underline underline-offset-2"
-              onClick={() => setUploadError(null)}
-            >
-              关闭
-            </button>
-          </div>
-        )}
         {loading && assets.length === 0 ? (
           <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
             <Loader2 className="mr-2 size-4 animate-spin" />
             加载资产…
           </div>
-        ) : firstUse ? (
+        ) : assets.length === 0 ? (
           <div className="flex min-h-[280px] items-center justify-center">
             <ImageIcon
               aria-label="暂无资产"
@@ -242,7 +247,14 @@ export function AssetsPanel({
                 asset={a}
                 onPreview={() => setPreview(a)}
                 onOpenProject={onOpenProject}
-                onRequestDelete={a.id ? () => { if (window.confirm("确定删除资产「" + a.name + "」吗？")) void onDelete(a.id!) } : undefined}
+                onRequestDelete={
+                  a.id
+                    ? () => {
+                        setDeleteError(null)
+                        setDeleteTarget(a)
+                      }
+                    : undefined
+                }
               />
             ))}
           </div>
@@ -253,7 +265,15 @@ export function AssetsPanel({
         <AssetLightbox
           asset={preview}
           onClose={() => setPreview(null)}
-          onRequestDelete={preview.id ? () => { setPreview(null); if (window.confirm("确定删除资产「" + preview.name + "」吗？")) void onDelete(preview.id!) } : undefined}
+          onRequestDelete={
+            preview.id
+              ? () => {
+                  setPreview(null)
+                  setDeleteError(null)
+                  setDeleteTarget(preview)
+                }
+              : undefined
+          }
           onOpenProject={
             preview.job_id
               ? () => {
@@ -264,6 +284,70 @@ export function AssetsPanel({
               : undefined
           }
         />
+      )}
+
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="删除资产"
+          onClick={() => !deleting && setDeleteTarget(null)}
+        >
+          <div
+            className="glass-deep w-full max-w-sm overflow-hidden rounded-lg border border-white/12 shadow-2xl shadow-black/50"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/8 px-4 py-3">
+              <span className="flex items-center gap-2 text-sm font-semibold">
+                <Trash2 className="size-4 text-destructive" />
+                删除资产
+              </span>
+              <button
+                type="button"
+                title="关闭"
+                aria-label="关闭"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="px-4 py-4">
+              <p className="text-sm leading-relaxed text-foreground">
+                确定删除「{deleteTarget.name}」吗？
+              </p>
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                资产会从资产库隐藏，原始文件不会被物理删除。
+              </p>
+              {deleteError && (
+                <p className="mt-3 text-xs text-destructive" role="alert">
+                  删除失败：{deleteError}
+                </p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-white/8 px-4 py-3">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-md px-3 py-1.5 text-xs text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-destructive/90 disabled:opacity-50"
+              >
+                {deleting && <Loader2 className="size-3 animate-spin" />}
+                {deleting ? "删除中" : "确认删除"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
@@ -287,7 +371,7 @@ function AssetCard({
   return (
     <div
       className={cn(
-        "group flex flex-col overflow-hidden rounded-xl transition",
+        "group flex flex-col overflow-hidden rounded-lg transition",
         "glass-soft hover:border-primary/40",
       )}
     >
@@ -382,7 +466,20 @@ function AssetCard({
             </span>
           </span>
         )}
-        {onRequestDelete && <button type="button" title="删除资产" aria-label="删除资产" onClick={(event) => { event.stopPropagation(); onRequestDelete() }} className="ml-auto flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition hover:bg-destructive/15 hover:text-destructive"><Trash2 className="size-3" /></button>}
+        {onRequestDelete && (
+          <button
+            type="button"
+            title={`删除资产：${a.name}`}
+            aria-label={`删除资产：${a.name}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              onRequestDelete()
+            }}
+            className="ml-auto flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition hover:bg-destructive/15 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Trash2 className="size-3" />
+          </button>
+        )}
       </div>
     </div>
   )
@@ -404,10 +501,12 @@ function AssetLightbox({
   asset,
   onClose,
   onOpenProject,
+  onRequestDelete,
 }: {
   asset: AssetItem
   onClose: () => void
   onOpenProject?: () => void
+  onRequestDelete?: () => void
 }) {
   const isVideo = asset.kind === "video"
   const [mediaFailed, setMediaFailed] = useState(false)
@@ -484,7 +583,7 @@ function AssetLightbox({
               type="button"
               title="浏览器全屏"
               onClick={() => void enterFullscreen()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/15"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/15"
             >
               <Maximize className="size-3.5" />
               全屏
@@ -499,6 +598,17 @@ function AssetLightbox({
             >
               <FolderOpen className="size-3.5" />
               项目
+            </button>
+          )}
+          {onRequestDelete && (
+            <button
+              type="button"
+              title="删除资产"
+              aria-label="删除资产"
+              onClick={onRequestDelete}
+              className="inline-flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-destructive/80"
+            >
+              <Trash2 className="size-3.5" />
             </button>
           )}
           <a

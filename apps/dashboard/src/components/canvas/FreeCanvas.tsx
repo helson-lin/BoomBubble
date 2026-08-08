@@ -3,7 +3,6 @@ import { createPortal } from "react-dom"
 import {
   Film,
   Image as ImageIcon,
-  Loader2,
   Maximize2,
   Pause,
   Play,
@@ -12,8 +11,11 @@ import {
   X,
 } from "lucide-react"
 
+import { InlineTitle } from "@/components/ui/inline-title"
+import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { AutoTextarea } from "@/components/ui/auto-textarea"
 import { Button } from "@/components/ui/button"
+import { Select } from "@/components/ui/select"
 import {
   artifactContentUrl,
   runFreeNode,
@@ -44,9 +46,6 @@ type SpawnMenu = {
   sy: number
   from: string
 }
-
-const fieldSelect =
-  "h-6 w-full cursor-pointer rounded-md border border-white/10 bg-black/40 px-1 text-[9px] text-foreground outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
 
 function FreeEdges({ graph, wire }: { graph: FreeGraph; wire: WireState | null }) {
   const paths: { key: string; d: string; draft?: boolean }[] = []
@@ -196,7 +195,7 @@ function NodeTypeMenu({
 }) {
   return (
     <div
-      className="fixed z-50 w-52 overflow-hidden rounded-xl border border-white/12 bg-[oklch(0.16_0.012_280/0.96)] shadow-2xl backdrop-blur-xl"
+      className="fixed z-50 w-52 overflow-hidden rounded-md border border-white/12 bg-[oklch(0.16_0.012_280/0.96)] shadow-2xl backdrop-blur-xl"
       style={{ left: menu.sx, top: menu.sy }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
@@ -217,7 +216,7 @@ function NodeTypeMenu({
           <button
             key={o.kind}
             type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-white/8"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-white/8"
             onClick={() => onPick(o.kind)}
           >
             <span className="flex size-7 items-center justify-center rounded-md bg-muted">
@@ -286,7 +285,7 @@ function FreeNodeCard({
       data-free-node={node.id}
       style={{ left: node.x, top: node.y, width: FREE_NODE_W, height: FREE_NODE_H }}
       className={cn(
-        "glass-soft absolute flex cursor-grab flex-col overflow-hidden rounded-xl",
+        "glass-soft absolute flex cursor-grab flex-col overflow-hidden rounded-md",
         "touch-none select-none border transition",
         selected && "z-20 border-primary ring-2 ring-primary/35",
         wireActive && "ring-2 ring-primary/50",
@@ -311,9 +310,11 @@ function FreeNodeCard({
         <div className="flex size-5 items-center justify-center rounded-md bg-muted text-muted-foreground">
           <Icon className="size-3" />
         </div>
-        <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">
-          {node.title}
-        </span>
+        <InlineTitle
+          value={node.title}
+          onRename={(title) => onChange(node.id, { title })}
+          className="min-w-0 flex-1 text-[11px] font-semibold"
+        />
         {node.previewUrl && (
           <button
             type="button"
@@ -394,7 +395,7 @@ function FreeNodeCard({
         ) : (
           <div className="flex size-full flex-col items-center justify-center gap-1 text-muted-foreground">
             <Icon className="size-6 opacity-35" />
-            <span className="text-[9px]">
+            <span className="text-[10px]">
               {node.kind === "gen_video" ? "需上游生图" : "待生成"}
             </span>
           </div>
@@ -419,52 +420,38 @@ function FreeNodeCard({
       {/* Params + prompt + run */}
       <div className="shrink-0 space-y-1 border-t border-white/6 p-1.5" data-no-drag>
         <div className="grid grid-cols-2 gap-1">
-          <select
+          <Select
             value={node.model || models[0]?.id || ""}
-            onChange={(e) => onChange(node.id, { model: e.target.value })}
-            className={fieldSelect}
-            title="模型"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {(models.length
+            onChange={(v) => onChange(node.id, { model: v })}
+            options={(models.length
               ? models
               : [{ id: node.model || "", label: node.model || "默认" }]
-            ).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-          <select
+            ).map((m) => ({ value: m.id, label: m.label }))}
+            title="模型"
+            ariaLabel="模型"
+          />
+          <Select
             value={node.aspectRatio || "9:16"}
-            onChange={(e) => onChange(node.id, { aspectRatio: e.target.value })}
-            className={fieldSelect}
+            onChange={(v) => onChange(node.id, { aspectRatio: v })}
+            options={ASPECT_OPTIONS.map((a) => ({
+              value: a.id,
+              label: a.label,
+            }))}
             title="比例"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {ASPECT_OPTIONS.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
+            ariaLabel="画面比例"
+          />
         </div>
         {node.kind === "gen_video" && (
-          <select
+          <Select
             value={String(node.durationSec || 10)}
-            onChange={(e) =>
-              onChange(node.id, { durationSec: Number(e.target.value) })
-            }
-            className={fieldSelect}
+            onChange={(v) => onChange(node.id, { durationSec: Number(v) })}
+            options={DURATION_OPTIONS.map((d) => ({
+              value: String(d),
+              label: `${d}s`,
+            }))}
             title="时长"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {DURATION_OPTIONS.map((d) => (
-              <option key={d} value={d}>
-                {d}s
-              </option>
-            ))}
-          </select>
+            ariaLabel="时长"
+          />
         )}
         <AutoTextarea
           value={node.prompt}
@@ -481,21 +468,21 @@ function FreeNodeCard({
           type="button"
           size="sm"
           className="h-6 w-full gap-1 text-[10px]"
-          disabled={running || !node.prompt.trim()}
+          disabled={running || !(node.kind === "text" ? node.content ?? node.prompt : node.prompt).trim()}
           onClick={(e) => {
             e.stopPropagation()
             onRun(node.id)
           }}
         >
           {running ? (
-            <Loader2 className="size-3 animate-spin" />
+            <DotMatrixLoader size={3} />
           ) : (
             <Play className="size-3" />
           )}
           {running ? "运行中" : "运行"}
         </Button>
         {node.message && (
-          <p className="line-clamp-1 text-[9px] text-muted-foreground">
+          <p className="line-clamp-1 text-[10px] text-muted-foreground">
             {node.message}
           </p>
         )}
@@ -513,6 +500,8 @@ export function FreeCanvas({
   videoModel,
   imageModels = [],
   videoModels = [],
+  imageChannels = [],
+  videoChannels = [],
 }: {
   jobId: string
   artifacts: ArtifactOut[]
@@ -522,6 +511,8 @@ export function FreeCanvas({
   videoModel?: string
   imageModels?: MediaModelItem[]
   videoModels?: MediaModelItem[]
+  imageChannels?: { id: string; label: string }[]
+  videoChannels?: { id: string; label: string }[]
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -589,7 +580,12 @@ export function FreeCanvas({
         x: 48 + g.nodes.length * 36,
         y: 48 + (g.nodes.length % 3) * 40,
       },
-      { imageModel, videoModel },
+      {
+        imageModel,
+        videoModel,
+        imageProvider: imageChannels[0]?.id,
+        videoProvider: videoChannels[0]?.id,
+      },
     )
     persist({ ...g, nodes: [...g.nodes, n] })
     setSelected(n.id)
@@ -679,7 +675,12 @@ export function FreeCanvas({
     const n = createFreeNode(
       kind,
       { x: spawnMenu.x, y: spawnMenu.y },
-      { imageModel, videoModel },
+      {
+        imageModel,
+        videoModel,
+        imageProvider: imageChannels[0]?.id,
+        videoProvider: videoChannels[0]?.id,
+      },
     )
     const g = graphRef.current
     const next: FreeGraph = {
@@ -698,6 +699,18 @@ export function FreeCanvas({
     const g0 = graphRef.current
     const node = g0.nodes.find((n) => n.id === id)
     if (!node || !jobId) return
+    if (node.kind === "tts" || node.kind === "text" || node.kind === "task") {
+      updateNode(id, {
+        status: "failed",
+        message:
+          node.kind === "tts"
+            ? "TTS 节点暂不支持独立运行"
+            : node.kind === "text"
+              ? "文本节点为数据节点，不可独立运行"
+            : "任务节点由 Agent 编排执行",
+      })
+      return
+    }
     updateNode(id, { status: "running", message: "运行中…" })
     // Parents from latest graph after status patch
     const g = graphRef.current
@@ -718,12 +731,29 @@ export function FreeCanvas({
         node_id: id,
         kind: node.kind,
         prompt: node.prompt,
+        force: true,
         parent_uris,
         parent_artifact_ids,
         image_model: node.kind === "gen_image" ? node.model : imageModel,
         video_model: node.kind === "gen_video" ? node.model : videoModel,
+        model_provider:
+          node.kind === "gen_image" || node.kind === "gen_video"
+            ? node.modelProvider
+            : undefined,
         duration_sec: node.durationSec,
         aspect_ratio: node.aspectRatio || "9:16",
+        style_lock: node.styleLock || g.styleLock,
+        image_size: node.imageSize,
+        video_resolution: node.videoResolution,
+        video_mode: node.videoMode,
+        camera_control: node.cameraControl
+          ? {
+              horizontal_angle: node.cameraControl.horizontalAngle,
+              vertical_angle: node.cameraControl.verticalAngle,
+              distance: node.cameraControl.distance,
+              preset: node.cameraControl.preset,
+            }
+          : undefined,
       })
       const out = res.output || {}
       let previewUrl: string | null = null
@@ -805,12 +835,12 @@ export function FreeCanvas({
   return (
     <div className="relative size-full">
       <div className="absolute left-3 top-3 z-30 flex flex-wrap items-center gap-1.5">
-        <div className="glass-soft flex items-center gap-1 rounded-full p-1">
+        <div className="glass-soft flex items-center gap-1 rounded-lg p-1">
           <Button
             type="button"
             size="sm"
             variant="ghost"
-            className="h-8 gap-1 rounded-full px-2.5 text-xs"
+            className="h-8 gap-1 rounded-md px-2.5 text-xs"
             onClick={() => addNode("gen_image")}
           >
             <Plus className="size-3.5" />
@@ -821,7 +851,7 @@ export function FreeCanvas({
             type="button"
             size="sm"
             variant="ghost"
-            className="h-8 gap-1 rounded-full px-2.5 text-xs"
+            className="h-8 gap-1 rounded-md px-2.5 text-xs"
             onClick={() => addNode("gen_video")}
           >
             <Plus className="size-3.5" />
@@ -880,9 +910,11 @@ export function FreeCanvas({
               onChange={updateNode}
               onPreview={(node) => {
                 if (!node.previewUrl) return
+                // Audio plays inline on the card — lightbox is image/video only.
+                if (node.previewKind === "audio") return
                 setLightbox({
                   url: node.previewUrl,
-                  kind: node.previewKind || "image",
+                  kind: node.previewKind === "video" ? "video" : "image",
                   title: node.title,
                 })
               }}

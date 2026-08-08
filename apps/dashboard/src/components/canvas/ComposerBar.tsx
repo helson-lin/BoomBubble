@@ -1,131 +1,126 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react";
 import {
   Bot,
-  ChevronDown,
-  ChevronUp,
+  ArrowUp,
+  CheckCircle2,
+  Circle,
+  Expand,
+  GripHorizontal,
   ImagePlus,
   Loader2,
+  Minimize2,
   Minus,
-  Send,
   SlidersHorizontal,
-  X,
-} from "lucide-react"
+  Sparkles,
+  Video,
+  XCircle,
+} from "lucide-react";
 
-import { AutoTextarea } from "@/components/ui/auto-textarea"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { cn } from "@/lib/utils"
+import { AutoTextarea } from "@/components/ui/auto-textarea";
+import { Button } from "@/components/ui/button";
+import { MarkdownText } from "@/components/ui/markdown";
+import { ReferenceStack } from "@/components/ui/reference-stack";
+import { mediaUriUrl } from "@/lib/api";
+import type { TaskStatus } from "@/lib/api";
+import type { AgentStreamEvent } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+/** One capability the Agent selected/executed, merged with its task status. */
+export type AgentToolCall = {
+  task_name: string;
+  label: string;
+  status: TaskStatus | "planned";
+  reason?: string;
+  message?: string | null;
+  error?: string | null;
+};
+
+export type ChatMsg =
+  | { role: "user" | "assistant"; text: string; streaming?: boolean }
+  | {
+      role: "tool";
+      label: string;
+      status: AgentToolCall["status"];
+      text: string;
+    }
+  | {
+      role: "trace";
+      id: string;
+      label: string;
+      status: AgentToolCall["status"];
+      text: string;
+      details?: string;
+    };
+
+function toolStatusIcon(status: AgentToolCall["status"]) {
+  switch (status) {
+    case "running":
+      return <Loader2 className="size-3 animate-spin text-primary" />;
+    case "success":
+      return <CheckCircle2 className="size-3 text-[color:var(--success)]" />;
+    case "failed":
+      return <XCircle className="size-3 text-destructive" />;
+    case "skipped":
+      return <Minus className="size-3 text-muted-foreground/50" />;
+    default:
+      return <Circle className="size-3 text-muted-foreground/40" />;
+  }
+}
 
 export type ComposerForm = {
-  product_id: string
-  product_name: string
-  price: string
-  category: string
-  selling_points: string
-  pain_points: string
-  target_audience: string
-  images: string
-  platform: string
-  style: string
-  template_id: string
-  hook_type: string
-  image_model: string
-  video_model: string
-  duration_sec: string
-  variant_count: string
-  tts_enabled: boolean
-  cta: string
-  discount_text: string
-}
+  product_id: string;
+  product_name: string;
+  price: string;
+  category: string;
+  selling_points: string;
+  pain_points: string;
+  target_audience: string;
+  images: string;
+  platform: string;
+  style: string;
+  template_id: string;
+  hook_type: string;
+  image_model: string;
+  video_model: string;
+  duration_sec: string;
+  variant_count: string;
+  tts_enabled: boolean;
+  cta: string;
+  discount_text: string;
+};
 
-export type TemplateOption = {
-  id: string
-  label: string
-  best_use?: string
-}
+const DOCK_KEY = "boombuble.composer.dock";
+const DOCK_SIDE_KEY = "boombuble.composer.dock-side";
+const DOCK_Y_KEY = "boombuble.composer.dock-y";
+type DockSide = "left" | "right";
+const DEFAULT_DOCK_Y = 76;
 
-export type HookOption = {
-  id: string
-  zh?: string
-}
-
-export type ModelOption = {
-  id: string
-  label: string
-  best_for?: string
-}
-
-const FALLBACK_IMAGE_MODELS: ModelOption[] = [
-  { id: "doubao-seedream-5-0-lite-260128", label: "Seedream 5.0 Lite" },
-  { id: "doubao-seedream-5-0-260128", label: "Seedream 5.0" },
-  { id: "doubao-seedream-4-0-250828", label: "Seedream 4.0" },
-]
-
-const FALLBACK_VIDEO_MODELS: ModelOption[] = [
-  { id: "doubao-seedance-2-0-mini-260615", label: "Seedance 2.0 Mini" },
-  { id: "doubao-seedance-1-5-pro-251215", label: "Seedance 1.5 Pro" },
-  { id: "doubao-seedance-1-0-pro-250528", label: "Seedance 1.0 Pro" },
-]
-
-const DOCK_KEY = "boombuble.composer.dock"
-
-/** Shared control surface inside the glass dock (inputs / selects align). */
-const field =
-  "h-8 w-full rounded-md border border-input bg-black/25 px-2.5 text-xs shadow-none " +
-  "placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring " +
-  "disabled:cursor-not-allowed disabled:opacity-50"
-
-const fieldSelect = cn(
-  field,
-  "cursor-pointer appearance-none bg-[length:12px] bg-[right_0.5rem_center] bg-no-repeat pr-7",
-  // subtle chevron via CSS — works without extra icon dependency on select
-  "[background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a8a8b3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")]",
-)
-
-const fieldText =
-  "w-full rounded-md border border-input bg-black/25 px-2.5 py-1.5 text-xs leading-snug shadow-none " +
-  "placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring " +
-  "disabled:cursor-not-allowed disabled:opacity-50"
-
-const fieldLabel =
-  "text-[10px] font-medium leading-none text-muted-foreground"
-
-const iconBtn =
-  "size-8 shrink-0 rounded-md border border-input bg-black/25 text-foreground " +
-  "hover:bg-white/8 hover:text-foreground"
-
-function withCurrent(
-  options: ModelOption[],
-  current: string,
-  fallback: ModelOption[],
-): ModelOption[] {
-  const base = options.length ? options : fallback
-  if (!current) return base
-  if (base.some((o) => o.id === current)) return base
-  return [{ id: current, label: current }, ...base]
-}
-
-function shortLabel(label: string, max = 14) {
-  if (label.length <= max) return label
-  return label.slice(0, max - 1) + "…"
-}
-
-function Field({
+function QuickChip({
+  icon,
   label,
-  children,
-  className,
+  onClick,
+  active = false,
 }: {
-  label: string
-  children: React.ReactNode
-  className?: string
+  icon: React.ReactNode;
+  label: string;
+  onClick?: () => void;
+  active?: boolean;
 }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-1", className)}>
-      <Label className={fieldLabel}>{label}</Label>
-      {children}
-    </div>
-  )
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11px] transition",
+        active
+          ? "border-primary/35 bg-primary/10 text-foreground"
+          : "border-white/8 bg-white/[0.035] text-muted-foreground hover:border-white/15 hover:bg-white/[0.07] hover:text-foreground",
+      )}
+    >
+      {icon}
+      {label}
+    </button>
+  );
 }
 
 export function ComposerBar({
@@ -136,668 +131,782 @@ export function ComposerBar({
   busy,
   uploading,
   error,
-  templates = [],
-  hooks = [],
-  imageModels = [],
-  videoModels = [],
   agentStatus,
   agentReply,
   agentQuestions = [],
-  onDockOpenChange,
+  agentQuestionOptions = [],
+  streamEvent,
+  toolCalls = [],
 }: {
-  form: ComposerForm
-  onChange: <K extends keyof ComposerForm>(key: K, value: ComposerForm[K]) => void
-  onSend: (message: string) => void
-  onUpload: (files: FileList) => void
-  busy: boolean
-  uploading: boolean
-  error: string | null
-  templates?: TemplateOption[]
-  hooks?: HookOption[]
-  imageModels?: ModelOption[]
-  videoModels?: ModelOption[]
-  agentStatus?: string | null
-  agentReply?: string | null
-  agentQuestions?: string[]
-  onDockOpenChange?: (open: boolean) => void
+  form: ComposerForm;
+  onChange: <K extends keyof ComposerForm>(
+    key: K,
+    value: ComposerForm[K],
+  ) => void;
+  onSend: (message: string) => void;
+  onUpload: (files: FileList) => void;
+  busy: boolean;
+  uploading: boolean;
+  error: string | null;
+  agentStatus?: string | null;
+  agentReply?: string | null;
+  agentQuestions?: string[];
+  agentQuestionOptions?: string[];
+  streamEvent?: { sequence: number; event: AgentStreamEvent } | null;
+  toolCalls?: AgentToolCall[];
 }) {
   const [open, setOpen] = useState(() => {
     try {
-      const v = localStorage.getItem(DOCK_KEY)
-      if (v === "0") return false
-      if (v === "1") return true
+      const v = localStorage.getItem(DOCK_KEY);
+      if (v === "0") return false;
+      if (v === "1") return true;
     } catch {
       /* ignore */
     }
-    return true
-  })
-  const [more, setMore] = useState(false)
-  const [draft, setDraft] = useState("")
-  const [messages, setMessages] = useState<
-    { role: "assistant" | "user"; text: string }[]
-  >([
-    {
-      role: "assistant",
-      text: "你好，我是通用 Agent。告诉我你想完成什么即可；如果信息不足，我会主动追问，再为你设计合适的流程。",
-    },
-  ])
-  const fileRef = useRef<HTMLInputElement>(null)
+    return true;
+  });
+  const [expanded, setExpanded] = useState(false);
+  const [dockSide, setDockSide] = useState<DockSide>(() => {
+    try {
+      return localStorage.getItem(DOCK_SIDE_KEY) === "left" ? "left" : "right";
+    } catch {
+      return "right";
+    }
+  });
+  const [dockY, setDockY] = useState(() => {
+    try {
+      const value = Number(localStorage.getItem(DOCK_Y_KEY));
+      return Number.isFinite(value) ? value : DEFAULT_DOCK_Y;
+    } catch {
+      return DEFAULT_DOCK_Y;
+    }
+  });
+  const [dragPosition, setDragPosition] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [previewUri, setPreviewUri] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const answerRef = useRef<HTMLTextAreaElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const toolEventSeenRef = useRef<Record<string, string>>({});
+  const composerRef = useRef<HTMLDivElement>(null);
+  const dragPositionRef = useRef<{ x: number; y: number } | null>(null);
+  const dragListenersRef = useRef<{
+    move: (event: PointerEvent) => void;
+    up: (event: PointerEvent) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    if (toolCalls.length === 0) return;
+    const seen = toolEventSeenRef.current;
+    const events: ChatMsg[] = [];
+    for (const call of toolCalls) {
+      if (call.status === "planned" || call.status === "pending") {
+        seen[call.task_name] = call.status;
+        continue;
+      }
+      if (seen[call.task_name] === call.status) continue;
+      seen[call.task_name] = call.status;
+      events.push({
+        role: "tool",
+        label: call.label,
+        status: call.status,
+        text:
+          call.status === "running"
+            ? call.reason
+              ? `正在调用：${call.reason}`
+              : "正在调用…"
+            : call.status === "failed"
+              ? call.error || "执行失败"
+              : call.message || (call.status === "skipped" ? "已跳过" : "完成"),
+      });
+    }
+    if (events.length) setMessages((prev) => [...prev, ...events]);
+  }, [toolCalls]);
+
+  useEffect(() => {
+    if (!streamEvent) return;
+    const event = streamEvent.event;
+    if (event.type === "message.start") {
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", text: "", streaming: true },
+      ]);
+      return;
+    }
+    if (event.type === "message.delta") {
+      setMessages((prev) => {
+        const next = [...prev];
+        const last = next.at(-1);
+        if (last?.role === "assistant" && last.streaming) {
+          next[next.length - 1] = {
+            ...last,
+            text: last.text + (event.delta || ""),
+          };
+        } else {
+          next.push({
+            role: "assistant",
+            text: event.delta || "",
+            streaming: true,
+          });
+        }
+        return next;
+      });
+      return;
+    }
+    if (event.type === "message.done") {
+      setMessages((prev) => {
+        const next = [...prev];
+        const last = next.at(-1);
+        if (last?.role === "assistant" && last.streaming) {
+          next[next.length - 1] = {
+            role: "assistant",
+            text: event.message || last.text,
+          };
+        }
+        return next;
+      });
+      return;
+    }
+    if (event.type === "trace" || event.type === "tool.call") {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "trace",
+          id: event.id || `trace-${streamEvent.sequence}`,
+          label:
+            event.type === "tool.call"
+              ? event.label || event.name || "调用能力"
+              : event.stage === "observe"
+                ? "观察"
+                : "决策",
+          status: event.type === "tool.call" ? "running" : "success",
+          text: event.summary || "",
+          details: event.arguments
+            ? JSON.stringify(event.arguments, null, 2)
+            : undefined,
+        },
+      ]);
+      return;
+    }
+    if (event.type === "tool.result") {
+      setMessages((prev) => {
+        const id = event.id || `trace-${streamEvent.sequence}`;
+        const existing = prev.findIndex(
+          (message) => message.role === "trace" && message.id === id,
+        );
+        const trace: ChatMsg = {
+          role: "trace",
+          id,
+          label: event.label || event.name || "能力结果",
+          status: event.status === "failed" ? "failed" : "success",
+          text: event.summary || "调用完成",
+          details: event.output
+            ? JSON.stringify(event.output, null, 2)
+            : undefined,
+        };
+        if (existing < 0) return [...prev, trace];
+        const next = [...prev];
+        next[existing] = trace;
+        return next;
+      });
+    }
+  }, [streamEvent]);
+
+  useEffect(() => {
+    if (agentQuestions.length > 0 && !busy) answerRef.current?.focus();
+  }, [agentQuestions, busy]);
+
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, agentReply, agentQuestions, agentStatus, busy]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DOCK_KEY, open ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [open]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DOCK_SIDE_KEY, dockSide);
+    } catch {
+      /* ignore */
+    }
+  }, [dockSide]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DOCK_Y_KEY, String(dockY));
+    } catch {
+      /* ignore */
+    }
+  }, [dockY]);
+
+  useEffect(() => {
+    return () => {
+      const listeners = dragListenersRef.current;
+      if (!listeners) return;
+      window.removeEventListener("pointermove", listeners.move);
+      window.removeEventListener("pointerup", listeners.up);
+      window.removeEventListener("pointercancel", listeners.up);
+    };
+  }, []);
 
   const imageList = form.images
     .split("\n")
     .map((s) => s.trim())
-    .filter(Boolean)
-
-  const imgOpts = withCurrent(
-    imageModels,
-    form.image_model,
-    FALLBACK_IMAGE_MODELS,
-  )
-  const vidOpts = withCurrent(
-    videoModels,
-    form.video_model,
-    FALLBACK_VIDEO_MODELS,
-  )
-  const tplOpts = templates.length
-    ? templates
-    : [
-        { id: "faceless_ugc", label: "无脸 UGC" },
-        { id: "gadget_demo", label: "数码演示" },
-        { id: "problem_solution", label: "痛点解决" },
-      ]
-
-  const tplLabel =
-    tplOpts.find((t) => t.id === form.template_id)?.label || form.template_id
+    .filter(Boolean);
+  const hasConversation = Boolean(
+    messages.length || agentReply || agentQuestions.length || toolCalls.length,
+  );
+  const showStarters = expanded || !hasConversation;
+  const statusText = error || agentStatus || (busy ? "Agent 正在处理…" : "");
 
   function submitMessage() {
-    const message = draft.trim()
-    if (!message || busy) return
-    setMessages((prev) => [...prev, { role: "user", text: message }])
-    setDraft("")
-    onSend(message)
+    const message = draft.trim();
+    if (!message || busy) return;
+    setMessages((prev) => [...prev, { role: "user", text: message }]);
+    setDraft("");
+    onSend(message);
   }
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(DOCK_KEY, open ? "1" : "0")
-    } catch {
-      /* ignore */
+  function applyStarter(text: string) {
+    setDraft((current) => current.trim() || text);
+    requestAnimationFrame(() => answerRef.current?.focus());
+  }
+
+  function rootRect() {
+    const root = composerRef.current?.closest(".app-shell");
+    return (
+      root?.getBoundingClientRect() ?? {
+        left: 0,
+        top: 0,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      }
+    );
+  }
+
+  function stopDragging(event?: PointerEvent) {
+    const listeners = dragListenersRef.current;
+    if (listeners) {
+      window.removeEventListener("pointermove", listeners.move);
+      window.removeEventListener("pointerup", listeners.up);
+      window.removeEventListener("pointercancel", listeners.up);
+      dragListenersRef.current = null;
     }
-    onDockOpenChange?.(open)
-  }, [open, onDockOpenChange])
+    const rect = rootRect();
+    const finalPosition = dragPositionRef.current;
+    const finalX = finalPosition?.x ?? 0;
+    const panelWidth =
+      composerRef.current?.getBoundingClientRect().width ?? 368;
+    const pointerX = event?.clientX ?? rect.left + finalX + panelWidth / 2;
+    setDockSide(pointerX - rect.left < rect.width / 2 ? "left" : "right");
+    if (finalPosition) setDockY(finalPosition.y);
+    dragPositionRef.current = null;
+    setDragPosition(null);
+    setDragging(false);
+  }
+
+  function startDragging(event: React.PointerEvent<HTMLDivElement>) {
+    if (expanded || event.button !== 0 || !composerRef.current) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, input, textarea, select, a")) return;
+
+    event.preventDefault();
+    const panel = composerRef.current.getBoundingClientRect();
+    const offsetX = event.clientX - panel.left;
+    const offsetY = event.clientY - panel.top;
+    const panelWidth = panel.width;
+    const panelHeight = panel.height;
+
+    const updatePosition = (clientX: number, clientY: number) => {
+      const currentRoot = rootRect();
+      const x = Math.max(
+        8,
+        Math.min(
+          currentRoot.width - panelWidth - 8,
+          clientX - currentRoot.left - offsetX,
+        ),
+      );
+      const y = Math.max(
+        8,
+        Math.min(
+          currentRoot.height - panelHeight - 8,
+          clientY - currentRoot.top - offsetY,
+        ),
+      );
+      const position = { x, y };
+      dragPositionRef.current = position;
+      setDragPosition(position);
+    };
+
+    const move = (moveEvent: PointerEvent) => {
+      updatePosition(moveEvent.clientX, moveEvent.clientY);
+    };
+    const up = (upEvent: PointerEvent) => stopDragging(upEvent);
+    dragListenersRef.current = { move, up };
+    setDragging(true);
+    updatePosition(event.clientX, event.clientY);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
 
   if (!open) {
     return (
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-3">
+      <div
+        className={cn(
+          "pointer-events-none absolute bottom-4 z-30",
+          dockSide === "left" ? "left-4" : "right-4",
+        )}
+      >
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className={cn(
-            "glass-deep pointer-events-auto flex max-w-md items-center gap-2 rounded-full px-3.5 py-2",
-            "border border-white/10 shadow-lg shadow-black/30 transition",
-            "hover:border-primary/35 hover:bg-white/[0.06]",
-          )}
-          title="展开 Agent 对话"
+          className="glass-deep pointer-events-auto flex size-12 items-center justify-center rounded-full border border-white/10 shadow-lg shadow-black/30 transition hover:scale-105 hover:border-primary/35 hover:bg-white/[0.06] active:scale-95"
+          title="展开创作 Agent"
+          aria-label="展开创作 Agent"
         >
-          <ChevronUp className="size-3.5 shrink-0 text-primary" />
-          <span className="text-xs font-medium">Agent 对话</span>
-          <span className="max-w-[12rem] truncate text-[11px] text-muted-foreground">
-            告诉我目标，我来设计流程
-          </span>
-          <span className="hidden text-[10px] text-muted-foreground/80 sm:inline">
-            · {imageList.length} 图 · {shortLabel(tplLabel, 10)}
-          </span>
-          {busy && (
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+          {busy ? (
+            <Loader2 className="size-5 animate-spin text-primary" />
+          ) : (
+            <Bot className="size-5 text-primary" />
           )}
         </button>
       </div>
-    )
+    );
   }
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-3 pt-6">
+    <>
       <div
+        ref={composerRef}
         className={cn(
-          "glass-deep pointer-events-auto mx-auto max-w-2xl overflow-hidden rounded-2xl",
-          "border border-white/10 shadow-xl shadow-black/25",
+          "pointer-events-none absolute z-30",
+          expanded
+            ? "inset-3"
+            : "h-[min(42rem,calc(100%-5rem))] w-[min(23rem,92vw)]",
+          dragging && "z-40",
+          !dragging &&
+            !expanded &&
+            "transition-[left,right,top] duration-200 ease-out",
         )}
+        style={
+          dragging && dragPosition
+            ? { left: dragPosition.x, top: dragPosition.y, right: "auto" }
+            : expanded
+              ? undefined
+              : {
+                  left: dockSide === "left" ? 12 : "auto",
+                  right: dockSide === "right" ? 12 : "auto",
+                  top: dockY,
+                }
+        }
       >
-        {/* Toolbar */}
-        <div className="flex h-8 items-center justify-between gap-2 border-b border-white/6 px-2.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-semibold tracking-tight">
+        <div
+          className={cn(
+            "glass-deep pointer-events-auto flex flex-col overflow-visible rounded-xl border border-white/15 shadow-2xl shadow-black/35",
+            expanded ? "h-full w-full" : "h-full w-[min(23rem,92vw)]",
+          )}
+        >
+          {/* Drag the title area to move; releasing snaps to the nearest side. */}
+          <div
+            className={cn(
+              "flex shrink-0 items-center justify-between gap-2 border-b border-white/6 px-3 py-1.5 select-none touch-none sm:px-4",
+              expanded
+                ? "cursor-default"
+                : dragging
+                  ? "cursor-grabbing"
+                  : "cursor-grab",
+            )}
+            onPointerDown={startDragging}
+            title={expanded ? undefined : "拖动后吸附到左侧或右侧"}
+          >
+            <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-foreground/85">
+              <GripHorizontal className="size-3.5 text-muted-foreground/70" />
               <Bot className="size-3.5 text-primary" />
-              Agent 对话
+              创作 Agent
             </span>
-            <span className="truncate text-[10px] text-muted-foreground">
-              目标理解 → 必要追问 → 规划节点 · {imageList.length} 图 · 自动选择能力
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => setMore((v) => !v)}
-              className={cn(
-                "flex h-6 items-center gap-0.5 rounded-md px-1.5 text-[10px] transition",
-                more
-                  ? "bg-white/10 text-foreground"
-                  : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
-              )}
-              title="补充可选上下文"
-            >
-              <SlidersHorizontal className="size-3" />
-              上下文
-              {more ? (
-                <ChevronDown className="size-3" />
-              ) : (
-                <ChevronUp className="size-3" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMore(false)
-                setOpen(false)
-              }}
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/5 hover:text-foreground"
-              title="收起对话条"
-              aria-label="收起"
-            >
-              <Minus className="size-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Advanced fields */}
-        {more && (
-          <div className="grid max-h-44 gap-2 overflow-y-auto border-b border-white/6 px-2.5 py-2 sm:grid-cols-3">
-            <Field label="商品名称">
-              <Input
-                value={form.product_name}
-                onChange={(e) => onChange("product_name", e.target.value)}
-                className={field}
-              />
-            </Field>
-            <Field label="商品 ID">
-              <Input
-                value={form.product_id}
-                onChange={(e) => onChange("product_id", e.target.value)}
-                className={field}
-              />
-            </Field>
-            <Field label="价格">
-              <Input
-                value={form.price}
-                onChange={(e) => onChange("price", e.target.value)}
-                className={field}
-              />
-            </Field>
-            <Field label="类目">
-              <Input
-                value={form.category}
-                onChange={(e) => onChange("category", e.target.value)}
-                className={field}
-              />
-            </Field>
-            <Field label="平台">
-              <Input
-                value={form.platform}
-                onChange={(e) => onChange("platform", e.target.value)}
-                className={field}
-              />
-            </Field>
-            <Field label="时长 (秒)">
-              <Input
-                type="number"
-                min={15}
-                max={30}
-                value={form.duration_sec}
-                onChange={(e) => onChange("duration_sec", e.target.value)}
-                className={field}
-              />
-            </Field>
-            <Field label="开场钩子">
-              <select
-                value={form.hook_type}
-                onChange={(e) => onChange("hook_type", e.target.value)}
-                className={fieldSelect}
-                aria-label="开场钩子"
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setExpanded((value) => !value)}
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground"
+                title={expanded ? "还原窗口" : "展开 Agent"}
+                aria-label={expanded ? "还原窗口" : "展开 Agent"}
               >
-                {(hooks.length
-                  ? hooks
-                  : [
-                      { id: "problem", zh: "痛点" },
-                      { id: "curiosity", zh: "好奇" },
-                      { id: "result", zh: "结果" },
-                      { id: "demo", zh: "演示" },
-                      { id: "contrarian", zh: "反转" },
-                    ]
-                ).map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.id}
-                    {h.zh ? ` · ${h.zh.slice(0, 12)}` : ""}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <div className="flex items-end gap-2 pb-1">
-              <input
-                id="tts-compact"
-                type="checkbox"
-                checked={form.tts_enabled}
-                onChange={(e) => onChange("tts_enabled", e.target.checked)}
-                className="size-3.5 accent-primary"
-              />
-              <Label
-                htmlFor="tts-compact"
-                className="cursor-pointer text-[11px] leading-none"
+                {expanded ? (
+                  <Minimize2 className="size-3.5" />
+                ) : (
+                  <Expand className="size-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground"
+                title="收起 Agent"
+                aria-label="收起 Agent"
               >
-                外部 TTS
-              </Label>
+                <Minus className="size-3.5" />
+              </button>
             </div>
-            <Field label="痛点（每行）" className="sm:col-span-2">
-              <AutoTextarea
-                value={form.pain_points}
-                onChange={(e) => onChange("pain_points", e.target.value)}
-                minRows={1}
-                maxRows={5}
-                className={fieldText}
-                placeholder="出差带宽不够…"
-              />
-            </Field>
-            <Field label="CTA">
-              <Input
-                value={form.cta}
-                onChange={(e) => onChange("cta", e.target.value)}
-                className={field}
-              />
-            </Field>
-            <Field label="视频模板">
-              <select
-                value={form.template_id}
-                onChange={(e) => {
-                  onChange("template_id", e.target.value)
-                  onChange("style", e.target.value)
-                }}
-                title="视频模板"
-                aria-label="视频模板"
-                className={fieldSelect}
-              >
-                {tplOpts.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="图片模型">
-              <select
-                value={form.image_model}
-                onChange={(e) => onChange("image_model", e.target.value)}
-                title="图片模型"
-                aria-label="图片模型"
-                className={fieldSelect}
-              >
-                {imgOpts.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="视频模型">
-              <select
-                value={form.video_model}
-                onChange={(e) => onChange("video_model", e.target.value)}
-                title="视频模型"
-                aria-label="视频模型"
-                className={fieldSelect}
-              >
-                {vidOpts.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="卖点（每行一条）" className="sm:col-span-3">
-              <AutoTextarea
-                value={form.selling_points}
-                onChange={(e) => onChange("selling_points", e.target.value)}
-                minRows={1}
-                maxRows={4}
-                className={fieldText}
-                placeholder="例如：USB-C 供电、轻便、静音"
-              />
-            </Field>
-          </div>
-        )}
-
-        {/* Agent conversation surface */}
-        <div className="flex flex-col gap-2 px-2.5 py-2">
-          <div className="max-h-36 space-y-2 overflow-y-auto px-0.5 py-0.5">
-            {messages.map((message, index) => (
-              <div
-                key={`${message.role}-${index}`}
-                className={cn(
-                  "flex items-start gap-2 text-xs leading-relaxed",
-                  message.role === "user" && "justify-end",
-                )}
-              >
-                {message.role === "assistant" && (
-                  <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-                    <Bot className="size-3" />
-                  </span>
-                )}
-                <p
-                  className={cn(
-                    "max-w-[85%] rounded-xl px-3 py-2",
-                    message.role === "assistant"
-                      ? "bg-white/[0.05] text-muted-foreground"
-                      : "bg-primary text-primary-foreground",
-                  )}
-                >
-                  {message.text}
-                </p>
-              </div>
-            ))}
-            {agentReply && (
-              <div className="flex items-start gap-2 text-xs leading-relaxed">
-                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <Bot className="size-3" />
-                </span>
-                <p className="max-w-[85%] rounded-xl bg-white/[0.05] px-3 py-2 text-muted-foreground">
-                  {agentReply}
-                </p>
-              </div>
-            )}
-            {agentQuestions.length > 0 && (
-              <div className="flex items-start gap-2 text-xs leading-relaxed">
-                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <Bot className="size-3" />
-                </span>
-                <div className="max-w-[85%] rounded-xl bg-white/[0.05] px-3 py-2 text-muted-foreground">
-                  <p className="mb-1">请补充这些关键信息：</p>
-                  <ol className="list-decimal space-y-0.5 pl-4">
-                    {agentQuestions.map((question) => (
-                      <li key={question}>{question}</li>
-                    ))}
-                  </ol>
-                </div>
-              </div>
-            )}
-            {(agentStatus || busy) && (
-              <div className="flex items-start gap-2 text-xs leading-relaxed">
-                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <Bot className="size-3" />
-                </span>
-                <p className="max-w-[85%] rounded-xl bg-white/[0.05] px-3 py-2 text-muted-foreground">
-                  {agentStatus || "正在读取基础信息并规划节点…"}
-                </p>
-              </div>
-            )}
           </div>
 
-          {(imageList.length > 0 || uploading) && (
-            <div className="flex shrink-0 flex-wrap content-start gap-1 border-t border-white/6 pt-2">
-              {imageList.slice(0, 4).map((url, i) => (
-                <div
-                  key={`${url}-${i}`}
-                  className="group relative size-8 overflow-hidden rounded-md border border-input bg-muted"
-                >
-                  {url.startsWith("http") || url.startsWith("/") ? (
-                    <img src={url} alt="" className="size-full object-cover" />
-                  ) : (
-                    <div className="flex size-full items-center justify-center text-[8px] text-muted-foreground">
-                      {i + 1}
+          {/* Starters disappear after the first turn; history and input take priority. */}
+          {showStarters && (
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/8 px-3 py-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden">
+              <QuickChip
+                icon={<Sparkles className="size-4 text-primary" />}
+                label="生成图片"
+                onClick={() => applyStarter("生成一张图片：")}
+              />
+              <QuickChip
+                icon={<Video className="size-4" />}
+                label="生成视频"
+                onClick={() => applyStarter("生成一段视频：")}
+              />
+              <QuickChip
+                icon={<Bot className="size-4" />}
+                label="分析素材"
+                onClick={() =>
+                  applyStarter("分析这些素材，并告诉我适合怎么创作：")
+                }
+              />
+            </div>
+          )}
+
+          {/* Keep only a compact, scrollable trace in the docked state. */}
+          {hasConversation && (
+            <div
+              ref={logRef}
+              className={cn(
+                "space-y-1.5 overflow-y-auto px-4 pt-2.5 sm:px-5",
+                expanded ? "shrink-0 max-h-[35%]" : "min-h-0 flex-1",
+              )}
+            >
+              {messages.map((message, index) =>
+                message.role === "trace" ? (
+                  <details
+                    key={`${message.id}-${index}`}
+                    className="group rounded-md bg-white/[0.025] px-2.5 py-1.5 text-[10px] text-muted-foreground"
+                  >
+                    <summary className="flex cursor-pointer list-none items-center gap-2">
+                      {toolStatusIcon(message.status)}
+                      <span className="font-medium text-foreground/75">
+                        {message.label}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {message.text}
+                      </span>
+                      {message.details && (
+                        <span className="text-muted-foreground/50">详情</span>
+                      )}
+                    </summary>
+                    {message.details && (
+                      <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap border-t border-white/6 pt-2 font-mono text-[9px] leading-relaxed text-muted-foreground/80">
+                        {message.details}
+                      </pre>
+                    )}
+                  </details>
+                ) : message.role === "tool" ? (
+                  <div
+                    key={`tool-${index}`}
+                    className="flex items-center gap-2 text-[11px] text-muted-foreground"
+                  >
+                    {toolStatusIcon(message.status)}
+                    <span className="font-medium text-foreground/80">
+                      {message.label}
+                    </span>
+                    <span className="truncate">{message.text}</span>
+                  </div>
+                ) : (
+                  <div
+                    key={`${message.role}-${index}`}
+                    className={cn(
+                      "flex text-xs",
+                      message.role === "user" ? "justify-end" : "justify-start",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "max-w-[82%] rounded-lg px-3 py-2 leading-relaxed",
+                        message.role === "user"
+                          ? "rounded-br-sm bg-primary/12 text-foreground"
+                          : "rounded-bl-sm bg-white/[0.055] text-foreground/85",
+                      )}
+                    >
+                      <MarkdownText text={message.text || "…"} />
+                    </div>
+                  </div>
+                ),
+              )}
+              {agentReply &&
+                !messages.some(
+                  (message) =>
+                    message.role === "assistant" && message.text === agentReply,
+                ) && (
+                  <div className="flex gap-2 text-xs">
+                    {/*<span className="shrink-0 text-[10px] font-semibold text-muted-foreground/55">Agent</span>*/}
+                    <MarkdownText
+                      text={agentReply}
+                      className="min-w-0 leading-relaxed text-muted-foreground"
+                    />
+                  </div>
+                )}
+              {agentQuestions.length > 0 && (
+                <div className="pb-1">
+                  <p className="text-xs leading-relaxed text-foreground/90">
+                    {agentQuestions[0]}
+                  </p>
+                  {agentQuestionOptions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {agentQuestionOptions.map((option) => (
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() => {
+                            setDraft(option);
+                            answerRef.current?.focus();
+                          }}
+                          className={cn(
+                            "rounded-md border px-2.5 py-1.5 text-left text-[11px] transition",
+                            draft === option
+                              ? "border-primary/40 bg-primary/10 text-foreground"
+                              : "border-white/10 bg-white/[0.035] text-muted-foreground hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground",
+                          )}
+                          title="选择后可编辑，发送才会确认"
+                        >
+                          {option}
+                        </button>
+                      ))}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    className="absolute inset-0 flex items-center justify-center bg-black/55 text-white opacity-0 transition group-hover:opacity-100"
-                    onClick={() => {
-                      const next = imageList
-                        .filter((_, j) => j !== i)
-                        .join("\n")
-                      onChange("images", next)
-                    }}
-                    title="移除"
-                  >
-                    <X className="size-3" />
-                  </button>
-                </div>
-              ))}
-              {imageList.length > 4 && (
-                <span className="self-center text-[9px] text-muted-foreground">
-                  +{imageList.length - 4}
-                </span>
-              )}
-              {uploading && (
-                <div className="flex size-8 items-center justify-center rounded-md border border-dashed border-input">
-                  <Loader2 className="size-3 animate-spin text-muted-foreground" />
+                  <p className="mt-1.5 text-[10px] text-muted-foreground/65">
+                    选择一个答案或自行输入，发送后确认
+                  </p>
                 </div>
               )}
             </div>
           )}
 
-          <div className="flex items-end gap-1.5">
-            <AutoTextarea
-              placeholder="描述你想完成的任务，例如：帮我整理这份会议记录…"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              minRows={2}
-              maxRows={4}
-              className={fieldText}
-              disabled={busy}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault()
-                  submitMessage()
-                }
-              }}
-            />
-
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files?.length) onUpload(e.target.files)
-                e.target.value = ""
-              }}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className={iconBtn}
-              title="上传商品图"
-              disabled={uploading || busy}
-              onClick={() => fileRef.current?.click()}
-            >
-              <ImagePlus className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              onClick={submitMessage}
-              disabled={busy || !draft.trim()}
-              className="h-8 shrink-0 gap-1 rounded-md px-3 text-xs"
-            >
-              {busy ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Send className="size-3.5" />
-              )}
-              规划
-            </Button>
-          </div>
-          <p className="text-[10px] text-muted-foreground/70">
-            ⌘/Ctrl + Enter 发送 · 细节不足时 Agent 会继续追问
-          </p>
-
-          {/* Legacy primary controls intentionally removed: Agent owns planning. */}
-          {/*
-            {(imageList.length > 0 || uploading) && (
-              <div className="flex shrink-0 flex-wrap content-start gap-1 pt-0.5">
-                {imageList.slice(0, 4).map((url, i) => (
-                  <div
-                    key={`${url}-${i}`}
-                    className="group relative size-8 overflow-hidden rounded-md border border-input bg-muted"
-                  >
-                    {url.startsWith("http") || url.startsWith("/") ? (
-                      <img
-                        src={url}
-                        alt=""
-                        className="size-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex size-full items-center justify-center text-[8px] text-muted-foreground">
-                        {i + 1}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className="absolute inset-0 flex items-center justify-center bg-black/55 text-white opacity-0 transition group-hover:opacity-100"
-                      onClick={() => {
-                        const next = imageList
-                          .filter((_, j) => j !== i)
-                          .join("\n")
-                        onChange("images", next)
-                      }}
-                      title="移除"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </div>
-                ))}
-                {imageList.length > 4 && (
-                  <span className="self-center text-[9px] text-muted-foreground">
-                    +{imageList.length - 4}
-                  </span>
-                )}
-                {uploading && (
-                  <div className="flex size-8 items-center justify-center rounded-md border border-dashed border-input">
-                    <Loader2 className="size-3 animate-spin text-muted-foreground" />
-                  </div>
-                )}
+          {more && (
+            <div className="grid shrink-0 grid-cols-1 gap-2 border-t border-white/8 px-6 py-3 text-[11px] sm:grid-cols-3 sm:px-8">
+              <div className="rounded-lg border border-white/8 bg-white/[0.025] px-3 py-2 text-muted-foreground">
+                <span className="mr-2 text-foreground/80">参考素材</span>
+                {imageList.length ? `${imageList.length} 项` : "未添加"}
               </div>
-            )}
-
-            <Input
-              placeholder="商品名称"
-              value={form.product_name}
-              onChange={(e) => onChange("product_name", e.target.value)}
-              className={cn(field, "min-w-0 flex-1")}
-            />
-
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files?.length) onUpload(e.target.files)
-                e.target.value = ""
-              }}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className={iconBtn}
-              title="上传商品图"
-              disabled={uploading || busy}
-              onClick={() => fileRef.current?.click()}
-            >
-              <ImagePlus className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              onClick={onSend}
-              disabled={busy || !form.product_name.trim()}
-              className="h-8 shrink-0 gap-1 rounded-md px-3 text-xs"
-            >
-              {busy ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Send className="size-3.5" />
-              )}
-              生成
-            </Button>
-          </div>
-
-            Model / template controls removed.
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-            <select
-              value={form.template_id}
-              onChange={(e) => {
-                onChange("template_id", e.target.value)
-                onChange("style", e.target.value)
-              }}
-              title="视频模板"
-              aria-label="视频模板"
-              className={fieldSelect}
-            >
-              {tplOpts.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={form.image_model}
-              onChange={(e) => onChange("image_model", e.target.value)}
-              title="图片模型"
-              aria-label="图片模型"
-              className={fieldSelect}
-            >
-              {imgOpts.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={form.video_model}
-              onChange={(e) => onChange("video_model", e.target.value)}
-              title="视频模型"
-              aria-label="视频模型"
-              className={fieldSelect}
-            >
-              {vidOpts.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          Selling points control removed.
-          <AutoTextarea
-            placeholder="卖点（每行一条）· ⌘/Ctrl+Enter 发送"
-            value={form.selling_points}
-            onChange={(e) => onChange("selling_points", e.target.value)}
-            minRows={2}
-            maxRows={10}
-            className={fieldText}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault()
-                onSend()
-              }
-            }}
-          />
-          */}
-
-          {error && (
-            <p className="line-clamp-2 text-[10px] text-destructive">{error}</p>
+              <div className="rounded-lg border border-white/8 bg-white/[0.025] px-3 py-2 text-muted-foreground">
+                <span className="mr-2 text-foreground/80">能力调用</span>
+                {toolCalls.length ? `${toolCalls.length} 项` : "尚未调用"}
+              </div>
+              <div className="rounded-lg border border-white/8 bg-white/[0.025] px-3 py-2 text-muted-foreground">
+                <span className="mr-2 text-foreground/80">状态</span>
+                {agentStatus || "等待你的目标"}
+              </div>
+            </div>
           )}
+
+          {/* Bordered input field pinned to the bottom of the panel; attachment
+            button, attachment previews and the send button all live inside. */}
+          <div
+            className={cn(
+              "mt-auto flex min-h-0 flex-col px-4 pb-3 pt-1 sm:px-5",
+              expanded && "flex-1",
+            )}
+          >
+            <div
+              className={cn(
+                "relative flex flex-col overflow-visible rounded-xl border border-white/12 bg-black/25 transition focus-within:border-primary/45",
+                expanded ? "min-h-0 flex-1" : "",
+              )}
+            >
+              {/* Attachment previews start at the top-left of the border. */}
+              {(imageList.length > 0 || uploading) && (
+                <div className="flex shrink-0 items-start gap-2 overflow-visible px-2.5 pt-2 pb-1">
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    disabled={uploading || busy}
+                    className="flex size-9 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 bg-white/[0.04] text-[9px] text-muted-foreground transition hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40"
+                    title="添加参考图"
+                    aria-label="添加参考图"
+                  >
+                    <ImagePlus className="size-3.5 text-primary" />
+                    <span>参考</span>
+                  </button>
+                  <ReferenceStack
+                    size="sm"
+                    references={imageList.slice(0, 5).map((uri, index) => ({
+                      id: `composer:${index}:${uri}`,
+                      source: uri,
+                      url: mediaUriUrl(uri),
+                      label: `参考图 ${index + 1}`,
+                      removable: true,
+                    }))}
+                    onPreview={(reference) =>
+                      setPreviewUri(reference.source || reference.url)
+                    }
+                    onRemove={(reference) => {
+                      if (!reference.source) return;
+                      onChange(
+                        "images",
+                        imageList
+                          .filter((uri) => uri !== reference.source)
+                          .join("\n"),
+                      );
+                    }}
+                  />
+                  {imageList.length > 5 && (
+                    <span className="self-center text-[10px] text-muted-foreground">
+                      +{imageList.length - 5}
+                    </span>
+                  )}
+                  {uploading && (
+                    <Loader2 className="m-2 size-4 animate-spin text-muted-foreground" />
+                  )}
+                </div>
+              )}
+
+              <AutoTextarea
+                ref={answerRef}
+                placeholder={
+                  agentQuestions.length > 0
+                    ? "回答 Agent 的追问，或继续补充你的目标…"
+                    : "描述你想完成的任务，例如：帮我整理这份会议记录，输出行动项和负责人…"
+                }
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                minRows={expanded ? 8 : 2}
+                maxRows={expanded ? 18 : 10}
+                className={cn(
+                  "resize-none border-none bg-transparent px-3 py-2 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/55 focus-visible:outline-none focus-visible:ring-0",
+                  expanded ? "min-h-0 flex-1 text-base" : "min-h-12",
+                )}
+                disabled={busy}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    submitMessage();
+                  }
+                }}
+              />
+
+              {/* Bottom row: attach / config on the left, send on the right. */}
+              <div className="flex shrink-0 items-center justify-between gap-2 px-2.5 pb-2 pt-1">
+                <div className="flex min-w-0 items-center gap-1">
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files?.length) onUpload(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    disabled={uploading || busy}
+                    className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-foreground/90 transition hover:bg-white/8 disabled:opacity-40"
+                    title="添加参考素材"
+                  >
+                    <ImagePlus className="size-3.5 text-primary" />
+                    参考素材
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMore((value) => !value)}
+                    className={cn(
+                      "flex size-7 shrink-0 items-center justify-center rounded-lg transition",
+                      more
+                        ? "bg-white/10 text-foreground"
+                        : "text-muted-foreground hover:bg-white/8 hover:text-foreground",
+                    )}
+                    title="查看配置摘要"
+                    aria-label="查看配置摘要"
+                  >
+                    <SlidersHorizontal className="size-3.5" />
+                  </button>
+                  {statusText && (
+                    <span
+                      className={cn(
+                        "max-w-40 truncate text-[10px]",
+                        error ? "text-destructive" : "text-muted-foreground/70",
+                      )}
+                      title={statusText}
+                      aria-live="polite"
+                    >
+                      {statusText}
+                      {busy && !error && (
+                        <span className="ml-1 inline-block h-2 w-px animate-pulse bg-primary" />
+                      )}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  onClick={submitMessage}
+                  disabled={busy || !draft.trim()}
+                  size="icon"
+                  className="size-9 shrink-0 rounded-lg bg-foreground text-background shadow-lg shadow-black/20 hover:bg-white disabled:bg-white/20 disabled:text-white/35"
+                  aria-label={
+                    busy
+                      ? "Agent 处理中"
+                      : agentQuestions.length > 0
+                        ? "回答 Agent"
+                        : "发送给 Agent"
+                  }
+                  title={
+                    busy
+                      ? "Agent 处理中"
+                      : agentQuestions.length > 0
+                        ? "回答 Agent"
+                        : "发送给 Agent"
+                  }
+                >
+                  {busy ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <ArrowUp className="size-4" />
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
-  )
+
+      {/* Click-to-preview lightbox for uploaded references / attachments. */}
+      {previewUri && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+          onClick={() => setPreviewUri(null)}
+        >
+          <img
+            src={
+              previewUri.startsWith("http") || previewUri.startsWith("/")
+                ? previewUri
+                : mediaUriUrl(previewUri)
+            }
+            alt="参考图预览"
+            className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
+    </>
+  );
 }

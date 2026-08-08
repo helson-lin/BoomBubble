@@ -23,6 +23,10 @@ from boombuble.media.visual_style import (
     has_explicit_style_lock,
     looks_like_character_reference,
 )
+from boombuble.orchestrator.canvas_ports import (
+    CanvasGraphValidationError,
+    normalize_graph_edges,
+)
 
 NODE_KINDS = ("gen_image", "gen_video", "tts", "text")
 MAX_GRAPH_REVISIONS = 30
@@ -108,6 +112,7 @@ def _canonical_node(node: dict[str, Any]) -> dict[str, Any]:
         "locked",
         "inputFingerprint",
         "cacheHit",
+        "cacheSourceRunId",
         "runHistory",
     ):
         if node.get(field) is not None:
@@ -146,6 +151,7 @@ _RUNTIME_NODE_FIELDS = {
     "selectedVariantId",
     "inputFingerprint",
     "cacheHit",
+    "cacheSourceRunId",
     "runHistory",
 }
 
@@ -222,9 +228,17 @@ class CanvasService:
                 node.setdefault("videoResolution", "720p")
                 node.setdefault("durationSec", 10)
             nodes.append(node)
+        raw_edges = [e for e in graph.get("edges") or [] if isinstance(e, dict)]
+        try:
+            normalized_edges = normalize_graph_edges(nodes, raw_edges)
+        except CanvasGraphValidationError:
+            # Keep malformed legacy edges readable so an administrator can
+            # remove or repair them. Any new save or execution still performs
+            # strict validation and will return the structured errors.
+            normalized_edges = raw_edges
         return {
             "nodes": nodes,
-            "edges": [e for e in graph.get("edges") or [] if isinstance(e, dict)],
+            "edges": normalized_edges,
             "styleLock": str(
                 graph.get("styleLock") or graph.get("style_lock") or ""
             ).strip()
@@ -256,7 +270,8 @@ class CanvasService:
         current_revision = await self._project_revision(job)
         if base_revision is not None and base_revision != current_revision:
             raise CanvasRevisionConflict(base_revision, current_revision)
-        graph: dict[str, Any] = {"nodes": nodes, "edges": edges}
+        normalized_edges = normalize_graph_edges(nodes, edges)
+        graph: dict[str, Any] = {"nodes": nodes, "edges": normalized_edges}
         if resolved_style_lock:
             graph["styleLock"] = resolved_style_lock
         previous_graph = self._graph_of(job)
@@ -269,7 +284,7 @@ class CanvasService:
         await self._persist_normalized_graph(
             job,
             nodes,
-            edges,
+            normalized_edges,
             resolved_style_lock,
             revision=next_revision,
         )
@@ -338,6 +353,8 @@ class CanvasService:
                     client_id=str(edge.get("id") or ""),
                     from_node_id=str(edge.get("from") or ""),
                     to_node_id=str(edge.get("to") or ""),
+                    from_port=str(edge.get("fromPort") or "") or None,
+                    to_port=str(edge.get("toPort") or "") or None,
                 )
             )
 
@@ -399,7 +416,21 @@ class CanvasService:
             raise LookupError("canvas version not found")
         nodes = [dict(item.config_json or {}) for item in row.nodes]
         edges = [
-            {"id": item.client_id, "from": item.from_node_id, "to": item.to_node_id}
+            {
+                "id": item.client_id,
+                "from": item.from_node_id,
+                "to": item.to_node_id,
+                **(
+                    {"fromPort": item.from_port}
+                    if getattr(item, "from_port", None)
+                    else {}
+                ),
+                **(
+                    {"toPort": item.to_port}
+                    if getattr(item, "to_port", None)
+                    else {}
+                ),
+            }
             for item in row.edges
         ]
         return await self.replace_graph(
@@ -482,19 +513,40 @@ class CanvasService:
                     "id": edge_id,
                     "from": str(edge.get("from") or ""),
                     "to": str(edge.get("to") or ""),
+                    **(
+                        {"fromPort": str(edge.get("fromPort") or edge.get("from_port"))}
+                        if edge.get("fromPort") or edge.get("from_port")
+                        else {}
+                    ),
+                    **(
+                        {"toPort": str(edge.get("toPort") or edge.get("to_port"))}
+                        if edge.get("toPort") or edge.get("to_port")
+                        else {}
+                    ),
                 }
             )
+        normalized_canon_edges = normalize_graph_edges(canon_nodes, canon_edges)
         for node_id, previous_node in previous_by_id.items():
             if not previous_node.get("locked"):
                 continue
             old_incident = {
-                (str(edge.get("from")), str(edge.get("to")))
+                (
+                    str(edge.get("from")),
+                    str(edge.get("to")),
+                    str(edge.get("fromPort") or ""),
+                    str(edge.get("toPort") or ""),
+                )
                 for edge in previous_graph["edges"]
                 if edge.get("from") == node_id or edge.get("to") == node_id
             }
             new_incident = {
-                (str(edge.get("from")), str(edge.get("to")))
-                for edge in canon_edges
+                (
+                    str(edge.get("from")),
+                    str(edge.get("to")),
+                    str(edge.get("fromPort") or ""),
+                    str(edge.get("toPort") or ""),
+                )
+                for edge in normalized_canon_edges
                 if edge.get("from") == node_id or edge.get("to") == node_id
             }
             if old_incident != new_incident:
@@ -502,7 +554,7 @@ class CanvasService:
         return await self._commit_graph(
             job,
             canon_nodes,
-            canon_edges,
+            normalized_canon_edges,
             style_lock=resolved_style_lock,
             base_revision=base_revision,
         )
@@ -672,7 +724,13 @@ class CanvasService:
         return await self._commit_graph(job, nodes, edges)
 
     async def add_edge(
-        self, job_id: uuid.UUID, from_id: str, to_id: str, edge_id: str | None = None
+        self,
+        job_id: uuid.UUID,
+        from_id: str,
+        to_id: str,
+        edge_id: str | None = None,
+        from_port: str | None = None,
+        to_port: str | None = None,
     ) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
         graph = self._graph_of(job)
@@ -695,6 +753,8 @@ class CanvasService:
                 "id": edge_id or f"e_{from_id}_{to_id}",
                 "from": from_id,
                 "to": to_id,
+                **({"fromPort": from_port} if from_port else {}),
+                **({"toPort": to_port} if to_port else {}),
             },
         ]
         return await self._commit_graph(job, graph["nodes"], edges)

@@ -12,6 +12,8 @@ from boombuble.orchestrator.canvas_estimates import estimate_nodes
 from boombuble.orchestrator.canvas_runtime import (
     MAX_NODE_RUN_HISTORY,
     append_run_history,
+    build_run_snapshot,
+    execution_payload,
     node_input_fingerprint,
     sanitize_run_message,
 )
@@ -128,6 +130,36 @@ def test_fingerprint_is_key_order_independent_and_changes_with_upstream_output()
     assert node_input_fingerprint(first) != node_input_fingerprint(changed)
 
 
+def test_fingerprint_ignores_rotating_signed_query_parameters():
+    first = execution_payload(
+        kind="gen_image",
+        prompt="same",
+        content=None,
+        model_provider="volcengine",
+        model="seedream-1",
+        variant_count=1,
+        parent_uris=["https://cdn.example/image.png?signature=one&expires=1"],
+        parent_artifact_ids=[],
+        reference_uris=[],
+        style_lock=None,
+        settings={},
+    )
+    second = execution_payload(
+        kind=first["kind"],
+        prompt=first["prompt"],
+        content=first["content"],
+        model_provider=first["modelProvider"],
+        model=first["model"],
+        variant_count=first["variantCount"],
+        parent_uris=["https://cdn.example/image.png?signature=two&expires=2"],
+        parent_artifact_ids=first["parentArtifactIds"],
+        reference_uris=first["referenceUris"],
+        style_lock=first["styleLock"],
+        settings=first["settings"],
+    )
+    assert node_input_fingerprint(first) == node_input_fingerprint(second)
+
+
 def test_run_history_is_sanitized_latest_first_and_bounded():
     history = []
     for index in range(MAX_NODE_RUN_HISTORY + 5):
@@ -153,6 +185,79 @@ def test_run_message_redacts_common_credentials():
     assert "sk-example123456" not in sanitized
     assert "topsecret" not in sanitized
     assert sanitized.count("[REDACTED]") >= 3
+
+
+@pytest.mark.parametrize(
+    "message,secrets",
+    [
+        (
+            '{"api_key":"sk-secret123456","SecretId":"AKIDEXAMPLE123",'
+            '"SecretKey":"topsecret","Authorization":"Bearer token-value"}',
+            ("sk-secret123456", "AKIDEXAMPLE123", "topsecret", "token-value"),
+        ),
+        (
+            "api-key=plain-key Secret ID: sid-value secret_key=skey-value",
+            ("plain-key", "sid-value", "skey-value"),
+        ),
+    ],
+)
+def test_run_message_redacts_structured_credentials(message, secrets):
+    sanitized = sanitize_run_message(message)
+    for secret in secrets:
+        assert secret not in sanitized
+
+
+def test_run_snapshot_redacts_credentials_inside_prompt_and_content():
+    snapshot = build_run_snapshot(
+        fingerprint="fingerprint-credentials",
+        payload={
+            "kind": "text",
+            "prompt": "Authorization: Bearer token-value",
+            "content": "api_key=sk-example123456",
+            "variantCount": 1,
+            "settings": {},
+        },
+        provider=None,
+        model=None,
+        config_version=0,
+    )
+    assert "token-value" not in str(snapshot)
+    assert "sk-example123456" not in str(snapshot)
+
+
+def test_run_snapshot_is_secret_free_and_keeps_provider_config_version():
+    payload = {
+        "kind": "gen_image",
+        "prompt": "角色设定图",
+        "content": None,
+        "variantCount": 2,
+        "parentUris": ["https://cdn.example/image.png?signature=secret"],
+        "parentArtifactIds": ["artifact-1"],
+        "referenceUris": ["s3://bucket/reference.png"],
+        "styleLock": "写实",
+        "settings": {"imageSize": "1024x1024", "providerConfigVersion": 7},
+    }
+    snapshot = build_run_snapshot(
+        fingerprint="fingerprint-1",
+        payload=payload,
+        provider="volcengine",
+        model="seedream-1",
+        config_version=7,
+    )
+
+    assert snapshot["providerConfigVersion"] == 7
+    assert snapshot["references"]["parentUris"] == ["https://cdn.example/image.png"]
+    assert "signature=secret" not in str(snapshot)
+
+    history = append_run_history(
+        [],
+        status="success",
+        input_fingerprint="fingerprint-1",
+        provider="volcengine",
+        model="seedream-1",
+        snapshot=snapshot,
+    )
+    assert history[0]["snapshot"]["fingerprint"] == "fingerprint-1"
 
 
 def test_history_keeps_generic_tts_and_text_restore_fields():
