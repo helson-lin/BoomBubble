@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -76,6 +76,83 @@ async def test_agent_stream_reuses_canvas_projects(monkeypatch, work_mode):
     assert response.headers["cache-control"] == "no-cache, no-transform"
     assert response.headers["x-accel-buffering"] == "no"
     assert routes_jobs.AGENT_STREAM_DELTA_INTERVAL_SECONDS > 0
+    await response.body_iterator.aclose()
+
+
+async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
+    project_id = uuid.uuid4()
+    conversation = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=project_id,
+        updated_at=datetime.now(UTC),
+    )
+    job = SimpleNamespace(
+        meta={"work_mode": "free"},
+        project_id=project_id,
+        trace_id=str(uuid.uuid4()),
+        product_brief={},
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[conversation, -1]),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+        add=MagicMock(),
+        add_all=MagicMock(),
+        commit=AsyncMock(),
+    )
+    merged: dict[str, object] = {}
+
+    class FakeCanvasService:
+        def __init__(self, _session):
+            pass
+
+        async def merge_job_meta(self, _job_id, updater, **_kwargs):
+            merged.update(updater(dict(job.meta)))
+            return dict(merged), 2
+
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
+    monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(
+        routes_jobs,
+        "_project_conversation",
+        AsyncMock(return_value=conversation),
+    )
+    monkeypatch.setattr(
+        routes_jobs,
+        "validate_llm_selection",
+        lambda provider, model: (provider, model),
+    )
+    monkeypatch.setattr(routes_jobs, "CanvasService", FakeCanvasService)
+    monkeypatch.setattr(
+        routes_jobs,
+        "provider_runtime_snapshot",
+        lambda: {
+            "llm": {
+                "provider": "newapi",
+                "model": "fallback-model",
+                "config_version": 4,
+            }
+        },
+    )
+
+    response = await routes_jobs.stream_agent_message(
+        str(uuid.uuid4()),
+        AgentMessageRequest(
+            message="使用指定模型",
+            llm_provider="deepseek",
+            llm_model="deepseek-reasoner",
+        ),
+        SimpleNamespace(base_url="http://testserver/"),
+        session,
+        _user(),
+    )
+    first_event = await response.body_iterator.__anext__()
+
+    assert '"type": "session"' in first_event
+    assert merged["llm_provider"] == "deepseek"
+    assert merged["llm_model"] == "deepseek-reasoner"
+    agent_run = session.add.call_args.args[0]
+    assert agent_run.provider == "deepseek"
+    assert agent_run.model == "deepseek-reasoner"
     await response.body_iterator.aclose()
 
 

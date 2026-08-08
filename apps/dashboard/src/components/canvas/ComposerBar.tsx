@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   ArrowUp,
@@ -25,9 +25,11 @@ import { MarkdownText } from "@/components/ui/markdown";
 import { ReferenceStack } from "@/components/ui/reference-stack";
 import { mediaUriUrl } from "@/lib/api";
 import type {
+  AgentLlmSelection,
   AgentSessionMessage,
   AgentSessionSummary,
   AgentStreamEvent,
+  LlmChannelItem,
   TaskStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -244,6 +246,9 @@ export function ComposerBar({
   historyVersion = 0,
   onSelectSession,
   onNewSession,
+  llmChannels = [],
+  llmSelection,
+  onLlmSelectionChange,
   streamEvents = [],
   toolCalls = [],
 }: {
@@ -268,6 +273,9 @@ export function ComposerBar({
   historyVersion?: number;
   onSelectSession?: (sessionId: string) => void;
   onNewSession?: () => void;
+  llmChannels?: LlmChannelItem[];
+  llmSelection?: AgentLlmSelection | null;
+  onLlmSelectionChange?: (selection: AgentLlmSelection) => void;
   streamEvents?: AgentStreamEnvelope[];
   toolCalls?: AgentToolCall[];
 }) {
@@ -429,6 +437,23 @@ export function ComposerBar({
   const statusText = error || agentStatus || (busy ? "Agent 正在处理…" : "");
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) || null;
+  const agentModelOptions = useMemo(
+    () =>
+      llmChannels.flatMap((channel) =>
+        channel.models.map((model) => ({
+          value: `${channel.id}\u001f${model}`,
+          provider: channel.id,
+          providerLabel: channel.label,
+          model,
+        })),
+      ),
+    [llmChannels],
+  );
+  const selectedAgentModel = agentModelOptions.find(
+    (option) =>
+      option.provider === llmSelection?.provider &&
+      option.model === llmSelection.model,
+  );
 
   function submitMessage() {
     const message = draft.trim();
@@ -963,6 +988,37 @@ export function ComposerBar({
                     <ImagePlus className="size-3.5 text-primary" />
                     参考素材
                   </button>
+                  <select
+                    aria-label="选择 Agent 模型"
+                    title={
+                      selectedAgentModel
+                        ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
+                        : "没有已配置并可用的 LLM 模型"
+                    }
+                    value={selectedAgentModel?.value || ""}
+                    onChange={(event) => {
+                      const selected = agentModelOptions.find(
+                        (option) => option.value === event.target.value,
+                      );
+                      if (selected) {
+                        onLlmSelectionChange?.({
+                          provider: selected.provider,
+                          model: selected.model,
+                        });
+                      }
+                    }}
+                    disabled={busy || agentModelOptions.length === 0}
+                    className="h-7 min-w-0 max-w-32 rounded-md border border-white/8 bg-white/[0.035] px-2 text-[11px] text-foreground/80 outline-none transition hover:border-white/15 hover:bg-white/[0.07] focus-visible:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary/25 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {agentModelOptions.length === 0 && (
+                      <option value="">无可用模型</option>
+                    )}
+                    {agentModelOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.providerLabel} · {option.model}
+                      </option>
+                    ))}
+                  </select>
                   {statusText && (
                     <span
                       className={cn(

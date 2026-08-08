@@ -32,6 +32,7 @@ from boombuble.db.models import (
     VideoJob,
 )
 from boombuble.logging_setup import get_logger
+from boombuble.media.model_catalog import validate_llm_selection
 from boombuble.orchestrator.canvas import (
     CanvasBaseRevisionRequired,
     CanvasRevisionConflict,
@@ -407,6 +408,13 @@ async def create_video_job(
     user: Annotated[UserOut, Depends(current_user)],
 ) -> CreateVideoJobResponse:
     await refresh_provider_overrides(session)
+    try:
+        body.llm_provider, body.llm_model = validate_llm_selection(
+            body.llm_provider,
+            body.llm_model,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if body.product is not None:
         product_uris = [
             *body.product.assets.images,
@@ -592,6 +600,15 @@ async def stream_agent_message(
     meta = dict(job.meta or {})
     if (meta.get("work_mode") or "pipeline") not in {"agent", "free"}:
         raise HTTPException(status_code=400, detail="job is not canvas mode")
+    try:
+        selected_llm_provider, selected_llm_model = validate_llm_selection(
+            body.llm_provider,
+            body.llm_model,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    active_llm_provider = selected_llm_provider or str(meta.get("llm_provider") or "")
+    active_llm_model = selected_llm_model or str(meta.get("llm_model") or "")
     job_project_id = job.project_id
     job_trace_id = str(job.trace_id or "")
     job_product_brief = dict(job.product_brief or {})
@@ -700,9 +717,9 @@ async def stream_agent_message(
             conversation_id=conversation.id,
             message_id=user_message.id,
             status="running",
-            provider=str(meta.get("llm_provider") or llm_snapshot["provider"]),
+            provider=str(active_llm_provider or llm_snapshot["provider"]),
             model=(
-                str(meta.get("llm_model") or "").strip()
+                str(active_llm_model or "").strip()
                 or str(llm_snapshot.get("model") or "")
                 or None
             ),
@@ -722,6 +739,14 @@ async def stream_agent_message(
             ]
             return {
                 **current,
+                **(
+                    {
+                        "llm_provider": selected_llm_provider,
+                        "llm_model": selected_llm_model,
+                    }
+                    if selected_llm_provider and selected_llm_model
+                    else {}
+                ),
                 "agent_runtime": "react",
                 "agent_session_id": str(conversation_id),
                 "agent_messages": history[-20:],

@@ -90,6 +90,8 @@ export interface CreateJobPayload {
   hook_type?: string
   image_model?: string
   video_model?: string
+  llm_provider?: string
+  llm_model?: string
   variant_count?: number
   /** false = skip TTS, use Seedance native audio; true = external TTS mix */
   tts_enabled?: boolean
@@ -238,6 +240,11 @@ export interface MediaModelItem {
 }
 
 export interface MediaModelsResponse {
+  llm: {
+    channels: LlmChannelItem[]
+    default_provider: string
+    default_model: string
+  }
   image_models: MediaModelItem[]
   video_models: MediaModelItem[]
   image_channels?: MediaChannelItem[]
@@ -246,6 +253,17 @@ export interface MediaModelsResponse {
     image_model: string
     video_model: string
   }
+}
+
+export interface LlmChannelItem extends MediaChannelItem {
+  model: string
+  models: string[]
+  is_default: boolean
+}
+
+export interface AgentLlmSelection {
+  provider: string
+  model: string
 }
 
 export interface MediaChannelItem {
@@ -501,6 +519,7 @@ export async function streamAgentMessage(
   message: string,
   sessionId: string | null,
   onEvent: (event: AgentStreamEvent) => void,
+  llmSelection?: AgentLlmSelection,
 ) {
   const response = await fetch(`/api/v1/video-jobs/${jobId}/agent-stream`, {
     method: "POST",
@@ -511,6 +530,12 @@ export async function streamAgentMessage(
     body: JSON.stringify({
       message,
       ...(sessionId ? { session_id: sessionId } : {}),
+      ...(llmSelection
+        ? {
+            llm_provider: llmSelection.provider,
+            llm_model: llmSelection.model,
+          }
+        : {}),
     }),
     credentials: "include",
   })

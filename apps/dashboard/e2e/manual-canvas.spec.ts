@@ -81,7 +81,11 @@ test("Agent conversation stays on the populated manual canvas", async ({ page, r
   const state = await stateResponse.json()
   expect(state.createPayloads).toHaveLength(1)
   expect(state.agentMessages).toEqual([
-    { message: "请继续处理当前画布，不要创建新项目" },
+    {
+      message: "请继续处理当前画布，不要创建新项目",
+      llm_provider: "newapi",
+      llm_model: "gpt-4.1-mini",
+    },
   ])
   expect(state.agentGraphSnapshots[0].nodes[0]).toMatchObject({
     kind: "text",
@@ -180,8 +184,42 @@ test("Agent conversation materializes a populated draft without blanking it", as
   expect(state.createPayloads[0]).toMatchObject({ work_mode: "agent" })
   expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content })
   expect(state.agentMessages).toEqual([
-    { message: "基于当前草稿继续，不要清空节点" },
+    {
+      message: "基于当前草稿继续，不要清空节点",
+      llm_provider: "newapi",
+      llm_model: "gpt-4.1-mini",
+    },
   ])
+})
+
+test("Agent uses a configured LLM model selected in the composer", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+
+  const modelSelect = page.getByLabel("选择 Agent 模型")
+  await expect(modelSelect).toHaveValue("newapi\u001fgpt-4.1-mini")
+  await modelSelect.selectOption("deepseek\u001fdeepseek-reasoner")
+  await page.getByPlaceholder(/描述你想完成的任务/).fill("使用所选模型分析当前项目")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+  await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  const state = await stateResponse.json()
+  expect(state.createPayloads[0]).toMatchObject({
+    llm_provider: "deepseek",
+    llm_model: "deepseek-reasoner",
+  })
+  expect(state.agentMessages[0]).toMatchObject({
+    message: "使用所选模型分析当前项目",
+    llm_provider: "deepseek",
+    llm_model: "deepseek-reasoner",
+  })
+
+  await page.reload()
+  await expect(modelSelect).toHaveValue("deepseek\u001fdeepseek-reasoner")
 })
 
 test("professional editing and media-processing nodes are available on an empty canvas", async ({

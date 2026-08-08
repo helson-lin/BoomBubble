@@ -50,6 +50,11 @@ class AgentMessageRequest(BaseModel):
 
     message: str = Field(min_length=1, max_length=8000)
     session_id: str | None = None
+    llm_provider: str | None = Field(
+        default=None,
+        pattern="^(volcengine|tencent|newapi|minimax|deepseek|openai_compatible)$",
+    )
+    llm_model: str | None = Field(default=None, min_length=1, max_length=240)
 
 
 class AgentSessionMessage(BaseModel):

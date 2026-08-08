@@ -133,6 +133,7 @@ import {
   streamAgentMessage,
   uploadProductImages,
   uploadCanvasMedia,
+  type AgentLlmSelection,
   type AgentStreamEvent,
   type AgentSessionMessage,
   type AgentSessionSummary,
@@ -141,6 +142,7 @@ import {
   type JobStatusResponse,
   type MediaModelItem,
   type MediaChannelItem,
+  type LlmChannelItem,
   type ProviderConfigItem,
   type ProjectSummary,
   type TaskSummary,
@@ -798,6 +800,57 @@ function DashboardShell() {
   const [agentSessionHistoryVersion, setAgentSessionHistoryVersion] =
     useState(0);
   const [agentSessionsLoading, setAgentSessionsLoading] = useState(false);
+  const [agentLlmChannels, setAgentLlmChannels] = useState<LlmChannelItem[]>([]);
+  const [agentLlmSelection, setAgentLlmSelection] =
+    useState<AgentLlmSelection | null>(null);
+  const agentLlmChannelsRef = useRef<LlmChannelItem[]>([]);
+  const defaultAgentLlmSelectionRef = useRef<AgentLlmSelection | null>(null);
+  const projectAgentLlmSelectionRef = useRef<AgentLlmSelection | null>(null);
+  const applyAgentLlmCatalog = useCallback(
+    (
+      llm:
+        | {
+            channels: LlmChannelItem[];
+            default_provider: string;
+            default_model: string;
+          }
+        | undefined,
+    ) => {
+      const channels = llm?.channels || [];
+      const defaultSelection =
+        llm?.default_provider && llm.default_model
+          ? { provider: llm.default_provider, model: llm.default_model }
+          : null;
+      agentLlmChannelsRef.current = channels;
+      defaultAgentLlmSelectionRef.current = defaultSelection;
+      setAgentLlmChannels(channels);
+      setAgentLlmSelection((current) => {
+        const projectSelection = projectAgentLlmSelectionRef.current;
+        if (
+          projectSelection &&
+          channels.some(
+            (channel) =>
+              channel.id === projectSelection.provider &&
+              channel.models.includes(projectSelection.model),
+          )
+        ) {
+          return projectSelection;
+        }
+        if (
+          current &&
+          channels.some(
+            (channel) =>
+              channel.id === current.provider &&
+              channel.models.includes(current.model),
+          )
+        ) {
+          return current;
+        }
+        return defaultSelection;
+      });
+    },
+    [],
+  );
   const agentSessionLoadSequence = useRef(0);
   const [projectNameDraft, setProjectNameDraft] = useState("");
   const [editingProjectName, setEditingProjectName] = useState(false);
@@ -2751,6 +2804,25 @@ function DashboardShell() {
         setCanvasTaskState(nextActivity);
         setJobId(j.job_id);
         const metadata = j.metadata || {};
+        const projectLlmSelection = {
+          provider: String(metadata.llm_provider || ""),
+          model: String(metadata.llm_model || ""),
+        };
+        projectAgentLlmSelectionRef.current =
+          projectLlmSelection.provider && projectLlmSelection.model
+            ? projectLlmSelection
+            : null;
+        if (
+          projectLlmSelection.provider &&
+          projectLlmSelection.model &&
+          agentLlmChannelsRef.current.some(
+            (channel) =>
+              channel.id === projectLlmSelection.provider &&
+              channel.models.includes(projectLlmSelection.model),
+          )
+        ) {
+          setAgentLlmSelection(projectLlmSelection);
+        }
         applyServerFreeGraph(
           j.job_id,
           authoritativeGraph,
@@ -2959,6 +3031,7 @@ function DashboardShell() {
       const res = await listProviderConfigs();
       setProviderConfigs(res.configs || []);
       const mediaModels = await listMediaModels();
+      applyAgentLlmCatalog(mediaModels.llm);
       setImageModelOptions(mediaModels.image_models || []);
       setVideoModelOptions(mediaModels.video_models || []);
       setImageChannelOptions(mediaModels.image_channels || []);
@@ -2975,7 +3048,7 @@ function DashboardShell() {
     } finally {
       setProviderConfigsLoading(false);
     }
-  }, []);
+  }, [applyAgentLlmCatalog]);
 
   useEffect(() => {
     void refreshHealth();
@@ -3016,6 +3089,7 @@ function DashboardShell() {
       });
     void listMediaModels()
       .then((res) => {
+        applyAgentLlmCatalog(res.llm);
         setImageModelOptions(res.image_models || []);
         setVideoModelOptions(res.video_models || []);
         setImageChannelOptions(res.image_channels || []);
@@ -3031,7 +3105,7 @@ function DashboardShell() {
       .catch(() => {
         /* offline fallbacks in Composer */
       });
-  }, []);
+  }, [applyAgentLlmCatalog]);
 
   useEffect(() => {
     if (nav === "projects") void refreshProjects();
@@ -3045,6 +3119,8 @@ function DashboardShell() {
   useEffect(() => {
     activeProjectIdRef.current = routeJobId;
     if (isNewProject) {
+      projectAgentLlmSelectionRef.current = null;
+      setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
       setJob(null);
       setJobId("");
       setArtifacts([]);
@@ -3401,6 +3477,8 @@ function DashboardShell() {
           platform: form.platform.trim() || undefined,
           image_model: form.image_model || undefined,
           video_model: form.video_model || undefined,
+          llm_provider: agentLlmSelection?.provider,
+          llm_model: agentLlmSelection?.model,
           duration_sec: Number(form.duration_sec) || undefined,
           variant_count: Number(form.variant_count) || 1,
           tts_enabled: Boolean(form.tts_enabled),
@@ -3502,6 +3580,7 @@ function DashboardShell() {
             setError(event.message || "Agent 执行失败");
           }
         },
+        agentLlmSelection || undefined,
       );
       await refreshJob(targetJobId);
       await loadAgentSessions(targetJobId, streamedSessionId);
@@ -3521,6 +3600,8 @@ function DashboardShell() {
 
   function openProject(id: string) {
     activeProjectIdRef.current = id;
+    projectAgentLlmSelectionRef.current = null;
+    setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
     setError(null);
     setAgentStatus(null);
     setAgentQuestions([]);
@@ -3537,6 +3618,8 @@ function DashboardShell() {
 
   function newProject() {
     activeProjectIdRef.current = "";
+    projectAgentLlmSelectionRef.current = null;
+    setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
     // Fresh draft key → the canvas switches to an empty project.
     setDraftKey(`draft-${Date.now()}`);
     setJob(null);
@@ -4850,6 +4933,12 @@ function DashboardShell() {
           historyVersion={agentSessionHistoryVersion}
           onSelectSession={(sessionId) => void selectAgentSession(sessionId)}
           onNewSession={() => void startAgentSession()}
+          llmChannels={agentLlmChannels}
+          llmSelection={agentLlmSelection}
+          onLlmSelectionChange={(selection) => {
+            projectAgentLlmSelectionRef.current = selection;
+            setAgentLlmSelection(selection);
+          }}
           streamEvents={agentStreamEvents}
           toolCalls={agentToolCalls}
         />

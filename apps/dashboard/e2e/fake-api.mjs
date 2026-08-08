@@ -18,6 +18,7 @@ const state = {
   agentGraphSnapshots: [],
   agentSessions: [],
   agentSessionCounter: 0,
+  agentLlmSelection: null,
   generation: 0,
 }
 
@@ -35,6 +36,7 @@ function resetState() {
   state.agentGraphSnapshots = []
   state.agentSessions = []
   state.agentSessionCounter = 0
+  state.agentLlmSelection = null
 }
 
 function agentSessionSummary(session) {
@@ -124,7 +126,16 @@ function jobOut() {
     tasks: [],
     created_at: timestamp,
     updated_at: timestamp,
-    metadata: { work_mode: "free", free_graph_revision: state.revision },
+    metadata: {
+      work_mode: "free",
+      free_graph_revision: state.revision,
+      ...(state.agentLlmSelection
+        ? {
+            llm_provider: state.agentLlmSelection.provider,
+            llm_model: state.agentLlmSelection.model,
+          }
+        : {}),
+    },
   }
 }
 
@@ -220,6 +231,34 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === "GET" && path === "/api/v1/media-models") {
       return json(response, 200, {
+        llm: {
+          channels: [
+            {
+              id: "newapi",
+              label: "NewAPI",
+              protocol: "openai_compatible",
+              capabilities: ["text", "vision"],
+              configured: true,
+              available: true,
+              model: "gpt-4.1-mini",
+              models: ["gpt-4.1-mini", "gpt-4.1"],
+              is_default: true,
+            },
+            {
+              id: "deepseek",
+              label: "DeepSeek",
+              protocol: "openai_compatible",
+              capabilities: ["text"],
+              configured: true,
+              available: true,
+              model: "deepseek-chat",
+              models: ["deepseek-chat", "deepseek-reasoner"],
+              is_default: false,
+            },
+          ],
+          default_provider: "newapi",
+          default_model: "gpt-4.1-mini",
+        },
         image_models: [],
         video_models: [],
         image_channels: [],
@@ -280,7 +319,14 @@ const server = http.createServer(async (request, response) => {
       })
     }
     if (request.method === "POST" && path === "/api/v1/video-jobs") {
-      state.createPayloads.push(await readJson(request))
+      const body = await readJson(request)
+      state.createPayloads.push(body)
+      if (body.llm_provider && body.llm_model) {
+        state.agentLlmSelection = {
+          provider: body.llm_provider,
+          model: body.llm_model,
+        }
+      }
       return json(response, 201, { project_id: projectId, job_id: jobId, status: "READY" })
     }
     if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}`) {
@@ -317,6 +363,12 @@ const server = http.createServer(async (request, response) => {
       const streamGeneration = state.generation
       const body = await readJson(request)
       state.agentMessages.push(body)
+      if (body.llm_provider && body.llm_model) {
+        state.agentLlmSelection = {
+          provider: body.llm_provider,
+          model: body.llm_model,
+        }
+      }
       state.agentGraphSnapshots.push(JSON.parse(JSON.stringify(state.graph)))
       const session =
         state.agentSessions.find((item) => item.id === body.session_id) ||

@@ -1,11 +1,15 @@
+import pytest
+
 from boombuble import provider_config
 from boombuble.config import get_settings
 from boombuble.media.model_catalog import (
     catalog_payload,
     list_image_channels,
     list_image_models,
+    list_llm_channels,
     list_video_channels,
     list_video_models,
+    validate_llm_selection,
 )
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 
@@ -18,6 +22,7 @@ def test_catalog_has_defaults():
         "newapi",
         "minimax",
         "deepseek",
+        "openai_compatible",
     }
     advertised = {item["id"] for item in cat["llm"]["channels"]}
     # Ordinary users only receive configured and tested channels; the admin
@@ -30,6 +35,38 @@ def test_catalog_has_defaults():
     assert cat["defaults"]["video_model"]
     assert isinstance(list_image_models(), list)
     assert isinstance(list_video_models(), list)
+
+
+def test_llm_catalog_exposes_and_validates_managed_model_choices(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("newapi", "llm"),
+        {
+            "provider": "newapi",
+            "capability": "llm",
+            "enabled": True,
+            "is_default": True,
+            "version": 8,
+            "api_key": "test-key",
+            "base_url": "https://llm.example/v1",
+            "default_model": "gpt-fast",
+            "models": ["gpt-fast", "gpt-quality", "gpt-fast"],
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+
+    channel = next(item for item in list_llm_channels() if item["id"] == "newapi")
+
+    assert channel["models"] == ["gpt-fast", "gpt-quality"]
+    assert validate_llm_selection("newapi", "gpt-quality") == (
+        "newapi",
+        "gpt-quality",
+    )
+    with pytest.raises(ValueError, match="已配置模型"):
+        validate_llm_selection("newapi", "not-configured")
+    with pytest.raises(ValueError, match="必须同时选择"):
+        validate_llm_selection("newapi", None)
 
 
 def test_resolve_image_model_from_brief():

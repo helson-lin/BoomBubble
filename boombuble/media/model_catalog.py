@@ -109,6 +109,13 @@ LLM_CHANNELS: list[dict[str, Any]] = [
         "capabilities": ["text"],
         "model_env": "DEEPSEEK_LLM_MODEL",
     },
+    {
+        "id": "openai_compatible",
+        "label": "OpenAI 兼容",
+        "protocol": "openai_compatible",
+        "capabilities": ["text", "vision"],
+        "model_env": "LLM_MODEL",
+    },
 ]
 
 # Curated list — keep in sync with models activated on the Ark console.
@@ -589,25 +596,68 @@ def list_video_models() -> list[dict[str, Any]]:
     return out
 
 
-def catalog_payload() -> dict[str, Any]:
+def list_llm_channels() -> list[dict[str, Any]]:
+    """Return every configured LLM channel and its selectable model ids."""
+
     s = get_settings()
     llm_channels: list[dict[str, Any]] = []
     for item in LLM_CHANNELS:
         channel = dict(item)
         config = effective_config(str(item["id"]), "llm")
         base_url = config.get("base_url", "")
-        model = config.get("default_model", "")
+        model = str(config.get("default_model") or "").strip()
+        models: list[str] = []
+        for configured_model in [model, *(config.get("models") or [])]:
+            model_id = str(configured_model or "").strip()
+            if model_id and model_id not in models:
+                models.append(model_id)
         channel["base_url"] = base_url
         channel["model"] = model
-        channel["models"] = [model] if model else []
+        channel["models"] = models
         channel["configured"] = bool(config.get("configured"))
         channel["available"] = provider_available(str(item["id"]), "llm")
         channel["is_default"] = item["id"] == get_default_provider("llm", s.llm_provider)
         # Metadata only: never expose API keys to the dashboard.
         if channel["available"]:
             llm_channels.append(channel)
-    default_llm_provider = get_default_provider("llm", s.llm_provider)
-    default_llm_config = effective_config(default_llm_provider, "llm")
+    return llm_channels
+
+
+def validate_llm_selection(
+    provider: str | None,
+    model: str | None,
+) -> tuple[str | None, str | None]:
+    """Validate an Agent override against the effective public LLM catalog."""
+
+    selected_provider = str(provider or "").strip().lower()
+    selected_model = str(model or "").strip()
+    if not selected_provider and not selected_model:
+        return None, None
+    if not selected_provider or not selected_model:
+        raise ValueError("Agent 模型渠道和模型必须同时选择")
+    channel = next(
+        (item for item in list_llm_channels() if item["id"] == selected_provider),
+        None,
+    )
+    if channel is None:
+        raise ValueError("所选 Agent 模型渠道未配置或不可用")
+    if selected_model not in channel["models"]:
+        raise ValueError("所选 Agent 模型不在当前渠道的已配置模型中")
+    return selected_provider, selected_model
+
+
+def catalog_payload() -> dict[str, Any]:
+    s = get_settings()
+    llm_channels = list_llm_channels()
+    configured_default_provider = get_default_provider("llm", s.llm_provider)
+    default_channel = next(
+        (item for item in llm_channels if item["id"] == configured_default_provider),
+        llm_channels[0] if llm_channels else None,
+    )
+    default_llm_provider = str(default_channel["id"]) if default_channel else ""
+    default_llm_model = (
+        str(default_channel.get("model") or "") if default_channel else ""
+    )
     image_models = [
         item
         for item in list_image_models()
@@ -622,7 +672,7 @@ def catalog_payload() -> dict[str, Any]:
         "llm": {
             "channels": llm_channels,
             "default_provider": default_llm_provider,
-            "default_model": default_llm_config.get("default_model") or s.resolved_llm()[2],
+            "default_model": default_llm_model,
         },
         "image_models": image_models,
         "video_models": video_models,
