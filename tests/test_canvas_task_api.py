@@ -53,6 +53,10 @@ class _Service:
         self.get = AsyncMock(return_value=self.task)
         self.cancel = AsyncMock(return_value=self.task)
         self.retry = AsyncMock(return_value=_task(task_id=uuid.uuid4()))
+        self.restore_result = AsyncMock(
+            return_value={"id": "node-a", "kind": "gen_image", "status": "success"}
+        )
+        self.rerun_from_history = AsyncMock(return_value=_task(task_id=uuid.uuid4()))
 
 
 @pytest.mark.parametrize("role", ["owner", "admin", "editor", "operator"])
@@ -112,6 +116,32 @@ async def test_retry_requires_client_request_and_returns_linked_task(monkeypatch
     )
     assert result["id"] != str(service.task.id)
     assert service.retry.await_args.kwargs["client_request_id"] == "retry-1"
+
+
+async def test_history_restore_and_rerun_are_write_authorized(monkeypatch):
+    service = _Service()
+    authorize = AsyncMock()
+    monkeypatch.setattr(routes_jobs, "CanvasTaskService", lambda _session: service)
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", authorize)
+    monkeypatch.setattr(routes_jobs, "_dispatch_canvas_outbox", AsyncMock())
+    job_id = str(uuid.uuid4())
+    task_id = str(service.task.id)
+    user = _user("editor")
+
+    restored = await routes_jobs.restore_canvas_task_result(
+        job_id, task_id, object(), user
+    )
+    rerun = await routes_jobs.rerun_canvas_task_from_history(
+        job_id,
+        task_id,
+        CanvasTaskRetryRequest(client_request_id="history-1"),
+        object(),
+        user,
+    )
+
+    assert restored["node_patch"]["status"] == "success"
+    assert rerun["status"] == "pending"
+    assert all(call.kwargs["write"] is True for call in authorize.await_args_list)
 
 
 @pytest.mark.parametrize("operation", ["list", "detail", "enqueue", "cancel", "retry"])

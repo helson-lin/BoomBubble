@@ -757,6 +757,53 @@ async def retry_canvas_task_route(
     return canvas_task_out(task)
 
 
+@router.post("/{job_id}/canvas-tasks/{task_id}/restore")
+async def restore_canvas_task_result(
+    job_id: str,
+    task_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> dict[str, Any]:
+    """Restore a historical result without submitting a provider request."""
+
+    jid = _parse_job_id(job_id)
+    await get_authorized_job(session, jid, user, write=True, with_details=False)
+    try:
+        patch = await CanvasTaskService(session).restore_result(jid, uuid.UUID(task_id))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="canvas task result not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"ok": True, "job_id": job_id, "task_id": task_id, "node_patch": patch}
+
+
+@router.post("/{job_id}/canvas-tasks/{task_id}/rerun", response_model=CanvasTaskOut)
+async def rerun_canvas_task_from_history(
+    job_id: str,
+    task_id: str,
+    body: CanvasTaskRetryRequest,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> dict[str, Any]:
+    """Create a new task from a historical task's immutable input snapshot."""
+
+    jid = _parse_job_id(job_id)
+    await get_authorized_job(session, jid, user, write=True, with_details=False)
+    try:
+        task = await CanvasTaskService(session).rerun_from_history(
+            jid,
+            uuid.UUID(task_id),
+            client_request_id=body.client_request_id,
+            created_by_user_id=uuid.UUID(user.id),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="canvas task not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await _dispatch_canvas_outbox(session)
+    return canvas_task_out(task)
+
+
 @router.post("/{job_id}/free-nodes/run", response_model=FreeNodeRunResponse)
 async def run_free_node(
     job_id: str,

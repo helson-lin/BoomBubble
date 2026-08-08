@@ -239,6 +239,152 @@ async def test_stale_lease_completion_rejects_every_mutation(monkeypatch):
     dispatch.assert_not_awaited()
 
 
+async def test_restore_historical_result_never_executes_provider(monkeypatch):
+    task = _task(
+        status="success",
+        output_json={
+            "node_patch": {
+                "id": "node",
+                "kind": "text",
+                "status": "success",
+                "content": "历史正文",
+                "runHistory": [{"id": "old-run"}],
+            }
+        },
+    )
+    session = _Session([task])
+    canvas = SimpleNamespace(
+        get_graph=AsyncMock(
+            return_value={
+                "nodes": [
+                    {
+                        "id": "node",
+                        "kind": "text",
+                        "content": "当前正文",
+                        "runHistory": [{"id": "new-run"}],
+                    }
+                ]
+            }
+        ),
+        upsert_node=AsyncMock(),
+    )
+    monkeypatch.setattr(canvas_tasks, "CanvasService", lambda _session: canvas)
+
+    patch = await CanvasTaskService(session).restore_result(task.job_id, task.id)
+
+    assert patch["content"] == "历史正文"
+    assert patch["restoredFromTaskId"] == str(task.id)
+    assert [item["id"] for item in patch["runHistory"]] == ["new-run", "old-run"]
+    canvas.upsert_node.assert_awaited_once()
+    assert session.commits == 1
+
+
+async def test_rerun_from_history_clones_snapshot_and_preserves_original(monkeypatch):
+    original = _task(
+        status="success",
+        input_json={
+            **NodeExecutionRequest(
+                job_id=str(uuid.uuid4()),
+                node_id="node",
+                kind="gen_image",
+                prompt="历史提示词",
+                model="image-v1",
+            ).model_dump(mode="json"),
+            "force": False,
+            "input_fingerprint": "old-fingerprint",
+            "snapshot": {"schema_version": 1},
+        },
+    )
+    job = SimpleNamespace(
+        id=original.job_id,
+        project_id=uuid.uuid4(),
+        meta={"work_mode": "free"},
+    )
+    created = _task(
+        job_id=original.job_id,
+        node_id="node",
+        kind="gen_image",
+        status="pending",
+    )
+    session = _Session([original, None, job])
+    service = CanvasTaskService(session)
+    service.enqueue_requests = AsyncMock(return_value=(created.batch_id, [created]))
+
+    result = await service.rerun_from_history(
+        original.job_id,
+        original.id,
+        client_request_id="history-rerun-1",
+        created_by_user_id=uuid.uuid4(),
+    )
+
+    request = service.enqueue_requests.await_args.args[1][0]
+    assert request.prompt == "历史提示词"
+    assert request.model == "image-v1"
+    assert service.enqueue_requests.await_args.kwargs["force"] is True
+    assert result is created
+    assert service.enqueue_requests.await_args.kwargs["retry_of_task_id"] == original.id
+    assert original.status == "success"
+
+
+async def test_rate_limit_failure_requeues_with_bounded_backoff(monkeypatch):
+    task = _task(status="running", lease_token="lease", retry_count=0)
+    attempt = JobTaskAttempt(task_id=task.id, attempt_no=1, status="running")
+    session = _Session([task, attempt])
+    dispatch = AsyncMock()
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
+
+    committed = await CanvasTaskService(session).fail(
+        task.id,
+        "lease",
+        "HTTP 429 too many requests",
+        diagnostics={
+            "error_code": "rate_limited",
+            "error_category": "rate_limit",
+            "retryable": True,
+            "auto_retry": True,
+            "user_message": "稍后自动重试",
+        },
+    )
+
+    assert committed is True
+    assert task.status == "pending"
+    assert task.stage == "retry_wait"
+    assert task.retry_count == 1
+    assert attempt.status == "failed"
+    dispatch.assert_awaited_once_with(
+        session,
+        task.id,
+        redelivery=True,
+        delay_seconds=2,
+    )
+
+
+async def test_ambiguous_timeout_is_not_automatically_replayed(monkeypatch):
+    task = _task(status="running", lease_token="lease", retry_count=0)
+    attempt = JobTaskAttempt(task_id=task.id, attempt_no=1, status="running")
+    session = _Session([task, attempt], downstream=[])
+    dispatch = AsyncMock()
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
+
+    await CanvasTaskService(session).fail(
+        task.id,
+        "lease",
+        "provider timeout",
+        diagnostics={
+            "error_code": "provider_timeout",
+            "error_category": "timeout",
+            "retryable": True,
+            "auto_retry": False,
+            "user_message": "结果状态可能不确定",
+        },
+    )
+
+    assert task.status == "failed"
+    assert task.output_json["error_code"] == "provider_timeout"
+    assert task.output_json["retryable"] is True
+    dispatch.assert_not_awaited()
+
+
 async def test_project_lock_enforces_two_running_tasks_for_n_plus_one(monkeypatch):
     monkeypatch.setattr(
         canvas_tasks,

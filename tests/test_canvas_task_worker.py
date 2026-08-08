@@ -71,6 +71,42 @@ async def test_duplicate_delivery_never_calls_provider(monkeypatch):
     execute.assert_not_awaited()
 
 
+async def test_timeout_reconciles_provider_task_without_resubmission(monkeypatch):
+    task_id = uuid.uuid4()
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()), node_id="node", kind="gen_video", prompt="镜头"
+    )
+    task = SimpleNamespace(id=task_id, input_json=request.model_dump(), lease_token="lease")
+    reconciled = NodeExecutionResult(
+        kind="gen_video",
+        output={"provider_task_id": "task-123"},
+        node_patch={"id": "node", "kind": "gen_video", "status": "success"},
+    )
+    service = SimpleNamespace(
+        claim=AsyncMock(return_value=task),
+        complete=AsyncMock(return_value=True),
+        fail=AsyncMock(),
+    )
+    monkeypatch.setattr(worker, "get_session_factory", lambda: _Factory())
+    monkeypatch.setattr(worker, "CanvasTaskService", lambda _session: service)
+    monkeypatch.setattr(worker, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(worker, "_canvas_heartbeat_loop", AsyncMock())
+    monkeypatch.setattr(
+        worker,
+        "execute_node",
+        AsyncMock(side_effect=TimeoutError("video task timeout: task-123")),
+    )
+    query = AsyncMock(return_value=reconciled)
+    monkeypatch.setattr(worker, "query_node_result", query)
+
+    result = await worker.run_canvas_task({}, str(task_id))
+
+    assert result == {"ok": True, "reconciled": True, "stale": False}
+    query.assert_awaited_once_with(request, "task-123")
+    service.complete.assert_awaited_once_with(task_id, "lease", reconciled)
+    service.fail.assert_not_awaited()
+
+
 async def test_transient_heartbeat_failure_is_logged_without_escaping(monkeypatch):
     stop = asyncio.Event()
 

@@ -131,6 +131,10 @@ import {
 } from "@/lib/api";
 import { message } from "@/lib/message";
 import {
+  rerunCanvasHistory,
+  restoreCanvasHistoryResult,
+} from "@/lib/canvasHistory";
+import {
   canvasCancellationMessage,
   canvasRetryMessage,
   canvasTaskPollDelay,
@@ -613,7 +617,9 @@ function LoginPage() {
       const next = params.get("next");
       navigate(next?.startsWith("/") ? next : "/projects", { replace: true });
     } catch {
-      setError("账号或密码错误，请重试");
+      const detail = "账号或密码错误，请重试";
+      setError(detail);
+      message.error(detail);
     } finally {
       setBusy(false);
     }
@@ -757,6 +763,9 @@ function DashboardShell() {
   const agentStreamSequence = useRef(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (error) message.error(error);
+  }, [error]);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -2102,8 +2111,21 @@ function DashboardShell() {
     message.success(node.locked ? "节点已解锁" : "节点已锁定");
   }
 
-  function restoreNodeRun(record: FreeNodeRunRecord) {
+  async function restoreNodeRun(record: FreeNodeRunRecord) {
     if (!selectedFreeNode || record.status !== "success") return;
+    if (jobId && record.taskId) {
+      try {
+        const restored = await restoreCanvasHistoryResult(jobId, record.taskId);
+        updateFreeNode(selectedFreeNode, restored.node_patch as Partial<CanvasP0Node>, {
+          runtime: true,
+        });
+        message.success("已恢复历史结果，未调用模型渠道");
+        return;
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : "恢复历史结果失败");
+        return;
+      }
+    }
     const selected =
       record.variants?.find((variant) => variant.id === record.selectedVariantId) ||
       record.variants?.[0];
@@ -2134,6 +2156,21 @@ function DashboardShell() {
     userEditedCanvasRef.current = true;
     canvasEditSeqRef.current += 1;
     message.success("已恢复历史结果，较新的生成记录仍会保留");
+  }
+
+  async function rerunNodeFromHistory(record: FreeNodeRunRecord) {
+    if (!jobId || !record.taskId) return;
+    try {
+      const task = await rerunCanvasHistory(
+        jobId,
+        record.taskId,
+        createCanvasClientRequestId("history"),
+      );
+      setCanvasTaskState((current) => reconcileCanvasTasks(current, [task]));
+      message.success("已按历史配置创建新的运行任务");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "按历史配置重跑失败");
+    }
   }
 
   async function restoreCanvasVersion(version: number) {
@@ -3473,7 +3510,8 @@ function DashboardShell() {
           onCancelTask={(taskId) => void cancelCanvasRun(taskId)}
           onRetryTask={(taskId) => void retryCanvasRun(taskId)}
           onToggleLock={toggleSelectedNodeLock}
-          onRestoreRun={restoreNodeRun}
+          onRestoreRun={(record) => void restoreNodeRun(record)}
+          onRerunFromHistory={(record) => void rerunNodeFromHistory(record)}
           onRestoreVersion={(version) => void restoreCanvasVersion(version)}
           onRefreshVersions={() => void refreshCanvasVersions()}
           onRetrySave={retryCanvasSave}

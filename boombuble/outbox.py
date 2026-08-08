@@ -23,12 +23,14 @@ async def record_canvas_dispatch(
     *,
     control: str | None = None,
     redelivery: bool = False,
+    delay_seconds: int = 0,
 ) -> OutboxEvent:
     """Persist one idempotent canvas generation or cancellation intent."""
 
     prefix = "canvas.cancel" if control == "cancel" else "canvas.task"
     dedupe_key = f"{prefix}:{task_id}"
     payload = {"task_id": str(task_id)}
+    available_at = datetime.now(UTC) + timedelta(seconds=max(0, delay_seconds))
     if control:
         payload["control"] = control
     await session.execute(
@@ -40,6 +42,7 @@ async def record_canvas_dispatch(
             dedupe_key=dedupe_key,
             payload=payload,
             status="pending",
+            available_at=available_at,
         )
         .on_conflict_do_nothing(index_elements=["dedupe_key"])
     )
@@ -52,6 +55,7 @@ async def record_canvas_dispatch(
             dedupe_key=dedupe_key,
             payload=payload,
             status="pending",
+            available_at=available_at,
         )
         session.add(event)
     elif event.status in {"sent", "processing"} and not redelivery:
@@ -60,7 +64,7 @@ async def record_canvas_dispatch(
         event.status = "pending"
         event.error_message = None
         event.processed_at = None
-        event.available_at = datetime.now(UTC)
+        event.available_at = available_at
     return event
 
 

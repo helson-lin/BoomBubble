@@ -45,6 +45,10 @@ def canvas_task_out(task: JobTask) -> dict[str, Any]:
     input_json = getattr(task, "input_json", {})
     snapshot = (input_json or {}).get("snapshot") if isinstance(input_json, dict) else None
     provider_snapshot = dict((snapshot or {}).get("provider") or {})
+    output_json = dict(task.output_json or {})
+    duration_ms = None
+    if task.started_at and task.ended_at:
+        duration_ms = max(0, int((task.ended_at - task.started_at).total_seconds() * 1000))
     return {
         "id": str(task.id),
         "source": task.source,
@@ -62,7 +66,12 @@ def canvas_task_out(task: JobTask) -> dict[str, Any]:
         "cancel_requested_at": task.cancel_requested_at,
         "cancellation_mode": task.cancellation_mode,
         "cancellable": task.status in {TaskStatus.PENDING.value, TaskStatus.RUNNING.value},
-        "retryable": task.status in {TaskStatus.FAILED.value, TaskStatus.CANCELLED.value},
+        "retryable": bool(
+            output_json.get(
+                "retryable",
+                task.status in {TaskStatus.FAILED.value, TaskStatus.CANCELLED.value},
+            )
+        ),
         "retry_of_task_id": str(task.retry_of_task_id) if task.retry_of_task_id else None,
         "error": task.error_message,
         "input_fingerprint": (snapshot or {}).get("input_fingerprint")
@@ -70,7 +79,14 @@ def canvas_task_out(task: JobTask) -> dict[str, Any]:
         "provider": provider_snapshot.get("name"),
         "model": provider_snapshot.get("model"),
         "config_version": int(provider_snapshot.get("config_version") or 0),
-        "output": dict(task.output_json or {}),
+        "input_snapshot": dict(snapshot or {}),
+        "duration_ms": duration_ms,
+        "cost_cny": output_json.get("cost_cny"),
+        "error_code": output_json.get("error_code"),
+        "error_category": output_json.get("error_category"),
+        "user_message": output_json.get("user_message"),
+        "provider_request_id": output_json.get("provider_request_id"),
+        "output": output_json,
         "attempts": [
             {
                 "attempt_no": attempt.attempt_no,
@@ -113,6 +129,109 @@ class CanvasTaskService:
                 )
             ).all()
         )
+
+    async def restore_result(self, job_id: uuid.UUID, task_id: uuid.UUID) -> dict[str, Any]:
+        """Restore a terminal task's durable node result without invoking a provider."""
+
+        task = await self.get(job_id, task_id, lock=True)
+        if task.status not in {TaskStatus.SUCCESS.value, TaskStatus.CACHED.value}:
+            raise ValueError("canvas task has no restorable result")
+        stored_patch = dict((task.output_json or {}).get("node_patch") or {})
+        if not stored_patch or str(stored_patch.get("id") or "") != str(task.node_id or ""):
+            raise ValueError("canvas task result is unavailable")
+        canvas = CanvasService(self.session)
+        graph = await canvas.get_graph(job_id)
+        current = next(
+            (
+                node
+                for node in graph.get("nodes") or []
+                if str(node.get("id") or "") == str(task.node_id or "")
+            ),
+            None,
+        )
+        if current is None:
+            raise LookupError("canvas node not found")
+        runtime_fields = {
+            "status",
+            "message",
+            "artifactIds",
+            "previewUrl",
+            "previewKind",
+            "outputUri",
+            "remoteUrl",
+            "variants",
+            "selectedVariantId",
+            "content",
+            "inputFingerprint",
+            "provider",
+            "model",
+            "configVersion",
+        }
+        patch = {
+            key: value
+            for key, value in stored_patch.items()
+            if key in runtime_fields
+        }
+        history_by_id: dict[str, dict[str, Any]] = {}
+        for record in [
+            *list(current.get("runHistory") or []),
+            *list(stored_patch.get("runHistory") or []),
+        ]:
+            if isinstance(record, dict) and record.get("id"):
+                history_by_id.setdefault(str(record["id"]), record)
+        patch.update(
+            {
+                "id": str(task.node_id),
+                "kind": str(task.kind),
+                "status": TaskStatus.SUCCESS.value,
+                "cacheHit": False,
+                "restoredFromTaskId": str(task.id),
+                "message": "已恢复历史结果",
+                "runHistory": list(history_by_id.values()),
+            }
+        )
+        await canvas.upsert_node(job_id, patch)
+        await self.session.commit()
+        return patch
+
+    async def rerun_from_history(
+        self,
+        job_id: uuid.UUID,
+        task_id: uuid.UUID,
+        *,
+        client_request_id: str,
+        created_by_user_id: uuid.UUID | None,
+    ) -> JobTask:
+        """Create a new immutable task from an old execution snapshot."""
+
+        original = await self.get(job_id, task_id, lock=True)
+        existing = await self.session.scalar(
+            select(JobTask).where(
+                JobTask.job_id == job_id,
+                JobTask.client_request_id == client_request_id,
+                JobTask.batch_sequence == 0,
+            )
+        )
+        if existing is not None:
+            return existing
+        request_data = {
+            key: value
+            for key, value in dict(original.input_json or {}).items()
+            if key not in {"force", "snapshot", "input_fingerprint"}
+        }
+        request = NodeExecutionRequest.model_validate(request_data)
+        job = await self._locked_job(job_id)
+        _batch, tasks = await self.enqueue_requests(
+            job,
+            [request],
+            scope="history",
+            force=True,
+            client_request_id=client_request_id,
+            created_by_user_id=created_by_user_id,
+            source=original.source,
+            retry_of_task_id=original.id,
+        )
+        return tasks[0]
 
     async def get(self, job_id: uuid.UUID, task_id: uuid.UUID, *, lock: bool = False) -> JobTask:
         stmt = (
@@ -309,6 +428,7 @@ class CanvasTaskService:
         client_request_id: str,
         created_by_user_id: uuid.UUID | None,
         source: str,
+        retry_of_task_id: uuid.UUID | None = None,
     ) -> tuple[uuid.UUID, list[JobTask]]:
         batch_id = uuid.uuid4()
         tasks: list[JobTask] = []
@@ -360,6 +480,7 @@ class CanvasTaskService:
                 run_scope=scope,
                 client_request_id=client_request_id,
                 created_by_user_id=created_by_user_id,
+                retry_of_task_id=retry_of_task_id,
                 status=TaskStatus.PENDING.value,
                 version=1,
                 input_json=input_json,
@@ -643,6 +764,14 @@ class CanvasTaskService:
                 remote_url=patch.get("remoteUrl"),
                 preview_kind=patch.get("previewKind"),
                 content=patch.get("content"),
+                task_id=str(task.id),
+                duration_ms=(
+                    max(0, int((_utcnow() - task.started_at).total_seconds() * 1000))
+                    if task.started_at
+                    else None
+                ),
+                cost_cny=result.output.get("cost_cny"),
+                snapshot=snapshot,
             )
         task.status = TaskStatus.SUCCESS.value
         task.output_json = {**result.output, "artifact_ids": artifact_ids, "node_patch": patch}
@@ -679,7 +808,14 @@ class CanvasTaskService:
         await self.session.commit()
         return token == lease_token
 
-    async def fail(self, task_id: uuid.UUID, lease_token: str, error: str) -> bool:
+    async def fail(
+        self,
+        task_id: uuid.UUID,
+        lease_token: str,
+        error: str,
+        *,
+        diagnostics: dict[str, Any] | None = None,
+    ) -> bool:
         task = await self.session.scalar(
             select(JobTask).where(JobTask.id == task_id).with_for_update()
         )
@@ -691,16 +827,60 @@ class CanvasTaskService:
             await self.session.rollback()
             return False
         now = _utcnow()
-        task.status = TaskStatus.FAILED.value
-        task.error_message = error[:2000]
-        task.stage = "failed"
-        task.ended_at = now
-        task.lease_token = None
+        safe_diagnostics = dict(diagnostics or {})
+        if safe_diagnostics.get("provider_task_id"):
+            task.provider_task_id = str(safe_diagnostics["provider_task_id"])
+        task.output_json = {
+            **dict(task.output_json or {}),
+            **{
+                key: safe_diagnostics.get(key)
+                for key in (
+                    "error_code",
+                    "error_category",
+                    "retryable",
+                    "auto_retry",
+                    "user_message",
+                    "provider_request_id",
+                    "provider_task_id",
+                )
+                if safe_diagnostics.get(key) is not None
+            },
+        }
         attempt = await self.session.scalar(
             select(JobTaskAttempt)
             .where(JobTaskAttempt.task_id == task.id, JobTaskAttempt.status == "running")
             .order_by(JobTaskAttempt.attempt_no.desc())
         )
+        if (
+            safe_diagnostics.get("auto_retry") is True
+            and attempt is not None
+            and attempt.attempt_no < get_settings().canvas_task_max_attempts
+        ):
+            attempt.status = "failed"
+            attempt.error_message = error[:2000]
+            attempt.finished_at = now
+            attempt.lease_expires_at = None
+            task.status = TaskStatus.PENDING.value
+            task.retry_count = int(task.retry_count or 0) + 1
+            task.error_message = error[:2000]
+            task.progress = 0
+            task.stage = "retry_wait"
+            task.started_at = None
+            task.lease_token = None
+            delay = min(30, 2 ** min(task.retry_count, 5))
+            await record_canvas_dispatch(
+                self.session,
+                task.id,
+                redelivery=True,
+                delay_seconds=delay,
+            )
+            await self.session.commit()
+            return True
+        task.status = TaskStatus.FAILED.value
+        task.error_message = error[:2000]
+        task.stage = "failed"
+        task.ended_at = now
+        task.lease_token = None
         if attempt is not None:
             attempt.status = "failed"
             attempt.error_message = error[:2000]

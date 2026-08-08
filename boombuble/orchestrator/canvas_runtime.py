@@ -55,6 +55,10 @@ def append_run_history(
     remote_url: str | None = None,
     preview_kind: str | None = None,
     content: str | None = None,
+    task_id: str | None = None,
+    duration_ms: int | None = None,
+    cost_cny: float | None = None,
+    snapshot: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Prepend an immutable, sanitized terminal run record."""
 
@@ -75,6 +79,10 @@ def append_run_history(
         "remoteUrl": remote_url,
         "previewKind": preview_kind,
         "content": content,
+        "taskId": task_id,
+        "durationMs": duration_ms,
+        "costCny": cost_cny,
+        "snapshot": dict(snapshot or {}),
     }
     return [record, *list(existing or [])][:MAX_NODE_RUN_HISTORY]
 

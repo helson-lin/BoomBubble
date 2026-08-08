@@ -337,9 +337,11 @@ def test_worker_sanitizes_provider_error_before_persisting_failure():
         Path(__file__).resolve().parents[1] / "boombuble/worker.py"
     ).read_text(encoding="utf-8")
     handler = source[source.index("except Exception as exc", source.index("run_canvas_task")) :]
-    safe_index = handler.index("safe_error = sanitize_run_message(str(exc))")
+    classify_index = handler.index("diagnostics = classify_canvas_error(exc)")
+    safe_index = handler.index('safe_error = str(diagnostics["technical_message"])')
     persist_index = handler.index("CanvasTaskService(session).fail")
-    assert safe_index < persist_index
+    assert classify_index < safe_index < persist_index
+    assert "diagnostics=diagnostics" in handler[safe_index:persist_index + 200]
 
 
 def test_agent_sse_outer_failure_sanitizes_all_persisted_and_streamed_errors():

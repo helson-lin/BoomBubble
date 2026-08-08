@@ -143,6 +143,17 @@ class CanvasTaskOut(BaseModel):
     retryable: bool
     retry_of_task_id: str | None = None
     error: str | None = None
+    input_fingerprint: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    config_version: int = 0
+    input_snapshot: dict[str, Any] = Field(default_factory=dict)
+    duration_ms: int | None = None
+    cost_cny: float | None = None
+    error_code: str | None = None
+    error_category: str | None = None
+    user_message: str | None = None
+    provider_request_id: str | None = None
     output: dict[str, Any] = Field(default_factory=dict)
     attempts: list[dict[str, Any]] = Field(default_factory=list)
 

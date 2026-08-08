@@ -9,6 +9,7 @@ The environment remains a deployment-safe fallback for existing installs.
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 from typing import Any
 
@@ -59,8 +60,14 @@ def decrypt_secret(value: str | None) -> str:
     if not value:
         return ""
     try:
-        return _fernet().decrypt(value.encode("ascii")).decode("utf-8")
-    except (InvalidToken, ValueError, TypeError, UnicodeDecodeError):
+        encoded = value.encode("ascii")
+        decoded = base64.b64decode(encoded, altchars=b"-_", validate=True)
+        # Python's permissive URL-safe decoder may otherwise ignore bytes
+        # appended after Fernet's padding. Require the exact canonical token.
+        if base64.urlsafe_b64encode(decoded) != encoded:
+            return ""
+        return _fernet().decrypt(encoded).decode("utf-8")
+    except (InvalidToken, ValueError, TypeError, UnicodeDecodeError, binascii.Error):
         return ""
 
 

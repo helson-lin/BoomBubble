@@ -631,3 +631,70 @@ async def run_gen_tts(
         "artifacts": artifacts,
         "message": f"配音完成 · {result.provider} · {result.voice_id}",
     }
+
+
+async def query_generation(
+    *, request: dict[str, Any], provider_task_id: str
+) -> dict[str, Any] | None:
+    """Reconcile an ambiguously timed-out video task without resubmitting it.
+
+    Only adapters exposing a non-blocking ``get_task`` method participate.
+    Unsupported providers return ``None`` and remain manually retryable.
+    """
+
+    if request.get("kind") != "gen_video" or not provider_task_id:
+        return None
+    provider = str(request.get("provider") or "").strip().lower() or None
+    client = get_video_client(provider)
+    query = getattr(client, "get_task", None)
+    if not callable(query):
+        return None
+    result = await query(provider_task_id)
+    status = str(getattr(result, "status", "") or "").lower()
+    if status not in {"success", "succeeded", "done", "completed"}:
+        return None
+    remote_url = str(getattr(result, "video_url", "") or "")
+    if not remote_url:
+        return None
+    video_bytes = await download_bytes(remote_url, timeout=180.0)
+    storage = get_storage()
+    import uuid as _uuid
+
+    node_id = str(request.get("node_id") or "")
+    run_token = _uuid.uuid4().hex[:12]
+    rel = (
+        f"jobs/{request.get('job_id')}/v{int(request.get('version') or 1)}/"
+        f"free/{node_id}_{run_token}.mp4"
+    )
+    uri = await storage.put_bytes(rel, video_bytes, content_type="video/mp4")
+    clip = {
+        "id": f"{node_id}_variant_1_{run_token}",
+        "node_id": node_id,
+        "kind": "gen_video",
+        "prompt": str(request.get("prompt") or ""),
+        "local_uri": uri,
+        "remote_url": remote_url,
+        "model": str(getattr(result, "model", "") or request.get("model") or ""),
+        "method": f"{provider or 'volcengine'}_reconciled",
+        "provider_task_id": provider_task_id,
+    }
+    return {
+        "ok": True,
+        "node_id": node_id,
+        "kind": "gen_video",
+        "clips": [clip],
+        "variants": [clip],
+        "selected_variant_id": clip["id"],
+        "primary_video_uri": uri,
+        "provider_task_id": provider_task_id,
+        "artifacts": [
+            _artifact(
+                ArtifactType.VIDEO.value,
+                uri,
+                summary=f"自由画布视频（状态对账） · {node_id}",
+                preview=clip,
+                variant_index=0,
+            )
+        ],
+        "message": "已通过渠道任务查询恢复结果，未重复提交生成请求",
+    }

@@ -57,6 +57,7 @@ function render(tasks: CanvasTaskActivity[], offline = false) {
       onRetryTask={noop}
       onToggleLock={noop}
       onRestoreRun={noop}
+      onRerunFromHistory={noop}
       onRestoreVersion={noop}
       onRefreshVersions={noop}
       onRetrySave={noop}

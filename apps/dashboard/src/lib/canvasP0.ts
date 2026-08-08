@@ -26,6 +26,14 @@ export type FreeNodeRunRecord = {
   remoteUrl?: string | null
   previewKind?: "image" | "video" | "audio" | null
   content?: string | null
+  taskId?: string | null
+  durationMs?: number | null
+  costCny?: number | null
+  snapshot?: {
+    request?: Record<string, unknown>
+    provider?: Record<string, unknown>
+    upstream?: Record<string, unknown>
+  }
 }
 
 export type CanvasP0Node = FreeNode & {

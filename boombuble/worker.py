@@ -18,9 +18,14 @@ from boombuble.config import get_settings
 from boombuble.db.base import get_session_factory
 from boombuble.db.models import Artifact, JobTask, JobTaskAttempt, VideoJob
 from boombuble.logging_setup import configure_logging, get_logger
-from boombuble.orchestrator.canvas_runtime import sanitize_run_message
 from boombuble.orchestrator.canvas_tasks import CanvasTaskService
-from boombuble.orchestrator.node_execution import NodeExecutionRequest, cancel_node, execute_node
+from boombuble.orchestrator.error_diagnostics import classify_canvas_error
+from boombuble.orchestrator.node_execution import (
+    NodeExecutionRequest,
+    cancel_node,
+    execute_node,
+    query_node_result,
+)
 from boombuble.orchestrator.service import OrchestratorService
 from boombuble.outbox import (
     dispatch_pending_events,
@@ -103,10 +108,38 @@ async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
     try:
         result = await execute_node(request)
     except Exception as exc:  # noqa: BLE001
-        safe_error = sanitize_run_message(str(exc))
+        diagnostics = classify_canvas_error(exc)
+        safe_error = str(diagnostics["technical_message"])
+        provider_task_id = str(diagnostics.get("provider_task_id") or "")
+        if diagnostics.get("error_category") == "timeout" and provider_task_id:
+            try:
+                reconciled = await query_node_result(request, provider_task_id)
+            except Exception as query_exc:  # noqa: BLE001
+                log.warning(
+                    "canvas_provider_reconcile_failed",
+                    task_id=str(tid),
+                    error=classify_canvas_error(query_exc)["technical_message"],
+                )
+            else:
+                if reconciled is not None:
+                    async with factory() as session:
+                        committed = await CanvasTaskService(session).complete(
+                            tid, lease_token, reconciled
+                        )
+                    return {"ok": committed, "reconciled": True, "stale": not committed}
         async with factory() as session:
-            await CanvasTaskService(session).fail(tid, lease_token, safe_error)
-        return {"ok": False, "error": safe_error}
+            await CanvasTaskService(session).fail(
+                tid,
+                lease_token,
+                safe_error,
+                diagnostics=diagnostics,
+            )
+        return {
+            "ok": False,
+            "error": safe_error,
+            "error_code": diagnostics["error_code"],
+            "retryable": diagnostics["retryable"],
+        }
     finally:
         stop.set()
         await heartbeat

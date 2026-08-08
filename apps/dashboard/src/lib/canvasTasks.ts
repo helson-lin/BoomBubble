@@ -29,10 +29,17 @@ export type CanvasTaskActivity = {
   retryable: boolean
   retry_of_task_id: string | null
   error: string | null
+  error_code?: string | null
+  error_category?: string | null
+  user_message?: string | null
+  provider_request_id?: string | null
   input_fingerprint?: string | null
   provider?: string | null
   model?: string | null
   config_version?: number
+  input_snapshot?: Record<string, unknown>
+  duration_ms?: number | null
+  cost_cny?: number | null
   output?: Record<string, unknown>
   attempts: Array<{
     attempt_no: number
@@ -67,6 +74,16 @@ export function isCanvasTaskActive(task: CanvasTaskActivity): boolean {
 
 export function isCanvasTaskTerminal(task: CanvasTaskActivity): boolean {
   return TERMINAL.has(task.status)
+}
+
+export function canvasTaskFailureText(task: CanvasTaskActivity): string {
+  return task.user_message || task.error || "运行失败，请稍后重试"
+}
+
+export function canvasTaskFailureHint(task: CanvasTaskActivity): string | null {
+  if (!task.error_code) return null
+  const request = task.provider_request_id ? ` · Request ID ${task.provider_request_id}` : ""
+  return `${task.error_code}${request}`
 }
 
 /**

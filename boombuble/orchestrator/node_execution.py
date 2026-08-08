@@ -217,6 +217,25 @@ async def cancel_node(request: NodeExecutionRequest, provider_task_id: str) -> b
     )
 
 
+async def query_node_result(
+    request: NodeExecutionRequest, provider_task_id: str
+) -> NodeExecutionResult | None:
+    """Query an ambiguously timed-out provider task without resubmitting it."""
+
+    from boombuble.agents import free_node
+
+    adapter = getattr(free_node, "query_generation", None)
+    if not callable(adapter) or not provider_task_id:
+        return None
+    output = await adapter(
+        request=request.model_dump(mode="json"),
+        provider_task_id=provider_task_id,
+    )
+    if not isinstance(output, dict) or not output.get("ok"):
+        return None
+    return normalize_node_output(request, output)
+
+
 async def execute_manual_node(
     *,
     job_id: str,

@@ -29,6 +29,7 @@ import {
 import { Select, type SelectOption } from "@/components/ui/select";
 import { mediaUriUrl } from "@/lib/api";
 import type { CanvasP0Node } from "@/lib/canvasP0";
+import { message } from "@/lib/message";
 import {
   ASPECT_OPTIONS,
   CAMERA_PRESETS,
@@ -417,9 +418,10 @@ export function FreeNodeInspector({
         });
       }
     } catch (error) {
-      setReferenceError(
-        error instanceof Error ? error.message : "参考图上传失败，请重试",
-      );
+      const detail =
+        error instanceof Error ? error.message : "参考图上传失败，请重试";
+      setReferenceError(detail);
+      message.error(detail);
     } finally {
       setReferenceUploading(false);
       if (referenceInputRef.current) referenceInputRef.current.value = "";

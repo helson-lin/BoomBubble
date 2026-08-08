@@ -26,11 +26,14 @@ import type {
 } from "@/lib/canvasP0"
 import {
   canvasTaskStatusLabel,
+  canvasTaskFailureHint,
+  canvasTaskFailureText,
   type CanvasTaskActivity,
   type CanvasTaskConnection,
 } from "@/lib/canvasTasks"
 import { cn } from "@/lib/utils"
 import type { CanvasPersistenceStatus } from "@/lib/canvasPersistence"
+import { compareCanvasHistory } from "@/lib/canvasHistory"
 
 export function CanvasP0Controls({
   canUndo,
@@ -54,6 +57,7 @@ export function CanvasP0Controls({
   onRetryTask,
   onToggleLock,
   onRestoreRun,
+  onRerunFromHistory,
   onRestoreVersion,
   onRefreshVersions,
   onRetrySave,
@@ -81,6 +85,7 @@ export function CanvasP0Controls({
   onRetryTask: (taskId: string) => void
   onToggleLock: () => void
   onRestoreRun: (record: FreeNodeRunRecord) => void
+  onRerunFromHistory: (record: FreeNodeRunRecord) => void
   onRestoreVersion: (version: number) => void
   onRefreshVersions: () => void
   onRetrySave: () => void
@@ -100,6 +105,10 @@ export function CanvasP0Controls({
         .map((id) => selectedNode?.runHistory?.find((item) => item.id === id))
         .filter(Boolean) as FreeNodeRunRecord[],
     [compareIds, selectedNode?.runHistory],
+  )
+  const differences = useMemo(
+    () => compared.length === 2 ? compareCanvasHistory(compared[0], compared[1]) : [],
+    [compared],
   )
 
   return (
@@ -233,7 +242,8 @@ export function CanvasP0Controls({
                       {item.provider || "默认渠道"} · {item.model || "默认模型"} · 配置 v{item.config_version || 0}
                     </p>
                   )}
-                  {item.error && <p className="mt-1 line-clamp-2 text-[9px] text-red-300">{item.error}</p>}
+                  {(item.user_message || item.error) && <p className="mt-1 line-clamp-2 text-[9px] text-red-300">{canvasTaskFailureText(item)}</p>}
+                  {canvasTaskFailureHint(item) && <p className="mt-0.5 truncate text-[8px] text-muted-foreground">{canvasTaskFailureHint(item)}</p>}
                 </div>
               ))}
             </div>
@@ -253,10 +263,11 @@ export function CanvasP0Controls({
                     <input type="checkbox" aria-label="选择比较" checked={compareIds.includes(record.id)} onChange={() => setCompareIds((ids) => ids.includes(record.id) ? ids.filter((id) => id !== record.id) : ids.length < 2 ? [...ids, record.id] : [ids[1], record.id])} />
                     <span className="min-w-0 flex-1 truncate text-[9px]">{new Date(record.createdAt).toLocaleString()} · {record.model || record.provider || "默认配置"}</span>
                     {record.status === "success" && <button type="button" className="text-[9px] text-primary" onClick={() => onRestoreRun(record)}>恢复结果</button>}
+                    {record.taskId && <button type="button" className="text-[9px] text-foreground/70" onClick={() => onRerunFromHistory(record)}>按此配置重跑</button>}
                   </div>
                 ))}
               </div>
-              {compared.length === 2 && <div className="mt-2 grid grid-cols-2 gap-1.5">{compared.map((record) => <HistoryCompareCard key={record.id} record={record} />)}</div>}
+              {compared.length === 2 && <><div className="mt-2 grid grid-cols-2 gap-1.5">{compared.map((record) => <HistoryCompareCard key={record.id} record={record} />)}</div><div className="mt-2 rounded-md border border-white/10 bg-black/15 p-2 text-[9px]"><p className="mb-1 font-medium text-foreground">输入差异</p>{differences.length ? differences.map((item) => <p key={item.key} className="truncate text-muted-foreground">{item.label}：{formatDifference(item.before)} → {formatDifference(item.after)}</p>) : <p className="text-muted-foreground">影响生成的字段没有变化</p>}</div></>}
             </>
           ) : (
             <p className="py-2 text-[10px] text-muted-foreground">选择节点后可查看生成历史</p>
@@ -297,11 +308,20 @@ function FloatingPanel({ title, onClose, children }: { title: string; onClose: (
 }
 
 function HistoryCompareCard({ record }: { record: FreeNodeRunRecord }) {
+  const [previewFailed, setPreviewFailed] = useState(false)
   const variant = record.variants?.find((item) => item.id === record.selectedVariantId) || record.variants?.[0]
   const rawUrl = variant?.remoteUrl || variant?.previewUrl || variant?.outputUri || record.remoteUrl || record.outputUri
   const url = rawUrl ? (rawUrl.startsWith("http") || rawUrl.startsWith("/") ? rawUrl : mediaUriUrl(rawUrl)) : null
   const kind = variant?.previewKind || record.previewKind
-  return <div className="min-w-0 rounded-md border border-white/10 p-2 text-[9px] text-muted-foreground">{url && kind === "video" ? <video src={url} className="mb-1.5 aspect-video w-full rounded object-cover" muted preload="metadata" /> : url && kind === "audio" ? <audio src={url} className="mb-1.5 h-7 w-full" controls preload="metadata" /> : url ? <img src={url} alt="历史生成结果" className="mb-1.5 aspect-square w-full rounded object-cover" /> : record.content ? <p className="mb-1.5 line-clamp-4 rounded bg-black/20 p-1.5 text-foreground/80">{record.content}</p> : null}<p className="truncate font-medium text-foreground">{record.model || "默认模型"}</p><p>{record.status === "success" ? "成功" : "失败"}</p><p className="line-clamp-2">{record.message || "无说明"}</p></div>
+  const request = record.snapshot?.request || {}
+  const prompt = String(request.prompt || request.content || "")
+  return <div className="min-w-0 rounded-md border border-white/10 p-2 text-[9px] text-muted-foreground">{previewFailed ? <p className="mb-1.5 rounded bg-amber-400/8 p-1.5 text-amber-200">历史资产已删除或不可访问，运行参数仍可查看和重用。</p> : url && kind === "video" ? <video src={url} className="mb-1.5 aspect-video w-full rounded object-cover" muted preload="metadata" onError={() => setPreviewFailed(true)} /> : url && kind === "audio" ? <audio src={url} className="mb-1.5 h-7 w-full" controls preload="metadata" onError={() => setPreviewFailed(true)} /> : url ? <img src={url} alt="历史生成结果" className="mb-1.5 aspect-square w-full rounded object-cover" onError={() => setPreviewFailed(true)} /> : record.content ? <p className="mb-1.5 line-clamp-4 rounded bg-black/20 p-1.5 text-foreground/80">{record.content}</p> : null}<p className="truncate font-medium text-foreground">{record.model || "默认模型"}</p><p>{record.status === "success" ? "成功" : "失败"} · 配置 v{record.configVersion || 0}</p>{record.durationMs != null && <p>{(record.durationMs / 1000).toFixed(1)} 秒{record.costCny != null ? ` · ¥${record.costCny.toFixed(3)}` : ""}</p>}{prompt && <p className="line-clamp-3 text-foreground/70">{prompt}</p>}<p className="line-clamp-2">{record.message || "无说明"}</p></div>
+}
+
+function formatDifference(value: unknown): string {
+  if (value == null || value === "") return "未设置"
+  if (typeof value === "string") return value
+  return JSON.stringify(value)
 }
 
 export function CanvasExecutionConfirm({ estimate, onCancel, onConfirm }: { estimate: CanvasEstimate; onCancel: () => void; onConfirm: () => void }) {
