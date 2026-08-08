@@ -19,6 +19,8 @@ venv/
 .coverage
 htmlcov/
 .DS_Store
+apps/dashboard/playwright-report/
+apps/dashboard/test-results/
 
 # Runtime data
 data/

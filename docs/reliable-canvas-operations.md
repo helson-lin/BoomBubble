@@ -54,6 +54,7 @@ VITE_DEV_PORT=5190 VITE_API_PROXY_TARGET=http://127.0.0.1:8010 \
 ```bash
 uv run --extra dev pytest -q
 npm --prefix apps/dashboard run test -- --run
+npm --prefix apps/dashboard run test:e2e
 npm --prefix apps/dashboard run build
 npm --prefix apps/dashboard run lint
 uv run --extra dev ruff check --select I,F \
@@ -61,6 +62,14 @@ uv run --extra dev ruff check --select I,F \
   tests/test_canvas_task_api.py tests/test_canvas_task_service.py
 git diff --check
 ```
+
+首次运行浏览器测试前安装 Chromium：
+
+```bash
+npm --prefix apps/dashboard run test:e2e:install
+```
+
+E2E 使用内存假 API，不读取本地数据库、Redis、模型凭据或 Agent 状态。它验证浏览器中的空项目手动文本节点闭环；后端事务、租约、取消和 PostgreSQL 并发仍由 Python 测试覆盖。GitHub Actions 会安装 Chromium 并自动执行同一命令，失败时保留 trace、截图与 HTML 报告。
 
 有可用 PostgreSQL 时额外运行真实并发与安全测试：
 
