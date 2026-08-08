@@ -41,6 +41,12 @@ async function readJson(request) {
   return body ? JSON.parse(body) : {}
 }
 
+async function readBuffer(request) {
+  const chunks = []
+  for await (const chunk of request) chunks.push(chunk)
+  return Buffer.concat(chunks)
+}
+
 function jobOut() {
   const timestamp = now()
   return {
@@ -159,6 +165,36 @@ const server = http.createServer(async (request, response) => {
         image_channels: [],
         video_channels: [],
         defaults: { image_model: "", video_model: "" },
+      })
+    }
+    if (request.method === "POST" && path === "/api/v1/uploads/media") {
+      const body = await readBuffer(request)
+      const text = body.toString("latin1")
+      const items = []
+      if (/image\/png|\.png/i.test(text)) {
+        items.push({
+          uri: "file:///uploads/e2e-drop.png",
+          url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+Wn0YAAAAAElFTkSuQmCC",
+          kind: "image",
+          mime_type: "image/png",
+          name: "拖入图片.png",
+        })
+      }
+      if (/video\/mp4|\.mp4/i.test(text)) {
+        items.push({
+          uri: "file:///uploads/e2e-drop.mp4",
+          url: "data:video/mp4;base64,AAAAIGZ0eXBpc29t",
+          kind: "video",
+          mime_type: "video/mp4",
+          name: "拖入视频.mp4",
+        })
+      }
+      return json(response, 200, {
+        items,
+        uris: items.map((item) => item.uri),
+        urls: items.map((item) => item.url),
+        count: items.length,
+        storage: "local",
       })
     }
     if (request.method === "POST" && path === "/api/v1/video-jobs") {

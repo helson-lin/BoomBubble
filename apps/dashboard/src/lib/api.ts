@@ -332,6 +332,54 @@ export function deleteProviderConfig(
   )
 }
 
+function humanizeApiDetail(detail: string): string {
+  const translations: Array<[RegExp, string]> = [
+    [/^file too large:\s*(.+)$/i, "文件过大：$1"],
+    [/^unsupported type:\s*(.+)$/i, "不支持的文件类型：$1"],
+    [/^invalid image:\s*(.+)$/i, "图片文件无效：$1"],
+    [/^invalid video:\s*(.+)$/i, "视频文件无效：$1"],
+    [/^empty uploads$/i, "没有可上传的文件"],
+    [/^no files$/i, "请选择要上传的文件"],
+  ]
+  for (const [pattern, replacement] of translations) {
+    if (pattern.test(detail)) return detail.replace(pattern, replacement)
+  }
+  return detail
+}
+
+export function apiErrorMessageFromText(text: string, fallback: string): string {
+  if (!text.trim()) return fallback
+  try {
+    const payload = JSON.parse(text) as {
+      detail?: unknown
+      message?: unknown
+    }
+    const detail = payload.detail ?? payload.message
+    if (typeof detail === "string") return humanizeApiDetail(detail)
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) =>
+          item && typeof item === "object" && "msg" in item
+            ? String((item as { msg: unknown }).msg)
+            : String(item),
+        )
+        .filter(Boolean)
+      if (messages.length) return messages.join("；")
+    }
+    if (detail && typeof detail === "object" && "message" in detail) {
+      return String((detail as { message: unknown }).message)
+    }
+  } catch {
+    return text
+  }
+  return fallback
+}
+
+async function responseErrorMessage(res: Response): Promise<string> {
+  const fallback = `${res.status} ${res.statusText}`.trim()
+  return apiErrorMessageFromText(await res.text(), fallback)
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -345,8 +393,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     window.dispatchEvent(new Event("boombuble:auth-required"))
   }
   if (!res.ok) {
-    const text = await res.text()
-    throw new Error(text || `${res.status} ${res.statusText}`)
+    throw new Error(await responseErrorMessage(res))
   }
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
@@ -739,12 +786,43 @@ export async function uploadProductImages(files: FileList | File[]) {
     window.dispatchEvent(new Event("boombuble:auth-required"))
   }
   if (!res.ok) {
-    const text = await res.text()
-    throw new Error(text || `${res.status} ${res.statusText}`)
+    throw new Error(await responseErrorMessage(res))
   }
   return res.json() as Promise<{
     uris: string[]
     /** Consumable URLs (CDN / API proxy) for LLM / Agent / external APIs. */
+    urls: string[]
+    count: number
+  }>
+}
+
+export async function uploadCanvasMedia(
+  files: FileList | File[],
+  projectId?: string,
+) {
+  const form = new FormData()
+  for (const file of Array.from(files)) form.append("files", file)
+  if (projectId) form.append("project_id", projectId)
+  const res = await fetch("/api/v1/uploads/media", {
+    method: "POST",
+    body: form,
+    credentials: "include",
+  })
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("boombuble:auth-required"))
+  }
+  if (!res.ok) {
+    throw new Error(await responseErrorMessage(res))
+  }
+  return res.json() as Promise<{
+    items: Array<{
+      uri: string
+      url: string
+      kind: "image" | "video"
+      mime_type: string
+      name: string
+    }>
+    uris: string[]
     urls: string[]
     count: number
   }>

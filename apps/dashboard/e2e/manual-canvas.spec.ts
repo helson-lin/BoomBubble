@@ -65,4 +65,46 @@ test("professional editing and media-processing nodes are available on an empty 
   await page.locator("[data-free-node]").filter({ hasText: "高清放大" }).click()
   await expect(page.getByRole("button", { name: "高清放大倍数" })).toBeVisible()
   await expect(page.getByText("该节点不调用生成模型。")).toBeVisible()
+
+  const toolbar = page.getByRole("toolbar", { name: "高清放大快捷工具" })
+  await expect(toolbar).toBeVisible()
+  await toolbar.getByRole("button", { name: "扩图" }).click()
+  await expect(page.locator("[data-free-node]").filter({ hasText: "扩图" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "扩图像素" })).toBeVisible()
+  await expect(page.locator("[data-free-edge]")).toHaveCount(1)
+})
+
+test("dropping image and video files creates ready nodes at the canvas", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+
+  const dataTransfer = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer()
+    transfer.items.add(
+      new File([new Uint8Array([137, 80, 78, 71])], "拖入图片.png", {
+        type: "image/png",
+      }),
+    )
+    transfer.items.add(
+      new File([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], "拖入视频.mp4", {
+        type: "video/mp4",
+      }),
+    )
+    return transfer
+  })
+  const canvas = page.locator("[data-canvas-viewport]")
+  await canvas.dispatchEvent("dragenter", { dataTransfer })
+  await expect(page.getByText("松开即可创建素材节点")).toBeVisible()
+  await canvas.dispatchEvent("drop", {
+    dataTransfer,
+    clientX: 640,
+    clientY: 420,
+  })
+
+  await expect(page.locator("[data-free-node]").filter({ hasText: "拖入图片" })).toBeVisible()
+  await expect(page.locator("[data-free-node]").filter({ hasText: "拖入视频" })).toBeVisible()
+  await expect(page.getByRole("status")).toContainText("已在画布创建 2 个素材节点")
 })

@@ -61,6 +61,7 @@ import {
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
+import { NodeContextToolbar } from "@/components/canvas/NodeContextToolbar";
 import { NodeGenerationOverlay } from "@/components/canvas/NodeGenerationOverlay";
 import { VariantStackOverlay } from "@/components/canvas/VariantStackOverlay";
 import {
@@ -75,7 +76,9 @@ import {
   FREE_NODE_H,
   FREE_NODE_W,
   canConnect,
+  createContextNode,
   createFreeNode,
+  createImportedMediaNode,
   freeNodePortPosition,
   type FreeEdge,
   type FreeGraph,
@@ -119,6 +122,7 @@ import {
   saveFreeGraph,
   streamAgentMessage,
   uploadProductImages,
+  uploadCanvasMedia,
   type AgentStreamEvent,
   type ArtifactOut,
   type AssetItem,
@@ -778,6 +782,9 @@ function DashboardShell() {
   } | null>(null);
   const agentStreamSequence = useRef(0);
   const [uploading, setUploading] = useState(false);
+  const [canvasMediaUploading, setCanvasMediaUploading] = useState(false);
+  const [canvasFileDragActive, setCanvasFileDragActive] = useState(false);
+  const canvasFileDragDepth = useRef(0);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (error) message.error(error);
@@ -1716,12 +1723,19 @@ function DashboardShell() {
   function addFreeNode(kind: FreeNodeKind) {
     rememberCanvasEdit("add-node");
     userEditedCanvasRef.current = true;
+    const agentPanelWidth = showComposer
+      ? Math.min(23 * 16, window.innerWidth * 0.92) + 24
+      : 0;
+    const usableWidth = Math.max(
+      FREE_NODE_W + 48,
+      window.innerWidth - agentPanelWidth,
+    );
     const n = createFreeNode(
       kind,
       {
         x: Math.max(
           16,
-          (window.innerWidth / 2 - pan.x) / zoom - FREE_NODE_W / 2,
+          (usableWidth / 2 - pan.x) / zoom - FREE_NODE_W / 2,
         ),
         y: Math.max(
           16,
@@ -1739,6 +1753,98 @@ function DashboardShell() {
     // 添加节点时不自动选中：配置面板只在点击节点卡片时打开（LiveArt 风格）
     setSelectedNode(null);
     setSelectedFreeNode(null);
+  }
+
+  function addContextNode(sourceId: string, kind: FreeNodeKind) {
+    const source = freeNodesRef.current.find((node) => node.id === sourceId);
+    if (!source) return;
+    if (source.locked) {
+      message.warning("节点已锁定，请先解锁再添加处理步骤");
+      return;
+    }
+
+    rememberCanvasEdit(`context-node:${sourceId}:${kind}`);
+    userEditedCanvasRef.current = true;
+    const created = createContextNode(
+      source,
+      kind,
+      freeNodesRef.current,
+      freeEdgesRef.current,
+      {
+        imageModel: form.image_model,
+        videoModel: form.video_model,
+        imageProvider: imageChannelOptions[0]?.id,
+        videoProvider: videoChannelOptions[0]?.id,
+      },
+    );
+    setFreeNodes((nodes) => [...nodes, created.node]);
+    if (created.edge) {
+      setFreeEdges((edges) => [...edges, created.edge!]);
+      message.success(`已创建并连接「${created.node.title}」`);
+    } else {
+      message.success(`已创建「${created.node.title}」，请完成配置后接入时间线`);
+    }
+    setSelectedNode(null);
+    setMarqueeIds([]);
+    setSelectedFreeNode(created.node.id);
+  }
+
+  async function importDroppedMedia(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    canvasFileDragDepth.current = 0;
+    setCanvasFileDragActive(false);
+    const files = Array.from(event.dataTransfer.files)
+      .filter(
+        (file) =>
+          file.type.startsWith("image/") ||
+          file.type.startsWith("video/") ||
+          /\.(jpe?g|png|webp|mp4|webm|mov)$/i.test(file.name),
+      )
+      .slice(0, 10);
+    if (!files.length) {
+      message.warning("仅支持拖入 JPG、PNG、WebP、MP4、WebM 或 MOV 素材");
+      return;
+    }
+
+    const point = toCanvasPoint(event.clientX, event.clientY);
+    const closeUploading = message.info(`正在导入 ${files.length} 个素材…`, 0);
+    setCanvasMediaUploading(true);
+    try {
+      const result = await uploadCanvasMedia(files, job?.project_id);
+      rememberCanvasEdit("drop-media");
+      userEditedCanvasRef.current = true;
+      const imported = result.items.map((item, index) =>
+        createImportedMediaNode(
+          item,
+          {
+            x: Math.max(16, point.x - FREE_NODE_W / 2 + (index % 3) * 248),
+            y: Math.max(
+              16,
+              point.y - FREE_NODE_H / 2 + Math.floor(index / 3) * 318,
+            ),
+          },
+          {
+            imageModel: form.image_model,
+            videoModel: form.video_model,
+            imageProvider: imageChannelOptions[0]?.id,
+            videoProvider: videoChannelOptions[0]?.id,
+          },
+        ),
+      );
+      setFreeNodes((nodes) => [...nodes, ...imported]);
+      setSelectedNode(null);
+      setMarqueeIds([]);
+      setSelectedFreeNode(imported.at(-1)?.id ?? null);
+      void refreshAssets();
+      message.success(`已在画布创建 ${imported.length} 个素材节点`);
+    } catch (uploadError) {
+      message.error(
+        uploadError instanceof Error ? uploadError.message : "素材导入失败",
+      );
+    } finally {
+      closeUploading();
+      setCanvasMediaUploading(false);
+    }
   }
 
   function updateFreeNode(
@@ -3502,10 +3608,31 @@ function DashboardShell() {
       {/* Agent plan canvas viewport */}
       <div
         ref={viewportRef}
+        data-canvas-viewport
         className={cn(
           "absolute inset-0 touch-none select-none cursor-grab active:cursor-grabbing",
           !showCanvas && "pointer-events-none invisible",
         )}
+        onDragEnter={(event) => {
+          if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+          event.preventDefault();
+          canvasFileDragDepth.current += 1;
+          setCanvasFileDragActive(true);
+        }}
+        onDragOver={(event) => {
+          if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={(event) => {
+          if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+          canvasFileDragDepth.current = Math.max(
+            0,
+            canvasFileDragDepth.current - 1,
+          );
+          if (canvasFileDragDepth.current === 0) setCanvasFileDragActive(false);
+        }}
+        onDrop={(event) => void importDroppedMedia(event)}
         onPointerDown={(e) => {
           if (nodeDrag.current) return;
           if (
@@ -3545,6 +3672,32 @@ function DashboardShell() {
           className="canvas-dot-grid absolute inset-0 opacity-80"
           aria-hidden
         />
+        {canvasFileDragActive && (
+          <div className="pointer-events-none absolute inset-3 top-14 z-[90] flex items-center justify-center rounded-2xl border border-dashed border-primary/55 bg-[oklch(0.11_0.01_280/0.78)] backdrop-blur-sm">
+            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[oklch(0.17_0.012_280/0.96)] px-5 py-4 shadow-[0_18px_50px_oklch(0_0_0/0.5)]">
+              <span className="flex size-10 items-center justify-center rounded-lg bg-primary/12 text-primary">
+                <ImageIcon className="size-5" />
+              </span>
+              <span>
+                <strong className="block text-sm font-semibold text-foreground">
+                  松开即可创建素材节点
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                  支持图片与视频，节点会落在当前指针位置
+                </span>
+              </span>
+            </div>
+          </div>
+        )}
+        {canvasMediaUploading && (
+          <div
+            role="status"
+            className="pointer-events-none absolute left-1/2 top-16 z-[91] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.94)] px-3 py-2 text-[11px] text-foreground shadow-xl backdrop-blur-xl"
+          >
+            <Loader2 className="size-3.5 animate-spin text-primary" />
+            正在导入画布素材…
+          </div>
+        )}
         <CanvasP0Controls
           canUndo={historyTick >= 0 && undoStackRef.current.length > 0}
           canRedo={historyTick >= 0 && redoStackRef.current.length > 0}
@@ -3782,7 +3935,11 @@ function DashboardShell() {
                 selectedFreeNode && !relatedToSelectedNode,
               );
               return (
-                <g key={edge.id} className="group cursor-pointer">
+                <g
+                  key={edge.id}
+                  data-free-edge={`${edge.from}:${edge.to}`}
+                  className="group cursor-pointer"
+                >
                   <path
                     d={d}
                     fill="none"
@@ -3910,6 +4067,19 @@ function DashboardShell() {
               onRename={(title) => updateFreeNode(node.id, { title })}
             />
           ))}
+          {selectedFreeNode &&
+            (() => {
+              const node = freeNodes.find(
+                (item) => item.id === selectedFreeNode,
+              );
+              return node ? (
+                <NodeContextToolbar
+                  node={node}
+                  disabled={node.locked}
+                  onAction={(kind) => addContextNode(node.id, kind)}
+                />
+              ) : null;
+            })()}
           {freeNodes.map((node) => (
             <NodeGenerationOverlay
               key={`generation-state-${node.id}`}

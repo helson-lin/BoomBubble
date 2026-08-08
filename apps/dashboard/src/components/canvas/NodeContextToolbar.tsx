@@ -1,0 +1,108 @@
+import {
+  AudioLines,
+  Brush,
+  Clapperboard,
+  FileText,
+  Maximize2,
+  Scissors,
+  Volume2,
+  ZoomIn,
+} from "lucide-react"
+
+import { FREE_NODE_W, type FreeNode, type FreeNodeKind } from "@/lib/freeCanvas"
+import { cn } from "@/lib/utils"
+
+const IMAGE_ACTIONS = [
+  { kind: "remove_background", label: "抠图", Icon: Scissors },
+  { kind: "outpaint", label: "扩图", Icon: Maximize2 },
+  { kind: "upscale", label: "超分", Icon: ZoomIn },
+  { kind: "inpaint", label: "局部重绘", Icon: Brush },
+] as const
+
+const VIDEO_ACTIONS = [
+  { kind: "subtitle", label: "字幕", Icon: FileText },
+  { kind: "bgm", label: "BGM", Icon: AudioLines },
+  { kind: "timeline", label: "剪辑成片", Icon: Clapperboard },
+] as const
+
+function actionsForNode(kind: FreeNodeKind) {
+  if (
+    [
+      "gen_image",
+      "remove_background",
+      "outpaint",
+      "upscale",
+      "inpaint",
+    ].includes(kind)
+  ) {
+    return IMAGE_ACTIONS
+  }
+  if (kind === "gen_video" || kind === "timeline") return VIDEO_ACTIONS
+  if (kind === "text") {
+    return [
+      { kind: "subtitle", label: "字幕", Icon: FileText },
+      { kind: "tts", label: "转语音", Icon: Volume2 },
+    ] as const
+  }
+  if (kind === "tts") {
+    return [
+      { kind: "bgm", label: "BGM", Icon: AudioLines },
+      { kind: "timeline", label: "剪辑成片", Icon: Clapperboard },
+    ] as const
+  }
+  if (kind === "subtitle" || kind === "bgm") {
+    return [
+      { kind: "timeline", label: "加入成片", Icon: Clapperboard },
+    ] as const
+  }
+  return []
+}
+
+export function NodeContextToolbar({
+  node,
+  disabled = false,
+  onAction,
+}: {
+  node: FreeNode
+  disabled?: boolean
+  onAction: (kind: FreeNodeKind) => void
+}) {
+  const actions = actionsForNode(node.kind)
+  if (!actions.length) return null
+
+  return (
+    <div
+      data-node-context-toolbar
+      role="toolbar"
+      aria-label={`${node.title}快捷工具`}
+      className="absolute z-[75] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-xl border border-white/12 bg-[oklch(0.155_0.012_280/0.96)] p-1.5 shadow-[0_16px_42px_oklch(0_0_0/0.52),inset_0_1px_0_oklch(1_0_0/0.06)] backdrop-blur-xl"
+      style={{ left: node.x + FREE_NODE_W / 2, top: node.y - 10 }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {actions.map(({ kind, label, Icon }, index) => (
+        <button
+          key={kind}
+          type="button"
+          disabled={disabled}
+          aria-label={label}
+          onClick={() => onAction(kind)}
+          className={cn(
+            "group/tool relative flex size-9 items-center justify-center rounded-lg text-muted-foreground transition duration-150",
+            "hover:bg-white/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+            "disabled:cursor-not-allowed disabled:opacity-35",
+            index === 0 && "text-foreground/85",
+          )}
+        >
+          <Icon className="size-4" strokeWidth={1.8} />
+          <span
+            role="tooltip"
+            className="pointer-events-none absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md border border-white/10 bg-[oklch(0.12_0.01_280/0.98)] px-2 py-1 text-[10px] font-medium text-foreground opacity-0 shadow-xl transition group-hover/tool:opacity-100 group-focus-visible/tool:opacity-100"
+          >
+            {label}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}

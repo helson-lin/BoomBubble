@@ -37,10 +37,27 @@ from boombuble.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["uploads"])
 
-_ALLOWED = {"image/jpeg", "image/png", "image/webp", "image/jpg"}
-_MAX = 8 * 1024 * 1024
+_IMAGE_ALLOWED = {"image/jpeg", "image/png", "image/webp", "image/jpg"}
+_VIDEO_ALLOWED = {"video/mp4", "video/webm", "video/quicktime"}
+_IMAGE_MAX = 8 * 1024 * 1024
+_VIDEO_MAX = 200 * 1024 * 1024
 _IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 _VID_EXT = {".mp4", ".webm", ".mov"}
+
+
+def _upload_kind(filename: str, content_type: str) -> str | None:
+    ext = Path(filename).suffix.lower()
+    if content_type in _IMAGE_ALLOWED or ext in {".jpg", ".jpeg", ".png", ".webp"}:
+        return "image"
+    if content_type in _VIDEO_ALLOWED or ext in _VID_EXT:
+        return "video"
+    return None
+
+
+def _verify_video_header(raw: bytes, ext: str) -> bool:
+    if ext == ".webm":
+        return raw.startswith(b"\x1a\x45\xdf\xa3")
+    return len(raw) >= 12 and raw[4:8] == b"ftyp"
 
 
 def _media_url(uri: str, *, job_id: str | None = None, artifact_id: str | None = None) -> str:
@@ -266,14 +283,14 @@ async def upload_images(
 
     for f in files[:10]:
         ctype = (f.content_type or "").lower()
-        if ctype not in _ALLOWED and not (f.filename or "").lower().endswith(
+        if ctype not in _IMAGE_ALLOWED and not (f.filename or "").lower().endswith(
             (".jpg", ".jpeg", ".png", ".webp")
         ):
             raise HTTPException(status_code=400, detail=f"unsupported type: {ctype}")
         raw = await f.read()
         if not raw:
             continue
-        if len(raw) > _MAX:
+        if len(raw) > _IMAGE_MAX:
             raise HTTPException(status_code=400, detail=f"file too large: {f.filename}")
         try:
             with Image.open(io.BytesIO(raw)) as image:
@@ -327,5 +344,137 @@ async def upload_images(
         # same-origin API proxy otherwise).
         "urls": [consume_url(uri, request_base=str(request.base_url)) for uri in uris],
         "count": len(uris),
+        "storage": settings.storage_backend,
+    }
+
+
+@router.post(
+    "/uploads/media",
+    summary="上传画布图片或视频",
+    description=(
+        "用于拖放导入画布素材。支持 JPEG、PNG、WebP、MP4、WebM 和 MOV；"
+        "图片最大 8 MiB，视频最大 200 MiB。"
+    ),
+    response_description="上传后的媒体条目、URI 和消费 URL",
+    responses={400: {"description": "文件为空、类型不支持、内容无效或超过大小限制"}},
+)
+async def upload_canvas_media(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+    files: list[UploadFile] = File(...),
+    project_id: str | None = Form(default=None),
+) -> dict:
+    if not files:
+        raise HTTPException(status_code=400, detail="no files")
+
+    target_project = None
+    if project_id:
+        try:
+            target_project = await ensure_project_access(
+                session, uuid.UUID(project_id), user, write=True
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid project_id") from exc
+
+    storage = get_storage()
+    settings = get_settings()
+    items: list[dict[str, str]] = []
+    for upload in files[:10]:
+        filename = upload.filename or "media"
+        content_type = (upload.content_type or "").lower()
+        kind = _upload_kind(filename, content_type)
+        if not kind:
+            raise HTTPException(
+                status_code=400,
+                detail=f"unsupported type: {content_type or filename}",
+            )
+
+        raw = await upload.read()
+        if not raw:
+            continue
+        maximum = _IMAGE_MAX if kind == "image" else _VIDEO_MAX
+        if len(raw) > maximum:
+            raise HTTPException(status_code=400, detail=f"file too large: {filename}")
+
+        ext = Path(filename).suffix.lower()
+        if kind == "image":
+            try:
+                with Image.open(io.BytesIO(raw)) as image:
+                    image.verify()
+                    actual_format = (image.format or "").upper()
+            except (UnidentifiedImageError, OSError) as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"invalid image: {filename}"
+                ) from exc
+            if actual_format not in {"JPEG", "PNG", "WEBP"}:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"unsupported image format: {actual_format}",
+                )
+            if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
+                ext = ".jpg"
+            stored_type = {
+                "JPEG": "image/jpeg",
+                "PNG": "image/png",
+                "WEBP": "image/webp",
+            }[actual_format]
+        else:
+            if ext not in _VID_EXT:
+                ext = ".webm" if content_type == "video/webm" else ".mp4"
+            if not _verify_video_header(raw, ext):
+                raise HTTPException(status_code=400, detail=f"invalid video: {filename}")
+            stored_type = {
+                ".webm": "video/webm",
+                ".mov": "video/quicktime",
+            }.get(ext, "video/mp4")
+
+        key = f"uploads/{uuid.uuid4().hex}{ext}"
+        uri = await storage.put_bytes(key, raw, content_type=stored_type)
+        asset = register_asset(
+            session,
+            uri=uri,
+            name=filename,
+            source="upload",
+            owner_user_id=uuid.UUID(user.id),
+            project_id=target_project.id if target_project else None,
+            original_filename=filename,
+            mime_type=stored_type,
+            size_bytes=len(raw),
+            checksum=checksum_bytes(raw),
+        )
+        await session.flush()
+        await audit(
+            session,
+            action="asset.upload",
+            user=user,
+            resource_type="asset",
+            resource_id=asset.id,
+            detail={
+                "project_id": str(target_project.id) if target_project else None,
+                "kind": kind,
+            },
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+        items.append(
+            {
+                "uri": uri,
+                "url": consume_url(uri, request_base=str(request.base_url)),
+                "kind": kind,
+                "mime_type": stored_type,
+                "name": filename,
+            }
+        )
+
+    if not items:
+        raise HTTPException(status_code=400, detail="empty uploads")
+
+    await session.commit()
+    return {
+        "items": items,
+        "uris": [item["uri"] for item in items],
+        "urls": [item["url"] for item in items],
+        "count": len(items),
         "storage": settings.storage_backend,
     }

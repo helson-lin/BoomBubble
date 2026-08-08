@@ -257,6 +257,81 @@ export function createFreeNode(
   }
 }
 
+export function createContextNode(
+  source: FreeNode,
+  kind: FreeNodeKind,
+  nodes: FreeNode[],
+  edges: FreeEdge[],
+  defaults?: {
+    imageModel?: string
+    videoModel?: string
+    imageProvider?: string
+    videoProvider?: string
+  },
+): { node: FreeNode; edge: FreeEdge | null } {
+  const x = source.x + FREE_NODE_W + 72
+  let y = source.y
+  while (
+    nodes.some(
+      (item) =>
+        Math.abs(item.x - x) < FREE_NODE_W + 24 &&
+        Math.abs(item.y - y) < FREE_NODE_H + 24,
+    )
+  ) {
+    y += FREE_NODE_H + 40
+  }
+
+  const node = createFreeNode(kind, { x, y }, defaults)
+  const connection = resolveCanvasPorts(
+    source.kind,
+    node.kind,
+    edges,
+    node.id,
+  )
+  return {
+    node,
+    edge: connection
+      ? {
+          id: `fe_${source.id}_${node.id}_${Date.now()}`,
+          from: source.id,
+          to: node.id,
+          fromPort: connection.fromPort.name,
+          toPort: connection.toPort.name,
+        }
+      : null,
+  }
+}
+
+export function createImportedMediaNode(
+  media: {
+    uri: string
+    url: string
+    kind: "image" | "video"
+    name: string
+  },
+  pos: { x: number; y: number },
+  defaults?: {
+    imageModel?: string
+    videoModel?: string
+    imageProvider?: string
+    videoProvider?: string
+  },
+): FreeNode {
+  const kind = media.kind === "video" ? "gen_video" : "gen_image"
+  return {
+    ...createFreeNode(kind, pos, defaults),
+    title:
+      media.name.replace(/\.[^.]+$/, "") ||
+      (kind === "gen_video" ? "视频" : "图片"),
+    status: "success",
+    message: "已导入素材",
+    previewUrl: media.url,
+    previewKind: media.kind,
+    outputUri: media.uri,
+    remoteUrl: media.url,
+  }
+}
+
 export function emptyFreeGraph(): FreeGraph {
   return { nodes: [], edges: [] }
 }

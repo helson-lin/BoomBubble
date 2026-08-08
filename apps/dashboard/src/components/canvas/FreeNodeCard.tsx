@@ -243,8 +243,11 @@ export function FreeNodeCard({
     <div
       ref={cardRef}
       data-free-node={node.id}
+      role="group"
+      tabIndex={0}
+      aria-label={`${node.title}节点，按 Enter 打开配置`}
       className={cn(
-        "group/node glass-node absolute flex flex-col overflow-visible rounded-md transition",
+        "group/node glass-node absolute flex flex-col overflow-visible rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55",
         !isTask && "aspect-[3/4]",
         selected
           ? "border border-primary/50 ring-2 ring-primary/35 z-10"
@@ -255,6 +258,13 @@ export function FreeNodeCard({
       style={{ left: node.x, top: node.y, width: FREE_NODE_W }}
       onClick={(e) => {
         e.stopPropagation()
+        onSelect()
+      }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
+        if (event.key !== "Enter" && event.key !== " ") return
+        event.preventDefault()
+        event.stopPropagation()
         onSelect()
       }}
     >

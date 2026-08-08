@@ -30,6 +30,13 @@ function renderNode(kind: FreeNodeKind, extra: Partial<FreeNode> = {}) {
 }
 
 describe("FreeNodeCard empty states", () => {
+  it("exposes a keyboard-selectable node entry point", () => {
+    const html = renderNode("gen_image", { title: "商品主图" })
+    expect(html).toContain('role="group"')
+    expect(html).toContain('tabindex="0"')
+    expect(html).toContain('aria-label="商品主图节点，按 Enter 打开配置"')
+  })
+
   it.each([
     ["subtitle", "等待生成字幕"],
     ["bgm", "等待添加 BGM"],

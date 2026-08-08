@@ -141,6 +141,11 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
         "summary": "上传参考图片",
         "description": "上传 JPEG、PNG 或 WebP，返回存储 URI 和可消费 URL。",
     },
+    ("POST", "/api/v1/uploads/media"): {
+        "operation_id": "uploadCanvasMedia",
+        "summary": "上传画布图片或视频",
+        "description": "上传图片或视频素材，用于在拖放位置创建可继续编排的画布节点。",
+    },
     ("GET", "/api/v1/video-jobs/{job_id}/artifacts/{artifact_id}/content"): {
         "operation_id": "getArtifactContent",
         "summary": "读取产物内容",
