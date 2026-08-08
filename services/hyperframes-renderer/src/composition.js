@@ -112,7 +112,10 @@ export function buildCompositionHtml(rawManifest, assets) {
     if (!source) throw new Error(`missing uploaded field: ${clip.field}`);
     const id = `clip-${index + 1}`;
     videos.push(`<video id="${id}" data-start="${clip.start.toFixed(3)}" data-duration="${clip.duration.toFixed(3)}" data-media-start="${clip.trimStart.toFixed(3)}" data-track-index="${index % 2}" src="${source}" muted playsinline></video>`);
-    audio.push(`<audio id="${id}-audio" data-start="${clip.start.toFixed(3)}" data-duration="${clip.duration.toFixed(3)}" data-media-start="${clip.trimStart.toFixed(3)}" data-track-index="${10 + index}" data-volume="${clip.volume.toFixed(3)}" src="${source}"></audio>`);
+    const clipAudioSource = escapeHtml(assets.get(`${clip.field}:audio`));
+    if (clipAudioSource) {
+      audio.push(`<audio id="${id}-audio" data-start="${clip.start.toFixed(3)}" data-duration="${clip.duration.toFixed(3)}" data-media-start="${clip.trimStart.toFixed(3)}" data-track-index="${10 + index}" data-volume="${clip.volume.toFixed(3)}" src="${clipAudioSource}"></audio>`);
+    }
     if (clip.overlap > 0) {
       tweens.push(`timeline.from("#${id}", { opacity: 0, duration: ${clip.overlap.toFixed(3)}, ease: "power1.inOut" }, ${clip.start.toFixed(3)});`);
     }

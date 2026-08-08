@@ -29,6 +29,7 @@ test("generates HyperFrames composition with separate video and audio tracks", (
     },
     new Map([
       ["clip_0", "./clip_0.mp4"],
+      ["clip_0:audio", "./clip_0-audio.m4a"],
       ["clip_1", "./clip_1.mp4"],
       ["bgm", "./bgm.mp3"],
     ]),
@@ -36,6 +37,7 @@ test("generates HyperFrames composition with separate video and audio tracks", (
   assert.match(html, /data-composition-id="boombuble-timeline"/);
   assert.match(html, /<video[^>]+muted playsinline/);
   assert.match(html, /<audio[^>]+clip-1-audio/);
+  assert.doesNotMatch(html, /<audio[^>]+clip-2-audio/);
   assert.match(html, /window\.__timelines\["boombuble-timeline"\]/);
   assert.match(html, /第一句字幕/);
   assert.doesNotMatch(html, /Math\.random|Date\.now/);

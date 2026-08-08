@@ -1,8 +1,9 @@
 import { serve } from "@hono/node-server";
 import { createRenderJob, executeRenderJob } from "@hyperframes/producer";
 import { Hono } from "hono";
+import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,6 +25,44 @@ function authorized(header, token) {
 async function saveUpload(file, destination) {
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, Buffer.from(await file.arrayBuffer()));
+}
+
+export async function extractAudioTrack(inputPath, outputPath) {
+  return new Promise((resolve) => {
+    const child = spawn(
+      process.env.FFMPEG_PATH || "ffmpeg",
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        inputPath,
+        "-vn",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        outputPath,
+      ],
+      { stdio: "ignore" },
+    );
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    child.once("error", () => finish(false));
+    child.once("close", async (code) => {
+      if (code !== 0) return finish(false);
+      try {
+        finish((await stat(outputPath)).size > 0);
+      } catch {
+        finish(false);
+      }
+    });
+  });
 }
 
 export function createApp(options = {}) {
@@ -68,8 +107,14 @@ export function createApp(options = {}) {
         }
         const suffix = basename(upload.name).match(/\.[a-z0-9]{1,8}$/i)?.[0] || ".mp4";
         const filename = `${clip.field}${suffix}`;
-        await saveUpload(upload, join(directory, filename));
+        const videoPath = join(directory, filename);
+        await saveUpload(upload, videoPath);
         assets.set(clip.field, `./${filename}`);
+        const audioFilename = `${clip.field}-audio.m4a`;
+        const extractAudio = options.extractAudioTrack ?? extractAudioTrack;
+        if (await extractAudio(videoPath, join(directory, audioFilename))) {
+          assets.set(`${clip.field}:audio`, `./${audioFilename}`);
+        }
       }
 
       for (const field of ["voice", "bgm"]) {
