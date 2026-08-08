@@ -104,6 +104,7 @@ export interface CreateJobPayload {
 
 export type AgentStreamEvent = {
   type:
+    | "session"
     | "trace"
     | "tool.call"
     | "tool.result"
@@ -125,6 +126,36 @@ export type AgentStreamEvent = {
   arguments?: Record<string, unknown>
   output?: Record<string, unknown>
   artifact_ids?: string[]
+  session_id?: string
+}
+
+export interface AgentSessionSummary {
+  id: string
+  title: string
+  preview: string
+  message_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentSessionMessage {
+  id: string
+  role: "user" | "assistant" | string
+  content: string
+  sequence: number
+  status: string
+  created_at: string
+  completed_at: string | null
+}
+
+export interface AgentSessionListResponse {
+  sessions: AgentSessionSummary[]
+  latest_session_id: string | null
+}
+
+export interface AgentSessionDetailResponse {
+  session: AgentSessionSummary
+  messages: AgentSessionMessage[]
 }
 
 export interface TemplateItem {
@@ -446,9 +477,29 @@ export function sendAgentMessage(jobId: string, message: string) {
   )
 }
 
+export function listAgentSessions(jobId: string) {
+  return request<AgentSessionListResponse>(
+    `/api/v1/video-jobs/${jobId}/agent-sessions`,
+  )
+}
+
+export function createAgentSession(jobId: string) {
+  return request<AgentSessionDetailResponse>(
+    `/api/v1/video-jobs/${jobId}/agent-sessions`,
+    { method: "POST" },
+  )
+}
+
+export function getAgentSession(jobId: string, sessionId: string) {
+  return request<AgentSessionDetailResponse>(
+    `/api/v1/video-jobs/${jobId}/agent-sessions/${sessionId}`,
+  )
+}
+
 export async function streamAgentMessage(
   jobId: string,
   message: string,
+  sessionId: string | null,
   onEvent: (event: AgentStreamEvent) => void,
 ) {
   const response = await fetch(`/api/v1/video-jobs/${jobId}/agent-stream`, {
@@ -457,7 +508,10 @@ export async function streamAgentMessage(
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({
+      message,
+      ...(sessionId ? { session_id: sessionId } : {}),
+    }),
     credentials: "include",
   })
   if (response.status === 401) {

@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,11 +15,53 @@ def _user():
     return SimpleNamespace(id=str(uuid.uuid4()), role="owner")
 
 
+def test_agent_session_summary_uses_first_user_and_latest_message():
+    timestamp = datetime.now(UTC)
+    conversation = SimpleNamespace(id=uuid.uuid4(), created_at=timestamp, updated_at=timestamp)
+    messages = [
+        SimpleNamespace(sequence=0, role="user", content="帮我分析当前项目"),
+        SimpleNamespace(sequence=1, role="assistant", content="已经完成分析"),
+    ]
+
+    summary = routes_jobs._agent_session_summary(conversation, messages)
+
+    assert summary.title == "帮我分析当前项目"
+    assert summary.preview == "已经完成分析"
+    assert summary.message_count == 2
+
+
+async def test_agent_session_cannot_cross_project_boundary():
+    session = SimpleNamespace(scalar=AsyncMock(return_value=None))
+
+    with pytest.raises(HTTPException) as caught:
+        await routes_jobs._project_conversation(
+            session,
+            project_id=uuid.uuid4(),
+            session_id=str(uuid.uuid4()),
+        )
+
+    assert caught.value.status_code == 404
+    assert caught.value.detail == "Agent session not found"
+
+
 @pytest.mark.parametrize("work_mode", ["agent", "free"])
 async def test_agent_stream_reuses_canvas_projects(monkeypatch, work_mode):
-    authorize = AsyncMock(return_value=SimpleNamespace(meta={"work_mode": work_mode}))
+    project_id = uuid.uuid4()
+    authorize = AsyncMock(
+        return_value=SimpleNamespace(
+            meta={"work_mode": work_mode},
+            project_id=project_id,
+            trace_id=str(uuid.uuid4()),
+            product_brief={},
+        )
+    )
     monkeypatch.setattr(routes_jobs, "get_authorized_job", authorize)
     monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(
+        routes_jobs,
+        "_project_conversation",
+        AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4())),
+    )
 
     response = await routes_jobs.stream_agent_message(
         str(uuid.uuid4()),

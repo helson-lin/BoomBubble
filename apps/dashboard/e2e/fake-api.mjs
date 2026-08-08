@@ -16,6 +16,8 @@ const state = {
   keyframePayloads: [],
   agentMessages: [],
   agentGraphSnapshots: [],
+  agentSessions: [],
+  agentSessionCounter: 0,
 }
 
 function resetState() {
@@ -29,6 +31,56 @@ function resetState() {
   state.keyframePayloads = []
   state.agentMessages = []
   state.agentGraphSnapshots = []
+  state.agentSessions = []
+  state.agentSessionCounter = 0
+}
+
+function agentSessionSummary(session) {
+  const firstUser = session.messages.find((message) => message.role === "user")
+  const lastMessage = session.messages.at(-1)
+  return {
+    id: session.id,
+    title: firstUser?.content || "新会话",
+    preview: lastMessage?.content || "",
+    message_count: session.messages.length,
+    created_at: session.created_at,
+    updated_at: session.updated_at,
+  }
+}
+
+function createSession() {
+  state.agentSessionCounter += 1
+  const suffix = String(state.agentSessionCounter).padStart(12, "0")
+  const timestamp = now()
+  const session = {
+    id: `10000000-0000-4000-8000-${suffix}`,
+    created_at: timestamp,
+    updated_at: timestamp,
+    messages: [],
+  }
+  state.agentSessions.unshift(session)
+  return session
+}
+
+function touchSession(session) {
+  session.updated_at = now()
+  state.agentSessions = [session, ...state.agentSessions.filter((item) => item.id !== session.id)]
+}
+
+function appendSessionMessage(session, role, content, status = "completed") {
+  const timestamp = now()
+  const message = {
+    id: `message-${session.id}-${session.messages.length + 1}`,
+    role,
+    content,
+    sequence: session.messages.length,
+    status,
+    created_at: timestamp,
+    completed_at: timestamp,
+  }
+  session.messages.push(message)
+  touchSession(session)
+  return message
 }
 
 function json(response, status, value) {
@@ -235,14 +287,46 @@ const server = http.createServer(async (request, response) => {
     if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}/artifacts`) {
       return json(response, 200, { job_id: jobId, artifacts: [] })
     }
+    if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}/agent-sessions`) {
+      return json(response, 200, {
+        sessions: state.agentSessions.map(agentSessionSummary),
+        latest_session_id: state.agentSessions[0]?.id || null,
+      })
+    }
+    if (request.method === "POST" && path === `/api/v1/video-jobs/${jobId}/agent-sessions`) {
+      const session = createSession()
+      return json(response, 201, {
+        session: agentSessionSummary(session),
+        messages: [],
+      })
+    }
+    const agentSessionMatch = path.match(
+      new RegExp(`^/api/v1/video-jobs/${jobId}/agent-sessions/([^/]+)$`),
+    )
+    if (request.method === "GET" && agentSessionMatch) {
+      const session = state.agentSessions.find((item) => item.id === agentSessionMatch[1])
+      if (!session) return json(response, 404, { detail: "Agent session not found" })
+      return json(response, 200, {
+        session: agentSessionSummary(session),
+        messages: session.messages,
+      })
+    }
     if (request.method === "POST" && path === `/api/v1/video-jobs/${jobId}/agent-stream`) {
       const body = await readJson(request)
       state.agentMessages.push(body)
       state.agentGraphSnapshots.push(JSON.parse(JSON.stringify(state.graph)))
+      const session =
+        state.agentSessions.find((item) => item.id === body.session_id) ||
+        state.agentSessions[0] ||
+        createSession()
+      appendSessionMessage(session, "user", body.message)
+      const reply = "我会继续使用当前画布。"
       const events = [
+        { type: "session", session_id: session.id },
         { type: "message.start" },
-        { type: "message.delta", delta: "我会继续使用当前画布。" },
-        { type: "message.done", message: "我会继续使用当前画布。" },
+        { type: "message.delta", delta: "我会继续" },
+        { type: "message.delta", delta: "使用当前画布。" },
+        { type: "message.done", message: reply },
         { type: "done", status: "complete" },
       ]
       response.writeHead(200, {
@@ -251,9 +335,10 @@ const server = http.createServer(async (request, response) => {
       })
       events.forEach((event, index) => {
         setTimeout(() => {
+          if (index === events.length - 1) appendSessionMessage(session, "assistant", reply)
           response.write(`data: ${JSON.stringify(event)}\n\n`)
           if (index === events.length - 1) response.end()
-        }, index * 15)
+        }, index * 100)
       })
       return
     }

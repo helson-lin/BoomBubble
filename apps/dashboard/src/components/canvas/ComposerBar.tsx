@@ -2,13 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import {
   Bot,
   ArrowUp,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Circle,
   Expand,
   GripHorizontal,
   ImagePlus,
+  History,
   Loader2,
   Minimize2,
+  MessageSquarePlus,
   Minus,
   SlidersHorizontal,
   Sparkles,
@@ -21,8 +25,12 @@ import { Button } from "@/components/ui/button";
 import { MarkdownText } from "@/components/ui/markdown";
 import { ReferenceStack } from "@/components/ui/reference-stack";
 import { mediaUriUrl } from "@/lib/api";
-import type { TaskStatus } from "@/lib/api";
-import type { AgentStreamEvent } from "@/lib/api";
+import type {
+  AgentSessionMessage,
+  AgentSessionSummary,
+  AgentStreamEvent,
+  TaskStatus,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 /** One capability the Agent selected/executed, merged with its task status. */
@@ -95,6 +103,17 @@ const DOCK_Y_KEY = "boombuble.composer.dock-y";
 type DockSide = "left" | "right";
 const DEFAULT_DOCK_Y = 76;
 
+function formatSessionTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
 function QuickChip({
   icon,
   label,
@@ -135,6 +154,13 @@ export function ComposerBar({
   agentReply,
   agentQuestions = [],
   agentQuestionOptions = [],
+  sessions = [],
+  activeSessionId,
+  sessionsLoading = false,
+  historyMessages = [],
+  historyVersion = 0,
+  onSelectSession,
+  onNewSession,
   streamEvent,
   toolCalls = [],
 }: {
@@ -152,6 +178,13 @@ export function ComposerBar({
   agentReply?: string | null;
   agentQuestions?: string[];
   agentQuestionOptions?: string[];
+  sessions?: AgentSessionSummary[];
+  activeSessionId?: string | null;
+  sessionsLoading?: boolean;
+  historyMessages?: AgentSessionMessage[];
+  historyVersion?: number;
+  onSelectSession?: (sessionId: string) => void;
+  onNewSession?: () => void;
   streamEvent?: { sequence: number; event: AgentStreamEvent } | null;
   toolCalls?: AgentToolCall[];
 }) {
@@ -190,6 +223,7 @@ export function ComposerBar({
   const [more, setMore] = useState(false);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const answerRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -200,6 +234,24 @@ export function ComposerBar({
     move: (event: PointerEvent) => void;
     up: (event: PointerEvent) => void;
   } | null>(null);
+
+  useEffect(() => {
+    setMessages(
+      historyMessages
+        .filter(
+          (message) =>
+            (message.role === "user" || message.role === "assistant") &&
+            message.content.trim(),
+        )
+        .map((message) => ({
+          role: message.role as "user" | "assistant",
+          text: message.content,
+        })),
+    );
+    toolEventSeenRef.current = {};
+    setDraft("");
+    setSessionMenuOpen(false);
+  }, [historyVersion, historyMessages]);
 
   useEffect(() => {
     if (toolCalls.length === 0) return;
@@ -370,6 +422,8 @@ export function ComposerBar({
   );
   const showStarters = expanded || !hasConversation;
   const statusText = error || agentStatus || (busy ? "Agent 正在处理…" : "");
+  const activeSession =
+    sessions.find((session) => session.id === activeSessionId) || null;
 
   function submitMessage() {
     const message = draft.trim();
@@ -515,7 +569,7 @@ export function ComposerBar({
       >
         <div
           className={cn(
-            "glass-deep pointer-events-auto flex flex-col overflow-visible rounded-xl border border-white/15 shadow-2xl shadow-black/35",
+            "glass-deep pointer-events-auto relative flex flex-col overflow-visible rounded-xl border border-white/15 shadow-2xl shadow-black/35",
             expanded ? "h-full w-full" : "h-full w-[min(23rem,92vw)]",
           )}
         >
@@ -532,12 +586,46 @@ export function ComposerBar({
             onPointerDown={startDragging}
             title={expanded ? undefined : "拖动后吸附到左侧或右侧"}
           >
-            <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-foreground/85">
+            <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold text-foreground/85">
               <GripHorizontal className="size-3.5 text-muted-foreground/70" />
               <Bot className="size-3.5 text-primary" />
               创作 Agent
             </span>
             <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSessionMenuOpen((value) => !value)}
+                disabled={busy || sessionsLoading}
+                className="flex h-7 max-w-28 items-center gap-1 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-white/8 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+                title={activeSession?.title || "Agent 会话记录"}
+                aria-label="选择 Agent 会话"
+                aria-expanded={sessionMenuOpen}
+              >
+                <History className="size-3.5 shrink-0" />
+                <span className="truncate">
+                  {activeSession?.title ||
+                    (sessionsLoading ? "载入会话…" : "新会话")}
+                </span>
+                <ChevronDown
+                  className={cn(
+                    "size-3 shrink-0 transition-transform",
+                    sessionMenuOpen && "rotate-180",
+                  )}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionMenuOpen(false);
+                  onNewSession?.();
+                }}
+                disabled={busy || sessionsLoading}
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                title="新建 Agent 会话"
+                aria-label="新建 Agent 会话"
+              >
+                <MessageSquarePlus className="size-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => setExpanded((value) => !value)}
@@ -562,6 +650,67 @@ export function ComposerBar({
               </button>
             </div>
           </div>
+
+          {sessionMenuOpen && (
+            <div className="absolute left-3 right-3 top-10 z-50 overflow-hidden rounded-xl border border-white/12 bg-[color:var(--popover)] shadow-xl shadow-black/35">
+              <div className="flex items-center justify-between border-b border-white/8 px-3 py-2">
+                <span className="text-[11px] font-semibold text-foreground/85">
+                  当前项目的会话
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  {sessions.length} 个
+                </span>
+              </div>
+              <div className="max-h-64 overflow-y-auto p-1.5">
+                {sessionsLoading ? (
+                  <div className="flex items-center gap-2 px-2.5 py-4 text-[11px] text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    正在读取会话记录…
+                  </div>
+                ) : sessions.length === 0 ? (
+                  <div className="px-2.5 py-4 text-[11px] leading-relaxed text-muted-foreground">
+                    还没有会话。发送第一条消息后会自动保存。
+                  </div>
+                ) : (
+                  sessions.map((session) => {
+                    const active = session.id === activeSessionId;
+                    return (
+                      <button
+                        key={session.id}
+                        type="button"
+                        onClick={() => {
+                          setSessionMenuOpen(false);
+                          onSelectSession?.(session.id);
+                        }}
+                        className={cn(
+                          "flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+                          active
+                            ? "bg-primary/10 text-foreground"
+                            : "text-foreground/80 hover:bg-white/[0.055]",
+                        )}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[11px] font-medium">
+                            {session.title}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                            {session.preview || "尚未开始对话"}
+                          </span>
+                          <span className="mt-1 block text-[9px] text-muted-foreground/75">
+                            {session.message_count} 条消息 ·{" "}
+                            {formatSessionTime(session.updated_at)}
+                          </span>
+                        </span>
+                        {active && (
+                          <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Starters disappear after the first turn; history and input take priority. */}
           {showStarters && (

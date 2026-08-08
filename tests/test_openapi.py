@@ -31,6 +31,8 @@ def test_openapi_schema_exposes_all_documentation_surfaces():
         "admin",
     }
     assert "/api/v1/video-jobs/{job_id}/agent-stream" in schema["paths"]
+    assert "/api/v1/video-jobs/{job_id}/agent-sessions" in schema["paths"]
+    assert "/api/v1/video-jobs/{job_id}/agent-sessions/{session_id}" in schema["paths"]
     stream = schema["paths"]["/api/v1/video-jobs/{job_id}/agent-stream"]["post"]
     assert stream["operationId"] == "streamAgentMessage"
     assert "text/event-stream" in stream["responses"]["200"]["content"]

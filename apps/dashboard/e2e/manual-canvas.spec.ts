@@ -89,6 +89,62 @@ test("Agent conversation stays on the populated manual canvas", async ({ page, r
   })
 })
 
+test("Agent sessions persist, switch, continue, and default to the latest", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+  const chatMessage = (text: string) =>
+    page.getByRole("paragraph").filter({ hasText: text })
+
+  const input = page.getByPlaceholder(/描述你想完成的任务/)
+  await input.fill("第一会话：分析当前项目")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+  await expect(page.getByText("我会继续", { exact: true })).toBeVisible()
+  await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+
+  let stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  let state = await stateResponse.json()
+  const firstSessionId = state.agentSessions[0].id
+
+  await page.getByRole("button", { name: "新建 Agent 会话" }).click()
+  await expect(chatMessage("第一会话：分析当前项目")).toHaveCount(0)
+  await input.fill("第二会话：给出另一套方案")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+  await expect(chatMessage("第二会话：给出另一套方案")).toBeVisible()
+  await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+
+  stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  state = await stateResponse.json()
+  expect(state.agentSessions).toHaveLength(2)
+
+  await page.getByRole("button", { name: "选择 Agent 会话" }).click()
+  await expect(page.getByText("当前项目的会话", { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: /第一会话：分析当前项目/ })).toBeVisible()
+  await expect(page.getByRole("button", { name: /第二会话：给出另一套方案/ })).toBeVisible()
+  await page.getByRole("button", { name: /第一会话：分析当前项目/ }).click()
+
+  await expect(chatMessage("第一会话：分析当前项目")).toBeVisible()
+  await expect(chatMessage("第二会话：给出另一套方案")).toHaveCount(0)
+  await input.fill("继续第一会话")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+  await expect(chatMessage("继续第一会话")).toBeVisible()
+  await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+
+  stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  state = await stateResponse.json()
+  expect(state.agentMessages.at(-1)).toMatchObject({
+    message: "继续第一会话",
+    session_id: firstSessionId,
+  })
+
+  await page.reload()
+  await expect(chatMessage("第一会话：分析当前项目")).toBeVisible()
+  await expect(chatMessage("继续第一会话")).toBeVisible()
+  await expect(chatMessage("第二会话：给出另一套方案")).toHaveCount(0)
+})
+
 test("Agent conversation materializes a populated draft without blanking it", async ({
   page,
   request,

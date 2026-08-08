@@ -56,6 +56,10 @@ from boombuble.provider_config import (
 )
 from boombuble.schemas.api import (
     AgentMessageRequest,
+    AgentSessionDetailResponse,
+    AgentSessionListResponse,
+    AgentSessionMessage,
+    AgentSessionSummary,
     ArtifactOut,
     CanvasTaskCreateRequest,
     CanvasTaskOut,
@@ -184,6 +188,62 @@ def _parse_job_id(job_id: str) -> uuid.UUID:
         return uuid.UUID(job_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="invalid job_id") from exc
+
+
+def _parse_session_id(session_id: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid session_id") from exc
+
+
+def _compact_agent_text(value: str, limit: int) -> str:
+    compact = " ".join(str(value or "").split())
+    if len(compact) <= limit:
+        return compact
+    return f"{compact[: max(1, limit - 1)].rstrip()}…"
+
+
+def _agent_session_summary(
+    conversation: Conversation,
+    messages: list[Message],
+) -> AgentSessionSummary:
+    ordered = sorted(messages, key=lambda item: item.sequence)
+    first_user = next((item.content for item in ordered if item.role == "user"), "")
+    last_content = ordered[-1].content if ordered else ""
+    return AgentSessionSummary(
+        id=str(conversation.id),
+        title=_compact_agent_text(first_user, 48) or "新会话",
+        preview=_compact_agent_text(last_content, 80),
+        message_count=len(ordered),
+        created_at=conversation.created_at,
+        updated_at=conversation.updated_at,
+    )
+
+
+async def _project_conversation(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    session_id: str | None,
+) -> Conversation | None:
+    if session_id:
+        sid = _parse_session_id(session_id)
+        conversation = await session.scalar(
+            select(Conversation).where(
+                Conversation.id == sid,
+                Conversation.project_id == project_id,
+            )
+        )
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Agent session not found")
+        return conversation
+    return await session.scalar(
+        select(Conversation)
+        .where(Conversation.project_id == project_id)
+        .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
+        .limit(1)
+    )
 
 
 def _redis_settings() -> RedisSettings:
@@ -405,6 +465,112 @@ async def send_agent_message(
     return _job_status_response(refreshed)
 
 
+@router.get(
+    "/{job_id}/agent-sessions",
+    response_model=AgentSessionListResponse,
+)
+async def list_agent_sessions(
+    job_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> AgentSessionListResponse:
+    """List every Agent session in the current project, newest first."""
+
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(session, jid, user, with_details=False)
+    conversations = list(
+        (
+            await session.scalars(
+                select(Conversation)
+                .where(Conversation.project_id == job.project_id)
+                .options(selectinload(Conversation.messages))
+                .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
+            )
+        )
+        .unique()
+        .all()
+    )
+    summaries = [
+        _agent_session_summary(conversation, list(conversation.messages))
+        for conversation in conversations
+    ]
+    return AgentSessionListResponse(
+        sessions=summaries,
+        latest_session_id=summaries[0].id if summaries else None,
+    )
+
+
+@router.post(
+    "/{job_id}/agent-sessions",
+    response_model=AgentSessionDetailResponse,
+    status_code=201,
+)
+async def create_agent_session(
+    job_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> AgentSessionDetailResponse:
+    """Create an empty Agent session in the current project."""
+
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(session, jid, user, write=True, with_details=False)
+    conversation = Conversation(project_id=job.project_id)
+    session.add(conversation)
+    await session.flush()
+    await session.commit()
+    await session.refresh(conversation)
+    return AgentSessionDetailResponse(
+        session=_agent_session_summary(conversation, []),
+        messages=[],
+    )
+
+
+@router.get(
+    "/{job_id}/agent-sessions/{session_id}",
+    response_model=AgentSessionDetailResponse,
+)
+async def get_agent_session(
+    job_id: str,
+    session_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> AgentSessionDetailResponse:
+    """Read one Agent session and its ordered persisted messages."""
+
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(session, jid, user, with_details=False)
+    conversation = await _project_conversation(
+        session,
+        project_id=job.project_id,
+        session_id=session_id,
+    )
+    assert conversation is not None
+    messages = list(
+        (
+            await session.scalars(
+                select(Message)
+                .where(Message.conversation_id == conversation.id)
+                .order_by(Message.sequence.asc())
+            )
+        ).all()
+    )
+    return AgentSessionDetailResponse(
+        session=_agent_session_summary(conversation, messages),
+        messages=[
+            AgentSessionMessage(
+                id=str(item.id),
+                role=item.role,
+                content=item.content,
+                sequence=item.sequence,
+                status=item.status,
+                created_at=item.created_at,
+                completed_at=item.completed_at,
+            )
+            for item in messages
+        ],
+    )
+
+
 @router.post("/{job_id}/agent-stream")
 async def stream_agent_message(
     job_id: str,
@@ -425,13 +591,29 @@ async def stream_agent_message(
     meta = dict(job.meta or {})
     if (meta.get("work_mode") or "pipeline") not in {"agent", "free"}:
         raise HTTPException(status_code=400, detail="job is not canvas mode")
+    job_project_id = job.project_id
+    job_trace_id = str(job.trace_id or "")
+    job_product_brief = dict(job.product_brief or {})
+    conversation = await _project_conversation(
+        session,
+        project_id=job_project_id,
+        session_id=body.session_id,
+    )
+    if conversation is None:
+        conversation = Conversation(project_id=job_project_id)
+        session.add(conversation)
+        await session.flush()
+        selected_conversation_id = conversation.id
+        await session.commit()
+    else:
+        selected_conversation_id = conversation.id
 
     async def event_stream():
         nonlocal job, meta
         message = body.message.strip()
-        trace_id = str(job.trace_id or "")
-        project_id = job.project_id
-        product_brief = dict(job.product_brief or {})
+        trace_id = job_trace_id
+        project_id = job_project_id
+        product_brief = dict(job_product_brief)
         # Hand real URLs (CDN / API proxy) to the LLM instead of storage keys.
         assets = dict(product_brief.get("assets") or {})
         image_uris = assets.get("images") or []
@@ -446,47 +628,38 @@ async def stream_agent_message(
         final_message = ""
         question_options: list[str] = []
         final_status = ""
-        start_state: dict[str, Any] = {}
-
-        def begin_turn(current: dict[str, Any]) -> dict[str, Any]:
-            history = list(current.get("agent_messages") or [])
-            appended = not history or history[-1].get("content") != message
-            if appended:
-                history.append({"role": "user", "content": message})
-            previous_question_options = [
-                str(item)
-                for item in (current.get("agent_question_options") or [])
-                if str(item).strip()
-            ]
-            start_state["history"] = history[-20:]
-            start_state["increment_version"] = appended
-            return {
-                **current,
-                "agent_runtime": "react",
-                "agent_messages": history[-20:],
-                "agent_response": "",
-                "agent_questions": [],
-                "agent_question_options": previous_question_options,
-                "agent_limit_reached": False,
-                "agent_continuation": bool(current.get("agent_limit_reached")),
-                "workflow_plan": None,
-            }
-
-        next_meta, version = await CanvasService(session).merge_job_meta(
-            jid,
-            begin_turn,
-            status=JobStatus.PLANNING.value,
-            increment_version=lambda: bool(start_state.get("increment_version")),
-        )
-        history = list(start_state.get("history") or [])
-        meta = next_meta
         conversation = await session.scalar(
-            select(Conversation).where(Conversation.project_id == project_id).limit(1)
+            select(Conversation)
+            .where(
+                Conversation.id == selected_conversation_id,
+                Conversation.project_id == project_id,
+            )
+            .with_for_update()
         )
         if conversation is None:
-            conversation = Conversation(project_id=project_id)
-            session.add(conversation)
-            await session.flush()
+            error_event = {"type": "error", "message": "Agent session not found"}
+            yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+            return
+        stored_messages = list(
+            (
+                await session.scalars(
+                    select(Message)
+                    .where(
+                        Message.conversation_id == conversation.id,
+                        Message.role.in_(["user", "assistant"]),
+                        Message.status == "completed",
+                    )
+                    .order_by(Message.sequence.desc())
+                    .limit(20)
+                )
+            ).all()
+        )
+        stored_messages.reverse()
+        history = [
+            {"role": item.role, "content": item.content}
+            for item in stored_messages
+            if item.content.strip()
+        ]
         next_sequence = (
             int(
                 await session.scalar(
@@ -498,18 +671,30 @@ async def stream_agent_message(
             )
             + 1
         )
+        now = datetime.now(UTC)
         user_message = Message(
+            id=uuid.uuid4(),
             conversation_id=conversation.id,
             role="user",
             content=message,
             sequence=next_sequence,
             status="completed",
-            completed_at=datetime.now(UTC),
+            completed_at=now,
         )
-        session.add(user_message)
-        await session.flush()
+        assistant_message = Message(
+            id=uuid.uuid4(),
+            conversation_id=conversation.id,
+            role="assistant",
+            content="",
+            sequence=next_sequence + 1,
+            status="streaming",
+        )
+        history.append({"role": "user", "content": message})
+        conversation.updated_at = now
+        session.add_all([user_message, assistant_message])
         llm_snapshot = provider_runtime_snapshot()["llm"]
         agent_run = AgentRun(
+            id=uuid.uuid4(),
             project_id=project_id,
             conversation_id=conversation.id,
             message_id=user_message.id,
@@ -523,10 +708,39 @@ async def stream_agent_message(
             config_version=int(llm_snapshot.get("config_version") or 0),
         )
         session.add(agent_run)
-        await session.flush()
         conversation_id = conversation.id
+        assistant_message_id = assistant_message.id
         agent_run_id = agent_run.id
         await session.commit()
+
+        def begin_turn(current: dict[str, Any]) -> dict[str, Any]:
+            previous_question_options = [
+                str(item)
+                for item in (current.get("agent_question_options") or [])
+                if str(item).strip()
+            ]
+            return {
+                **current,
+                "agent_runtime": "react",
+                "agent_session_id": str(conversation_id),
+                "agent_messages": history[-20:],
+                "agent_response": "",
+                "agent_questions": [],
+                "agent_question_options": previous_question_options,
+                "agent_limit_reached": False,
+                "agent_continuation": bool(current.get("agent_limit_reached")),
+                "workflow_plan": None,
+            }
+
+        next_meta, version = await CanvasService(session).merge_job_meta(
+            jid,
+            begin_turn,
+            status=JobStatus.PLANNING.value,
+            increment_version=True,
+        )
+        meta = next_meta
+        session_event = {"type": "session", "session_id": str(conversation_id)}
+        yield f"data: {json.dumps(session_event, ensure_ascii=False)}\n\n"
 
         runtime = ReactAgentRuntime(
             job_id=jid,
@@ -588,17 +802,21 @@ async def stream_agent_message(
                 yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
                 await asyncio.sleep(0)
 
+            completed_at = datetime.now(UTC)
             history.append({"role": "assistant", "content": final_message})
-            assistant_sequence = next_sequence + 1
-            session.add(
-                Message(
-                    conversation_id=conversation_id,
-                    role="assistant",
+            await session.execute(
+                update(Message)
+                .where(Message.id == assistant_message_id)
+                .values(
                     content=final_message,
-                    sequence=assistant_sequence,
                     status="completed",
-                    completed_at=datetime.now(UTC),
+                    completed_at=completed_at,
                 )
+            )
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id)
+                .values(updated_at=completed_at)
             )
             await session.execute(
                 update(AgentRun)
@@ -610,6 +828,7 @@ async def stream_agent_message(
                 return {
                     **current,
                     "agent_runtime": "react",
+                    "agent_session_id": str(conversation_id),
                     "agent_interaction": (
                         "continue"
                         if final_status == "limit"
@@ -634,6 +853,21 @@ async def stream_agent_message(
         except Exception as exc:  # noqa: BLE001
             safe_error = sanitize_run_message(str(exc))
             await session.rollback()
+            failed_at = datetime.now(UTC)
+            await session.execute(
+                update(Message)
+                .where(Message.id == assistant_message_id)
+                .values(
+                    content=safe_error,
+                    status="failed",
+                    completed_at=failed_at,
+                )
+            )
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id)
+                .values(updated_at=failed_at)
+            )
             failed = await orch.get_job(jid, with_details=False)
             if failed is not None:
                 failed.status = JobStatus.FAILED_RETRYABLE.value

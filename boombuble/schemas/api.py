@@ -46,9 +46,39 @@ class CreateVideoJobRequest(BaseModel):
 
 
 class AgentMessageRequest(BaseModel):
-    """A follow-up turn in the same Agent project."""
+    """A follow-up turn in one Agent session inside the project."""
 
     message: str = Field(min_length=1, max_length=8000)
+    session_id: str | None = None
+
+
+class AgentSessionMessage(BaseModel):
+    id: str
+    role: str
+    content: str
+    sequence: int
+    status: str
+    created_at: datetime
+    completed_at: datetime | None = None
+
+
+class AgentSessionSummary(BaseModel):
+    id: str
+    title: str
+    preview: str
+    message_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentSessionListResponse(BaseModel):
+    sessions: list[AgentSessionSummary]
+    latest_session_id: str | None = None
+
+
+class AgentSessionDetailResponse(BaseModel):
+    session: AgentSessionSummary
+    messages: list[AgentSessionMessage]
 
 
 class CreateVideoJobResponse(BaseModel):

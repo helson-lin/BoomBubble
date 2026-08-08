@@ -65,6 +65,21 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
             }
         },
     },
+    ("GET", "/api/v1/video-jobs/{job_id}/agent-sessions"): {
+        "operation_id": "listAgentSessions",
+        "summary": "列出 Agent 会话",
+        "description": "按最近更新时间返回当前项目的全部 Agent 会话摘要。",
+    },
+    ("POST", "/api/v1/video-jobs/{job_id}/agent-sessions"): {
+        "operation_id": "createAgentSession",
+        "summary": "新建 Agent 会话",
+        "description": "在当前项目中新建一个独立的 Agent 会话。",
+    },
+    ("GET", "/api/v1/video-jobs/{job_id}/agent-sessions/{session_id}"): {
+        "operation_id": "getAgentSession",
+        "summary": "读取 Agent 会话",
+        "description": "返回一个 Agent 会话及其按顺序持久化的全部消息。",
+    },
     ("POST", "/api/v1/video-jobs/{job_id}/free-nodes/run"): {
         "operation_id": "runCanvasNode",
         "summary": "执行自由画布节点",
