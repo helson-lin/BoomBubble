@@ -12,6 +12,7 @@ import {
   Check,
   Sparkles,
   SlidersHorizontal,
+  Scissors,
   X,
 } from "lucide-react";
 
@@ -29,6 +30,7 @@ import {
 import { Select, type SelectOption } from "@/components/ui/select";
 import { mediaUriUrl } from "@/lib/api";
 import type { CanvasP0Node } from "@/lib/canvasP0";
+import { message } from "@/lib/message";
 import {
   ASPECT_OPTIONS,
   CAMERA_PRESETS,
@@ -134,6 +136,7 @@ export function FreeNodeInspector({
   ugcTemplates = [],
   ugcSlots,
   upstreamReferences = [],
+  upstreamNodes = [],
   x,
   y,
   width = 520,
@@ -154,6 +157,7 @@ export function FreeNodeInspector({
   ugcTemplates?: TemplateItem[];
   ugcSlots?: UgcPresetSlots;
   upstreamReferences?: FreeNodeReference[];
+  upstreamNodes?: Array<Pick<FreeNode, "id" | "kind" | "title">>;
   x: number;
   y: number;
   width?: number;
@@ -228,8 +232,14 @@ export function FreeNodeInspector({
       <ImageIcon className="size-3" />
     ) : node.kind === "gen_video" ? (
       <Film className="size-3" />
-    ) : node.kind === "text" ? (
+    ) : node.kind === "text" || node.kind === "subtitle" ? (
       <FileText className="size-3" />
+    ) : node.kind === "timeline" ? (
+      <Scissors className="size-3" />
+    ) : ["remove_background", "outpaint", "upscale", "inpaint"].includes(
+        node.kind,
+      ) ? (
+      <ImageIcon className="size-3" />
     ) : (
       <AudioLines className="size-3" />
     );
@@ -340,6 +350,28 @@ export function FreeNodeInspector({
     referenceCount < maxReferences &&
     !referenceUploading;
   const [atPickerOpen, setAtPickerOpen] = useState(false);
+  const timelineVideos = upstreamNodes.filter((item) =>
+    ["gen_video", "timeline"].includes(item.kind),
+  );
+  const orderedTimelineVideos = [
+    ...(node.operationConfig?.clip_order || [])
+      .map((id) => timelineVideos.find((item) => item.id === id))
+      .filter((item): item is (typeof timelineVideos)[number] => Boolean(item)),
+    ...timelineVideos.filter(
+      (item) => !(node.operationConfig?.clip_order || []).includes(item.id),
+    ),
+  ];
+
+  function moveTimelineClip(nodeId: string, delta: number) {
+    const order = orderedTimelineVideos.map((item) => item.id);
+    const index = order.indexOf(nodeId);
+    const nextIndex = index + delta;
+    if (index < 0 || nextIndex < 0 || nextIndex >= order.length) return;
+    [order[index], order[nextIndex]] = [order[nextIndex], order[index]];
+    onChange({
+      operationConfig: { ...node.operationConfig, clip_order: order },
+    });
+  }
 
   const imageResolutionOptions: SelectOption[] = [];
   {
@@ -417,9 +449,10 @@ export function FreeNodeInspector({
         });
       }
     } catch (error) {
-      setReferenceError(
-        error instanceof Error ? error.message : "参考图上传失败，请重试",
-      );
+      const detail =
+        error instanceof Error ? error.message : "参考图上传失败，请重试";
+      setReferenceError(detail);
+      message.error(detail);
     } finally {
       setReferenceUploading(false);
       if (referenceInputRef.current) referenceInputRef.current.value = "";
@@ -611,8 +644,13 @@ export function FreeNodeInspector({
       </div>
     ) : null;
 
+  const requiresCopy = ["text", "tts", "subtitle"].includes(node.kind);
+  const copyValue =
+    node.kind === "text" || node.kind === "subtitle"
+      ? node.content ?? node.prompt
+      : node.prompt;
   const runDisabled =
-    !(node.kind === "text" ? (node.content ?? node.prompt) : node.prompt).trim() ||
+    (requiresCopy && !copyValue.trim()) ||
     node.status === "running" ||
     node.locked ||
     missingVideoReference;
@@ -730,6 +768,75 @@ export function FreeNodeInspector({
             )}
           </div>
         )}
+        {node.kind === "timeline" && (
+          <div className="border-b border-white/6 px-3 py-2">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-[9px] font-medium text-foreground/75">
+                时间线轨道
+              </span>
+              <span className="text-[9px] text-muted-foreground">
+                {timelineVideos.length} 个视频片段
+              </span>
+            </div>
+            {orderedTimelineVideos.length ? (
+              <div className="space-y-1">
+                {orderedTimelineVideos.map((item, index) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-2 rounded-md border border-white/8 bg-black/20 px-2 py-1.5"
+                  >
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary/12 text-[9px] tabular-nums text-primary">
+                      {index + 1}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[10px] text-foreground/85">
+                      {item.title}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={index === 0}
+                      onClick={() => moveTimelineClip(item.id, -1)}
+                      className="size-5 text-[11px] text-muted-foreground disabled:opacity-25"
+                      aria-label={`上移 ${item.title}`}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      disabled={index === orderedTimelineVideos.length - 1}
+                      onClick={() => moveTimelineClip(item.id, 1)}
+                      className="size-5 text-[11px] text-muted-foreground disabled:opacity-25"
+                      aria-label={`下移 ${item.title}`}
+                    >
+                      ↓
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-md border border-dashed border-white/10 px-2 py-2 text-[9px] text-muted-foreground">
+                连接视频节点后，可在这里调整片段顺序。
+              </p>
+            )}
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {upstreamNodes
+                .filter((item) => !["gen_video", "timeline"].includes(item.kind))
+                .map((item) => (
+                  <span
+                    key={item.id}
+                    className="rounded-full bg-white/6 px-1.5 py-0.5 text-[8px] text-muted-foreground"
+                  >
+                    {item.kind === "subtitle"
+                      ? "字幕"
+                      : item.kind === "bgm"
+                        ? "BGM"
+                        : item.kind === "tts"
+                          ? "配音"
+                          : item.title}
+                  </span>
+                ))}
+            </div>
+          </div>
+        )}
         {supportsReferences && (
           <div className="flex min-h-11 items-start gap-2 overflow-visible px-3 pt-2 pb-1">
             <input
@@ -804,23 +911,41 @@ export function FreeNodeInspector({
               placeholder="描述你想生成的画面内容，@引用素材"
               className="min-h-24 text-[13px] leading-relaxed"
             />
-          ) : (
+          ) : ["text", "tts", "subtitle"].includes(node.kind) ? (
             <AutoTextarea
-              value={node.kind === "text" ? node.content ?? node.prompt : node.prompt}
+              value={
+                node.kind === "text" || node.kind === "subtitle"
+                  ? node.content ?? node.prompt
+                  : node.prompt
+              }
               onChange={(event) =>
                 onChange(
-                  node.kind === "text"
+                  node.kind === "text" || node.kind === "subtitle"
                     ? { content: event.target.value }
                     : { prompt: event.target.value },
                 )
               }
               placeholder={
-                node.kind === "text" ? "输入文本内容…" : "输入配音文案…"
+                node.kind === "subtitle"
+                  ? "每行一条字幕，运行后生成 SRT…"
+                  : node.kind === "text"
+                    ? "输入文本内容…"
+                    : "输入配音文案…"
               }
               minRows={3}
               maxRows={7}
               className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
             />
+          ) : (
+            <div className="min-h-24 px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
+              {node.kind === "timeline"
+                ? "连接一个或多个视频，可继续连接配音、BGM 和字幕。运行后生成 MP4 成片与可追溯时间线工程。"
+                : node.kind === "bgm"
+                  ? "连接一个音频节点，将其标记为背景音乐后接入时间线。"
+                  : node.kind === "inpaint"
+                    ? "依次连接原图与黑白遮罩图；白色区域会执行本地邻域修复。"
+                    : "连接一张上游图片后执行本地素材处理。该节点不调用生成模型。"}
+            </div>
           )}
           {atPickerOpen && (
             <>
@@ -881,7 +1006,7 @@ export function FreeNodeInspector({
       {node.kind !== "task" && (
         <footer className="relative flex min-h-12 items-center gap-1.5 border-t border-white/6 px-2 py-1.5">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-            {node.kind !== "tts" && node.kind !== "text" && (
+            {(node.kind === "gen_image" || node.kind === "gen_video") && (
               <Select
                 value={currentProvider}
                 onChange={(value) => {
@@ -904,7 +1029,7 @@ export function FreeNodeInspector({
               />
             )}
 
-            {node.kind !== "tts" && node.kind !== "text" && (
+            {(node.kind === "gen_image" || node.kind === "gen_video") && (
               <Select
                 value={modelValue}
                 onChange={(value) => {
@@ -1080,6 +1205,134 @@ export function FreeNodeInspector({
               </>
             )}
 
+            {(node.kind === "timeline" || node.kind === "bgm") && (
+              <Select
+                value={String(node.operationConfig?.bgm_volume ?? 0.2)}
+                onChange={(value) =>
+                  onChange({
+                    operationConfig: {
+                      ...node.operationConfig,
+                      bgm_volume: Number(value),
+                    },
+                  })
+                }
+                options={[
+                  { value: "0.1", label: "BGM 10%" },
+                  { value: "0.2", label: "BGM 20%" },
+                  { value: "0.35", label: "BGM 35%" },
+                  { value: "0.5", label: "BGM 50%" },
+                ]}
+                className="w-24 shrink-0"
+                ariaLabel="背景音乐音量"
+                variant="toolbar"
+              />
+            )}
+
+            {node.kind === "upscale" && (
+              <Select
+                value={String(node.operationConfig?.scale_factor ?? 2)}
+                onChange={(value) =>
+                  onChange({
+                    operationConfig: {
+                      ...node.operationConfig,
+                      scale_factor: Number(value) as 2 | 4,
+                    },
+                  })
+                }
+                options={[
+                  { value: "2", label: "放大 2×" },
+                  { value: "4", label: "放大 4×" },
+                ]}
+                className="w-24 shrink-0"
+                ariaLabel="高清放大倍数"
+                variant="toolbar"
+              />
+            )}
+
+            {node.kind === "outpaint" && (
+              <>
+                <Select
+                  value={String(node.operationConfig?.expand_pixels ?? 256)}
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        expand_pixels: Number(value),
+                      },
+                    })
+                  }
+                  options={[128, 256, 512, 1024].map((value) => ({
+                    value: String(value),
+                    label: `四周 ${value}px`,
+                  }))}
+                  className="w-28 shrink-0"
+                  ariaLabel="扩图像素"
+                  variant="toolbar"
+                />
+                <Select
+                  value={node.operationConfig?.fill_mode ?? "blur"}
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        fill_mode: value as "blur" | "transparent",
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "blur", label: "模糊扩边" },
+                    { value: "transparent", label: "透明扩边" },
+                  ]}
+                  className="w-24 shrink-0"
+                  ariaLabel="扩图填充方式"
+                  variant="toolbar"
+                />
+              </>
+            )}
+
+            {node.kind === "remove_background" && (
+              <Select
+                value={String(node.operationConfig?.background_threshold ?? 36)}
+                onChange={(value) =>
+                  onChange({
+                    operationConfig: {
+                      ...node.operationConfig,
+                      background_threshold: Number(value),
+                    },
+                  })
+                }
+                options={[
+                  { value: "24", label: "精细边缘" },
+                  { value: "36", label: "标准抠图" },
+                  { value: "56", label: "强力去底" },
+                ]}
+                className="w-24 shrink-0"
+                ariaLabel="抠图强度"
+                variant="toolbar"
+              />
+            )}
+
+            {node.kind === "inpaint" && (
+              <Select
+                value={String(node.operationConfig?.repair_radius ?? 24)}
+                onChange={(value) =>
+                  onChange({
+                    operationConfig: {
+                      ...node.operationConfig,
+                      repair_radius: Number(value),
+                    },
+                  })
+                }
+                options={[12, 24, 48, 72].map((value) => ({
+                  value: String(value),
+                  label: `修复半径 ${value}`,
+                }))}
+                className="w-28 shrink-0"
+                ariaLabel="局部修复半径"
+                variant="toolbar"
+              />
+            )}
+
             {(node.kind === "gen_image" || node.kind === "gen_video") && (
               <div className="relative min-w-0">
                 <button
@@ -1109,11 +1362,7 @@ export function FreeNodeInspector({
             )}
           </div>
 
-          {(node.kind === "gen_image" ||
-            node.kind === "gen_video" ||
-            node.kind === "tts" ||
-            node.kind === "text") && (
-            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
               {(missingVideoReference || node.status === "running") && (
                 <span className="max-w-20 truncate text-[9px] text-muted-foreground">
                   {missingVideoReference
@@ -1142,8 +1391,7 @@ export function FreeNodeInspector({
                   <Play className="size-4" />
                 )}
               </Button>
-            </div>
-          )}
+          </div>
         </footer>
       )}
       </fieldset>

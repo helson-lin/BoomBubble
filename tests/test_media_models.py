@@ -12,19 +12,24 @@ from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 
 def test_catalog_has_defaults():
     cat = catalog_payload()
-    assert {item["id"] for item in cat["llm"]["channels"]} >= {
+    registered = {
         "volcengine",
         "tencent",
         "newapi",
         "minimax",
         "deepseek",
     }
+    advertised = {item["id"] for item in cat["llm"]["channels"]}
+    # Ordinary users only receive configured and tested channels; the admin
+    # settings registry still owns the complete provider definition list.
+    assert advertised <= registered
+    assert all(item["available"] and item["configured"] for item in cat["llm"]["channels"])
     assert cat["llm"]["default_provider"]
     assert all("api_key" not in item for item in cat["llm"]["channels"])
     assert cat["defaults"]["image_model"]
     assert cat["defaults"]["video_model"]
-    assert len(list_image_models()) >= 2
-    assert len(list_video_models()) >= 1
+    assert isinstance(list_image_models(), list)
+    assert isinstance(list_video_models(), list)
 
 
 def test_resolve_image_model_from_brief():

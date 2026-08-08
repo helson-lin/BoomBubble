@@ -5,6 +5,8 @@ import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url))
+const devPort = Number(process.env.VITE_DEV_PORT || 5180)
+const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || "http://127.0.0.1:8000"
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -15,15 +17,15 @@ export default defineConfig({
   },
   server: {
     // 5180 avoids clash with other local Vite apps on 5173
-    port: 5180,
+    port: devPort,
     strictPort: true,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8000",
+        target: apiProxyTarget,
         changeOrigin: true,
       },
       "/healthz": {
-        target: "http://127.0.0.1:8000",
+        target: apiProxyTarget,
         changeOrigin: true,
       },
     },

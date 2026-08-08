@@ -1,5 +1,3 @@
-import type { FreeEdge, FreeGraph, FreeNode } from "@/lib/freeCanvas"
-
 export type CanvasPortType =
   | "text"
   | "image"
@@ -9,147 +7,125 @@ export type CanvasPortType =
   | "reference"
   | "first_frame"
   | "last_frame"
+  | "subtitle"
+  | "bgm"
+  | "voice"
+  | "mask"
 
 export type CanvasPort = {
-  id: string
+  name: string
   type: CanvasPortType
-  direction: "input" | "output"
   multiple?: boolean
-  label: string
+}
+export const NODE_OUTPUT_PORTS: Record<string, CanvasPort[]> = {
+  text: [{ name: "text", type: "text" }],
+  gen_image: [{ name: "image", type: "image" }],
+  gen_video: [{ name: "video", type: "video" }],
+  tts: [{ name: "audio", type: "audio" }],
+  subtitle: [{ name: "subtitle", type: "subtitle" }],
+  bgm: [{ name: "bgm", type: "bgm" }],
+  timeline: [{ name: "video", type: "video" }],
+  remove_background: [{ name: "image", type: "image" }],
+  outpaint: [{ name: "image", type: "image" }],
+  upscale: [{ name: "image", type: "image" }],
+  inpaint: [{ name: "image", type: "image" }],
 }
 
-const INPUTS: Record<string, CanvasPort[]> = {
+export const NODE_INPUT_PORTS: Record<string, CanvasPort[]> = {
+  text: [{ name: "prompt", type: "prompt" }],
   gen_image: [
-    { id: "prompt", type: "prompt", direction: "input", label: "提示词" },
-    { id: "reference", type: "reference", direction: "input", multiple: true, label: "参考图" },
+    { name: "prompt", type: "prompt" },
+    { name: "reference", type: "reference", multiple: true },
   ],
   gen_video: [
-    { id: "prompt", type: "prompt", direction: "input", label: "提示词" },
-    { id: "first_frame", type: "first_frame", direction: "input", label: "首帧" },
-    { id: "last_frame", type: "last_frame", direction: "input", label: "尾帧" },
-    { id: "reference", type: "reference", direction: "input", multiple: true, label: "参考素材" },
+    { name: "prompt", type: "prompt" },
+    { name: "first_frame", type: "first_frame" },
+    { name: "last_frame", type: "last_frame" },
+    { name: "reference", type: "reference", multiple: true },
   ],
-  tts: [{ id: "text", type: "text", direction: "input", label: "文本" }],
-  text: [],
+  tts: [{ name: "text", type: "text" }],
+  subtitle: [{ name: "text", type: "text" }],
+  bgm: [{ name: "audio", type: "audio" }],
+  timeline: [
+    { name: "video", type: "video", multiple: true },
+    { name: "voice", type: "voice" },
+    { name: "bgm", type: "bgm" },
+    { name: "subtitle", type: "subtitle" },
+  ],
+  remove_background: [{ name: "image", type: "image" }],
+  outpaint: [{ name: "image", type: "image" }],
+  upscale: [{ name: "image", type: "image" }],
+  inpaint: [
+    { name: "image", type: "image" },
+    { name: "mask", type: "mask" },
+  ],
 }
 
-const OUTPUTS: Record<string, CanvasPort[]> = {
-  gen_image: [{ id: "image", type: "image", direction: "output", label: "图片" }],
-  gen_video: [{ id: "video", type: "video", direction: "output", label: "视频" }],
-  tts: [{ id: "audio", type: "audio", direction: "output", label: "音频" }],
-  text: [{ id: "text", type: "text", direction: "output", label: "文本" }],
+const COMPATIBLE_INPUTS: Record<string, string[]> = {
+  text: ["text", "prompt"],
+  image: ["image", "first_frame", "last_frame", "mask", "reference"],
+  video: ["video"],
+  audio: ["audio", "voice"],
+  bgm: ["bgm"],
+  subtitle: ["subtitle"],
 }
 
-export function canvasNodePorts(
-  node: Pick<FreeNode, "kind">,
-  direction: "input" | "output",
-): CanvasPort[] {
-  return (direction === "input" ? INPUTS : OUTPUTS)[node.kind] || []
+export type CanvasPortConnection = {
+  fromPort: CanvasPort
+  toPort: CanvasPort
 }
 
-function compatible(output: CanvasPortType, input: CanvasPortType) {
-  return (
-    output === input ||
-    (output === "text" && input === "prompt") ||
-    (output === "image" && ["reference", "first_frame", "last_frame"].includes(input)) ||
-    (output === "video" && input === "reference")
+function findPort(ports: CanvasPort[], name?: string): CanvasPort | undefined {
+  return name ? ports.find((port) => port.name === name) : undefined
+}
+
+export function resolveCanvasPorts(
+  fromKind: string,
+  toKind: string,
+  existingEdges: Array<{ to: string; toPort?: string }>,
+  toNodeId: string,
+  requestedFromPort?: string,
+  requestedToPort?: string,
+): CanvasPortConnection | null {
+  const outputs = NODE_OUTPUT_PORTS[fromKind] || []
+  const inputs = NODE_INPUT_PORTS[toKind] || []
+  const fromPort = findPort(outputs, requestedFromPort) || outputs[0]
+  if (!fromPort) return null
+  const used = new Set(
+    existingEdges
+      .filter((edge) => edge.to === toNodeId)
+      .map((edge) => edge.toPort)
+      .filter((port): port is string => Boolean(port)),
   )
+  const requested = findPort(inputs, requestedToPort)
+  const names = COMPATIBLE_INPUTS[fromPort.type] || []
+  const toPort =
+    requested ||
+    names
+      .map((name) => inputs.find((port) => port.name === name))
+      .find((port) => Boolean(port) && (port!.multiple || !used.has(port!.name)))
+  if (!toPort) return null
+  if (!names.includes(toPort.type)) return null
+  if (!toPort.multiple && used.has(toPort.name)) return null
+  return { fromPort, toPort }
 }
 
-function explicitPort(edge: FreeEdge, side: "from" | "to") {
-  return side === "from" ? edge.fromPort : edge.toPort
-}
-
-function preferredInputPort(
-  source: FreeNode,
-  target: FreeNode,
-  existing: FreeEdge[],
-): CanvasPort | undefined {
-  const output = canvasNodePorts(source, "output")[0]
-  const inputs = canvasNodePorts(target, "input")
-  if (!output || !inputs.length) return undefined
-
-  if (output.type === "image" && target.kind === "gen_video") {
-    if (target.videoMode === "reference") {
-      return inputs.find((port) => port.id === "reference")
-    }
-    const mode = target.videoMode === "last_frame" ? "last_frame" : "first_frame"
-    const preferred = inputs.find((port) => port.id === mode)
-    const occupied = existing.some((edge) => edge.to === target.id && edge.toPort === mode)
-    if (preferred && (!occupied || preferred.multiple)) return preferred
-    return inputs.find((port) => port.id === "reference")
-  }
-  if (output.type === "text") {
-    return inputs.find(
-      (port) =>
-        port.id === "prompt" &&
-        !existing.some((edge) => edge.to === target.id && edge.toPort === port.id),
-    ) || inputs.find((port) => port.id === "text")
-  }
-  return inputs.find(
-    (port) => compatible(output.type, port.type) &&
-      (port.multiple || !existing.some((edge) => edge.to === target.id && edge.toPort === port.id)),
+export function canConnectCanvasPorts(
+  fromKind: string,
+  toKind: string,
+  existingEdges: Array<{ to: string; toPort?: string }>,
+  toNodeId: string,
+  requestedFromPort?: string,
+  requestedToPort?: string,
+): boolean {
+  return Boolean(
+    resolveCanvasPorts(
+      fromKind,
+      toKind,
+      existingEdges,
+      toNodeId,
+      requestedFromPort,
+      requestedToPort,
+    ),
   )
-}
-
-/** Resolve old endpoint-only edges to an explicit, typed port pair. */
-export function resolveEdgePorts(
-  graph: FreeGraph,
-  edge: FreeEdge,
-  existingEdges: FreeEdge[] = graph.edges,
-): Pick<FreeEdge, "fromPort" | "toPort"> | null {
-  const source = graph.nodes.find((node) => node.id === edge.from)
-  const target = graph.nodes.find((node) => node.id === edge.to)
-  if (!source || !target) return null
-  const output = canvasNodePorts(source, "output")
-  const explicitFromPort = explicitPort(edge, "from")
-  const explicitToPort = explicitPort(edge, "to")
-  const fromPort = explicitFromPort
-    ? output.find((port) => port.id === explicitFromPort)
-    : output[0]
-  const toPort = explicitToPort
-    ? canvasNodePorts(target, "input").find((port) => port.id === explicitToPort)
-    : preferredInputPort(source, target, existingEdges)
-  if (!fromPort || !toPort || !compatible(fromPort.type, toPort.type)) return null
-  return { fromPort: fromPort.id, toPort: toPort.id }
-}
-
-export function createTypedEdge(
-  graph: FreeGraph,
-  from: string,
-  to: string,
-  id = `e_${from}_${to}`,
-): FreeEdge | null {
-  if (from === to || graph.edges.some((edge) => edge.from === from && edge.to === to)) return null
-  const edge: FreeEdge = { id, from, to }
-  const ports = resolveEdgePorts(graph, edge, graph.edges)
-  return ports ? { ...edge, ...ports } : null
-}
-
-export function normalizeClientEdges(graph: FreeGraph): FreeEdge[] {
-  const normalized: FreeEdge[] = []
-  for (const edge of graph.edges) {
-    const candidate = { ...edge, id: edge.id || `e_${edge.from}_${edge.to}` }
-    const ports = resolveEdgePorts({ ...graph, edges: normalized }, candidate, normalized)
-    if (!ports) continue
-    const target = graph.nodes.find((node) => node.id === candidate.to)
-    const targetPort = canvasNodePorts(target || ({ kind: "text" } as FreeNode), "input").find(
-      (port) => port.id === ports.toPort,
-    )
-    if (
-      targetPort &&
-      !targetPort.multiple &&
-      normalized.some((item) => item.to === candidate.to && item.toPort === ports.toPort)
-    ) {
-      continue
-    }
-    normalized.push({ ...candidate, ...ports })
-  }
-  return normalized
-}
-
-export function canvasPortLabel(portId: string | undefined) {
-  if (!portId) return ""
-  const all = [...Object.values(INPUTS), ...Object.values(OUTPUTS)].flat()
-  return all.find((port) => port.id === portId)?.label || portId
 }

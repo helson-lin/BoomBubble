@@ -5,16 +5,11 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from boombuble.agents.free_node import (
-    run_gen_image,
-    run_gen_tts,
-    run_gen_video,
-    run_text,
-)
 from boombuble.llm.factory import get_llm_client
 from boombuble.llm.service import chat_structured
 from boombuble.media.visual_style import (
@@ -22,18 +17,10 @@ from boombuble.media.visual_style import (
     infer_style_lock,
     looks_like_character_reference,
 )
-from boombuble.orchestrator.canvas_ports import validate_graph
-from boombuble.orchestrator.canvas_runtime import (
-    append_run_history,
-    build_run_snapshot,
-    execution_payload,
-    node_input_fingerprint,
-)
-from boombuble.provider_config import (
-    effective_config,
-    get_provider_override,
-    provider_runtime_snapshot,
-)
+from boombuble.orchestrator.canvas_runtime import sanitize_run_message
+from boombuble.orchestrator.canvas_tasks import CanvasTaskService
+
+_request_from_canvas_node = CanvasTaskService.request_from_node
 
 
 class ReactDecision(BaseModel):
@@ -64,10 +51,10 @@ REACT_SYSTEM = """你是 BoomBuble 画布编排 Agent，使用 ReAct 循环工�
 
 可用工具（对应画布 API）：
 canvas_init：初始化/重置项目画布（全量写入），对应 PUT /free-graph；参数 nodes（数组）、edges（数组）
-canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text)、prompt、content、title、model、model_provider、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control
+canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint)、prompt、content、title、model、model_provider、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control、operation_config
 canvas_update_node：更新节点配置，对应 PUT /free-graph/nodes/{node_id}；参数 node_id 与 canvas_add_node 同
 canvas_connect：连接节点（上游 → 下游），对应 POST /free-graph/edges；参数 from、to（均填节点 id）
-canvas_run_node：执行节点，对应 POST /free-nodes/run；参数 node_id、可选 force；支持 gen_image/gen_video/tts/text；text 只确认文案就绪，不生成媒体；上游连线节点的产物会自动作为参考/输入注入。已有成功产物时禁止重复执行，只有用户明确要求重跑/重新生成才传 force=true
+canvas_run_node：执行节点，对应 POST /free-nodes/run；参数 node_id、可选 force；支持全部画布节点；text 只确认文案就绪，不生成媒体；上游连线节点的产物会自动作为参考/输入注入。已有成功产物时禁止重复执行，只有用户明确要求重跑/重新生成才传 force=true
 canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video-jobs/{id}；参数可选 node_id。返回 has_pending_work=true 或 pending_node_ids 非空时，说明任务尚未完成；即使 nodes/edges 没有变化，也必须继续执行未完成节点或继续等待状态，不得因为重复查询而直接回复完成。重复查询保护只抑制同一个无效观察动作，不代表任务已经完成。
 
 编排原则：
@@ -146,18 +133,14 @@ class ReactAgentRuntime:
             "summary": "已读取当前对话、项目素材和可用领域能力。",
         }
         for step in range(1, self.max_steps + 1):
-            completed_nodes = self._completed_nodes(
-                self.job_meta.get("free_graph") or {}
-            )
+            completed_nodes = self._completed_nodes(self.job_meta.get("free_graph") or {})
             decision, _meta = await chat_structured(
                 system=REACT_SYSTEM,
                 user=json.dumps(
                     {
                         "conversation": self.conversation[-20:],
                         "project": self.product_brief,
-                        "current_canvas": _slim(
-                            self.job_meta.get("free_graph") or {}
-                        ),
+                        "current_canvas": _slim(self.job_meta.get("free_graph") or {}),
                         "observations": self.observations[-8:],
                         "completed_tools": list(self.outputs),
                         "completed_nodes": completed_nodes,
@@ -168,12 +151,8 @@ class ReactAgentRuntime:
                             "repeated": self.repeat_query_streak,
                             "same_canvas": self.repeat_query_streak > 0,
                         },
-                        "continuation": bool(
-                            self.job_meta.get("agent_continuation")
-                        ),
-                        "previous_trace": _slim(
-                            (self.job_meta.get("agent_trace") or [])[-20:]
-                        ),
+                        "continuation": bool(self.job_meta.get("agent_continuation")),
+                        "previous_trace": _slim((self.job_meta.get("agent_trace") or [])[-20:]),
                         "step": step,
                     },
                     ensure_ascii=False,
@@ -193,9 +172,7 @@ class ReactAgentRuntime:
 
             if decision.action in {"ask", "respond"}:
                 message = decision.message.strip() or (
-                    "请补充一个关键条件。"
-                    if decision.action == "ask"
-                    else "任务已处理完成。"
+                    "请补充一个关键条件。" if decision.action == "ask" else "任务已处理完成。"
                 )
                 yield {
                     "type": "question" if decision.action == "ask" else "message.start",
@@ -215,9 +192,7 @@ class ReactAgentRuntime:
             tool_name = decision.tool_name.strip()
             call_id = f"call_{uuid.uuid4().hex[:10]}"
             if tool_name not in TOOL_LABELS:
-                self.observations.append(
-                    {"tool": tool_name, "ok": False, "error": "工具未注册"}
-                )
+                self.observations.append({"tool": tool_name, "ok": False, "error": "工具未注册"})
                 yield {
                     "type": "tool.result",
                     "id": call_id,
@@ -280,6 +255,12 @@ class ReactAgentRuntime:
                     self.last_query_fingerprint = None
                     self.repeat_query_streak = 0
                 self.outputs[tool_name] = output
+                if output.get("task_id") and output.get("status") == "pending":
+                    yield {
+                        "type": "task.pending",
+                        "task_id": str(output["task_id"]),
+                        "node_id": str(output.get("node_id") or ""),
+                    }
                 observation = {
                     "tool": tool_name,
                     "ok": output.get("ok", True) is not False,
@@ -314,16 +295,15 @@ class ReactAgentRuntime:
                     yield {"type": "done", "status": "complete"}
                     return
             except Exception as exc:  # noqa: BLE001
-                self.observations.append(
-                    {"tool": tool_name, "ok": False, "error": str(exc)}
-                )
+                safe_error = sanitize_run_message(str(exc))
+                self.observations.append({"tool": tool_name, "ok": False, "error": safe_error})
                 yield {
                     "type": "tool.result",
                     "id": call_id,
                     "name": tool_name,
                     "label": TOOL_LABELS[tool_name],
                     "status": "failed",
-                    "summary": str(exc),
+                    "summary": safe_error,
                 }
 
         message = "已达到本轮最大行动次数。我保留了调用记录，请确认是否继续。"
@@ -407,11 +387,7 @@ class ReactAgentRuntime:
         self.job_meta["free_graph"] = {
             "nodes": nodes,
             "edges": edges,
-            **(
-                {"styleLock": output.get("styleLock")}
-                if output.get("styleLock")
-                else {}
-            ),
+            **({"styleLock": output.get("styleLock")} if output.get("styleLock") else {}),
         }
 
     def _graph_fingerprint(self) -> str:
@@ -467,9 +443,7 @@ class ReactAgentRuntime:
                 payload = self._normalize_text_node_args(payload)
             payload["id"] = node_id
             graph = await canvas.upsert_node(self.job_id, payload)
-            node = next(
-                (n for n in graph["nodes"] if n.get("id") == node_id), None
-            )
+            node = next((n for n in graph["nodes"] if n.get("id") == node_id), None)
             return {"message": "节点已更新", "node": node, **graph}, []
         if tool_name == "canvas_connect":
             graph = await canvas.add_edge(
@@ -510,7 +484,18 @@ class ReactAgentRuntime:
             # node's status/output without changing nodes or edges; reusing a
             # previous query snapshot would make async progress invisible.
             graph = await canvas.get_graph(self.job_id)
-            pending_node_ids = self._pending_node_ids(graph)
+            durable_tasks = (
+                await CanvasTaskService(self.session).list(self.job_id)
+                if hasattr(self.session, "scalars")
+                else []
+            )
+            active_tasks = [task for task in durable_tasks if task.status in {"pending", "running"}]
+            pending_node_ids = list(
+                dict.fromkeys(
+                    self._pending_node_ids(graph)
+                    + [str(task.node_id) for task in active_tasks if task.node_id]
+                )
+            )
             fingerprint = json.dumps(
                 {
                     "node_id": node_id,
@@ -650,8 +635,28 @@ class ReactAgentRuntime:
         if node is None:
             raise ValueError(f"node not found: {node_id}")
         kind = node.get("kind")
-        if kind not in ("gen_image", "gen_video", "tts", "text"):
+        if kind not in {
+            "gen_image",
+            "gen_video",
+            "tts",
+            "text",
+            "subtitle",
+            "bgm",
+            "timeline",
+            "remove_background",
+            "outpaint",
+            "upscale",
+            "inpaint",
+        }:
             raise ValueError(f"节点类型不可执行: {kind}")
+
+        if not force and self._node_is_complete(node):
+            return {
+                "message": "节点已完成，已跳过重复执行",
+                "skipped": True,
+                "node": node,
+                **graph,
+            }, []
 
         if kind == "gen_video":
             character_nodes = [
@@ -667,10 +672,7 @@ class ReactAgentRuntime:
                 )
             ]
             if character_nodes:
-                existing_edges = {
-                    (edge.get("from"), edge.get("to"))
-                    for edge in graph["edges"]
-                }
+                existing_edges = {(edge.get("from"), edge.get("to")) for edge in graph["edges"]}
                 for character in character_nodes:
                     pair = (character.get("id"), node_id)
                     if pair not in existing_edges:
@@ -681,419 +683,32 @@ class ReactAgentRuntime:
                         )
                         existing_edges.add(pair)
 
-        # Agent execution shares the same final graph contract as the REST
-        # runner. This catches malformed legacy/local graphs before a provider
-        # request is made.
-        validate_graph(graph["nodes"], graph["edges"])
-
-        parent_uris: list[str] = []
-        parent_artifact_ids: list[str] = []
-        parent_texts: list[str] = []
-        for edge in graph["edges"]:
-            if edge.get("to") != node_id:
-                continue
-            parent = next(
-                (n for n in graph["nodes"] if n.get("id") == edge.get("from")),
-                None,
-            )
-            if parent is None:
-                continue
-            if parent.get("kind") == "text":
-                parent_text = str(
-                    parent.get("content")
-                    if parent.get("content") is not None
-                    else parent.get("prompt") or ""
-                ).strip()
-                if parent_text:
-                    parent_texts.append(parent_text)
-            selected_variant_id = str(parent.get("selectedVariantId") or "")
-            selected_variant = next(
-                (
-                    item
-                    for item in parent.get("variants") or []
-                    if isinstance(item, dict)
-                    and str(item.get("id") or "") == selected_variant_id
-                ),
-                None,
-            )
-            selected_remote = (selected_variant or {}).get("remoteUrl")
-            selected_output = (selected_variant or {}).get("outputUri")
-            if selected_remote:
-                parent_uris.append(str(selected_remote))
-            elif selected_output:
-                parent_uris.append(str(selected_output))
-            elif parent.get("remoteUrl"):
-                selected_id = str(parent.get("selectedVariantId") or "")
-                variants = parent.get("variants") or []
-                selected_variant = next(
-                    (
-                        item
-                        for item in variants
-                        if isinstance(item, dict)
-                        and str(item.get("id") or "") == selected_id
-                    ),
-                    None,
-                )
-                parent_uris.append(
-                    str(
-                        (selected_variant or {}).get("remoteUrl")
-                        or parent["remoteUrl"]
-                    )
-                )
-            elif parent.get("outputUri"):
-                selected_id = str(parent.get("selectedVariantId") or "")
-                variants = parent.get("variants") or []
-                selected_variant = next(
-                    (
-                        item
-                        for item in variants
-                        if isinstance(item, dict)
-                        and str(item.get("id") or "") == selected_id
-                    ),
-                    None,
-                )
-                parent_uris.append(
-                    str(
-                        (selected_variant or {}).get("outputUri")
-                        or parent["outputUri"]
-                    )
-                )
-            selected_artifact_id = (selected_variant or {}).get("artifactId")
-            artifact_ids = (
-                [selected_artifact_id]
-                if selected_artifact_id
-                else parent.get("artifactIds") or []
-            )
-            for aid in artifact_ids:
-                parent_artifact_ids.append(str(aid))
-                try:
-                    au = uuid.UUID(str(aid))
-                except ValueError:
-                    continue
-                from boombuble.db.models import Artifact
-
-                art = await self.session.get(Artifact, au)
-                if art is not None and art.uri and art.uri not in parent_uris:
-                    parent_uris.append(art.uri)
-        for uri in node.get("referenceUris") or []:
-            if uri and uri not in parent_uris:
-                parent_uris.append(str(uri))
-
-        brief = dict(self.product_brief or {})
-        version = int(self.version or 1)
-        node_content = str(
-            node.get("content")
-            if node.get("content") is not None
-            else node.get("prompt") or ""
-        ).strip()
-        node_prompt = str(node.get("prompt") or "").strip()
-        # TTS / text consumers: inherit upstream text when local prompt is empty.
-        if not node_prompt and parent_texts and kind in ("tts", "gen_image", "gen_video"):
-            node_prompt = parent_texts[0]
-
-        video_mode = node.get("videoMode") if kind == "gen_video" else None
-        character_parent_count = 0
-        if kind == "gen_video":
-            character_parent_count = sum(
-                1
-                for edge in graph["edges"]
-                if edge.get("to") == node_id
-                and any(
-                    candidate.get("id") == edge.get("from")
-                    and candidate.get("kind") == "gen_image"
-                    and (
-                        candidate.get("referenceRole") == "character"
-                        or looks_like_character_reference(
-                            candidate.get("title"), candidate.get("prompt")
-                        )
-                    )
-                    for candidate in graph["nodes"]
-                )
-            )
-            if character_parent_count >= 2 and video_mode in (
-                None,
-                "",
-                "first_frame",
-            ):
-                video_mode = "reference"
-
-        capability = {
-            "gen_image": "image",
-            "gen_video": "video",
-            "tts": "tts",
-            "text": "llm",
-        }[kind]
-        runtime_provider = provider_runtime_snapshot()[capability]
-        effective_provider = (
-            str(node.get("modelProvider") or "").strip()
-            if kind in ("gen_image", "gen_video")
-            else str(node.get("provider") or "").strip()
-        ) or str(runtime_provider.get("provider") or "") or None
-        effective_model = (
-            str(node.get("model") or "").strip()
-            if kind in ("gen_image", "gen_video")
-            else str(node.get("voice") or "").strip()
-            if kind == "tts"
-            else None
-        ) or str(
-            self.job_meta.get(
-                "image_model" if kind == "gen_image" else "video_model"
-            )
-            if kind in ("gen_image", "gen_video")
-            else ""
-        ) or str(
-            effective_config(
-                effective_provider or str(runtime_provider.get("provider") or ""),
-                capability,
-            ).get("default_model")
-            or runtime_provider.get("model")
-            or ""
-        ) or None
-        config_version = int(
-            (
-                get_provider_override(effective_provider or "", capability) or {}
-            ).get("version")
-            or runtime_provider.get("config_version")
-            or 0
-        )
-        execution_input = execution_payload(
-            kind=kind,
-            prompt=node_prompt,
-            content=node_content if kind == "text" else None,
-            model_provider=effective_provider,
-            model=effective_model,
-            variant_count=int(node.get("variantCount") or 1),
-            parent_uris=parent_uris,
-            parent_artifact_ids=parent_artifact_ids,
-            reference_uris=[str(item) for item in node.get("referenceUris") or []],
-            style_lock=str(node.get("styleLock") or graph.get("styleLock") or "") or None,
-            settings={
-                "durationSec": node.get("durationSec") if kind == "gen_video" else None,
-                "aspectRatio": node.get("aspectRatio"),
-                "imageSize": node.get("imageSize"),
-                "videoResolution": node.get("videoResolution"),
-                "videoMode": video_mode if kind == "gen_video" else None,
-                "cameraControl": node.get("cameraControl"),
-                "providerConfigVersion": config_version,
-            },
-        )
-        fingerprint = node_input_fingerprint(execution_input)
-        run_snapshot = build_run_snapshot(
-            fingerprint=fingerprint,
-            payload=execution_input,
-            provider=effective_provider,
-            model=effective_model,
-            config_version=config_version,
-        )
-        if (
-            not force
-            and self._node_is_complete(node)
-        ):
-            if not node.get("inputFingerprint"):
-                # Nodes created before deterministic cache metadata existed
-                # remain idempotent, but cannot claim an exact cache match.
-                return {
-                    "message": "节点已完成，已跳过重复执行",
-                    "skipped": True,
-                    "node": node,
-                    **graph,
-                }, []
-            if node.get("inputFingerprint") != fingerprint:
-                pass
-            else:
-                source_run = next(
-                    (
-                        item
-                        for item in node.get("runHistory") or []
-                        if isinstance(item, dict)
-                        and item.get("inputFingerprint") == fingerprint
-                    ),
-                    None,
-                )
-                source_run_id = str((source_run or {}).get("id") or "") or None
-                await canvas.upsert_node(
-                    self.job_id,
-                    {
-                        "id": node_id,
-                        "cacheHit": True,
-                        "cacheSourceRunId": source_run_id,
-                        "message": "输入未变化，已复用上次结果",
-                    },
-                )
-                return {
-                    "message": "输入未变化，已复用上次结果",
-                    "skipped": True,
-                    "cache_hit": True,
-                    "cache_source_run_id": source_run_id,
-                    "snapshot": run_snapshot,
-                    "node": node,
-                    **graph,
-                }, []
-
-        if kind == "text":
-            out = await run_text(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_content,
-            )
-        elif kind == "gen_image":
-            out = await run_gen_image(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_prompt,
-                parent_uris=parent_uris,
-                product_brief=brief,
-                image_model=effective_model,
-                image_provider=effective_provider,
-                aspect_ratio=node.get("aspectRatio"),
-                image_size=node.get("imageSize"),
-                style_lock=node.get("styleLock"),
-                camera_control=node.get("cameraControl"),
-                variant_count=node.get("variantCount") or 1,
-            )
-        elif kind == "gen_video":
-            out = await run_gen_video(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_prompt,
-                parent_uris=parent_uris,
-                product_brief=brief,
-                video_model=effective_model,
-                video_provider=effective_provider,
-                duration_sec=node.get("durationSec"),
-                aspect_ratio=node.get("aspectRatio"),
-                resolution=node.get("videoResolution"),
-                mode=video_mode,
-                style_lock=node.get("styleLock"),
-                required_reference_count=character_parent_count,
-                camera_control=node.get("cameraControl"),
-                variant_count=node.get("variantCount") or 1,
-            )
-        else:
-            out = await run_gen_tts(
-                job_id=str(self.job_id),
-                version=version,
-                node_id=node_id,
-                prompt=node_prompt,
-                provider=effective_provider,
-                voice=effective_model,
-            )
-
-        # 写回节点状态（产物 uri 供下游节点消费）
-        image = out.get("image") if isinstance(out.get("image"), dict) else {}
-        clips = out.get("clips") or []
-        audio = out.get("audio") if isinstance(out.get("audio"), dict) else {}
-        output_uri = (
-            out.get("primary_video_uri") or image.get("local_uri") or audio.get("local_uri")
-        )
-        remote_url = (
-            (clips[0].get("remote_url") if clips else None)
-            or image.get("remote_url")
-            or audio.get("remote_url")
-        )
-        variants = out.get("variants") or out.get("images") or clips
-        selected_variant_id = str(
-            out.get("selected_variant_id")
-            or (variants[0].get("id") if variants and isinstance(variants[0], dict) else "")
-            or ""
-        )
-        selected_variant = next(
-            (
-                item
-                for item in variants
-                if isinstance(item, dict)
-                and str(item.get("id") or "") == selected_variant_id
+        request = _request_from_canvas_node(
+            job=SimpleNamespace(
+                id=self.job_id,
+                current_version=int(self.version or 1),
+                meta=dict(self.job_meta or {}),
+                product_brief=dict(self.product_brief or {}),
             ),
-            variants[0] if variants else {},
+            graph=graph,
+            node=node,
         )
-        selected_output_uri = str(
-            selected_variant.get("local_uri")
-            or out.get("primary_video_uri")
-            or image.get("local_uri")
-            or audio.get("local_uri")
-            or ""
+        task = await CanvasTaskService(self.session).enqueue_explicit(
+            self.job_id,
+            request,
+            force=force,
+            client_request_id=f"agent:{uuid.uuid4()}",
+            created_by_user_id=None,
+            source="agent",
         )
-        selected_remote_url = str(selected_variant.get("remote_url") or remote_url or "") or None
-        persisted_variants = [
-            {
-                "id": str(item.get("id") or ""),
-                "status": "success",
-                "outputUri": item.get("local_uri"),
-                "remoteUrl": item.get("remote_url"),
-                "previewKind": (
-                    "video"
-                    if kind == "gen_video"
-                    else "image"
-                    if kind == "gen_image"
-                    else "audio"
-                    if kind == "tts"
-                    else None
-                ),
-            }
-            for item in variants
-            if isinstance(item, dict) and item.get("id")
-        ]
-        history = append_run_history(
-            node.get("runHistory"),
-            status="success",
-            input_fingerprint=fingerprint,
-            provider=effective_provider,
-            model=effective_model,
-            config_version=config_version,
-            message=str(out.get("message") or ""),
-            variants=persisted_variants,
-            selected_variant_id=selected_variant_id or None,
-            output_uri=selected_output_uri or None,
-            remote_url=selected_remote_url,
-            preview_kind={
-                "gen_image": "image",
-                "gen_video": "video",
-                "tts": "audio",
-            }.get(kind),
-            content=str(out.get("text") or "") or None,
-            snapshot=run_snapshot,
-        )
-        patch: dict[str, Any] = {
-            # This is a merge update of the node selected by the Agent.  If
-            # the id is omitted CanvasService treats the status/output patch
-            # as a new node, leaving the original node idle and rendering the
-            # generated media on a duplicate card.
-            "id": node_id,
-            "kind": kind,
-            "status": "success",
-            "message": str(out.get("message") or ""),
-            "variantCount": int(node.get("variantCount") or 1),
-            "selectedVariantId": selected_variant_id or None,
-            "variants": persisted_variants,
-            "inputFingerprint": fingerprint,
-            "cacheHit": False,
-            "cacheSourceRunId": None,
-            "runHistory": history,
-        }
-        if kind == "text":
-            # Text body is the actual readable result. Keep prompt separate so
-            # an Agent's processing instruction cannot replace the breakdown.
-            if out.get("text"):
-                patch["content"] = str(out["text"])
-        else:
-            patch["outputUri"] = selected_output_uri or output_uri
-            # Keep previews reloadable after provider-signed URLs expire.
-            patch["previewUrl"] = selected_output_uri or output_uri or selected_remote_url
-            patch["previewKind"] = {
-                "gen_image": "image",
-                "gen_video": "video",
-                "tts": "audio",
-            }[kind]
-            if selected_remote_url:
-                patch["remoteUrl"] = selected_remote_url
-        graph = await canvas.upsert_node(self.job_id, patch)
         return {
-            **{k: v for k, v in out.items() if k != "artifacts"},
+            "ok": True,
+            "message": "节点任务已进入后台队列",
+            "task_id": str(task.id),
+            "node_id": node_id,
+            "status": "pending",
             **graph,
-        }, out.get("artifacts") or []
+        }, []
 
     @staticmethod
     def _node_is_complete(node: dict[str, Any]) -> bool:

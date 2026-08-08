@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react"
 import {
   ChevronDown,
+  Check,
   CircleStop,
+  CloudAlert,
   Clock3,
   History,
   ListVideo,
@@ -20,56 +22,83 @@ import { mediaUriUrl, type CanvasGraphVersion } from "@/lib/api"
 import type {
   CanvasEstimate,
   CanvasP0Node,
-  CanvasQueueItem,
   FreeNodeRunRecord,
 } from "@/lib/canvasP0"
+import { CANVAS_P0_CONTROLS_CLASSNAME } from "@/lib/canvasP0"
+import {
+  canvasTaskStatusLabel,
+  canvasTaskFailureHint,
+  canvasTaskFailureText,
+  type CanvasTaskActivity,
+  type CanvasTaskConnection,
+} from "@/lib/canvasTasks"
 import { cn } from "@/lib/utils"
+import type { CanvasPersistenceStatus } from "@/lib/canvasPersistence"
+import { compareCanvasHistory } from "@/lib/canvasHistory"
 
 export function CanvasP0Controls({
   canUndo,
   canRedo,
   selectedNode,
   selectedCount,
-  queue,
+  tasks,
+  taskTitles,
+  activityConnection,
+  activityLoaded,
   paused,
   versions,
+  saveStatus,
   onUndo,
   onRedo,
   onRunAll,
   onRunDownstream,
   onRunSelected,
   onTogglePause,
-  onCancelQueued,
+  onCancelTask,
+  onRetryTask,
   onToggleLock,
   onRestoreRun,
+  onRerunFromHistory,
   onRestoreVersion,
   onRefreshVersions,
+  onRetrySave,
+  onKeepLocal,
+  onLoadServer,
 }: {
   canUndo: boolean
   canRedo: boolean
   selectedNode?: CanvasP0Node
   selectedCount: number
-  queue: CanvasQueueItem[]
+  tasks: CanvasTaskActivity[]
+  taskTitles: Record<string, string>
+  activityConnection: CanvasTaskConnection
+  activityLoaded: boolean
   paused: boolean
   versions: CanvasGraphVersion[]
+  saveStatus: CanvasPersistenceStatus
   onUndo: () => void
   onRedo: () => void
   onRunAll: () => void
   onRunDownstream: () => void
   onRunSelected: () => void
   onTogglePause: () => void
-  onCancelQueued: (nodeId?: string) => void
+  onCancelTask: (taskId?: string) => void
+  onRetryTask: (taskId: string) => void
   onToggleLock: () => void
   onRestoreRun: (record: FreeNodeRunRecord) => void
+  onRerunFromHistory: (record: FreeNodeRunRecord) => void
   onRestoreVersion: (version: number) => void
   onRefreshVersions: () => void
+  onRetrySave: () => void
+  onKeepLocal: () => void
+  onLoadServer: () => void
 }) {
   const [runOpen, setRunOpen] = useState(false)
   const [activityOpen, setActivityOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [compareIds, setCompareIds] = useState<string[]>([])
-  const activeCount = queue.filter((item) =>
-    ["queued", "running"].includes(item.status),
+  const activeCount = tasks.filter((item) =>
+    ["pending", "running"].includes(item.status),
   ).length
   const compared = useMemo(
     () =>
@@ -78,9 +107,24 @@ export function CanvasP0Controls({
         .filter(Boolean) as FreeNodeRunRecord[],
     [compareIds, selectedNode?.runHistory],
   )
+  const differences = useMemo(
+    () => compared.length === 2 ? compareCanvasHistory(compared[0], compared[1]) : [],
+    [compared],
+  )
 
   return (
-    <div className="absolute right-2 top-14 z-30 flex items-start gap-2 sm:right-4 sm:top-4">
+    <div className={CANVAS_P0_CONTROLS_CLASSNAME}>
+      <div className="glass-deep flex min-h-10 items-center gap-2 rounded-lg border border-white/12 px-2.5 text-[10px] text-muted-foreground shadow-xl shadow-black/25">
+        {saveStatus === "saving" ? <Clock3 className="size-3 animate-pulse" /> : saveStatus === "saved" ? <Check className="size-3 text-emerald-400" /> : <CloudAlert className={cn("size-3", saveStatus === "conflict" || saveStatus === "failed" ? "text-amber-400" : "text-muted-foreground")} />}
+        <span>{saveStatusLabel(saveStatus)}</span>
+        {saveStatus === "failed" && <button type="button" className="text-primary" onClick={onRetrySave}>重试</button>}
+        {saveStatus === "conflict" && (
+          <>
+            <button type="button" className="text-primary" onClick={onKeepLocal}>保留本地</button>
+            <button type="button" className="text-foreground/75" onClick={onLoadServer}>加载服务器</button>
+          </>
+        )}
+      </div>
       <div className="glass-deep flex items-center gap-0.5 rounded-lg border border-white/12 p-1 shadow-xl shadow-black/25">
         <button
           type="button"
@@ -136,7 +180,13 @@ export function CanvasP0Controls({
         <button
           type="button"
           onClick={() => setActivityOpen((value) => !value)}
-          title="运行队列"
+          title={
+            activityConnection === "offline"
+              ? "运行队列（离线）"
+              : paused
+                ? "运行队列（已暂停提交）"
+                : "运行队列"
+          }
           className="relative flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
         >
           <ListVideo className="size-3.5" />
@@ -157,27 +207,49 @@ export function CanvasP0Controls({
           <div className="mb-2 flex items-center gap-2">
             <Button size="sm" variant="secondary" onClick={onTogglePause}>
               {paused ? <Play className="size-3" /> : <Pause className="size-3" />}
-              {paused ? "继续队列" : "暂停队列"}
+              {paused ? "恢复提交" : "暂停提交"}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => onCancelQueued()}>
-              <CircleStop className="size-3" />取消待运行
+            <Button size="sm" variant="ghost" onClick={() => onCancelTask()}>
+              <CircleStop className="size-3" />取消可取消任务
             </Button>
           </div>
-          {queue.length === 0 ? (
+          {activityConnection === "offline" && (
+            <p className="mb-2 rounded-md border border-amber-400/20 bg-amber-400/8 px-2 py-1.5 text-[9px] text-amber-200">
+              当前离线，展示最近一次服务器活动；恢复网络后会自动同步。
+            </p>
+          )}
+          {!activityLoaded && activityConnection === "online" ? (
+            <p className="py-5 text-center text-[10px] text-muted-foreground">正在加载服务器活动…</p>
+          ) : tasks.length === 0 ? (
             <p className="py-5 text-center text-[10px] text-muted-foreground">暂无运行记录</p>
           ) : (
             <div className="max-h-64 space-y-1 overflow-y-auto">
-              {queue.map((item, index) => (
-                <div key={`${item.nodeId}-${index}`} className="flex items-center gap-2 rounded-md bg-white/[0.04] px-2 py-1.5">
+              {tasks.map((item) => (
+                <div key={item.id} className="rounded-md bg-white/[0.04] px-2 py-1.5">
+                  <div className="flex items-center gap-2">
                   <span className={cn("size-1.5 rounded-full", item.status === "running" ? "animate-pulse bg-amber-400" : item.status === "success" || item.status === "cached" ? "bg-emerald-400" : item.status === "failed" ? "bg-red-400" : "bg-white/30")} />
-                  <span className="min-w-0 flex-1 truncate text-[10px]">{item.title}</span>
-                  <span className="text-[9px] text-muted-foreground">{queueStatus(item.status)}</span>
-                  {item.status === "queued" && <button type="button" title="取消该项" onClick={() => onCancelQueued(item.nodeId)}><X className="size-3 text-muted-foreground" /></button>}
+                  <span className="min-w-0 flex-1 truncate text-[10px]">{taskTitles[item.node_id] || item.node_id}</span>
+                  <span className="text-[9px] text-muted-foreground">{canvasTaskStatusLabel(item)}</span>
+                  {item.cancellable && <button type="button" title="取消任务" onClick={() => onCancelTask(item.id)}><X className="size-3 text-muted-foreground" /></button>}
+                  {item.retryable && <button type="button" className="text-[9px] text-primary" onClick={() => onRetryTask(item.id)}>重试</button>}
+                  </div>
+                  {item.status === "running" && item.progress != null && (
+                    <div className="mt-1 h-0.5 overflow-hidden rounded bg-white/10">
+                      <div className="h-full bg-primary transition-[width]" style={{ width: `${Math.max(0, Math.min(100, item.progress))}%` }} />
+                    </div>
+                  )}
+                  {(item.provider || item.model || item.config_version) && (
+                    <p className="mt-1 truncate text-[8px] text-muted-foreground/80">
+                      {item.provider || "默认渠道"} · {item.model || "默认模型"} · 配置 v{item.config_version || 0}
+                    </p>
+                  )}
+                  {(item.user_message || item.error) && <p className="mt-1 line-clamp-2 text-[9px] text-red-300">{canvasTaskFailureText(item)}</p>}
+                  {canvasTaskFailureHint(item) && <p className="mt-0.5 truncate text-[8px] text-muted-foreground">{canvasTaskFailureHint(item)}</p>}
                 </div>
               ))}
             </div>
           )}
-          <p className="mt-2 text-[9px] leading-relaxed text-muted-foreground">运行中任务由第三方模型处理，暂停或取消只影响尚未派发的项目。</p>
+          <p className="mt-2 text-[9px] leading-relaxed text-muted-foreground">暂停仅阻止提交新批次。取消运行中任务后，平台会阻止结果写回；只有渠道确认时才会标记为物理取消。</p>
         </FloatingPanel>
       )}
 
@@ -192,10 +264,11 @@ export function CanvasP0Controls({
                     <input type="checkbox" aria-label="选择比较" checked={compareIds.includes(record.id)} onChange={() => setCompareIds((ids) => ids.includes(record.id) ? ids.filter((id) => id !== record.id) : ids.length < 2 ? [...ids, record.id] : [ids[1], record.id])} />
                     <span className="min-w-0 flex-1 truncate text-[9px]">{new Date(record.createdAt).toLocaleString()} · {record.model || record.provider || "默认配置"}</span>
                     {record.status === "success" && <button type="button" className="text-[9px] text-primary" onClick={() => onRestoreRun(record)}>恢复结果</button>}
+                    {record.taskId && <button type="button" className="text-[9px] text-foreground/70" onClick={() => onRerunFromHistory(record)}>按此配置重跑</button>}
                   </div>
                 ))}
               </div>
-              {compared.length === 2 && <div className="mt-2 grid grid-cols-2 gap-1.5">{compared.map((record) => <HistoryCompareCard key={record.id} record={record} />)}</div>}
+              {compared.length === 2 && <><div className="mt-2 grid grid-cols-2 gap-1.5">{compared.map((record) => <HistoryCompareCard key={record.id} record={record} />)}</div><div className="mt-2 rounded-md border border-white/10 bg-black/15 p-2 text-[9px]"><p className="mb-1 font-medium text-foreground">输入差异</p>{differences.length ? differences.map((item) => <p key={item.key} className="truncate text-muted-foreground">{item.label}：{formatDifference(item.before)} → {formatDifference(item.after)}</p>) : <p className="text-muted-foreground">影响生成的字段没有变化</p>}</div></>}
             </>
           ) : (
             <p className="py-2 text-[10px] text-muted-foreground">选择节点后可查看生成历史</p>
@@ -217,6 +290,16 @@ export function CanvasP0Controls({
   )
 }
 
+function saveStatusLabel(status: CanvasPersistenceStatus) {
+  return {
+    unsaved: "未保存",
+    saving: "保存中…",
+    saved: "已保存",
+    failed: "保存失败",
+    conflict: "存在冲突",
+  }[status]
+}
+
 function RunAction({ label, disabled, onClick }: { label: string; disabled?: boolean; onClick: () => void }) {
   return <button type="button" disabled={disabled} onClick={onClick} className="block w-full rounded-md px-2.5 py-2 text-left text-[10px] text-foreground transition hover:bg-white/8 disabled:opacity-35">{label}</button>
 }
@@ -225,17 +308,21 @@ function FloatingPanel({ title, onClose, children }: { title: string; onClose: (
   return <div className="glass-deep absolute right-0 top-12 w-[calc(100vw-1rem)] max-w-80 rounded-xl border border-white/12 p-3 shadow-2xl shadow-black/35"><div className="mb-2 flex items-center justify-between"><h3 className="text-[11px] font-semibold">{title}</h3><button type="button" onClick={onClose}><X className="size-3.5 text-muted-foreground" /></button></div>{children}</div>
 }
 
-function queueStatus(status: CanvasQueueItem["status"]) {
-  return { queued: "等待", running: "运行中", success: "完成", failed: "失败", cached: "已缓存", cancelled: "已取消" }[status]
-}
-
 function HistoryCompareCard({ record }: { record: FreeNodeRunRecord }) {
+  const [previewFailed, setPreviewFailed] = useState(false)
   const variant = record.variants?.find((item) => item.id === record.selectedVariantId) || record.variants?.[0]
   const rawUrl = variant?.remoteUrl || variant?.previewUrl || variant?.outputUri || record.remoteUrl || record.outputUri
   const url = rawUrl ? (rawUrl.startsWith("http") || rawUrl.startsWith("/") ? rawUrl : mediaUriUrl(rawUrl)) : null
   const kind = variant?.previewKind || record.previewKind
-  const snapshotPrompt = record.snapshot?.prompt || record.snapshot?.content || record.content
-  return <div className="min-w-0 rounded-md border border-white/10 p-2 text-[9px] text-muted-foreground">{url && kind === "video" ? <video src={url} className="mb-1.5 aspect-video w-full rounded object-cover" muted preload="metadata" /> : url && kind === "audio" ? <audio src={url} className="mb-1.5 h-7 w-full" controls preload="metadata" /> : url ? <img src={url} alt="历史生成结果" className="mb-1.5 aspect-square w-full rounded object-cover" /> : record.content ? <p className="mb-1.5 line-clamp-4 rounded bg-black/20 p-1.5 text-foreground/80">{record.content}</p> : null}<p className="truncate font-medium text-foreground">{record.model || "默认模型"}{record.configVersion ? ` · 配置 v${record.configVersion}` : ""}</p>{snapshotPrompt && <p className="mt-1 line-clamp-3 text-foreground/70">输入：{snapshotPrompt}</p>}<p>{record.status === "success" ? "成功" : "失败"}</p><p className="line-clamp-2">{record.message || "无说明"}</p></div>
+  const request = record.snapshot?.request || {}
+  const prompt = String(request.prompt || request.content || "")
+  return <div className="min-w-0 rounded-md border border-white/10 p-2 text-[9px] text-muted-foreground">{previewFailed ? <p className="mb-1.5 rounded bg-amber-400/8 p-1.5 text-amber-200">历史资产已删除或不可访问，运行参数仍可查看和重用。</p> : url && kind === "video" ? <video src={url} className="mb-1.5 aspect-video w-full rounded object-cover" muted preload="metadata" onError={() => setPreviewFailed(true)} /> : url && kind === "audio" ? <audio src={url} className="mb-1.5 h-7 w-full" controls preload="metadata" onError={() => setPreviewFailed(true)} /> : url ? <img src={url} alt="历史生成结果" className="mb-1.5 aspect-square w-full rounded object-cover" onError={() => setPreviewFailed(true)} /> : record.content ? <p className="mb-1.5 line-clamp-4 rounded bg-black/20 p-1.5 text-foreground/80">{record.content}</p> : null}<p className="truncate font-medium text-foreground">{record.model || "默认模型"}</p><p>{record.status === "success" ? "成功" : "失败"} · 配置 v{record.configVersion || 0}</p>{record.durationMs != null && <p>{(record.durationMs / 1000).toFixed(1)} 秒{record.costCny != null ? ` · ¥${record.costCny.toFixed(3)}` : ""}</p>}{prompt && <p className="line-clamp-3 text-foreground/70">{prompt}</p>}<p className="line-clamp-2">{record.message || "无说明"}</p></div>
+}
+
+function formatDifference(value: unknown): string {
+  if (value == null || value === "") return "未设置"
+  if (typeof value === "string") return value
+  return JSON.stringify(value)
 }
 
 export function CanvasExecutionConfirm({ estimate, onCancel, onConfirm }: { estimate: CanvasEstimate; onCancel: () => void; onConfirm: () => void }) {

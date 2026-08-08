@@ -17,6 +17,57 @@ def task_dedupe_key(job_id: uuid.UUID, task_name: str, version: int) -> str:
     return f"pipeline.task:{job_id}:{task_name}:{version}"
 
 
+async def record_canvas_dispatch(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+    *,
+    control: str | None = None,
+    redelivery: bool = False,
+    delay_seconds: int = 0,
+) -> OutboxEvent:
+    """Persist one idempotent canvas generation or cancellation intent."""
+
+    prefix = "canvas.cancel" if control == "cancel" else "canvas.task"
+    dedupe_key = f"{prefix}:{task_id}"
+    payload = {"task_id": str(task_id)}
+    available_at = datetime.now(UTC) + timedelta(seconds=max(0, delay_seconds))
+    if control:
+        payload["control"] = control
+    await session.execute(
+        pg_insert(OutboxEvent)
+        .values(
+            aggregate_type="canvas_task",
+            aggregate_id=task_id,
+            event_type=prefix,
+            dedupe_key=dedupe_key,
+            payload=payload,
+            status="pending",
+            available_at=available_at,
+        )
+        .on_conflict_do_nothing(index_elements=["dedupe_key"])
+    )
+    event = await session.scalar(select(OutboxEvent).where(OutboxEvent.dedupe_key == dedupe_key))
+    if event is None:
+        event = OutboxEvent(
+            aggregate_type="canvas_task",
+            aggregate_id=task_id,
+            event_type=prefix,
+            dedupe_key=dedupe_key,
+            payload=payload,
+            status="pending",
+            available_at=available_at,
+        )
+        session.add(event)
+    elif event.status in {"sent", "processing"} and not redelivery:
+        return event
+    else:
+        event.status = "pending"
+        event.error_message = None
+        event.processed_at = None
+        event.available_at = available_at
+    return event
+
+
 async def record_task_dispatch(
     session: AsyncSession,
     job_id: uuid.UUID,
@@ -111,25 +162,31 @@ async def dispatch_pending_events(
         (
             event.id,
             event.aggregate_id,
+            event.event_type,
             event.payload if isinstance(event.payload, dict) else {},
         )
         for event in events
     ]
-    for event_id, aggregate_id, payload in deliveries:
+    for event_id, aggregate_id, _event_type, _payload in deliveries:
         event = next(row for row in events if row.id == event_id)
         event.status = "processing"
         event.available_at = datetime.now(UTC) + timedelta(seconds=60)
     await session.commit()
 
     delivered = 0
-    for event_id, aggregate_id, payload in deliveries:
+    for event_id, aggregate_id, event_type, payload in deliveries:
         try:
-            await redis.enqueue_job(
-                "run_pipeline_task",
-                str(aggregate_id),
-                str(payload["task_name"]),
-                int(payload["version"]),
-            )
+            if event_type == "canvas.task":
+                await redis.enqueue_job("run_canvas_task", str(payload["task_id"]))
+            elif event_type == "canvas.cancel":
+                await redis.enqueue_job("cancel_canvas_task", str(payload["task_id"]))
+            else:
+                await redis.enqueue_job(
+                    "run_pipeline_task",
+                    str(aggregate_id),
+                    str(payload["task_name"]),
+                    int(payload["version"]),
+                )
         except Exception as exc:  # noqa: BLE001
             await session.execute(
                 update(OutboxEvent)

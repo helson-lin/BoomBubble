@@ -1,5 +1,11 @@
 """Media routing helpers: public CDN URL mapping for object storage."""
 
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from fastapi import HTTPException
+
+from boombuble.api import routes_media
 from boombuble.media import uri_resolver
 
 
@@ -38,3 +44,19 @@ def test_consume_url_falls_back_to_api_proxy(monkeypatch):
     assert uri_resolver.consume_url(
         "s3://b/k.jpg", request_base="https://app.example.com"
     ) == "https://app.example.com/api/v1/media?uri=s3%3A%2F%2Fb%2Fk.jpg"
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_degrades_to_not_found_for_legacy_storage_uri(monkeypatch):
+    storage = Mock()
+    storage.resolve_local_path.side_effect = ValueError(
+        "storage URI is outside the configured local root"
+    )
+    storage.get_bytes = AsyncMock(side_effect=ValueError("unsupported storage URI"))
+    monkeypatch.setattr(routes_media, "get_storage", lambda: storage)
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await routes_media._serve_uri("legacy://bucket/image.png")
+
+    assert exc_info.value.status_code == 404

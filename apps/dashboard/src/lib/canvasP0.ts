@@ -1,4 +1,8 @@
 import type { FreeEdge, FreeGraph, FreeNode } from "@/lib/freeCanvas"
+import type { RunStatus } from "@/lib/runStatus"
+
+export const CANVAS_P0_CONTROLS_CLASSNAME =
+  "absolute right-2 top-14 z-40 flex items-start gap-2 sm:right-4 sm:top-4 lg:right-[24rem]"
 
 export type FreeNodeRunRecord = {
   id: string
@@ -25,19 +29,13 @@ export type FreeNodeRunRecord = {
   remoteUrl?: string | null
   previewKind?: "image" | "video" | "audio" | null
   content?: string | null
+  taskId?: string | null
+  durationMs?: number | null
+  costCny?: number | null
   snapshot?: {
-    schemaVersion?: number
-    fingerprint?: string
-    kind?: string
-    prompt?: string
-    content?: string | null
-    provider?: string | null
-    model?: string | null
-    providerConfigVersion?: number
-    variantCount?: number
-    parameters?: Record<string, unknown>
-    references?: Record<string, unknown>
-    styleLock?: string | null
+    request?: Record<string, unknown>
+    provider?: Record<string, unknown>
+    upstream?: Record<string, unknown>
   }
 }
 
@@ -82,7 +80,7 @@ export type CanvasLocalSnapshot = {
 export type CanvasQueueItem = {
   nodeId: string
   title: string
-  status: "queued" | "running" | "success" | "failed" | "cached" | "cancelled"
+  status: RunStatus
   message?: string
 }
 

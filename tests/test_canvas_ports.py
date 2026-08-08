@@ -1,90 +1,70 @@
+import pytest
+
 from boombuble.orchestrator.canvas_ports import (
     CanvasGraphValidationError,
-    normalize_graph_edges,
-    resolve_edge_ports,
+    validate_and_normalize_graph,
 )
 
 
-def image(node_id: str) -> dict[str, str]:
-    return {"id": node_id, "kind": "gen_image"}
+def _nodes(*kinds: str) -> list[dict[str, str]]:
+    return [{"id": chr(ord("a") + index), "kind": kind} for index, kind in enumerate(kinds)]
 
 
-def video(node_id: str, mode: str = "first_frame") -> dict[str, str]:
-    return {"id": node_id, "kind": "gen_video", "videoMode": mode}
-
-
-def test_legacy_media_edge_is_migrated_to_first_frame_port():
-    nodes = [image("image"), video("video")]
-    edges = normalize_graph_edges(nodes, [{"id": "legacy", "from": "image", "to": "video"}])
-
-    assert edges == [
-        {
-            "id": "legacy",
-            "from": "image",
-            "to": "video",
-            "fromPort": "image",
-            "toPort": "first_frame",
-        }
-    ]
-
-
-def test_video_last_frame_and_reference_modes_choose_the_declared_port():
-    nodes = [image("image"), video("last", "last_frame"), video("reference", "reference")]
-    assert resolve_edge_ports(
-        {item["id"]: item for item in nodes},
-        {"from": "image", "to": "last"},
-        [],
-    ) == {"fromPort": "image", "toPort": "last_frame"}
-    assert resolve_edge_ports(
-        {item["id"]: item for item in nodes},
-        {"from": "image", "to": "reference"},
-        [],
-    ) == {"fromPort": "image", "toPort": "reference"}
-
-
-def test_text_and_tts_are_typed_and_media_to_audio_is_rejected():
-    nodes = [
-        {"id": "text", "kind": "text"},
-        {"id": "tts", "kind": "tts"},
-        image("image"),
-    ]
-    normalized = normalize_graph_edges(
+def test_legacy_edges_are_inferred_to_typed_ports():
+    nodes = _nodes("text", "gen_image", "gen_video", "tts")
+    _, edges = validate_and_normalize_graph(
         nodes,
-        [{"from": "text", "to": "tts"}],
+        [
+            {"from": "a", "to": "b"},
+            {"from": "b", "to": "c"},
+            {"from": "a", "to": "d"},
+        ],
     )
-    assert normalized[0]["fromPort"] == "text"
-    assert normalized[0]["toPort"] == "text"
-
-    try:
-        normalize_graph_edges(nodes, [{"from": "image", "to": "tts"}])
-    except CanvasGraphValidationError as exc:
-        assert exc.errors[0]["code"] == "incompatible_ports"
-    else:
-        raise AssertionError("image -> tts must be rejected")
+    assert [(edge["fromPort"], edge["toPort"]) for edge in edges] == [
+        ("text", "prompt"),
+        ("image", "first_frame"),
+        ("text", "text"),
+    ]
 
 
-def test_single_frame_input_and_cycles_are_rejected_with_structured_errors():
-    nodes = [image("a"), image("b"), video("video")]
-    try:
-        normalize_graph_edges(
+def test_video_frame_ports_are_explicit_and_single_use():
+    nodes = _nodes("gen_image", "gen_image", "gen_video")
+    _, edges = validate_and_normalize_graph(
+        nodes,
+        [
+            {"from": "a", "to": "c", "toPort": "first_frame"},
+            {"from": "b", "to": "c", "toPort": "last_frame"},
+        ],
+    )
+    assert [edge["toPort"] for edge in edges] == ["first_frame", "last_frame"]
+
+    with pytest.raises(CanvasGraphValidationError) as error:
+        validate_and_normalize_graph(
             nodes,
             [
-                {"from": "a", "to": "video", "toPort": "first_frame"},
-                {"from": "b", "to": "video", "toPort": "first_frame"},
+                {"from": "a", "to": "c", "toPort": "first_frame"},
+                {"from": "b", "to": "c", "toPort": "first_frame"},
             ],
         )
-    except CanvasGraphValidationError as exc:
-        assert exc.errors[0]["code"] == "input_already_connected"
-        assert "video" in exc.errors[0]["node_ids"]
-    else:
-        raise AssertionError("single frame port must not accept two inputs")
+    assert error.value.code == "input_already_connected"
 
-    try:
-        normalize_graph_edges(
-            [{"id": "a", "kind": "text"}, {"id": "b", "kind": "tts"}],
+
+def test_incompatible_audio_and_video_connections_are_rejected():
+    with pytest.raises(CanvasGraphValidationError) as error:
+        validate_and_normalize_graph(
+            _nodes("tts", "gen_video"), [{"from": "a", "to": "b"}]
+        )
+    assert error.value.code == "incompatible_ports"
+
+
+def test_invalid_endpoint_and_cycle_return_structured_errors():
+    with pytest.raises(CanvasGraphValidationError) as missing:
+        validate_and_normalize_graph(_nodes("text"), [{"from": "a", "to": "missing"}])
+    assert missing.value.code == "unknown_edge_node"
+
+    with pytest.raises(CanvasGraphValidationError) as cycle:
+        validate_and_normalize_graph(
+            _nodes("text", "text"),
             [{"from": "a", "to": "b"}, {"from": "b", "to": "a"}],
         )
-    except CanvasGraphValidationError as exc:
-        assert exc.errors[0]["code"] in {"incompatible_ports", "cycle"}
-    else:
-        raise AssertionError("a cyclic graph must be rejected")
+    assert cycle.value.code == "cycle"

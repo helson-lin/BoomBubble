@@ -248,10 +248,7 @@ async def run_gen_image(
     camera = camera_control_from_node(camera_control)
     text = apply_camera_control(text, camera)
     if image_arg:
-        text = (
-            "【产品一致性】以参考图为同一商品，仅调整构图/背景/光影，禁止改外形。\n"
-            + text
-        )
+        text = "【产品一致性】以参考图为同一商品，仅调整构图/背景/光影，禁止改外形。\n" + text
 
     count = max(1, min(8, int(variant_count or 1)))
 
@@ -307,9 +304,7 @@ async def run_gen_image(
             continue
         if size_h >= size_w:
             try:
-                image_bytes = fit_product_to_portrait(
-                    image_bytes, width=size_w, height=size_h
-                )
+                image_bytes = fit_product_to_portrait(image_bytes, width=size_w, height=size_h)
             except Exception:  # noqa: BLE001
                 pass
         run_token = _uuid.uuid4().hex[:12]
@@ -422,9 +417,7 @@ async def run_gen_video(
             image_urls.append(_image_data_url(data))
 
     storage = get_storage()
-    ratio = (aspect_ratio or settings.volc_video_ratio or "9:16").strip().replace(
-        "：", ":"
-    )
+    ratio = (aspect_ratio or settings.volc_video_ratio or "9:16").strip().replace("：", ":")
     dur = int(duration_sec or settings.volc_video_duration_sec)
     dur = max(
         int((model_spec or {}).get("duration_min") or 4),
@@ -508,9 +501,7 @@ async def run_gen_video(
         await ken_burns_from_image(img_path, out_path, duration_sec=float(dur))
         run_token = _uuid.uuid4().hex[:12]
         rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4"
-        uri = await storage.put_bytes(
-            rel, out_path.read_bytes(), content_type="video/mp4"
-        )
+        uri = await storage.put_bytes(rel, out_path.read_bytes(), content_type="video/mp4")
         clip = {
             "id": f"{node_id}_variant_{index + 1}_{run_token}",
             "node_id": node_id,
@@ -595,9 +586,7 @@ async def run_gen_tts(
     storage = get_storage()
     run_token = _uuid.uuid4().hex[:12]
     rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.{result.extension}"
-    uri = await storage.put_bytes(
-        rel, result.audio_bytes, content_type=result.content_type
-    )
+    uri = await storage.put_bytes(rel, result.audio_bytes, content_type=result.content_type)
     audio = {
         "node_id": node_id,
         "kind": "tts",
@@ -630,4 +619,320 @@ async def run_gen_tts(
         "audio": audio,
         "artifacts": artifacts,
         "message": f"配音完成 · {result.provider} · {result.voice_id}",
+    }
+
+
+async def _media_bytes(uri: str) -> bytes:
+    if uri.startswith(("http://", "https://")):
+        return await download_bytes(uri, timeout=180.0, retries=2)
+    storage = get_storage()
+    path = storage.resolve_local_path(uri)
+    if path and path.is_file():
+        return path.read_bytes()
+    return await storage.get_bytes(uri)
+
+
+async def _materialize_media(uri: str, directory: Path, name: str, default_suffix: str) -> Path:
+    from boombuble.media.canvas_processing import suffix_for_uri
+
+    path = directory / f"{name}{suffix_for_uri(uri, default_suffix)}"
+    path.write_bytes(await _media_bytes(uri))
+    return path
+
+
+async def run_canvas_media_operation(
+    *,
+    job_id: str,
+    version: int,
+    node_id: str,
+    kind: str,
+    prompt: str,
+    parent_uris: list[str],
+    input_media: list[dict[str, Any]],
+    operation_config: dict[str, Any],
+    duration_sec: int | None = None,
+) -> dict[str, Any]:
+    """Execute one local professional-editing node and persist its output."""
+
+    import json
+    import tempfile
+    import uuid as _uuid
+
+    from boombuble.media.canvas_processing import (
+        expand_image,
+        remove_background,
+        repair_masked_area,
+        subtitle_text_to_srt,
+        timeline_document,
+        upscale_image,
+    )
+    from boombuble.media.compose import compose_timeline
+
+    storage = get_storage()
+    run_token = _uuid.uuid4().hex[:12]
+    inputs = [item for item in input_media if item.get("uri")]
+    if not inputs:
+        inputs = [{"uri": uri, "port": "input"} for uri in parent_uris if uri]
+
+    if kind == "subtitle":
+        text = (prompt or "").strip()
+        srt = subtitle_text_to_srt(text, duration_sec=duration_sec)
+        rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.srt"
+        uri = await storage.put_bytes(rel, srt.encode("utf-8"), content_type="application/x-subrip")
+        return {
+            "ok": True,
+            "kind": kind,
+            "node_id": node_id,
+            "subtitle": {"local_uri": uri, "line_count": srt.count(" --> ")},
+            "artifacts": [
+                _artifact(
+                    ArtifactType.SUBTITLE.value,
+                    uri,
+                    summary=f"字幕文件 · {node_id}",
+                    preview={"text": text[:240], "line_count": srt.count(" --> ")},
+                )
+            ],
+            "message": f"字幕已生成 · {srt.count(' --> ')} 条",
+        }
+
+    if kind == "bgm":
+        source = next((item for item in inputs if item.get("port") in {"audio", "bgm"}), None)
+        source = source or (inputs[0] if inputs else None)
+        if not source:
+            raise RuntimeError("BGM 节点需要连接一个音频输出")
+        data = await _media_bytes(str(source["uri"]))
+        from boombuble.media.canvas_processing import suffix_for_uri
+
+        suffix = suffix_for_uri(str(source["uri"]), ".mp3")
+        rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}{suffix}"
+        uri = await storage.put_bytes(rel, data, content_type="audio/mpeg")
+        return {
+            "ok": True,
+            "kind": kind,
+            "node_id": node_id,
+            "audio": {"local_uri": uri, "volume": float(operation_config.get("bgm_volume", 0.2))},
+            "artifacts": [
+                _artifact(ArtifactType.AUDIO.value, uri, summary=f"背景音乐 · {node_id}")
+            ],
+            "message": "BGM 已就绪",
+        }
+
+    if kind in {"remove_background", "outpaint", "upscale", "inpaint"}:
+        source = next((item for item in inputs if item.get("port") == "image"), None)
+        source = source or (inputs[0] if inputs else None)
+        if not source:
+            raise RuntimeError("素材处理节点需要连接一张上游图片")
+        source_bytes = await _media_bytes(str(source["uri"]))
+        if kind == "remove_background":
+            result_bytes = remove_background(
+                source_bytes,
+                threshold=int(operation_config.get("background_threshold", 36)),
+            )
+            method = "边缘背景估计抠图"
+        elif kind == "outpaint":
+            result_bytes = expand_image(
+                source_bytes,
+                pixels=int(operation_config.get("expand_pixels", 256)),
+                mode=str(operation_config.get("fill_mode", "blur")),
+            )
+            method = "本地模糊扩边"
+        elif kind == "upscale":
+            result_bytes = upscale_image(
+                source_bytes, factor=int(operation_config.get("scale_factor", 2))
+            )
+            method = "Lanczos 高清放大"
+        else:
+            mask = next((item for item in inputs if item.get("port") == "mask"), None)
+            if mask is None and len(inputs) > 1:
+                mask = inputs[1]
+            if mask is None:
+                raise RuntimeError("局部修复节点需要连接原图和遮罩图")
+            result_bytes = repair_masked_area(
+                source_bytes,
+                await _media_bytes(str(mask["uri"])),
+                radius=int(operation_config.get("repair_radius", 24)),
+            )
+            method = "遮罩邻域修复"
+        rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.png"
+        uri = await storage.put_bytes(rel, result_bytes, content_type="image/png")
+        item = {
+            "id": f"{node_id}_variant_1_{run_token}",
+            "node_id": node_id,
+            "kind": kind,
+            "local_uri": uri,
+            "method": method,
+        }
+        return {
+            "ok": True,
+            "kind": kind,
+            "node_id": node_id,
+            "image": item,
+            "variants": [item],
+            "selected_variant_id": item["id"],
+            "artifacts": [
+                _artifact(
+                    ArtifactType.COVER.value,
+                    uri,
+                    summary=f"素材处理 · {method} · {node_id}",
+                    preview=item,
+                )
+            ],
+            "message": f"处理完成 · {method}",
+        }
+
+    if kind != "timeline":
+        raise RuntimeError(f"不支持的素材处理节点：{kind}")
+
+    clips = [item for item in inputs if item.get("port") == "video"]
+    if not clips:
+        clips = [
+            item for item in inputs if str(item.get("kind") or "") in {"gen_video", "timeline"}
+        ]
+    if not clips:
+        raise RuntimeError("时间线至少需要连接一个视频节点")
+    voice = next((item for item in inputs if item.get("port") == "voice"), None)
+    bgm = next((item for item in inputs if item.get("port") == "bgm"), None)
+    subtitle = next((item for item in inputs if item.get("port") == "subtitle"), None)
+    with tempfile.TemporaryDirectory(prefix="bb_canvas_timeline_") as tmp:
+        directory = Path(tmp)
+        clip_paths = [
+            await _materialize_media(str(item["uri"]), directory, f"clip_{index}", ".mp4")
+            for index, item in enumerate(clips)
+        ]
+        voice_path = (
+            await _materialize_media(str(voice["uri"]), directory, "voice", ".mp3")
+            if voice
+            else None
+        )
+        bgm_path = (
+            await _materialize_media(str(bgm["uri"]), directory, "bgm", ".mp3") if bgm else None
+        )
+        subtitle_path = (
+            await _materialize_media(str(subtitle["uri"]), directory, "subtitle", ".srt")
+            if subtitle and bool(operation_config.get("burn_subtitles", True))
+            else None
+        )
+        output_path = directory / "final.mp4"
+        result = await compose_timeline(
+            clip_paths,
+            output_path,
+            voice_path=voice_path,
+            bgm_path=bgm_path,
+            subtitle_path=subtitle_path,
+            bgm_volume=float(operation_config.get("bgm_volume", 0.2)),
+            target_duration_sec=operation_config.get("target_duration_sec"),
+        )
+        video_uri = await storage.put_file(
+            f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4",
+            output_path,
+            content_type="video/mp4",
+        )
+    timeline = timeline_document(
+        clips=[str(item["uri"]) for item in clips],
+        voice=str(voice["uri"]) if voice else None,
+        bgm=str(bgm["uri"]) if bgm else None,
+        subtitle=str(subtitle["uri"]) if subtitle else None,
+        options=operation_config,
+    )
+    timeline_uri = await storage.put_bytes(
+        f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.timeline.json",
+        json.dumps(timeline, ensure_ascii=False, indent=2).encode("utf-8"),
+        content_type="application/json",
+    )
+    clip = {
+        "id": f"{node_id}_variant_1_{run_token}",
+        "node_id": node_id,
+        "kind": kind,
+        "local_uri": video_uri,
+        "duration_sec": result.duration_sec,
+        "method": result.method,
+        "timeline_uri": timeline_uri,
+    }
+    return {
+        "ok": True,
+        "kind": kind,
+        "node_id": node_id,
+        "clips": [clip],
+        "variants": [clip],
+        "selected_variant_id": clip["id"],
+        "primary_video_uri": video_uri,
+        "artifacts": [
+            _artifact(
+                ArtifactType.VIDEO.value, video_uri, summary=f"时间线成片 · {node_id}", preview=clip
+            ),
+            _artifact(
+                ArtifactType.TIMELINE.value,
+                timeline_uri,
+                summary=f"时间线工程 · {node_id}",
+                preview=timeline,
+            ),
+        ],
+        "message": f"成片完成 · {len(clips)} 段视频",
+    }
+
+
+async def query_generation(
+    *, request: dict[str, Any], provider_task_id: str
+) -> dict[str, Any] | None:
+    """Reconcile an ambiguously timed-out video task without resubmitting it.
+
+    Only adapters exposing a non-blocking ``get_task`` method participate.
+    Unsupported providers return ``None`` and remain manually retryable.
+    """
+
+    if request.get("kind") != "gen_video" or not provider_task_id:
+        return None
+    provider = str(request.get("provider") or "").strip().lower() or None
+    client = get_video_client(provider)
+    query = getattr(client, "get_task", None)
+    if not callable(query):
+        return None
+    result = await query(provider_task_id)
+    status = str(getattr(result, "status", "") or "").lower()
+    if status not in {"success", "succeeded", "done", "completed"}:
+        return None
+    remote_url = str(getattr(result, "video_url", "") or "")
+    if not remote_url:
+        return None
+    video_bytes = await download_bytes(remote_url, timeout=180.0)
+    storage = get_storage()
+    import uuid as _uuid
+
+    node_id = str(request.get("node_id") or "")
+    run_token = _uuid.uuid4().hex[:12]
+    rel = (
+        f"jobs/{request.get('job_id')}/v{int(request.get('version') or 1)}/"
+        f"free/{node_id}_{run_token}.mp4"
+    )
+    uri = await storage.put_bytes(rel, video_bytes, content_type="video/mp4")
+    clip = {
+        "id": f"{node_id}_variant_1_{run_token}",
+        "node_id": node_id,
+        "kind": "gen_video",
+        "prompt": str(request.get("prompt") or ""),
+        "local_uri": uri,
+        "remote_url": remote_url,
+        "model": str(getattr(result, "model", "") or request.get("model") or ""),
+        "method": f"{provider or 'volcengine'}_reconciled",
+        "provider_task_id": provider_task_id,
+    }
+    return {
+        "ok": True,
+        "node_id": node_id,
+        "kind": "gen_video",
+        "clips": [clip],
+        "variants": [clip],
+        "selected_variant_id": clip["id"],
+        "primary_video_uri": uri,
+        "provider_task_id": provider_task_id,
+        "artifacts": [
+            _artifact(
+                ArtifactType.VIDEO.value,
+                uri,
+                summary=f"自由画布视频（状态对账） · {node_id}",
+                preview=clip,
+                variant_index=0,
+            )
+        ],
+        "message": "已通过渠道任务查询恢复结果，未重复提交生成请求",
     }

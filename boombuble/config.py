@@ -44,6 +44,8 @@ class Settings(BaseSettings):
         "postgresql+asyncpg://boombuble:boombuble@localhost:15432/boombuble"
     )
     redis_url: str = "redis://localhost:16379/0"
+    canvas_project_concurrency: int = Field(default=2, ge=1)
+    canvas_task_max_attempts: int = Field(default=3, ge=1)
 
     storage_backend: Literal["local", "s3", "r2"] = "local"
     storage_local_root: str = "./data/storage"

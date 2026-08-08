@@ -61,7 +61,9 @@ class FreeNodeRunRequest(BaseModel):
     """Run one free-canvas node; parent_uris are upstream artifact content/file URIs."""
 
     node_id: str
-    kind: str = Field(pattern="^(gen_image|gen_video|tts|text)$")
+    kind: str = Field(
+        pattern="^(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint)$"
+    )
     prompt: str = ""
     # Text nodes use content for the actual readable body. prompt remains a
     # backward-compatible input/instruction field for older nodes.
@@ -100,6 +102,8 @@ class FreeNodeRunRequest(BaseModel):
     # TTS node: provider + voice override (falls back to env defaults)
     provider: str | None = None
     voice: str | None = None
+    input_media: list[dict[str, Any]] = Field(default_factory=list)
+    operation_config: dict[str, Any] = Field(default_factory=dict)
 
 
 class FreeNodeRunResponse(BaseModel):
@@ -112,12 +116,61 @@ class FreeNodeRunResponse(BaseModel):
     artifact_ids: list[str] = Field(default_factory=list)
 
 
+class CanvasTaskCreateRequest(BaseModel):
+    node_ids: list[str] = Field(min_length=1)
+    scope: str = Field(default="selected", pattern="^(selected|all|downstream)$")
+    force: bool = False
+    client_request_id: str = Field(min_length=1, max_length=120)
+
+
+class CanvasTaskRetryRequest(BaseModel):
+    client_request_id: str = Field(min_length=1, max_length=120)
+
+
+class CanvasTaskOut(BaseModel):
+    id: str
+    source: str
+    node_id: str
+    kind: str
+    batch_id: str | None = None
+    batch_sequence: int
+    run_scope: str
+    status: str
+    progress: int
+    stage: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    cancel_requested_at: datetime | None = None
+    cancellation_mode: str | None = None
+    cancellable: bool
+    retryable: bool
+    retry_of_task_id: str | None = None
+    error: str | None = None
+    input_fingerprint: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    config_version: int = 0
+    input_snapshot: dict[str, Any] = Field(default_factory=dict)
+    duration_ms: int | None = None
+    cost_cny: float | None = None
+    error_code: str | None = None
+    error_category: str | None = None
+    user_message: str | None = None
+    provider_request_id: str | None = None
+    output: dict[str, Any] = Field(default_factory=dict)
+    attempts: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class FreeGraphNodeIn(BaseModel):
     """Create/update one canvas node (model node or skill node)."""
 
     id: str | None = None
     # Optional on update (merge patch); defaults to text on create.
-    kind: str | None = Field(default=None, pattern="^(gen_image|gen_video|tts|text)$")
+    kind: str | None = Field(
+        default=None,
+        pattern="^(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint)$",
+    )
     title: str | None = None
     prompt: str = ""
     # Actual text-node body; do not put a generation instruction here.
@@ -143,6 +196,7 @@ class FreeGraphNodeIn(BaseModel):
     reference_uris: list[str] = Field(default_factory=list, max_length=9)
     style_lock: str | None = Field(default=None, max_length=1000)
     reference_role: str | None = Field(default=None, max_length=40)
+    operation_config: dict[str, Any] | None = None
     status: str | None = None
     message: str | None = None
 
@@ -153,8 +207,6 @@ class FreeGraphEdgeIn(BaseModel):
     from_: str = Field(alias="from")
     to: str
     id: str | None = None
-    # Optional for legacy clients; the server resolves omitted ports from the
-    # node kinds and persists the resulting typed connection.
     from_port: str | None = Field(default=None, alias="fromPort")
     to_port: str | None = Field(default=None, alias="toPort")
 

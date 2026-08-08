@@ -53,9 +53,15 @@ def _media_url(uri: str, *, job_id: str | None = None, artifact_id: str | None =
 
 def _file_size(uri: str) -> int:
     storage = get_storage()
-    path = storage.resolve_local_path(uri)
-    if path and path.is_file():
-        return int(path.stat().st_size)
+    try:
+        path = storage.resolve_local_path(uri)
+        if path and path.is_file():
+            return int(path.stat().st_size)
+    except (OSError, ValueError):
+        # Asset metadata can outlive a storage migration or point at a remote
+        # backend. Listing the library must not fail just because the local
+        # adapter cannot resolve or stat that URI.
+        return 0
     return 0
 
 

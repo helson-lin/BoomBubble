@@ -1,12 +1,20 @@
 /** Free-canvas graph model (local + job.meta.free_graph). */
 
-import {
-  canvasNodePorts,
-  normalizeClientEdges,
-  resolveEdgePorts,
-} from "@/lib/canvasPorts"
+import { resolveCanvasPorts } from "@/lib/canvasPorts"
 
-export type FreeNodeKind = "gen_image" | "gen_video" | "tts" | "text" | "task"
+export type FreeNodeKind =
+  | "gen_image"
+  | "gen_video"
+  | "tts"
+  | "text"
+  | "subtitle"
+  | "bgm"
+  | "timeline"
+  | "remove_background"
+  | "outpaint"
+  | "upscale"
+  | "inpaint"
+  | "task"
 
 export type FreeNodeVariant = {
   id: string
@@ -84,6 +92,18 @@ export type FreeNode = {
   provider?: string
   /** TTS only: voice id e.g. "101001" */
   voice?: string
+  /** Local professional-editing options; never contains provider credentials. */
+  operationConfig?: {
+    bgm_volume?: number
+    burn_subtitles?: boolean
+    target_duration_sec?: number
+    scale_factor?: 2 | 4
+    expand_pixels?: number
+    fill_mode?: "blur" | "transparent"
+    background_threshold?: number
+    repair_radius?: number
+    clip_order?: string[]
+  }
   status?: "idle" | "running" | "success" | "failed"
   message?: string
   artifactIds?: string[]
@@ -157,10 +177,20 @@ export const ASPECT_OPTIONS = [
 export const DURATION_OPTIONS = [5, 8, 10, 12, 15] as const
 
 export function freeNodeLabel(kind: FreeNodeKind): string {
-  if (kind === "gen_image") return "生图"
-  if (kind === "gen_video") return "生视频"
-  if (kind === "text") return "文本"
-  return "TTS"
+  return {
+    gen_image: "生图",
+    gen_video: "生视频",
+    text: "文本",
+    tts: "TTS",
+    subtitle: "字幕",
+    bgm: "BGM",
+    timeline: "时间线成片",
+    remove_background: "抠图",
+    outpaint: "扩图",
+    upscale: "高清放大",
+    inpaint: "局部修复",
+    task: "Agent 任务",
+  }[kind]
 }
 
 export function newFreeNodeId(): string {
@@ -184,7 +214,7 @@ export function createFreeNode(
     x: pos.x,
     y: pos.y,
     prompt: "",
-    content: kind === "text" ? "" : undefined,
+    content: kind === "text" || kind === "subtitle" ? "" : undefined,
     model:
       kind === "gen_image"
         ? defaults?.imageModel || "doubao-seedream-5-0-lite-260128"
@@ -209,6 +239,20 @@ export function createFreeNode(
         : undefined,
     provider: kind === "tts" ? "tencent" : undefined,
     voice: kind === "tts" ? "101001" : undefined,
+    operationConfig:
+      kind === "timeline"
+        ? { bgm_volume: 0.2, burn_subtitles: true }
+        : kind === "remove_background"
+          ? { background_threshold: 36 }
+          : kind === "outpaint"
+            ? { expand_pixels: 256, fill_mode: "blur" }
+            : kind === "upscale"
+              ? { scale_factor: 2 }
+              : kind === "inpaint"
+                ? { repair_radius: 24 }
+                : kind === "bgm"
+                  ? { bgm_volume: 0.2 }
+                  : undefined,
     status: "idle",
   }
 }
@@ -297,21 +341,8 @@ export function canConnect(
   const a = graph.nodes.find((n) => n.id === from)
   const b = graph.nodes.find((n) => n.id === to)
   if (!a || !b) return false
-  const normalizedEdges = normalizeClientEdges(graph)
-  const ports = resolveEdgePorts(
-    { ...graph, edges: normalizedEdges },
-    { id: `e_${from}_${to}`, from, to },
-    normalizedEdges,
-  )
-  if (!ports) return false
-  const target = graph.nodes.find((node) => node.id === to)
-  const targetPort = target
-    ? canvasNodePorts(target, "input").find((port) => port.id === ports.toPort)
-    : undefined
-  return !(
-    targetPort &&
-    !targetPort.multiple &&
-    normalizedEdges.some((edge) => edge.to === to && edge.toPort === ports.toPort)
+  return Boolean(
+    resolveCanvasPorts(a.kind, b.kind, graph.edges, to, undefined, undefined),
   )
 }
 

@@ -1,0 +1,46 @@
+{
+  "title": "Reliable Runtime Round 1",
+  "problem": "The manual canvas and optional Agent can execute the same four node kinds, but duplicated execution branches and divergent status names make behavior inconsistent and difficult to verify.",
+  "userOutcomes": [
+    "A user can manually run image, video, text, and TTS nodes without an Agent message.",
+    "Manual and Agent-triggered node runs use the same provider execution contract and output normalization.",
+    "Every execution surface uses one canonical run-status vocabulary."
+  ],
+  "scope": {
+    "mustHave": [
+      "One shared backend capability executor for gen_image, gen_video, text, and tts.",
+      "Manual API and Agent runtime delegate provider execution to the shared executor.",
+      "One canonical task/run status contract across backend and dashboard queue code.",
+      "The legacy FreeCanvas path no longer rejects text or TTS manual runs.",
+      "Regression tests cover all four manually executable node kinds."
+    ],
+    "shouldHave": [
+      "Shared output normalization prevents manual and Agent paths from interpreting provider results differently.",
+      "Existing media parameters, selected variants, and upstream references remain compatible."
+    ],
+    "outOfScope": [
+      "Server-side task cancellation and retries.",
+      "Worker leases and crash recovery.",
+      "Typed graph ports.",
+      "Canvas autosave revisions beyond existing behavior.",
+      "History comparison and branching."
+    ]
+  },
+  "acceptanceThemes": [
+    "feature_completeness",
+    "functionality",
+    "ux_or_design_quality",
+    "code_quality"
+  ],
+  "constraints": [
+    "The manual canvas remains usable without any Agent interaction.",
+    "Style lock remains optional.",
+    "Existing user-owned working-tree edits must be preserved.",
+    "No plaintext credentials may enter execution results or logs."
+  ],
+  "risks": [
+    "The Agent path has extra character-reference wiring that must remain orchestration-only.",
+    "The manual API persists artifacts while the Agent streaming route persists returned artifacts later.",
+    "The legacy FreeCanvas file has concurrent user-owned UI changes."
+  ]
+}

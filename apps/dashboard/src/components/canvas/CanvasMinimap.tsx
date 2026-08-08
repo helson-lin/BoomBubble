@@ -9,6 +9,7 @@ import {
 import { LocateFixed, Map as MapIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import type { FreeNodeKind } from "@/lib/freeCanvas"
 
 export type MinimapNode = {
   id: string
@@ -16,7 +17,7 @@ export type MinimapNode = {
   y: number
   width: number
   height: number
-  kind: "task" | "gen_image" | "gen_video" | "tts" | "text"
+  kind: FreeNodeKind
   selected?: boolean
   status?: "idle" | "running" | "success" | "failed"
 }
@@ -76,6 +77,11 @@ function nodeLabel(node: MinimapNode) {
   if (node.kind === "gen_image") return "生图节点"
   if (node.kind === "gen_video") return "生视频节点"
   if (node.kind === "tts") return "TTS 节点"
+  if (node.kind === "timeline") return "时间线节点"
+  if (["subtitle", "bgm"].includes(node.kind)) return "音频剪辑节点"
+  if (["remove_background", "outpaint", "upscale", "inpaint"].includes(node.kind)) {
+    return "素材处理节点"
+  }
   return "文本节点"
 }
 

@@ -15,7 +15,8 @@ export type JobStatus =
   | "FAILED_RETRYABLE"
   | "FAILED_MANUAL_REVIEW"
 
-export type TaskStatus = "pending" | "running" | "success" | "failed" | "skipped"
+export type TaskStatus = import("@/lib/runStatus").RunStatus
+export type CanvasTaskActivity = import("@/lib/canvasTasks").CanvasTaskActivity
 
 export interface TaskSummary {
   task_name: string
@@ -528,7 +529,18 @@ export function runFreeNode(
   jobId: string,
   body: {
     node_id: string
-    kind: "gen_image" | "gen_video" | "tts" | "text"
+    kind:
+      | "gen_image"
+      | "gen_video"
+      | "tts"
+      | "text"
+      | "subtitle"
+      | "bgm"
+      | "timeline"
+      | "remove_background"
+      | "outpaint"
+      | "upscale"
+      | "inpaint"
     prompt?: string
     content?: string
     force?: boolean
@@ -537,6 +549,13 @@ export function runFreeNode(
     parent_uris?: string[]
     parent_artifact_ids?: string[]
     reference_uris?: string[]
+    input_media?: Array<{
+      uri: string
+      port?: string
+      kind?: string
+      node_id?: string
+    }>
+    operation_config?: Record<string, unknown>
     image_model?: string
     video_model?: string
     model_provider?: string
@@ -572,6 +591,57 @@ export function runFreeNode(
   })
 }
 
+export function enqueueCanvasTasks(
+  jobId: string,
+  body: {
+    node_ids: string[]
+    scope: "all" | "downstream" | "selected"
+    force: boolean
+    client_request_id: string
+  },
+) {
+  return request<{
+    batch_id: string
+    tasks: CanvasTaskActivity[]
+  }>(`/api/v1/video-jobs/${jobId}/canvas-tasks`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export function listCanvasTasks(jobId: string) {
+  return request<{ job_id: string; tasks: CanvasTaskActivity[] }>(
+    `/api/v1/video-jobs/${jobId}/canvas-tasks`,
+  )
+}
+
+export function getCanvasTask(jobId: string, taskId: string) {
+  return request<CanvasTaskActivity>(
+    `/api/v1/video-jobs/${jobId}/canvas-tasks/${taskId}`,
+  )
+}
+
+export function cancelCanvasTask(jobId: string, taskId: string) {
+  return request<CanvasTaskActivity>(
+    `/api/v1/video-jobs/${jobId}/canvas-tasks/${taskId}/cancel`,
+    { method: "POST", body: JSON.stringify({}) },
+  )
+}
+
+export function retryCanvasTask(
+  jobId: string,
+  taskId: string,
+  clientRequestId: string,
+) {
+  return request<CanvasTaskActivity>(
+    `/api/v1/video-jobs/${jobId}/canvas-tasks/${taskId}/retry`,
+    {
+      method: "POST",
+      body: JSON.stringify({ client_request_id: clientRequestId }),
+    },
+  )
+}
+
 export function saveFreeGraph(
   jobId: string,
   graph: { nodes: unknown[]; edges: unknown[]; styleLock?: string },
@@ -589,6 +659,8 @@ export type CanvasGraphVersion = {
   node_count: number
   edge_count: number
   is_head: boolean
+  reason?: "bootstrap" | "backfill" | "edit" | "autosave" | "restore" | string
+  created_by_user_id?: string | null
 }
 
 export function getFreeGraph(jobId: string) {
@@ -607,7 +679,17 @@ export function listFreeGraphVersions(jobId: string) {
   )
 }
 
-export function restoreFreeGraphVersion(jobId: string, version: number) {
+export function getFreeGraphVersion(jobId: string, version: number) {
+  return request<{
+    job_id: string
+    nodes: unknown[]
+    edges: unknown[]
+    styleLock?: string
+    revision: number
+  }>(`/api/v1/video-jobs/${jobId}/free-graph/versions/${version}`)
+}
+
+export function restoreFreeGraphVersion(jobId: string, version: number, baseRevision: number) {
   return request<{
     ok: boolean
     job_id: string
@@ -617,6 +699,7 @@ export function restoreFreeGraphVersion(jobId: string, version: number) {
     revision: number
   }>(`/api/v1/video-jobs/${jobId}/free-graph/versions/${version}/restore`, {
     method: "POST",
+    body: JSON.stringify({ base_revision: baseRevision }),
   })
 }
 

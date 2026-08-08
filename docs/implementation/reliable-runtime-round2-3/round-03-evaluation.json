@@ -1,0 +1,22 @@
+{
+  "round": 3,
+  "decision": "pass",
+  "scores": {
+    "feature_completeness": 9,
+    "functionality": 9,
+    "ux_or_design_quality": 8,
+    "code_quality": 9
+  },
+  "hardFailures": [],
+  "findings": [
+    {
+      "severity": "info",
+      "criterion": "Real PostgreSQL concurrency",
+      "evidence": "Stateful service tests cover locks, leases and idempotency; opt-in real database tests cannot connect in the sandbox.",
+      "repro": ["set RUN_REAL_SECURITY=1 and run tests/test_real_canvas_tasks.py on deployment PostgreSQL"],
+      "suggestedFix": "Include the opt-in race suite in the deployment environment."
+    }
+  ],
+  "nextActions": ["Implement Round 4 typed ports and deterministic execution snapshots."],
+  "importApproved": true
+}

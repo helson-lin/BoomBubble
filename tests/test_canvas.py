@@ -170,8 +170,8 @@ async def test_get_graph_and_replace_graph():
     await svc.replace_graph(
         job.id,
         [
-            {"id": "a", "kind": "gen_image", "prompt": "x"},
-            {"id": "b", "kind": "gen_video", "prompt": "y"},
+            {"id": "a", "kind": "text", "prompt": "x"},
+            {"id": "b", "kind": "tts", "prompt": ""},
         ],
         [{"from": "a", "to": "b"}],
     )
@@ -180,7 +180,6 @@ async def test_get_graph_and_replace_graph():
     assert len(graph["nodes"]) == 2
     assert graph["nodes"][0]["prompt"] == "x"
     assert graph["edges"][0]["from"] == "a"
-    assert graph["edges"][0]["toPort"] == "first_frame"
 
 
 async def test_non_canvas_job_rejected():

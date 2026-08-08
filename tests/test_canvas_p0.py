@@ -12,11 +12,12 @@ from boombuble.orchestrator.canvas_estimates import estimate_nodes
 from boombuble.orchestrator.canvas_runtime import (
     MAX_NODE_RUN_HISTORY,
     append_run_history,
-    build_run_snapshot,
     execution_payload,
     node_input_fingerprint,
     sanitize_run_message,
 )
+from boombuble.orchestrator.node_execution import NodeExecutionRequest
+from boombuble.orchestrator.run_snapshot import build_run_snapshot
 
 
 class _Result:
@@ -209,55 +210,48 @@ def test_run_message_redacts_structured_credentials(message, secrets):
 
 def test_run_snapshot_redacts_credentials_inside_prompt_and_content():
     snapshot = build_run_snapshot(
-        fingerprint="fingerprint-credentials",
-        payload={
-            "kind": "text",
-            "prompt": "Authorization: Bearer token-value",
-            "content": "api_key=sk-example123456",
-            "variantCount": 1,
-            "settings": {},
-        },
-        provider=None,
-        model=None,
-        config_version=0,
+        NodeExecutionRequest(
+            job_id="job",
+            node_id="node",
+            kind="text",
+            prompt="Authorization: Bearer token-value",
+            content="api_key=sk-example123456",
+        )
     )
     assert "token-value" not in str(snapshot)
     assert "sk-example123456" not in str(snapshot)
 
 
 def test_run_snapshot_is_secret_free_and_keeps_provider_config_version():
-    payload = {
-        "kind": "gen_image",
-        "prompt": "角色设定图",
-        "content": None,
-        "variantCount": 2,
-        "parentUris": ["https://cdn.example/image.png?signature=secret"],
-        "parentArtifactIds": ["artifact-1"],
-        "referenceUris": ["s3://bucket/reference.png"],
-        "styleLock": "写实",
-        "settings": {"imageSize": "1024x1024", "providerConfigVersion": 7},
-    }
     snapshot = build_run_snapshot(
-        fingerprint="fingerprint-1",
-        payload=payload,
-        provider="volcengine",
-        model="seedream-1",
-        config_version=7,
+        NodeExecutionRequest(
+            job_id="job",
+            node_id="node",
+            kind="gen_image",
+            prompt="角色设定图",
+            provider="volcengine",
+            model="seedream-1",
+            variant_count=2,
+            parent_uris=["https://cdn.example/image.png?signature=secret"],
+            parent_artifact_ids=["artifact-1"],
+            reference_uris=["s3://bucket/reference.png"],
+            style_lock="写实",
+            image_size="1024x1024",
+        )
     )
 
-    assert snapshot["providerConfigVersion"] == 7
-    assert snapshot["references"]["parentUris"] == ["https://cdn.example/image.png"]
+    assert snapshot["upstream"]["uris"] == ["https://cdn.example/image.png"]
     assert "signature=secret" not in str(snapshot)
 
     history = append_run_history(
         [],
         status="success",
-        input_fingerprint="fingerprint-1",
+        input_fingerprint=snapshot["input_fingerprint"],
         provider="volcengine",
         model="seedream-1",
         snapshot=snapshot,
     )
-    assert history[0]["snapshot"]["fingerprint"] == "fingerprint-1"
+    assert history[0]["snapshot"]["input_fingerprint"] == snapshot["input_fingerprint"]
 
 
 def test_history_keeps_generic_tts_and_text_restore_fields():

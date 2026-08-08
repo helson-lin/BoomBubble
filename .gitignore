@@ -19,10 +19,15 @@ venv/
 .coverage
 htmlcov/
 .DS_Store
+apps/dashboard/playwright-report/
+apps/dashboard/test-results/
 
 # Runtime data
 data/
 storage/
+!boombuble/storage/
+!boombuble/storage/**
+boombuble/storage/__pycache__/
 *.mp4
 *.mp3
 *.wav

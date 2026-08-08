@@ -1,0 +1,244 @@
+import io
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from PIL import Image
+
+from boombuble.media.canvas_processing import (
+    expand_image,
+    remove_background,
+    repair_masked_area,
+    subtitle_text_to_srt,
+    timeline_document,
+    upscale_image,
+)
+from boombuble.media.compose import _run, compose_timeline, find_ffmpeg
+from boombuble.orchestrator.canvas_ports import validate_and_normalize_graph
+from boombuble.orchestrator.canvas_tasks import CanvasTaskService
+from boombuble.orchestrator.node_execution import (
+    NodeExecutionRequest,
+    execute_node,
+    normalize_node_output,
+)
+
+
+def _png(size=(12, 8), color=(255, 255, 255, 255)) -> bytes:
+    image = Image.new("RGBA", size, color)
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_local_image_processors_create_real_png_outputs():
+    source = Image.new("RGBA", (12, 8), "white")
+    for x in range(3, 9):
+        for y in range(2, 7):
+            source.putpixel((x, y), (230, 20, 30, 255))
+    raw = io.BytesIO()
+    source.save(raw, format="PNG")
+
+    removed = Image.open(io.BytesIO(remove_background(raw.getvalue(), threshold=24)))
+    expanded = Image.open(io.BytesIO(expand_image(raw.getvalue(), pixels=8)))
+    upscaled = Image.open(io.BytesIO(upscale_image(raw.getvalue(), factor=4)))
+    repaired = Image.open(
+        io.BytesIO(repair_masked_area(raw.getvalue(), _png((12, 8), (255, 255, 255, 255))))
+    )
+
+    assert removed.mode == "RGBA"
+    assert removed.getpixel((0, 0))[3] < 10
+    assert expanded.size == (28, 24)
+    assert upscaled.size == (48, 32)
+    assert repaired.size == (12, 8)
+
+
+def test_subtitle_and_timeline_documents_are_durable_and_ordered():
+    srt = subtitle_text_to_srt("第一句\n第二句", duration_sec=6)
+    assert "00:00:00,000 --> 00:00:03,000" in srt
+    assert "00:00:03,000 --> 00:00:06,000" in srt
+    timeline = timeline_document(
+        clips=["clip-1.mp4", "clip-2.mp4"],
+        voice="voice.mp3",
+        bgm="music.mp3",
+        subtitle="copy.srt",
+        options={"bgm_volume": 0.18, "burn_subtitles": True},
+    )
+    assert [item["uri"] for item in timeline["clips"]] == ["clip-1.mp4", "clip-2.mp4"]
+    assert timeline["bgm"]["volume"] == 0.18
+    assert timeline["subtitle"]["burned_in"] is True
+
+
+async def test_ffmpeg_timeline_renders_voice_bgm_and_subtitles(tmp_path):
+    ffmpeg = find_ffmpeg()
+    clip = tmp_path / "clip.mp4"
+    voice = tmp_path / "voice.m4a"
+    bgm = tmp_path / "bgm.m4a"
+    subtitle = tmp_path / "copy.srt"
+    output = tmp_path / "final.mp4"
+    code, _, error = await _run(
+        [
+            ffmpeg,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x180:d=1.2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(clip),
+        ],
+        label="test-clip",
+    )
+    assert code == 0, error[-300:]
+    for path, frequency in ((voice, 660), (bgm, 220)):
+        code, _, error = await _run(
+            [
+                ffmpeg,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"sine=frequency={frequency}:duration=1.2",
+                "-c:a",
+                "aac",
+                str(path),
+            ],
+            label="test-audio",
+        )
+        assert code == 0, error[-300:]
+    subtitle.write_text(subtitle_text_to_srt("测试字幕", duration_sec=1.2), encoding="utf-8")
+
+    result = await compose_timeline(
+        [clip],
+        output,
+        voice_path=voice,
+        bgm_path=bgm,
+        subtitle_path=subtitle,
+        bgm_volume=0.2,
+    )
+
+    assert output.stat().st_size > 1000
+    assert result.has_voice is True
+    assert result.meta["layers"] == ["clips", "voice", "bgm", "subtitles"]
+
+
+def test_professional_ports_normalize_editing_graph():
+    nodes = [
+        {"id": "copy", "kind": "text"},
+        {"id": "sub", "kind": "subtitle"},
+        {"id": "voice", "kind": "tts"},
+        {"id": "music", "kind": "bgm"},
+        {"id": "clip", "kind": "gen_video"},
+        {"id": "timeline", "kind": "timeline"},
+        {"id": "image", "kind": "gen_image"},
+        {"id": "cutout", "kind": "remove_background"},
+        {"id": "mask", "kind": "gen_image"},
+        {"id": "repair", "kind": "inpaint"},
+    ]
+    _, edges = validate_and_normalize_graph(
+        nodes,
+        [
+            {"from": "copy", "to": "sub"},
+            {"from": "voice", "to": "music"},
+            {"from": "clip", "to": "timeline"},
+            {"from": "music", "to": "timeline"},
+            {"from": "sub", "to": "timeline"},
+            {"from": "image", "to": "cutout"},
+            {"from": "image", "to": "repair"},
+            {"from": "mask", "to": "repair"},
+        ],
+    )
+    assert [edge["toPort"] for edge in edges] == [
+        "text",
+        "audio",
+        "video",
+        "bgm",
+        "subtitle",
+        "image",
+        "image",
+        "mask",
+    ]
+
+
+async def test_shared_executor_dispatches_local_professional_nodes(monkeypatch):
+    runner = AsyncMock(
+        return_value={
+            "ok": True,
+            "kind": "upscale",
+            "image": {"local_uri": "file:///upscaled.png"},
+            "variants": [{"id": "v1", "local_uri": "file:///upscaled.png"}],
+            "selected_variant_id": "v1",
+            "artifacts": [],
+        }
+    )
+    from boombuble.agents import free_node
+
+    monkeypatch.setattr(free_node, "run_canvas_media_operation", runner)
+    result = await execute_node(
+        NodeExecutionRequest(
+            job_id="job",
+            node_id="upscale",
+            kind="upscale",
+            parent_uris=["file:///source.png"],
+            input_media=[{"uri": "file:///source.png", "port": "image"}],
+            operation_config={"scale_factor": 4},
+        )
+    )
+    assert runner.await_args.kwargs["operation_config"] == {"scale_factor": 4}
+    assert result.node_patch["previewKind"] == "image"
+    assert result.node_patch["outputUri"] == "file:///upscaled.png"
+
+
+def test_canvas_task_snapshot_preserves_typed_media_and_edit_settings():
+    job = SimpleNamespace(
+        id="job-id",
+        current_version=2,
+        meta={"work_mode": "free"},
+        product_brief={},
+    )
+    graph = {
+        "nodes": [
+            {"id": "clip", "kind": "gen_video", "outputUri": "file:///clip.mp4"},
+            {"id": "clip2", "kind": "gen_video", "outputUri": "file:///clip2.mp4"},
+            {"id": "music", "kind": "bgm", "outputUri": "file:///music.mp3"},
+            {"id": "sub", "kind": "subtitle", "outputUri": "file:///copy.srt"},
+            {
+                "id": "final",
+                "kind": "timeline",
+                "bgmVolume": 0.15,
+                "burnSubtitles": True,
+                "operationConfig": {"clip_order": ["clip2", "clip"]},
+            },
+        ],
+        "edges": [
+            {"from": "clip", "to": "final", "toPort": "video"},
+            {"from": "clip2", "to": "final", "toPort": "video"},
+            {"from": "music", "to": "final", "toPort": "bgm"},
+            {"from": "sub", "to": "final", "toPort": "subtitle"},
+        ],
+    }
+    request = CanvasTaskService.request_from_node(job=job, graph=graph, node=graph["nodes"][-1])
+    assert [(item["kind"], item["port"]) for item in request.input_media] == [
+        ("gen_video", "video"),
+        ("gen_video", "video"),
+        ("bgm", "bgm"),
+        ("subtitle", "subtitle"),
+    ]
+    assert [item["node_id"] for item in request.input_media[:2]] == ["clip2", "clip"]
+    assert request.operation_config == {
+        "clip_order": ["clip2", "clip"],
+        "bgm_volume": 0.15,
+        "burn_subtitles": True,
+    }
+
+
+def test_subtitle_normalization_exposes_downloadable_output():
+    request = NodeExecutionRequest(job_id="job", node_id="sub", kind="subtitle", content="字幕")
+    patch = normalize_node_output(
+        request,
+        {"subtitle": {"local_uri": "file:///copy.srt"}, "message": "ok"},
+    ).node_patch
+    assert patch["content"] == "字幕"
+    assert patch["outputUri"] == "file:///copy.srt"
+    assert patch["previewKind"] is None

@@ -1,0 +1,167 @@
+export type CanvasTaskStatus =
+  | "pending"
+  | "running"
+  | "success"
+  | "cached"
+  | "skipped"
+  | "failed"
+  | "cancelled"
+
+export type CanvasCancellationMode = "logical" | "physical" | null
+
+export type CanvasTaskActivity = {
+  id: string
+  source: string
+  node_id: string
+  kind: string
+  batch_id: string | null
+  batch_sequence: number
+  run_scope: string
+  status: CanvasTaskStatus
+  progress: number | null
+  stage: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  cancel_requested_at: string | null
+  cancellation_mode: CanvasCancellationMode
+  cancellable: boolean
+  retryable: boolean
+  retry_of_task_id: string | null
+  error: string | null
+  error_code?: string | null
+  error_category?: string | null
+  user_message?: string | null
+  provider_request_id?: string | null
+  input_fingerprint?: string | null
+  provider?: string | null
+  model?: string | null
+  config_version?: number
+  input_snapshot?: Record<string, unknown>
+  duration_ms?: number | null
+  cost_cny?: number | null
+  output?: Record<string, unknown>
+  attempts: Array<{
+    attempt_no: number
+    status: string
+    worker_id?: string | null
+    started_at?: string | null
+    finished_at?: string | null
+    error?: string | null
+  }>
+}
+
+export type CanvasTaskConnection = "online" | "offline"
+
+export type CanvasTaskActivityState = {
+  tasks: CanvasTaskActivity[]
+  connection: CanvasTaskConnection
+  loaded: boolean
+  lastSyncedAt: number | null
+}
+
+const TERMINAL = new Set<CanvasTaskStatus>([
+  "success",
+  "cached",
+  "skipped",
+  "failed",
+  "cancelled",
+])
+
+export function isCanvasTaskActive(task: CanvasTaskActivity): boolean {
+  return task.status === "pending" || task.status === "running"
+}
+
+export function isCanvasTaskTerminal(task: CanvasTaskActivity): boolean {
+  return TERMINAL.has(task.status)
+}
+
+export function canvasTaskFailureText(task: CanvasTaskActivity): string {
+  return task.user_message || task.error || "运行失败，请稍后重试"
+}
+
+export function canvasTaskFailureHint(task: CanvasTaskActivity): string | null {
+  if (!task.error_code) return null
+  const request = task.provider_request_id ? ` · Request ID ${task.provider_request_id}` : ""
+  return `${task.error_code}${request}`
+}
+
+/**
+ * Activity polling is deliberately independent from the parent JobStatus.
+ * Pausing the run toolbar only blocks new submissions; server work keeps polling.
+ */
+export function canvasTaskPollDelay(
+  tasks: CanvasTaskActivity[],
+  options: { online: boolean; visible: boolean },
+): number | null {
+  if (!options.online || !options.visible) return null
+  return tasks.some(isCanvasTaskActive) ? 1_000 : 5_000
+}
+
+export function reconcileCanvasTasks(
+  previous: CanvasTaskActivityState,
+  tasks: CanvasTaskActivity[],
+  now = Date.now(),
+): CanvasTaskActivityState {
+  const byId = new Map(previous.tasks.map((task) => [task.id, task]))
+  for (const task of tasks) byId.set(task.id, task)
+  const next = [...byId.values()].sort((a, b) => {
+    const sequence = a.batch_sequence - b.batch_sequence
+    if (a.batch_id && a.batch_id === b.batch_id && sequence !== 0) return sequence
+    return Date.parse(b.created_at) - Date.parse(a.created_at)
+  })
+  return {
+    tasks: next,
+    connection: "online",
+    loaded: true,
+    lastSyncedAt: now,
+  }
+}
+
+export function markCanvasTasksOffline(
+  previous: CanvasTaskActivityState,
+): CanvasTaskActivityState {
+  return { ...previous, connection: "offline" }
+}
+
+export function canvasCancellationMessage(task: CanvasTaskActivity): string {
+  if (task.cancellation_mode === "physical") {
+    return "任务已取消，平台已确认停止模型处理"
+  }
+  if (task.status === "cancelled") {
+    return "任务已在平台侧取消；模型渠道可能仍会完成处理，但结果不会写回画布"
+  }
+  return "取消请求已提交，平台将阻止任务结果写回画布"
+}
+
+export function canvasRetryMessage(): string {
+  return "已创建新的重试任务，原任务记录保持不变"
+}
+
+export function canSubmitCanvasTasks(options: {
+  online: boolean
+  paused: boolean
+}): boolean {
+  return options.online && !options.paused
+}
+
+export function canvasTaskStatusLabel(task: CanvasTaskActivity): string {
+  if (task.status === "running" && task.stage) {
+    const progress = task.progress == null ? "" : ` ${Math.round(task.progress)}%`
+    return `${task.stage}${progress}`
+  }
+  return {
+    pending: "等待运行",
+    running: "运行中",
+    success: "已完成",
+    cached: "已缓存",
+    skipped: "已跳过",
+    failed: "失败",
+    cancelled: "已取消",
+  }[task.status]
+}
+
+export function createCanvasClientRequestId(prefix = "canvas"): string {
+  const id = globalThis.crypto?.randomUUID?.()
+  return `${prefix}:${id || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+}

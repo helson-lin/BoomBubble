@@ -1,0 +1,67 @@
+import { expect, test } from "@playwright/test"
+
+test("empty project runs and restores a text node without Agent", async ({ page, request }) => {
+  const content = "E2E：空项目无需 Agent 也能可靠运行文本节点"
+  const resetResponse = await request.post("http://127.0.0.1:18100/__e2e/reset")
+  expect(resetResponse.ok()).toBe(true)
+
+  await page.goto("/projects/new")
+  await expect(page.getByRole("button", { name: "添加文本节点" })).toBeVisible()
+
+  await page.getByRole("button", { name: "添加文本节点" }).click()
+  await page.locator("[data-free-node]").first().click()
+  const editor = page.getByPlaceholder("输入文本内容…")
+  await expect(editor).toBeVisible()
+  await editor.fill(content)
+  await page.getByRole("button", { name: "发送生成请求" }).click()
+
+  await expect(page.getByRole("status")).toContainText("已提交 1 个画布任务")
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
+
+  await page.getByRole("button", { name: /运行队列/ }).click()
+  await expect(page.getByRole("heading", { name: "运行队列" })).toBeVisible()
+  await expect(page.getByText("已完成", { exact: true })).toBeVisible({ timeout: 8_000 })
+
+  await page.reload()
+  await expect(page.getByText(content, { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: /运行队列/ }).click()
+  await expect(page.getByText("已完成", { exact: true })).toBeVisible()
+
+  await page.locator("[data-free-node]").first().click()
+  await page.getByRole("button", { name: "版本与生成历史" }).click()
+  await expect(page.getByRole("heading", { name: "版本与生成历史" })).toBeVisible()
+  await expect(page.getByText("文本 · 生成历史", { exact: true })).toBeVisible()
+  await expect(page.getByText(/v\d+ · 1 节点/).first()).toBeVisible()
+
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  expect(stateResponse.ok()).toBe(true)
+  const state = await stateResponse.json()
+  expect(state.createPayloads).toHaveLength(1)
+  expect(state.createPayloads[0]).toMatchObject({ work_mode: "free" })
+  expect(state.createPayloads[0]).not.toHaveProperty("agent_message")
+  expect(state.enqueuePayloads).toHaveLength(1)
+  expect(state.enqueuePayloads[0]).toMatchObject({ scope: "selected", force: true })
+  expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content, status: "success" })
+})
+
+test("professional editing and media-processing nodes are available on an empty canvas", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+
+  await page.getByRole("button", { name: "打开剪辑节点菜单" }).click()
+  await page.getByRole("button", { name: /时间线成片/ }).click()
+  await expect(page.locator("[data-free-node]").filter({ hasText: "时间线成片" })).toBeVisible()
+  await page.locator("[data-free-node]").filter({ hasText: "时间线成片" }).click()
+  await expect(page.getByText("时间线轨道", { exact: true })).toBeVisible()
+  await expect(page.getByText("连接视频节点后，可在这里调整片段顺序。")).toBeVisible()
+
+  await page.getByRole("button", { name: "关闭配置" }).click()
+  await page.getByRole("button", { name: "打开素材处理节点菜单" }).click()
+  await page.getByRole("button", { name: /高清放大/ }).click()
+  await page.locator("[data-free-node]").filter({ hasText: "高清放大" }).click()
+  await expect(page.getByRole("button", { name: "高清放大倍数" })).toBeVisible()
+  await expect(page.getByText("该节点不调用生成模型。")).toBeVisible()
+})

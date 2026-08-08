@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -93,3 +94,38 @@ async def test_image_candidates_request_only_missing_batch_outputs():
 
     assert requests == [3, 1]
     assert sum(len(result.urls) for result in results) == 3
+
+
+async def test_video_timeout_query_persists_existing_provider_result(monkeypatch):
+    get_task = AsyncMock(
+        return_value=SimpleNamespace(
+            status="succeeded",
+            video_url="https://cdn.example.com/result.mp4",
+            model="seedance",
+        )
+    )
+    storage = SimpleNamespace(put_bytes=AsyncMock(return_value="file:///result.mp4"))
+    monkeypatch.setattr(
+        free_node,
+        "get_video_client",
+        lambda _provider: SimpleNamespace(get_task=get_task),
+    )
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+    monkeypatch.setattr(free_node, "download_bytes", AsyncMock(return_value=b"video"))
+
+    output = await free_node.query_generation(
+        request={
+            "job_id": "job",
+            "version": 2,
+            "node_id": "video",
+            "kind": "gen_video",
+            "provider": "volcengine",
+            "prompt": "镜头",
+        },
+        provider_task_id="task-123",
+    )
+
+    assert output["provider_task_id"] == "task-123"
+    assert output["primary_video_uri"] == "file:///result.mp4"
+    get_task.assert_awaited_once_with("task-123")
+    storage.put_bytes.assert_awaited_once()
