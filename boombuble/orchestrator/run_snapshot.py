@@ -17,7 +17,12 @@ SNAPSHOT_SCHEMA_VERSION = 1
 
 
 def _capability(kind: str) -> str:
-    return {"gen_image": "image", "gen_video": "video", "tts": "tts", "text": "llm"}[kind]
+    return {
+        "gen_image": "image",
+        "gen_video": "video",
+        "tts": "tts",
+        "text": "llm",
+    }.get(kind, "local")
 
 
 def _stable(value: Any) -> Any:
@@ -32,10 +37,12 @@ def build_run_snapshot(request: NodeExecutionRequest, *, force: bool = False) ->
     """Build an audit/cache payload without credentials or process-only fields."""
 
     capability = _capability(request.kind)
-    runtime = provider_runtime_snapshot().get(capability, {})
-    provider = str(request.provider or runtime.get("provider") or "")
-    override = get_provider_override(provider, capability)
-    config = effective_config(provider, capability) if provider else {}
+    runtime = provider_runtime_snapshot().get(capability, {}) if capability != "local" else {}
+    provider = str(
+        request.provider or runtime.get("provider") or ("local" if capability == "local" else "")
+    )
+    override = get_provider_override(provider, capability) if capability != "local" else None
+    config = effective_config(provider, capability) if provider and capability != "local" else {}
     version = int((override or {}).get("version") or runtime.get("config_version") or 0)
     request_data = request.model_dump(mode="json", exclude_none=True)
     request_data.pop("job_id", None)
@@ -57,7 +64,11 @@ def build_run_snapshot(request: NodeExecutionRequest, *, force: bool = False) ->
             "capability": capability,
             "model": request.model or runtime.get("model") or config.get("default_model"),
             "config_version": version,
-            "source": "database" if override else "environment",
+            "source": "local"
+            if capability == "local"
+            else "database"
+            if override
+            else "environment",
             "base_url": config.get("base_url") or None,
             "config": _stable(config.get("config") or {}),
         },
@@ -65,6 +76,7 @@ def build_run_snapshot(request: NodeExecutionRequest, *, force: bool = False) ->
             "uris": sorted(set(request.parent_uris)),
             "artifact_ids": sorted(set(request.parent_artifact_ids)),
             "references": sorted(set(request.reference_uris)),
+            "media": _stable(request.input_media),
         },
     }
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

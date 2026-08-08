@@ -25,13 +25,32 @@ from boombuble.media.visual_style import (
 )
 from boombuble.orchestrator.canvas_ports import validate_and_normalize_graph
 
-NODE_KINDS = ("gen_image", "gen_video", "tts", "text")
+NODE_KINDS = (
+    "gen_image",
+    "gen_video",
+    "tts",
+    "text",
+    "subtitle",
+    "bgm",
+    "timeline",
+    "remove_background",
+    "outpaint",
+    "upscale",
+    "inpaint",
+)
 MAX_GRAPH_REVISIONS = 30
 DEFAULT_TITLES = {
     "gen_image": "生图",
     "gen_video": "生视频",
     "tts": "配音",
     "text": "文本",
+    "subtitle": "字幕",
+    "bgm": "BGM",
+    "timeline": "时间线成片",
+    "remove_background": "抠图",
+    "outpaint": "扩图",
+    "upscale": "高清放大",
+    "inpaint": "局部修复",
 }
 # snake_case API fields → camelCase free-graph node fields (frontend format)
 _FIELD_MAP: dict[str, str] = {
@@ -47,6 +66,7 @@ _FIELD_MAP: dict[str, str] = {
     "variant_count": "variantCount",
     "selected_variant_id": "selectedVariantId",
     "model_provider": "modelProvider",
+    "operation_config": "operationConfig",
 }
 
 
@@ -110,6 +130,15 @@ def _canonical_node(node: dict[str, Any]) -> dict[str, Any]:
         "inputFingerprint",
         "cacheHit",
         "runHistory",
+        "operationConfig",
+        "bgmVolume",
+        "burnSubtitles",
+        "targetDurationSec",
+        "scaleFactor",
+        "expandPixels",
+        "fillMode",
+        "backgroundThreshold",
+        "repairRadius",
     ):
         if node.get(field) is not None:
             out[field] = node[field]
@@ -163,12 +192,14 @@ def _graph_digest(graph: dict[str, Any]) -> str:
         "edges": sorted(
             graph.get("edges") or [],
             key=lambda item: (
-                str(item.get("from") or ""),
-                str(item.get("to") or ""),
-                str(item.get("id") or ""),
-            )
-            if isinstance(item, dict)
-            else ("", "", ""),
+                (
+                    str(item.get("from") or ""),
+                    str(item.get("to") or ""),
+                    str(item.get("id") or ""),
+                )
+                if isinstance(item, dict)
+                else ("", "", "")
+            ),
         ),
         "styleLock": graph.get("styleLock") or None,
     }
@@ -217,14 +248,10 @@ class CanvasService:
             # Canvas revisions are project-scoped. Serializing on the project
             # prevents two jobs in the same project from claiming one version.
             await self.session.execute(
-                select(Project.id)
-                .where(Project.id == row.project_id)
-                .with_for_update()
+                select(Project.id).where(Project.id == row.project_id).with_for_update()
             )
             row = (
-                await self.session.execute(
-                    statement.execution_options(populate_existing=True)
-                )
+                await self.session.execute(statement.execution_options(populate_existing=True))
             ).scalar_one()
         meta = row.meta if isinstance(row.meta, dict) else {}
         if (meta.get("work_mode") or "pipeline") not in ("free", "agent"):
@@ -236,9 +263,7 @@ class CanvasService:
         if not isinstance(self.session, AsyncSession):
             return meta_revision
         stored = await self.session.scalar(
-            select(func.max(CanvasGraph.version)).where(
-                CanvasGraph.project_id == job.project_id
-            )
+            select(func.max(CanvasGraph.version)).where(CanvasGraph.project_id == job.project_id)
         )
         # Once normalized history exists it is the project authority. Legacy
         # job metadata remains a compatibility mirror and may be stale.
@@ -311,9 +336,7 @@ class CanvasService:
         return {
             "nodes": nodes,
             "edges": [e for e in graph.get("edges") or [] if isinstance(e, dict)],
-            "styleLock": str(
-                graph.get("styleLock") or graph.get("style_lock") or ""
-            ).strip()
+            "styleLock": str(graph.get("styleLock") or graph.get("style_lock") or "").strip()
             or None,
             "revision": int(meta.get("free_graph_revision") or 1),
         }
@@ -583,8 +606,7 @@ class CanvasService:
                 (
                     str(n.get("styleLock") or "").strip()
                     for n in nodes
-                    if isinstance(n, dict)
-                    and has_explicit_style_lock(n.get("styleLock"))
+                    if isinstance(n, dict) and has_explicit_style_lock(n.get("styleLock"))
                 ),
                 None,
             )
@@ -649,9 +671,7 @@ class CanvasService:
             require_base_revision=True,
         )
 
-    async def upsert_node(
-        self, job_id: uuid.UUID, payload: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def upsert_node(self, job_id: uuid.UUID, payload: dict[str, Any]) -> dict[str, Any]:
         """Add a node, or merge-update it in place when id already exists."""
         job = await self._load_job(job_id, for_update=True)
         graph = await self._current_graph(job)
@@ -676,10 +696,7 @@ class CanvasService:
                 merged = {**existing, **node}
                 if _locked_editable_projection(existing) != _locked_editable_projection(merged):
                     raise ValueError("节点已锁定，请先解锁再修改配置")
-            nodes = [
-                {**n, **node} if n.get("id") == node_id else n
-                for n in graph["nodes"]
-            ]
+            nodes = [{**n, **node} if n.get("id") == node_id else n for n in graph["nodes"]]
         else:
             node.setdefault("kind", "text")
             node.setdefault("title", DEFAULT_TITLES.get(node["kind"], node["kind"]))
@@ -723,8 +740,7 @@ class CanvasService:
                 **node,
                 **(
                     {"styleLock": lock}
-                    if node.get("kind") in ("gen_image", "gen_video")
-                    and not node.get("locked")
+                    if node.get("kind") in ("gen_image", "gen_video") and not node.get("locked")
                     else {}
                 ),
             }
@@ -755,9 +771,7 @@ class CanvasService:
             history = list(meta.get("agent_messages") or [])
             if not history or history[-1].get("content") != agent_message:
                 history.append({"role": "user", "content": agent_message})
-            history.append(
-                {"role": "assistant", "content": assistant_message or "节点执行完成"}
-            )
+            history.append({"role": "assistant", "content": assistant_message or "节点执行完成"})
             meta["agent_messages"] = history[-100:]
         if meta_patch:
             meta.update(meta_patch)
@@ -788,9 +802,7 @@ class CanvasService:
             else:
                 updated.pop(protected, None)
         job.meta = updated
-        should_increment = (
-            increment_version() if callable(increment_version) else increment_version
-        )
+        should_increment = increment_version() if callable(increment_version) else increment_version
         if should_increment:
             job.current_version = int(job.current_version or 1) + 1
         if status:
@@ -806,11 +818,7 @@ class CanvasService:
         if target and target.get("locked"):
             raise ValueError("节点已锁定，请先解锁再删除")
         nodes = [n for n in graph["nodes"] if n.get("id") != node_id]
-        edges = [
-            e
-            for e in graph["edges"]
-            if e.get("from") != node_id and e.get("to") != node_id
-        ]
+        edges = [e for e in graph["edges"] if e.get("from") != node_id and e.get("to") != node_id]
         return await self._commit_graph(job, nodes, edges)
 
     async def add_edge(
@@ -832,9 +840,7 @@ class CanvasService:
         locked_ids = {str(n.get("id")) for n in graph["nodes"] if n.get("locked")}
         if from_id in locked_ids or to_id in locked_ids:
             raise ValueError("节点已锁定，请先解锁再修改连线")
-        existing = {
-            (e.get("from"), e.get("to")) for e in graph["edges"]
-        }
+        existing = {(e.get("from"), e.get("to")) for e in graph["edges"]}
         if (from_id, to_id) in existing:
             raise ValueError("edge already exists")
         edges = [

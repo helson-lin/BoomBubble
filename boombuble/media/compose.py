@@ -106,9 +106,7 @@ async def probe_duration_sec(path: Path | str) -> float | None:
     # Fallback: parse `ffmpeg -i` stderr (works with imageio-ffmpeg binary).
     # Exit code is non-zero when no output is specified — expected.
     ffmpeg = find_ffmpeg()
-    _code, _out, err = await _run(
-        [ffmpeg, "-i", str(p)], label="ffmpeg-i", expect_ok=False
-    )
+    _code, _out, err = await _run([ffmpeg, "-i", str(p)], label="ffmpeg-i", expect_ok=False)
     m = _DURATION_RE.search(err or "")
     if not m:
         return None
@@ -124,6 +122,152 @@ class ComposeResult:
     has_voice: bool
     method: str
     meta: dict[str, Any] = field(default_factory=dict)
+
+
+def _srt_seconds(value: str) -> float:
+    hours, minutes, rest = value.replace(",", ".").split(":")
+    return int(hours) * 3600 + int(minutes) * 60 + float(rest)
+
+
+async def _video_size(path: Path) -> tuple[int, int]:
+    ffprobe = find_ffprobe()
+    if ffprobe:
+        code, out, _ = await _run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "json",
+                str(path),
+            ],
+            label="ffprobe-size",
+        )
+        if code == 0:
+            try:
+                stream = (json.loads(out).get("streams") or [])[0]
+                return int(stream["width"]), int(stream["height"])
+            except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+                pass
+    return 720, 1280
+
+
+async def _subtitle_cards(
+    subtitle_path: Path, directory: Path, video_path: Path
+) -> list[tuple[Path, float, float]]:
+    """Render SRT cues as transparent PNGs for FFmpeg builds without libass."""
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    width, height = await _video_size(video_path)
+    raw = subtitle_path.read_text(encoding="utf-8-sig")
+    pattern = re.compile(
+        r"(?:^|\n)(?:\d+\n)?(\d{2}:\d{2}:\d{2}[,.]\d{3})\s+-->\s+"
+        r"(\d{2}:\d{2}:\d{2}[,.]\d{3})\n(.+?)(?=\n\n|\Z)",
+        re.DOTALL,
+    )
+    font_size = max(18, min(52, width // 24))
+    font = None
+    for candidate in (
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ):
+        if Path(candidate).is_file():
+            font = ImageFont.truetype(candidate, font_size)
+            break
+    font = font or ImageFont.load_default()
+    cards: list[tuple[Path, float, float]] = []
+    for index, match in enumerate(pattern.finditer(raw)):
+        text = "\n".join(line.strip() for line in match.group(3).splitlines()).strip()
+        if not text:
+            continue
+        image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        box = draw.multiline_textbbox((0, 0), text, font=font, align="center", spacing=6)
+        text_width = box[2] - box[0]
+        text_height = box[3] - box[1]
+        x = max(16, (width - text_width) // 2)
+        y = max(16, height - text_height - max(28, height // 16))
+        padding = max(8, font_size // 3)
+        draw.rounded_rectangle(
+            (x - padding, y - padding, x + text_width + padding, y + text_height + padding),
+            radius=padding,
+            fill=(0, 0, 0, 165),
+        )
+        draw.multiline_text((x, y), text, font=font, fill="white", align="center", spacing=6)
+        card = directory / f"subtitle_{index}.png"
+        image.save(card, format="PNG")
+        cards.append((card, _srt_seconds(match.group(1)), _srt_seconds(match.group(2))))
+    return cards
+
+
+async def _apply_timeline_layers(
+    video_path: Path,
+    output_path: Path,
+    *,
+    bgm_path: Path | None = None,
+    bgm_volume: float = 0.2,
+    subtitle_path: Path | None = None,
+    has_voice: bool = False,
+) -> None:
+    """Mix optional BGM and burn optional SRT subtitles into a composed video."""
+
+    ffmpeg = find_ffmpeg()
+    with tempfile.TemporaryDirectory(prefix="bb_subtitle_cards_") as tmp:
+        cards = await _subtitle_cards(subtitle_path, Path(tmp), video_path) if subtitle_path else []
+        cmd: list[str] = [ffmpeg, "-y", "-i", str(video_path)]
+        if bgm_path:
+            cmd += ["-stream_loop", "-1", "-i", str(bgm_path)]
+        first_card_input = 2 if bgm_path else 1
+        for card, _start, _end in cards:
+            cmd += ["-loop", "1", "-i", str(card)]
+        filters: list[str] = []
+        volume = max(0.0, min(1.0, float(bgm_volume)))
+        audio_map = "0:a?"
+        if bgm_path and has_voice:
+            filters.append(
+                f"[0:a:0]volume=1[voice];[1:a:0]volume={volume:.3f}[music];"
+                "[voice][music]amix=inputs=2:duration=first:dropout_transition=2[a]"
+            )
+            audio_map = "[a]"
+        elif bgm_path:
+            filters.append(f"[1:a:0]volume={volume:.3f}[a]")
+            audio_map = "[a]"
+        video_map = "0:v:0"
+        previous = "0:v"
+        for index, (_card, start, end) in enumerate(cards):
+            label = f"sub{index}"
+            filters.append(
+                f"[{previous}][{first_card_input + index}:v]overlay=0:0:"
+                f"enable='between(t,{start:.3f},{end:.3f})'[{label}]"
+            )
+            previous = label
+            video_map = f"[{label}]"
+        if filters:
+            cmd += ["-filter_complex", ";".join(filters)]
+        cmd += ["-map", video_map, "-map", audio_map]
+        if cards:
+            cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+        else:
+            cmd += ["-c:v", "copy"]
+        cmd += [
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+        code, _, err = await _run(cmd, label="timeline-layers")
+    if code != 0 or not output_path.is_file() or output_path.stat().st_size == 0:
+        raise RuntimeError(f"ffmpeg timeline layers failed: {(err or '')[-600:]}")
 
 
 async def ken_burns_from_image(
@@ -428,3 +572,54 @@ async def compose_final_video(
                 "capped": bool(cap),
             },
         )
+
+
+async def compose_timeline(
+    clip_paths: list[Path],
+    output_path: Path,
+    *,
+    voice_path: Path | None = None,
+    bgm_path: Path | None = None,
+    subtitle_path: Path | None = None,
+    bgm_volume: float = 0.2,
+    target_duration_sec: float | None = None,
+) -> ComposeResult:
+    """Render the manual timeline with optional voice, BGM, and burned subtitles."""
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="bb_timeline_") as tmp:
+        base = Path(tmp) / "base.mp4"
+        result = await compose_final_video(
+            clip_paths,
+            base,
+            audio_path=voice_path,
+            target_duration_sec=target_duration_sec,
+        )
+        if bgm_path or subtitle_path:
+            await _apply_timeline_layers(
+                base,
+                output_path,
+                bgm_path=bgm_path,
+                bgm_volume=bgm_volume,
+                subtitle_path=subtitle_path,
+                has_voice=bool(voice_path),
+            )
+        else:
+            shutil.copy2(base, output_path)
+    duration = await probe_duration_sec(output_path)
+    layers = ["clips"]
+    if voice_path:
+        layers.append("voice")
+    if bgm_path:
+        layers.append("bgm")
+    if subtitle_path:
+        layers.append("subtitles")
+    return ComposeResult(
+        output_path=output_path,
+        duration_sec=duration or result.duration_sec,
+        clip_count=len(clip_paths),
+        has_voice=bool(voice_path),
+        method="timeline+" + "+".join(layers),
+        meta={**result.meta, "layers": layers, "bgm_volume": bgm_volume},
+    )

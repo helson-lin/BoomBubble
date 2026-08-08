@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -18,7 +19,8 @@ from boombuble.media.visual_style import (
 )
 from boombuble.orchestrator.canvas_runtime import sanitize_run_message
 from boombuble.orchestrator.canvas_tasks import CanvasTaskService
-from boombuble.orchestrator.node_execution import NodeExecutionRequest
+
+_request_from_canvas_node = CanvasTaskService.request_from_node
 
 
 class ReactDecision(BaseModel):
@@ -49,10 +51,10 @@ REACT_SYSTEM = """你是 BoomBuble 画布编排 Agent，使用 ReAct 循环工�
 
 可用工具（对应画布 API）：
 canvas_init：初始化/重置项目画布（全量写入），对应 PUT /free-graph；参数 nodes（数组）、edges（数组）
-canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text)、prompt、content、title、model、model_provider、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control
+canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint)、prompt、content、title、model、model_provider、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control、operation_config
 canvas_update_node：更新节点配置，对应 PUT /free-graph/nodes/{node_id}；参数 node_id 与 canvas_add_node 同
 canvas_connect：连接节点（上游 → 下游），对应 POST /free-graph/edges；参数 from、to（均填节点 id）
-canvas_run_node：执行节点，对应 POST /free-nodes/run；参数 node_id、可选 force；支持 gen_image/gen_video/tts/text；text 只确认文案就绪，不生成媒体；上游连线节点的产物会自动作为参考/输入注入。已有成功产物时禁止重复执行，只有用户明确要求重跑/重新生成才传 force=true
+canvas_run_node：执行节点，对应 POST /free-nodes/run；参数 node_id、可选 force；支持全部画布节点；text 只确认文案就绪，不生成媒体；上游连线节点的产物会自动作为参考/输入注入。已有成功产物时禁止重复执行，只有用户明确要求重跑/重新生成才传 force=true
 canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video-jobs/{id}；参数可选 node_id。返回 has_pending_work=true 或 pending_node_ids 非空时，说明任务尚未完成；即使 nodes/edges 没有变化，也必须继续执行未完成节点或继续等待状态，不得因为重复查询而直接回复完成。重复查询保护只抑制同一个无效观察动作，不代表任务已经完成。
 
 编排原则：
@@ -487,11 +489,7 @@ class ReactAgentRuntime:
                 if hasattr(self.session, "scalars")
                 else []
             )
-            active_tasks = [
-                task
-                for task in durable_tasks
-                if task.status in {"pending", "running"}
-            ]
+            active_tasks = [task for task in durable_tasks if task.status in {"pending", "running"}]
             pending_node_ids = list(
                 dict.fromkeys(
                     self._pending_node_ids(graph)
@@ -637,7 +635,19 @@ class ReactAgentRuntime:
         if node is None:
             raise ValueError(f"node not found: {node_id}")
         kind = node.get("kind")
-        if kind not in ("gen_image", "gen_video", "tts", "text"):
+        if kind not in {
+            "gen_image",
+            "gen_video",
+            "tts",
+            "text",
+            "subtitle",
+            "bgm",
+            "timeline",
+            "remove_background",
+            "outpaint",
+            "upscale",
+            "inpaint",
+        }:
             raise ValueError(f"节点类型不可执行: {kind}")
 
         if not force and self._node_is_complete(node):
@@ -673,146 +683,15 @@ class ReactAgentRuntime:
                         )
                         existing_edges.add(pair)
 
-        parent_uris: list[str] = []
-        parent_texts: list[str] = []
-        for edge in graph["edges"]:
-            if edge.get("to") != node_id:
-                continue
-            parent = next(
-                (n for n in graph["nodes"] if n.get("id") == edge.get("from")),
-                None,
-            )
-            if parent is None:
-                continue
-            if parent.get("kind") == "text":
-                parent_text = str(
-                    parent.get("content")
-                    if parent.get("content") is not None
-                    else parent.get("prompt") or ""
-                ).strip()
-                if parent_text:
-                    parent_texts.append(parent_text)
-            selected_variant_id = str(parent.get("selectedVariantId") or "")
-            selected_variant = next(
-                (
-                    item
-                    for item in parent.get("variants") or []
-                    if isinstance(item, dict) and str(item.get("id") or "") == selected_variant_id
-                ),
-                None,
-            )
-            selected_remote = (selected_variant or {}).get("remoteUrl")
-            selected_output = (selected_variant or {}).get("outputUri")
-            if selected_remote:
-                parent_uris.append(str(selected_remote))
-            elif selected_output:
-                parent_uris.append(str(selected_output))
-            elif parent.get("remoteUrl"):
-                selected_id = str(parent.get("selectedVariantId") or "")
-                variants = parent.get("variants") or []
-                selected_variant = next(
-                    (
-                        item
-                        for item in variants
-                        if isinstance(item, dict) and str(item.get("id") or "") == selected_id
-                    ),
-                    None,
-                )
-                parent_uris.append(
-                    str((selected_variant or {}).get("remoteUrl") or parent["remoteUrl"])
-                )
-            elif parent.get("outputUri"):
-                selected_id = str(parent.get("selectedVariantId") or "")
-                variants = parent.get("variants") or []
-                selected_variant = next(
-                    (
-                        item
-                        for item in variants
-                        if isinstance(item, dict) and str(item.get("id") or "") == selected_id
-                    ),
-                    None,
-                )
-                parent_uris.append(
-                    str((selected_variant or {}).get("outputUri") or parent["outputUri"])
-                )
-            selected_artifact_id = (selected_variant or {}).get("artifactId")
-            artifact_ids = (
-                [selected_artifact_id] if selected_artifact_id else parent.get("artifactIds") or []
-            )
-            for aid in artifact_ids:
-                try:
-                    au = uuid.UUID(str(aid))
-                except ValueError:
-                    continue
-                from boombuble.db.models import Artifact
-
-                art = await self.session.get(Artifact, au)
-                if art is not None and art.uri and art.uri not in parent_uris:
-                    parent_uris.append(art.uri)
-        for uri in node.get("referenceUris") or []:
-            if uri and uri not in parent_uris:
-                parent_uris.append(str(uri))
-
-        brief = dict(self.product_brief or {})
-        version = int(self.version or 1)
-        node_content = str(
-            node.get("content") if node.get("content") is not None else node.get("prompt") or ""
-        ).strip()
-        node_prompt = str(node.get("prompt") or "").strip()
-        # TTS / text consumers: inherit upstream text when local prompt is empty.
-        if not node_prompt and parent_texts and kind in ("tts", "gen_image", "gen_video"):
-            node_prompt = parent_texts[0]
-
-        character_parent_count = 0
-        video_mode = node.get("videoMode")
-        if kind == "gen_video":
-            character_parent_count = sum(
-                1
-                for edge in graph["edges"]
-                if edge.get("to") == node_id
-                and any(
-                    candidate.get("id") == edge.get("from")
-                    and candidate.get("kind") == "gen_image"
-                    and (
-                        candidate.get("referenceRole") == "character"
-                        or looks_like_character_reference(
-                            candidate.get("title"), candidate.get("prompt")
-                        )
-                    )
-                    for candidate in graph["nodes"]
-                )
-            )
-            if character_parent_count >= 2 and video_mode in (
-                None,
-                "",
-                "first_frame",
-            ):
-                video_mode = "reference"
-
-        request = NodeExecutionRequest(
-            job_id=str(self.job_id),
-            version=version,
-            node_id=node_id,
-            kind=kind,
-            prompt=node_prompt,
-            content=node_content if kind == "text" else None,
-            parent_uris=parent_uris,
-            product_brief=brief,
-            model=(
-                node.get("model")
-                or self.job_meta.get("image_model" if kind == "gen_image" else "video_model")
+        request = _request_from_canvas_node(
+            job=SimpleNamespace(
+                id=self.job_id,
+                current_version=int(self.version or 1),
+                meta=dict(self.job_meta or {}),
+                product_brief=dict(self.product_brief or {}),
             ),
-            provider=(node.get("provider") if kind == "tts" else node.get("modelProvider")),
-            voice=node.get("voice"),
-            duration_sec=node.get("durationSec"),
-            aspect_ratio=node.get("aspectRatio"),
-            image_size=node.get("imageSize"),
-            video_resolution=node.get("videoResolution"),
-            video_mode=video_mode,
-            style_lock=node.get("styleLock"),
-            required_reference_count=character_parent_count,
-            camera_control=node.get("cameraControl"),
-            variant_count=int(node.get("variantCount") or 1),
+            graph=graph,
+            node=node,
         )
         task = await CanvasTaskService(self.session).enqueue_explicit(
             self.job_id,

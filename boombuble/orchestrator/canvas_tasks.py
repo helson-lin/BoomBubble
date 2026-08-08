@@ -167,11 +167,7 @@ class CanvasTaskService:
             "model",
             "configVersion",
         }
-        patch = {
-            key: value
-            for key, value in stored_patch.items()
-            if key in runtime_fields
-        }
+        patch = {key: value for key, value in stored_patch.items() if key in runtime_fields}
         history_by_id: dict[str, dict[str, Any]] = {}
         for record in [
             *list(current.get("runHistory") or []),
@@ -255,29 +251,50 @@ class CanvasTaskService:
         *, job: VideoJob, graph: dict[str, Any], node: dict[str, Any]
     ) -> NodeExecutionRequest:
         node_id = str(node.get("id") or "")
-        parents = {
-            str(edge.get("from") or "")
-            for edge in graph.get("edges") or []
-            if str(edge.get("to") or "") == node_id
-        }
+        incoming_edges = [
+            edge for edge in graph.get("edges") or [] if str(edge.get("to") or "") == node_id
+        ]
+        parents = {str(edge.get("from") or "") for edge in incoming_edges}
         parent_uris: list[str] = []
         parent_artifact_ids: list[str] = []
         parent_texts: list[str] = []
+        input_media: list[dict[str, Any]] = []
         for candidate in graph.get("nodes") or []:
             if str(candidate.get("id") or "") not in parents:
                 continue
-            uri = candidate.get("outputUri") or candidate.get("remoteUrl")
-            if uri and str(uri) not in parent_uris:
-                parent_uris.append(str(uri))
             selected_variant = next(
                 (
                     variant
                     for variant in candidate.get("variants") or []
-                    if str(variant.get("id") or "")
-                    == str(candidate.get("selectedVariantId") or "")
+                    if str(variant.get("id") or "") == str(candidate.get("selectedVariantId") or "")
                 ),
                 None,
             )
+            uri = (
+                (selected_variant or {}).get("outputUri")
+                or (selected_variant or {}).get("remoteUrl")
+                or candidate.get("outputUri")
+                or candidate.get("remoteUrl")
+            )
+            if uri and str(uri) not in parent_uris:
+                parent_uris.append(str(uri))
+            if uri:
+                edge = next(
+                    (
+                        item
+                        for item in incoming_edges
+                        if str(item.get("from") or "") == str(candidate.get("id") or "")
+                    ),
+                    {},
+                )
+                input_media.append(
+                    {
+                        "uri": str(uri),
+                        "port": str(edge.get("toPort") or edge.get("to_port") or "input"),
+                        "kind": str(candidate.get("kind") or ""),
+                        "node_id": str(candidate.get("id") or ""),
+                    }
+                )
             artifact_id = (selected_variant or {}).get("artifactId")
             if artifact_id:
                 parent_artifact_ids.append(str(artifact_id))
@@ -303,28 +320,57 @@ class CanvasTaskService:
             and candidate.get("kind") == "gen_image"
             and (
                 candidate.get("referenceRole") == "character"
-                or looks_like_character_reference(
-                    candidate.get("title"), candidate.get("prompt")
-                )
+                or looks_like_character_reference(candidate.get("title"), candidate.get("prompt"))
             )
         )
         video_mode = node.get("videoMode")
-        if kind == "gen_video" and character_parent_count >= 2 and video_mode in {
-            None,
-            "",
-            "first_frame",
-        }:
+        if (
+            kind == "gen_video"
+            and character_parent_count >= 2
+            and video_mode
+            in {
+                None,
+                "",
+                "first_frame",
+            }
+        ):
             video_mode = "reference"
+        operation_config = dict(node.get("operationConfig") or {})
+        for source_key, target_key in (
+            ("bgmVolume", "bgm_volume"),
+            ("burnSubtitles", "burn_subtitles"),
+            ("targetDurationSec", "target_duration_sec"),
+            ("scaleFactor", "scale_factor"),
+            ("expandPixels", "expand_pixels"),
+            ("fillMode", "fill_mode"),
+            ("backgroundThreshold", "background_threshold"),
+            ("repairRadius", "repair_radius"),
+        ):
+            if node.get(source_key) is not None:
+                operation_config[target_key] = node[source_key]
+        clip_order = [str(item) for item in operation_config.get("clip_order") or []]
+        if clip_order:
+            position = {node_id: index for index, node_id in enumerate(clip_order)}
+            original = {id(item): index for index, item in enumerate(input_media)}
+            input_media.sort(
+                key=lambda item: (
+                    0 if item.get("port") == "video" else 1,
+                    position.get(str(item.get("node_id") or ""), len(position)),
+                    original[id(item)],
+                )
+            )
         return NodeExecutionRequest(
             job_id=str(job.id),
             version=int(job.current_version or 1),
             node_id=node_id,
             kind=kind,
             prompt=prompt,
-            content=str(node.get("content") or prompt) if kind == "text" else None,
+            content=(str(node.get("content") or prompt) if kind in {"text", "subtitle"} else None),
             parent_uris=parent_uris,
             parent_artifact_ids=sorted(set(parent_artifact_ids)),
             reference_uris=sorted({str(uri) for uri in node.get("referenceUris") or [] if uri}),
+            input_media=input_media,
+            operation_config=operation_config,
             product_brief=dict(job.product_brief or {}),
             model=node.get("model")
             or (
@@ -448,9 +494,7 @@ class CanvasTaskService:
                         .where(
                             JobTask.job_id == job.id,
                             JobTask.source.in_(["manual", "agent"]),
-                            JobTask.status.in_(
-                                [TaskStatus.SUCCESS.value, TaskStatus.CACHED.value]
-                            ),
+                            JobTask.status.in_([TaskStatus.SUCCESS.value, TaskStatus.CACHED.value]),
                         )
                         .order_by(JobTask.ended_at.desc())
                     )
@@ -467,9 +511,7 @@ class CanvasTaskService:
             snapshot = build_run_snapshot(request, force=force)
             input_json["snapshot"] = snapshot
             input_json["input_fingerprint"] = snapshot["input_fingerprint"]
-            cached = cached_by_fingerprint.get(
-                f"{request.node_id}:{snapshot['input_fingerprint']}"
-            )
+            cached = cached_by_fingerprint.get(f"{request.node_id}:{snapshot['input_fingerprint']}")
             if cached is not None:
                 tasks.append(cached)
                 continue
@@ -554,14 +596,17 @@ class CanvasTaskService:
         )
         if running >= get_settings().canvas_project_concurrency:
             return None
-        attempt_no = int(
-            await self.session.scalar(
-                select(func.coalesce(func.max(JobTaskAttempt.attempt_no), 0)).where(
-                    JobTaskAttempt.task_id == task.id
+        attempt_no = (
+            int(
+                await self.session.scalar(
+                    select(func.coalesce(func.max(JobTaskAttempt.attempt_no), 0)).where(
+                        JobTaskAttempt.task_id == task.id
+                    )
                 )
+                or 0
             )
-            or 0
-        ) + 1
+            + 1
+        )
         token = uuid.uuid4().hex
         now = _utcnow()
         task.status = TaskStatus.RUNNING.value
@@ -708,9 +753,7 @@ class CanvasTaskService:
         self, task_id: uuid.UUID, lease_token: str, result: NodeExecutionResult
     ) -> bool:
         task = await self.session.scalar(
-            select(JobTask)
-            .where(JobTask.id == task_id)
-            .with_for_update()
+            select(JobTask).where(JobTask.id == task_id).with_for_update()
         )
         if (
             task is None

@@ -9,6 +9,7 @@ export type CanvasNodeRunInput = {
   force?: boolean
   parentUris?: string[]
   parentArtifactIds?: string[]
+  inputMedia?: Array<{ uri: string; port?: string; kind?: string; node_id?: string }>
   referenceUris?: string[]
   upstreamText?: string
   defaultImageModel?: string
@@ -22,6 +23,7 @@ export function buildCanvasNodeRunRequest({
   force = true,
   parentUris = [],
   parentArtifactIds = [],
+  inputMedia = [],
   referenceUris = [],
   upstreamText = "",
   defaultImageModel,
@@ -32,16 +34,23 @@ export function buildCanvasNodeRunRequest({
   }
   const textContent = node.content?.trim() ? node.content : node.prompt
   const prompt =
-    node.kind === "text" ? textContent : node.prompt.trim() || upstreamText.trim()
+    node.kind === "text" || node.kind === "subtitle"
+      ? textContent
+      : node.prompt.trim() || upstreamText.trim()
   return {
     node_id: node.id,
     kind: node.kind,
     prompt,
-    content: node.kind === "text" ? textContent : undefined,
+    content:
+      node.kind === "text" || node.kind === "subtitle"
+        ? textContent
+        : undefined,
     force,
     variant_count: Math.max(1, Math.min(8, node.variantCount || 1)),
     parent_uris: parentUris,
     parent_artifact_ids: parentArtifactIds,
+    input_media: inputMedia,
+    operation_config: node.operationConfig,
     reference_uris: [...new Set([...(node.referenceUris || []), ...referenceUris])],
     image_model: node.kind === "gen_image" ? node.model : defaultImageModel,
     video_model: node.kind === "gen_video" ? node.model : defaultVideoModel,

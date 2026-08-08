@@ -859,7 +859,12 @@ async def run_free_node(
     for reference_uri in body.reference_uris or []:
         if reference_uri and reference_uri not in parent_uris:
             parent_uris.append(reference_uri)
-    await ensure_uris_access(session, parent_uris, user)
+    input_media_uris = [
+        str(item.get("uri"))
+        for item in body.input_media
+        if isinstance(item, dict) and item.get("uri")
+    ]
+    await ensure_uris_access(session, [*parent_uris, *input_media_uris], user)
     # Resolve artifact ids → uris
     for aid in body.parent_artifact_ids or []:
         try:
@@ -875,8 +880,8 @@ async def run_free_node(
         "gen_video": "video",
         "tts": "tts",
         "text": "llm",
-    }[body.kind]
-    runtime_provider = provider_runtime_snapshot()[capability]
+    }.get(body.kind)
+    runtime_provider = provider_runtime_snapshot().get(capability, {}) if capability else {}
     effective_model = (
         body.image_model or (target_node or {}).get("model") or meta.get("image_model")
         if body.kind == "gen_image"
@@ -895,7 +900,10 @@ async def run_free_node(
         (target_node or {}).get("durationSec") or job.duration_sec
     )
     config_version = int(
-        (get_provider_override(str(effective_provider or ""), capability) or {}).get("version")
+        (
+            (get_provider_override(str(effective_provider or ""), capability) if capability else {})
+            or {}
+        ).get("version")
         or runtime_provider.get("config_version")
         or 0
     )
@@ -919,6 +927,7 @@ async def run_free_node(
                 "videoMode": body.video_mode,
                 "cameraControl": body.camera_control,
                 "providerConfigVersion": config_version,
+                "operationConfig": body.operation_config,
             },
         )
     )
@@ -931,6 +940,8 @@ async def run_free_node(
         prompt=body.prompt,
         content=body.content,
         parent_uris=list(dict.fromkeys(parent_uris)),
+        input_media=body.input_media,
+        operation_config=body.operation_config,
         product_brief=dict(job.product_brief or {}),
         model=effective_model,
         provider=effective_provider,
@@ -975,7 +986,8 @@ async def run_free_node(
                 job_id=str(jid),
                 node_id=body.node_id,
                 kind=body.kind,
-                ok=current.status in {
+                ok=current.status
+                in {
                     TaskStatus.SUCCESS.value,
                     TaskStatus.CACHED.value,
                     TaskStatus.SKIPPED.value,

@@ -299,10 +299,12 @@ async def test_manual_adapter_forwards_all_inputs_without_agent_state(monkeypatc
         "node_id": "node",
         "kind": kind,
         "prompt": "提示词",
-            "content": "正文",
-            "parent_uris": ["file:///parent.png"],
-            "parent_artifact_ids": [],
-            "reference_uris": [],
+        "content": "正文",
+        "parent_uris": ["file:///parent.png"],
+        "parent_artifact_ids": [],
+        "reference_uris": [],
+        "input_media": [],
+        "operation_config": {},
         "product_brief": {"product_name": "商品"},
         "model": "model-1",
         "provider": "provider-1",
@@ -315,39 +317,39 @@ async def test_manual_adapter_forwards_all_inputs_without_agent_state(monkeypatc
         "required_reference_count": 2,
         "camera_control": {"movement": "push"},
         "variant_count": 3,
-            "voice": "voice-1",
-            "provider_config_version": 0,
-            "provider_config_snapshot": {},
-            "input_fingerprint": None,
-        }
+        "voice": "voice-1",
+        "provider_config_version": 0,
+        "provider_config_snapshot": {},
+        "input_fingerprint": None,
+    }
     assert "agent_message" not in type(request).model_fields
 
 
 def test_manual_route_uses_durable_task_adapter():
-    source = (
-        Path(__file__).resolve().parents[1] / "boombuble/api/routes_jobs.py"
-    ).read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[1] / "boombuble/api/routes_jobs.py").read_text(
+        encoding="utf-8"
+    )
     assert "CanvasTaskService(session).enqueue_explicit(" in source
     assert "execute_manual_node(" not in source
     assert "execute_node(" not in source
 
 
 def test_worker_sanitizes_provider_error_before_persisting_failure():
-    source = (
-        Path(__file__).resolve().parents[1] / "boombuble/worker.py"
-    ).read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[1] / "boombuble/worker.py").read_text(
+        encoding="utf-8"
+    )
     handler = source[source.index("except Exception as exc", source.index("run_canvas_task")) :]
     classify_index = handler.index("diagnostics = classify_canvas_error(exc)")
     safe_index = handler.index('safe_error = str(diagnostics["technical_message"])')
     persist_index = handler.index("CanvasTaskService(session).fail")
     assert classify_index < safe_index < persist_index
-    assert "diagnostics=diagnostics" in handler[safe_index:persist_index + 200]
+    assert "diagnostics=diagnostics" in handler[safe_index : persist_index + 200]
 
 
 def test_agent_sse_outer_failure_sanitizes_all_persisted_and_streamed_errors():
-    source = (
-        Path(__file__).resolve().parents[1] / "boombuble/api/routes_jobs.py"
-    ).read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[1] / "boombuble/api/routes_jobs.py").read_text(
+        encoding="utf-8"
+    )
     start = source.index("except Exception as exc", source.index("runtime = ReactAgentRuntime"))
     end = source.index("return StreamingResponse", start)
     handler = source[start:end]
@@ -451,11 +453,7 @@ async def test_run_free_node_route_executes_without_agent_and_persists_artifacts
     descriptors = [
         {
             "artifact_type": (
-                "audio"
-                if kind == "tts"
-                else "video"
-                if kind == "gen_video"
-                else "cover"
+                "audio" if kind == "tts" else "video" if kind == "gen_video" else "cover"
             ),
             "uri": f"file:///{kind}-{index}",
             "variant_index": index,

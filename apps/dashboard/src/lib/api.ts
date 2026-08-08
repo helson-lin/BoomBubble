@@ -414,7 +414,18 @@ export function runFreeNode(
   jobId: string,
   body: {
     node_id: string
-    kind: "gen_image" | "gen_video" | "tts" | "text"
+    kind:
+      | "gen_image"
+      | "gen_video"
+      | "tts"
+      | "text"
+      | "subtitle"
+      | "bgm"
+      | "timeline"
+      | "remove_background"
+      | "outpaint"
+      | "upscale"
+      | "inpaint"
     prompt?: string
     content?: string
     force?: boolean
@@ -423,6 +434,13 @@ export function runFreeNode(
     parent_uris?: string[]
     parent_artifact_ids?: string[]
     reference_uris?: string[]
+    input_media?: Array<{
+      uri: string
+      port?: string
+      kind?: string
+      node_id?: string
+    }>
+    operation_config?: Record<string, unknown>
     image_model?: string
     video_model?: string
     model_provider?: string

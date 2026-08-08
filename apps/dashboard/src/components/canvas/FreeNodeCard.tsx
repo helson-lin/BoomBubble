@@ -160,10 +160,16 @@ export function FreeNodeCard({
       <ImageIcon className="size-3" />
     ) : node.kind === "gen_video" ? (
       <Film className="size-3" />
-    ) : node.kind === "tts" ? (
+    ) : node.kind === "tts" || node.kind === "bgm" ? (
       <AudioLines className="size-3" />
-    ) : node.kind === "text" ? (
+    ) : node.kind === "text" || node.kind === "subtitle" ? (
       <FileText className="size-3" />
+    ) : node.kind === "timeline" ? (
+      <Clapperboard className="size-3" />
+    ) : ["remove_background", "outpaint", "upscale", "inpaint"].includes(
+        node.kind,
+      ) ? (
+      <ImageIcon className="size-3" />
     ) : node.taskName ? (
       (() => {
         const TaskIcon =

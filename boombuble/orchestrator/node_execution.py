@@ -6,7 +6,19 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-NodeKind = Literal["gen_image", "gen_video", "text", "tts"]
+NodeKind = Literal[
+    "gen_image",
+    "gen_video",
+    "text",
+    "tts",
+    "subtitle",
+    "bgm",
+    "timeline",
+    "remove_background",
+    "outpaint",
+    "upscale",
+    "inpaint",
+]
 
 
 class NodeExecutionRequest(BaseModel):
@@ -21,6 +33,8 @@ class NodeExecutionRequest(BaseModel):
     parent_uris: list[str] = Field(default_factory=list)
     parent_artifact_ids: list[str] = Field(default_factory=list)
     reference_uris: list[str] = Field(default_factory=list)
+    input_media: list[dict[str, Any]] = Field(default_factory=list)
+    operation_config: dict[str, Any] = Field(default_factory=dict)
     product_brief: dict[str, Any] = Field(default_factory=dict)
     model: str | None = None
     provider: str | None = None
@@ -101,6 +115,13 @@ def normalize_node_output(
         "gen_video": "video",
         "tts": "audio",
         "text": None,
+        "subtitle": None,
+        "bgm": "audio",
+        "timeline": "video",
+        "remove_background": "image",
+        "outpaint": "image",
+        "upscale": "image",
+        "inpaint": "image",
     }[request.kind]
     persisted_variants = [
         {
@@ -124,6 +145,15 @@ def normalize_node_output(
     }
     if request.kind == "text":
         patch["content"] = str(output.get("text") or request.content or request.prompt)
+    elif request.kind == "subtitle":
+        subtitle = output.get("subtitle") if isinstance(output.get("subtitle"), dict) else {}
+        patch.update(
+            {
+                "content": request.content or request.prompt,
+                "outputUri": subtitle.get("local_uri"),
+                "previewKind": None,
+            }
+        )
     else:
         patch.update(
             {
@@ -190,12 +220,22 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
             camera_control=request.camera_control,
             variant_count=request.variant_count,
         )
-    else:
+    elif request.kind == "tts":
         output = await free_node.run_gen_tts(
             **common,
             prompt=request.prompt,
             provider=request.provider,
             voice=request.voice,
+        )
+    else:
+        output = await free_node.run_canvas_media_operation(
+            **common,
+            kind=request.kind,
+            prompt=request.content if request.content is not None else request.prompt,
+            parent_uris=request.parent_uris,
+            input_media=request.input_media,
+            operation_config=request.operation_config,
+            duration_sec=request.duration_sec,
         )
     return normalize_node_output(request, output)
 
@@ -245,6 +285,8 @@ async def execute_manual_node(
     prompt: str = "",
     content: str | None = None,
     parent_uris: list[str] | None = None,
+    input_media: list[dict[str, Any]] | None = None,
+    operation_config: dict[str, Any] | None = None,
     product_brief: dict[str, Any] | None = None,
     model: str | None = None,
     provider: str | None = None,
@@ -270,6 +312,8 @@ async def execute_manual_node(
             prompt=prompt,
             content=content,
             parent_uris=list(parent_uris or []),
+            input_media=list(input_media or []),
+            operation_config=dict(operation_config or {}),
             product_brief=dict(product_brief or {}),
             model=model,
             provider=provider,

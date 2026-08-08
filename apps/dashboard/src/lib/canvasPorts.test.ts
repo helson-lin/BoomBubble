@@ -28,4 +28,26 @@ describe("canvas ports", () => {
     ).toMatchObject({ toPort: { name: "last_frame" } })
     expect(canConnectCanvasPorts("tts", "gen_video", [], "video")).toBe(false)
   })
+
+  it("wires professional editing and image processing nodes", () => {
+    expect(resolveCanvasPorts("gen_video", "timeline", [], "final")).toMatchObject({
+      toPort: { name: "video", type: "video" },
+    })
+    expect(resolveCanvasPorts("tts", "bgm", [], "music")).toMatchObject({
+      toPort: { name: "audio", type: "audio" },
+    })
+    expect(resolveCanvasPorts("bgm", "timeline", [], "final")).toMatchObject({
+      toPort: { name: "bgm", type: "bgm" },
+    })
+    expect(resolveCanvasPorts("subtitle", "timeline", [], "final")).toMatchObject({
+      toPort: { name: "subtitle", type: "subtitle" },
+    })
+    expect(resolveCanvasPorts("gen_image", "upscale", [], "hd")).toMatchObject({
+      toPort: { name: "image", type: "image" },
+    })
+    const firstMaskInput = [{ to: "repair", toPort: "image" }]
+    expect(resolveCanvasPorts("gen_image", "inpaint", firstMaskInput, "repair")).toMatchObject({
+      toPort: { name: "mask", type: "mask" },
+    })
+  })
 })

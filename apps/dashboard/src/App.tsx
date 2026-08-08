@@ -16,6 +16,7 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
+  Layers3,
   Loader2,
   Lock,
   LogOut,
@@ -23,6 +24,7 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Scissors,
   Server,
   Trash2,
   X,
@@ -80,6 +82,7 @@ import {
   type FreeNode,
   type FreeNodeKind,
 } from "@/lib/freeCanvas";
+import { resolveCanvasPorts } from "@/lib/canvasPorts";
 import { AppSidebar, type NavKey } from "@/components/shell/AppSidebar";
 import { AssetsPanel } from "@/components/shell/AssetsPanel";
 import { ProjectsPanel } from "@/components/shell/ProjectsPanel";
@@ -295,7 +298,19 @@ function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGraph {
     .filter(
       (node) =>
         typeof node.id === "string" &&
-        ["gen_image", "gen_video", "tts", "text"].includes(String(node.kind)),
+        [
+          "gen_image",
+          "gen_video",
+          "tts",
+          "text",
+          "subtitle",
+          "bgm",
+          "timeline",
+          "remove_background",
+          "outpaint",
+          "upscale",
+          "inpaint",
+        ].includes(String(node.kind)),
     )
     .map((node, index) => {
       let x = typeof node.x === "number" ? node.x : 48 + index * 256;
@@ -998,6 +1013,9 @@ function DashboardShell() {
     sy: number;
     from: string;
   } | null>(null);
+  const [nodePaletteMenu, setNodePaletteMenu] = useState<
+    "editing" | "processing" | null
+  >(null);
   // Global delete-confirmation dialog target.
   const [deleteTarget, setDeleteTarget] = useState<{
     title: string;
@@ -3942,6 +3960,15 @@ function DashboardShell() {
                 ...projectReferences,
                 ...wiredReferences,
               ];
+              const upstreamNodes = freeEdges
+                .filter((edge) => edge.to === node.id)
+                .map((edge) => freeNodes.find((item) => item.id === edge.from))
+                .filter((item): item is FreeNode => Boolean(item))
+                .map((item) => ({
+                  id: item.id,
+                  kind: item.kind,
+                  title: item.title,
+                }));
               const nodeCenterX = node.x + FREE_NODE_W / 2;
               const desiredPx = nodeCenterX - panelW / 2;
               const viewportWidth =
@@ -3985,6 +4012,7 @@ function DashboardShell() {
                   width={panelW}
                   anchorX={anchorX}
                   upstreamReferences={upstreamReferences}
+                  upstreamNodes={upstreamNodes}
                   onChange={(patch) => updateFreeNode(node.id, patch)}
                   onAddReferences={async (files) => {
                     const result = await uploadProductImages(files);
@@ -4163,6 +4191,93 @@ function DashboardShell() {
                 <FileText className="size-3.5 text-primary" />
                 <span className="hidden sm:inline">文本</span>
               </button>
+              <div
+                className="relative"
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  aria-label="打开剪辑节点菜单"
+                  aria-expanded={nodePaletteMenu === "editing"}
+                  onClick={() =>
+                    setNodePaletteMenu((current) =>
+                      current === "editing" ? null : "editing",
+                    )
+                  }
+                  className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                >
+                  <Scissors className="size-3.5 text-primary" />
+                  <span className="hidden sm:inline">剪辑</span>
+                </button>
+                {nodePaletteMenu === "editing" && (
+                  <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-44 -translate-x-1/2 rounded-lg border border-white/12 p-1 shadow-xl">
+                  {(
+                    [
+                      ["subtitle", "字幕", "文本生成 SRT 字幕"],
+                      ["bgm", "BGM", "接入并设置背景音乐"],
+                      ["timeline", "时间线成片", "合并视频、配音、BGM 与字幕"],
+                    ] as const
+                  ).map(([kind, label, hint]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => {
+                        addFreeNode(kind);
+                        setNodePaletteMenu(null);
+                      }}
+                      className="block w-full rounded-md px-2.5 py-2 text-left transition hover:bg-white/10"
+                    >
+                      <span className="block text-[11px] text-foreground">{label}</span>
+                      <span className="block text-[9px] text-muted-foreground">{hint}</span>
+                    </button>
+                  ))}
+                  </div>
+                )}
+              </div>
+              <div
+                className="relative"
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  aria-label="打开素材处理节点菜单"
+                  aria-expanded={nodePaletteMenu === "processing"}
+                  onClick={() =>
+                    setNodePaletteMenu((current) =>
+                      current === "processing" ? null : "processing",
+                    )
+                  }
+                  className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                >
+                  <Layers3 className="size-3.5 text-primary" />
+                  <span className="hidden sm:inline">素材处理</span>
+                </button>
+                {nodePaletteMenu === "processing" && (
+                  <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-lg border border-white/12 p-1 shadow-xl">
+                  {(
+                    [
+                      ["remove_background", "抠图", "边缘背景估计 · 本地"],
+                      ["outpaint", "扩图", "模糊/透明扩边 · 本地"],
+                      ["upscale", "高清放大", "Lanczos 2×/4× · 本地"],
+                      ["inpaint", "局部修复", "原图 + 遮罩 · 本地"],
+                    ] as const
+                  ).map(([kind, label, hint]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => {
+                        addFreeNode(kind);
+                        setNodePaletteMenu(null);
+                      }}
+                      className="block w-full rounded-md px-2.5 py-2 text-left transition hover:bg-white/10"
+                    >
+                      <span className="block text-[11px] text-foreground">{label}</span>
+                      <span className="block text-[9px] text-muted-foreground">{hint}</span>
+                    </button>
+                  ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -4212,6 +4327,16 @@ function DashboardShell() {
         (() => {
           const fromNode = freeNodes.find((n) => n.id === spawnMenu.from);
           const fromKind = fromNode?.kind;
+          const canSpawn = (kind: FreeNodeKind) =>
+            Boolean(
+              fromKind &&
+                resolveCanvasPorts(
+                  fromKind,
+                  kind,
+                  freeEdges,
+                  "__new_node__",
+                ),
+            );
           const items: {
             kind: FreeNodeKind;
             label: string;
@@ -4222,30 +4347,72 @@ function DashboardShell() {
               kind: "gen_image",
               label: "生图",
               hint: "生成一张图片",
-              disabled: false,
+              disabled: !canSpawn("gen_image"),
             },
             {
               kind: "gen_video",
               label: "生视频",
-              hint: fromKind !== "gen_image" ? "需上游生图" : "图生视频",
-              disabled: fromKind !== "gen_image",
+              hint: "生成或连接视频",
+              disabled: !canSpawn("gen_video"),
             },
             {
               kind: "tts",
               label: "TTS",
               hint: "配音文案",
-              disabled: false,
+              disabled: !canSpawn("tts"),
             },
             {
               kind: "text",
               label: "文本",
               hint: "内容 / 提示词片段",
-              disabled: false,
+              disabled: !canSpawn("text"),
+            },
+            {
+              kind: "subtitle",
+              label: "字幕",
+              hint: "生成 SRT 字幕",
+              disabled: !canSpawn("subtitle"),
+            },
+            {
+              kind: "bgm",
+              label: "BGM",
+              hint: "设置背景音乐",
+              disabled: !canSpawn("bgm"),
+            },
+            {
+              kind: "timeline",
+              label: "时间线成片",
+              hint: "剪辑为最终视频",
+              disabled: !canSpawn("timeline"),
+            },
+            {
+              kind: "remove_background",
+              label: "抠图",
+              hint: "移除平面背景",
+              disabled: !canSpawn("remove_background"),
+            },
+            {
+              kind: "outpaint",
+              label: "扩图",
+              hint: "扩展画布边缘",
+              disabled: !canSpawn("outpaint"),
+            },
+            {
+              kind: "upscale",
+              label: "高清放大",
+              hint: "2× / 4× 放大",
+              disabled: !canSpawn("upscale"),
+            },
+            {
+              kind: "inpaint",
+              label: "局部修复",
+              hint: "原图与遮罩输入",
+              disabled: !canSpawn("inpaint"),
             },
           ];
           return (
             <div
-              className="animate-spawn-pop fixed z-[120] w-44 overflow-hidden rounded-lg border border-white/12 bg-[oklch(0.16_0.012_280/0.97)] shadow-2xl shadow-black/50 backdrop-blur-xl"
+              className="animate-spawn-pop fixed z-[120] max-h-96 w-48 overflow-y-auto rounded-lg border border-white/12 bg-[oklch(0.16_0.012_280/0.97)] shadow-2xl shadow-black/50 backdrop-blur-xl"
               style={{ left: spawnMenu.sx, top: spawnMenu.sy }}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
@@ -4278,8 +4445,14 @@ function DashboardShell() {
                       <ImageIcon className="size-3" />
                     ) : item.kind === "gen_video" ? (
                       <Film className="size-3" />
-                    ) : (
+                    ) : item.kind === "text" || item.kind === "subtitle" ? (
+                      <FileText className="size-3" />
+                    ) : item.kind === "tts" || item.kind === "bgm" ? (
                       <AudioLines className="size-3" />
+                    ) : item.kind === "timeline" ? (
+                      <Scissors className="size-3" />
+                    ) : (
+                      <Layers3 className="size-3" />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">

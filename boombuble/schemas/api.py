@@ -61,7 +61,9 @@ class FreeNodeRunRequest(BaseModel):
     """Run one free-canvas node; parent_uris are upstream artifact content/file URIs."""
 
     node_id: str
-    kind: str = Field(pattern="^(gen_image|gen_video|tts|text)$")
+    kind: str = Field(
+        pattern="^(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint)$"
+    )
     prompt: str = ""
     # Text nodes use content for the actual readable body. prompt remains a
     # backward-compatible input/instruction field for older nodes.
@@ -100,6 +102,8 @@ class FreeNodeRunRequest(BaseModel):
     # TTS node: provider + voice override (falls back to env defaults)
     provider: str | None = None
     voice: str | None = None
+    input_media: list[dict[str, Any]] = Field(default_factory=list)
+    operation_config: dict[str, Any] = Field(default_factory=dict)
 
 
 class FreeNodeRunResponse(BaseModel):
@@ -163,7 +167,10 @@ class FreeGraphNodeIn(BaseModel):
 
     id: str | None = None
     # Optional on update (merge patch); defaults to text on create.
-    kind: str | None = Field(default=None, pattern="^(gen_image|gen_video|tts|text)$")
+    kind: str | None = Field(
+        default=None,
+        pattern="^(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint)$",
+    )
     title: str | None = None
     prompt: str = ""
     # Actual text-node body; do not put a generation instruction here.
@@ -189,6 +196,7 @@ class FreeGraphNodeIn(BaseModel):
     reference_uris: list[str] = Field(default_factory=list, max_length=9)
     style_lock: str | None = Field(default=None, max_length=1000)
     reference_role: str | None = Field(default=None, max_length=40)
+    operation_config: dict[str, Any] | None = None
     status: str | None = None
     message: str | None = None
 

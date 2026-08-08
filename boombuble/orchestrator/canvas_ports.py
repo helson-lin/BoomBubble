@@ -20,6 +20,10 @@ PORT_TYPES = {
     "reference",
     "first_frame",
     "last_frame",
+    "subtitle",
+    "bgm",
+    "voice",
+    "mask",
 }
 
 
@@ -35,6 +39,13 @@ NODE_OUTPUTS: dict[str, tuple[Port, ...]] = {
     "gen_image": (Port("image", "image"),),
     "gen_video": (Port("video", "video"),),
     "tts": (Port("audio", "audio"),),
+    "subtitle": (Port("subtitle", "subtitle"),),
+    "bgm": (Port("bgm", "bgm"),),
+    "timeline": (Port("video", "video"),),
+    "remove_background": (Port("image", "image"),),
+    "outpaint": (Port("image", "image"),),
+    "upscale": (Port("image", "image"),),
+    "inpaint": (Port("image", "image"),),
 }
 
 NODE_INPUTS: dict[str, tuple[Port, ...]] = {
@@ -47,6 +58,27 @@ NODE_INPUTS: dict[str, tuple[Port, ...]] = {
         Port("reference", "reference", True),
     ),
     "tts": (Port("text", "text"),),
+    "subtitle": (Port("text", "text"),),
+    "bgm": (Port("audio", "audio"),),
+    "timeline": (
+        Port("video", "video", True),
+        Port("voice", "voice"),
+        Port("bgm", "bgm"),
+        Port("subtitle", "subtitle"),
+    ),
+    "remove_background": (Port("image", "image"),),
+    "outpaint": (Port("image", "image"),),
+    "upscale": (Port("image", "image"),),
+    "inpaint": (Port("image", "image"), Port("mask", "mask")),
+}
+
+PORT_COMPATIBILITY: dict[str, tuple[str, ...]] = {
+    "text": ("text", "prompt"),
+    "image": ("image", "first_frame", "last_frame", "mask", "reference"),
+    "video": ("video",),
+    "audio": ("audio", "voice"),
+    "bgm": ("bgm",),
+    "subtitle": ("subtitle",),
 }
 
 
@@ -83,13 +115,7 @@ def _default_ports(
     requested = edge.get("toPort") or edge.get("to_port")
     target_port = _port_by_name(inputs, requested)
     if target_port is None:
-        candidates: list[str]
-        if output.type == "text":
-            candidates = ["text", "prompt"]
-        elif output.type == "image":
-            candidates = ["first_frame", "last_frame", "reference"]
-        else:
-            candidates = []
+        candidates = list(PORT_COMPATIBILITY.get(output.type, ()))
         target_port = next(
             (
                 port
@@ -137,12 +163,16 @@ def validate_and_normalize_graph(
         source_id = str(raw.get("from") or raw.get("fromNode") or "")
         target_id = str(raw.get("to") or raw.get("toNode") or "")
         if source_id not in node_map or target_id not in node_map:
-            raise CanvasGraphValidationError("unknown_edge_node", "连线引用了不存在的节点", edges=[edge_id])
+            raise CanvasGraphValidationError(
+                "unknown_edge_node", "连线引用了不存在的节点", edges=[edge_id]
+            )
         if source_id == target_id:
             raise CanvasGraphValidationError("cycle", "画布不允许自循环", edges=[edge_id])
         pair = (source_id, target_id)
         if pair in seen_pairs:
-            raise CanvasGraphValidationError("duplicate_edge", "相同节点之间只能保留一条连线", edges=[edge_id])
+            raise CanvasGraphValidationError(
+                "duplicate_edge", "相同节点之间只能保留一条连线", edges=[edge_id]
+            )
         seen_pairs.add(pair)
         used_names = {
             port_name
@@ -152,11 +182,7 @@ def validate_and_normalize_graph(
         output, target_port = _default_ports(
             node_map[source_id], node_map[target_id], raw, used_names
         )
-        if output.type == "image" and target_port.type in {"first_frame", "last_frame", "reference"}:
-            pass
-        elif output.type == "text" and target_port.type in {"text", "prompt"}:
-            pass
-        else:
+        if target_port.type not in PORT_COMPATIBILITY.get(output.type, ()):
             raise CanvasGraphValidationError(
                 "incompatible_ports",
                 f"输出 {output.type} 不能连接到输入 {target_port.type}",

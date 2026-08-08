@@ -45,7 +45,8 @@ def test_canvas_request_builder_forwards_text_and_tts_inputs():
     source = (ROOT / "apps/dashboard/src/lib/canvasExecution.ts").read_text(
         encoding="utf-8"
     )
-    assert 'content: node.kind === "text" ? textContent : undefined' in source
+    assert 'node.kind === "text" || node.kind === "subtitle"' in source
+    assert "? textContent" in source
     assert 'provider: node.kind === "tts" ? node.provider : undefined' in source
     assert 'voice: node.kind === "tts" ? node.voice : undefined' in source
 
