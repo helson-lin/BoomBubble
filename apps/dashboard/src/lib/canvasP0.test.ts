@@ -43,6 +43,41 @@ describe("manual canvas execution scopes", () => {
       "node-3",
     ])
   })
+
+  it("uses uploaded media as dependencies without scheduling them", () => {
+    const mediaGraph: FreeGraph = {
+      nodes: [
+        {
+          id: "source",
+          kind: "image_asset",
+          title: "上传图片",
+          prompt: "",
+          x: 0,
+          y: 0,
+          status: "success",
+          outputUri: "file:///uploads/source.png",
+        },
+        {
+          id: "process",
+          kind: "upscale",
+          title: "超分",
+          prompt: "",
+          x: 240,
+          y: 0,
+          status: "idle",
+        },
+      ],
+      edges: [{ id: "source-process", from: "source", to: "process" }],
+    }
+
+    expect(executionOrder(mediaGraph, "all").nodeIds).toEqual(["process"])
+    expect(
+      executionOrder(mediaGraph, "downstream", ["source"]).nodeIds,
+    ).toEqual(["process"])
+    expect(executionOrder(mediaGraph, "selected", ["source"]).nodeIds).toEqual(
+      [],
+    )
+  })
 })
 
 describe("canvas control accessibility", () => {

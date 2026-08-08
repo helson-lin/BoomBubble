@@ -18,6 +18,8 @@ export type CanvasPort = {
   multiple?: boolean
 }
 export const NODE_OUTPUT_PORTS: Record<string, CanvasPort[]> = {
+  image_asset: [{ name: "image", type: "image" }],
+  video_asset: [{ name: "video", type: "video" }],
   text: [{ name: "text", type: "text" }],
   gen_image: [{ name: "image", type: "image" }],
   gen_video: [{ name: "video", type: "video" }],

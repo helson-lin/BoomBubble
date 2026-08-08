@@ -80,6 +80,7 @@ import {
   createFreeNode,
   createImportedMediaNode,
   freeNodePortPosition,
+  isMediaAssetNode,
   type FreeEdge,
   type FreeGraph,
   type FreeNode,
@@ -304,6 +305,8 @@ function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGraph {
       (node) =>
         typeof node.id === "string" &&
         [
+          "image_asset",
+          "video_asset",
           "gen_image",
           "gen_video",
           "tts",
@@ -4128,6 +4131,7 @@ function DashboardShell() {
             (() => {
               const node = freeNodes.find((n) => n.id === selectedFreeNode);
               if (!node) return null;
+              if (isMediaAssetNode(node.kind)) return null;
               const panelW = node.kind === "text" ? 420 : 520;
               const attachedReferences = new Set(node.referenceUris || []);
               const projectReferences: FreeNodeReference[] =

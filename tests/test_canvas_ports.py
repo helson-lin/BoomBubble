@@ -57,6 +57,23 @@ def test_incompatible_audio_and_video_connections_are_rejected():
     assert error.value.code == "incompatible_ports"
 
 
+def test_uploaded_media_nodes_are_output_only_sources():
+    _, edges = validate_and_normalize_graph(
+        _nodes("image_asset", "upscale", "video_asset", "timeline"),
+        [{"from": "a", "to": "b"}, {"from": "c", "to": "d"}],
+    )
+    assert [(edge["fromPort"], edge["toPort"]) for edge in edges] == [
+        ("image", "image"),
+        ("video", "video"),
+    ]
+
+    with pytest.raises(CanvasGraphValidationError) as error:
+        validate_and_normalize_graph(
+            _nodes("gen_image", "image_asset"), [{"from": "a", "to": "b"}]
+        )
+    assert error.value.code == "incompatible_ports"
+
+
 def test_invalid_endpoint_and_cycle_return_structured_errors():
     with pytest.raises(CanvasGraphValidationError) as missing:
         validate_and_normalize_graph(_nodes("text"), [{"from": "a", "to": "missing"}])

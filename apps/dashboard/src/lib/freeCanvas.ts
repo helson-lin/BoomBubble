@@ -3,6 +3,8 @@
 import { resolveCanvasPorts } from "@/lib/canvasPorts"
 
 export type FreeNodeKind =
+  | "image_asset"
+  | "video_asset"
   | "gen_image"
   | "gen_video"
   | "tts"
@@ -178,6 +180,8 @@ export const DURATION_OPTIONS = [5, 8, 10, 12, 15] as const
 
 export function freeNodeLabel(kind: FreeNodeKind): string {
   return {
+    image_asset: "图片素材",
+    video_asset: "视频素材",
     gen_image: "生图",
     gen_video: "生视频",
     text: "文本",
@@ -195,6 +199,12 @@ export function freeNodeLabel(kind: FreeNodeKind): string {
 
 export function newFreeNodeId(): string {
   return `fn_${Math.random().toString(36).slice(2, 9)}`
+}
+
+export function isMediaAssetNode(
+  kind: FreeNodeKind,
+): kind is "image_asset" | "video_asset" {
+  return kind === "image_asset" || kind === "video_asset"
 }
 
 export function createFreeNode(
@@ -227,7 +237,10 @@ export function createFreeNode(
         : kind === "gen_video"
           ? defaults?.videoProvider || "volcengine"
           : undefined,
-    aspectRatio: kind === "tts" || kind === "text" ? undefined : "9:16",
+    aspectRatio:
+      kind === "tts" || kind === "text" || isMediaAssetNode(kind)
+        ? undefined
+        : "9:16",
     imageSize: kind === "gen_image" ? "1440x2560" : undefined,
     videoResolution: kind === "gen_video" ? "720p" : undefined,
     videoMode: kind === "gen_video" ? "first_frame" : undefined,
@@ -317,12 +330,12 @@ export function createImportedMediaNode(
     videoProvider?: string
   },
 ): FreeNode {
-  const kind = media.kind === "video" ? "gen_video" : "gen_image"
+  const kind = media.kind === "video" ? "video_asset" : "image_asset"
   return {
     ...createFreeNode(kind, pos, defaults),
     title:
       media.name.replace(/\.[^.]+$/, "") ||
-      (kind === "gen_video" ? "视频" : "图片"),
+      (kind === "video_asset" ? "视频素材" : "图片素材"),
     status: "success",
     message: "已导入素材",
     previewUrl: media.url,

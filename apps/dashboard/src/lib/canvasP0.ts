@@ -1,4 +1,9 @@
-import type { FreeEdge, FreeGraph, FreeNode } from "@/lib/freeCanvas"
+import {
+  isMediaAssetNode,
+  type FreeEdge,
+  type FreeGraph,
+  type FreeNode,
+} from "@/lib/freeCanvas"
 import type { RunStatus } from "@/lib/runStatus"
 
 export const CANVAS_P0_CONTROLS_CLASSNAME =
@@ -252,7 +257,7 @@ export function executionOrder(
   const runnable = new Set(
     [...included].filter((id) => {
       const node = byId.get(id)
-      return node && !node.locked
+      return node && !node.locked && !isMediaAssetNode(node.kind)
     }),
   )
   const indegree = new Map([...runnable].map((id) => [id, 0]))

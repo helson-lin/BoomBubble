@@ -34,6 +34,7 @@ CANVAS_SUCCESS = {
     TaskStatus.SKIPPED.value,
 }
 CANVAS_LEASE_SECONDS = 120
+NON_EXECUTABLE_CANVAS_KINDS = {"image_asset", "video_asset"}
 
 
 def _utcnow() -> datetime:
@@ -251,6 +252,9 @@ class CanvasTaskService:
         *, job: VideoJob, graph: dict[str, Any], node: dict[str, Any]
     ) -> NodeExecutionRequest:
         node_id = str(node.get("id") or "")
+        kind = str(node.get("kind") or "text")
+        if kind in NON_EXECUTABLE_CANVAS_KINDS:
+            raise ValueError("素材节点仅作为输入或输出，不能直接运行")
         incoming_edges = [
             edge for edge in graph.get("edges") or [] if str(edge.get("to") or "") == node_id
         ]
@@ -308,7 +312,6 @@ class CanvasTaskService:
         for uri in node.get("referenceUris") or []:
             if uri and str(uri) not in parent_uris:
                 parent_uris.append(str(uri))
-        kind = str(node.get("kind") or "text")
         prompt = str(node.get("prompt") or "")
         if not prompt and parent_texts and kind != "text":
             prompt = parent_texts[0]
@@ -425,6 +428,16 @@ class CanvasTaskService:
         missing = [node_id for node_id in node_ids if node_id not in by_id]
         if missing:
             raise ValueError(f"canvas nodes not found: {', '.join(missing)}")
+        source_nodes = [
+            node_id
+            for node_id in node_ids
+            if str(by_id[node_id].get("kind") or "") in NON_EXECUTABLE_CANVAS_KINDS
+        ]
+        if source_nodes:
+            raise ValueError(
+                "素材节点仅作为输入或输出，不能直接运行："
+                + ", ".join(source_nodes)
+            )
         requests = [
             self.request_from_node(job=job, graph=graph, node=by_id[node_id])
             for node_id in node_ids

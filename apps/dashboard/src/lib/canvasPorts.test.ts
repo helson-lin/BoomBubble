@@ -21,6 +21,24 @@ describe("canvas ports", () => {
     })
   })
 
+  it("treats uploaded media as output-only source nodes", () => {
+    expect(
+      resolveCanvasPorts("image_asset", "upscale", [], "hd"),
+    ).toMatchObject({
+      fromPort: { name: "image", type: "image" },
+      toPort: { name: "image", type: "image" },
+    })
+    expect(
+      resolveCanvasPorts("video_asset", "timeline", [], "final"),
+    ).toMatchObject({
+      fromPort: { name: "video", type: "video" },
+      toPort: { name: "video", type: "video" },
+    })
+    expect(canConnectCanvasPorts("gen_image", "image_asset", [], "source")).toBe(
+      false,
+    )
+  })
+
   it("uses the remaining frame port and blocks incompatible audio", () => {
     const existing = [{ to: "video", toPort: "first_frame" }]
     expect(

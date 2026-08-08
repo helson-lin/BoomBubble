@@ -28,6 +28,7 @@ const VIDEO_ACTIONS = [
 function actionsForNode(kind: FreeNodeKind) {
   if (
     [
+      "image_asset",
       "gen_image",
       "remove_background",
       "outpaint",
@@ -37,7 +38,9 @@ function actionsForNode(kind: FreeNodeKind) {
   ) {
     return IMAGE_ACTIONS
   }
-  if (kind === "gen_video" || kind === "timeline") return VIDEO_ACTIONS
+  if (kind === "video_asset" || kind === "gen_video" || kind === "timeline") {
+    return VIDEO_ACTIONS
+  }
   if (kind === "text") {
     return [
       { kind: "subtitle", label: "字幕", Icon: FileText },

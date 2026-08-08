@@ -67,13 +67,17 @@ function nodeFill(node: MinimapNode) {
   if (node.status === "running") return "oklch(0.78 0.12 85 / 0.9)"
   if (node.status === "success") return "oklch(0.72 0.12 155 / 0.82)"
   if (node.status === "failed") return "oklch(0.62 0.18 25 / 0.86)"
-  if (node.kind === "gen_video") return "oklch(0.78 0.12 85 / 0.7)"
+  if (node.kind === "gen_video" || node.kind === "video_asset") {
+    return "oklch(0.78 0.12 85 / 0.7)"
+  }
   if (node.kind === "task") return "oklch(0.86 0.04 95 / 0.62)"
   return "oklch(0.88 0.01 280 / 0.52)"
 }
 
 function nodeLabel(node: MinimapNode) {
   if (node.kind === "task") return "任务节点"
+  if (node.kind === "image_asset") return "图片素材节点"
+  if (node.kind === "video_asset") return "视频素材节点"
   if (node.kind === "gen_image") return "生图节点"
   if (node.kind === "gen_video") return "生视频节点"
   if (node.kind === "tts") return "TTS 节点"

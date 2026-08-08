@@ -10,7 +10,15 @@ import {
 
 describe("createContextNode", () => {
   it("creates and wires a compatible image-processing node", () => {
-    const source = createFreeNode("gen_image", { x: 40, y: 80 })
+    const source = createImportedMediaNode(
+      {
+        uri: "file:///uploads/source.png",
+        url: "/api/v1/media/source.png",
+        kind: "image",
+        name: "source.png",
+      },
+      { x: 40, y: 80 },
+    )
     const created = createContextNode(source, "upscale", [source], [])
 
     expect(created.node.kind).toBe("upscale")
@@ -51,8 +59,8 @@ describe("createContextNode", () => {
 
 describe("createImportedMediaNode", () => {
   it.each([
-    ["image", "gen_image", "image"],
-    ["video", "gen_video", "video"],
+    ["image", "image_asset", "image"],
+    ["video", "video_asset", "video"],
   ] as const)("creates a ready %s source node", (mediaKind, nodeKind, previewKind) => {
     const node = createImportedMediaNode(
       {

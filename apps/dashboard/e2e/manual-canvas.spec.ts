@@ -107,4 +107,8 @@ test("dropping image and video files creates ready nodes at the canvas", async (
   await expect(page.locator("[data-free-node]").filter({ hasText: "拖入图片" })).toBeVisible()
   await expect(page.locator("[data-free-node]").filter({ hasText: "拖入视频" })).toBeVisible()
   await expect(page.getByRole("status")).toContainText("已在画布创建 2 个素材节点")
+  await expect(
+    page.getByRole("toolbar", { name: "拖入视频快捷工具" }),
+  ).toBeVisible()
+  await expect(page.locator("[data-free-inspector]")).toHaveCount(0)
 })

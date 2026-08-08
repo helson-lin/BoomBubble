@@ -1028,6 +1028,7 @@ async def estimate_free_nodes(
         for node in source_nodes
         if isinstance(node, dict)
         if not requested or str(node.get("id")) in requested
+        if str(node.get("kind") or "") not in {"image_asset", "video_asset"}
     ]
     rows = list((await session.scalars(select(ProviderConfig))).all())
     configs = {

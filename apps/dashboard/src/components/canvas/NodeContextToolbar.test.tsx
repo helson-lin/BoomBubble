@@ -21,14 +21,14 @@ function renderToolbar(kind: FreeNodeKind) {
 
 describe("NodeContextToolbar", () => {
   it("shows image processing tools above image nodes", () => {
-    const html = renderToolbar("gen_image")
+    const html = renderToolbar("image_asset")
     for (const label of ["抠图", "扩图", "超分", "局部重绘"]) {
       expect(html).toContain(`aria-label="${label}"`)
     }
   })
 
   it("shows editing tools above video nodes", () => {
-    const html = renderToolbar("gen_video")
+    const html = renderToolbar("video_asset")
     for (const label of ["字幕", "BGM", "剪辑成片"]) {
       expect(html).toContain(`aria-label="${label}"`)
     }

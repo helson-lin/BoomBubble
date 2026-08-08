@@ -35,6 +35,8 @@ class Port:
 
 
 NODE_OUTPUTS: dict[str, tuple[Port, ...]] = {
+    "image_asset": (Port("image", "image"),),
+    "video_asset": (Port("video", "video"),),
     "text": (Port("text", "text"),),
     "gen_image": (Port("image", "image"),),
     "gen_video": (Port("video", "video"),),
@@ -148,7 +150,7 @@ def validate_and_normalize_graph(
             raise CanvasGraphValidationError("invalid_node", "节点缺少 id")
         if node_id in node_map:
             raise CanvasGraphValidationError("duplicate_node", f"节点 id 重复：{node_id}")
-        if kind not in NODE_INPUTS:
+        if kind not in NODE_INPUTS and kind not in NODE_OUTPUTS:
             raise CanvasGraphValidationError("unknown_node_kind", f"不支持的节点类型：{kind}")
         node_map[node_id] = node
 

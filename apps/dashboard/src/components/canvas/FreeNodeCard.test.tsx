@@ -24,6 +24,7 @@ function renderNode(kind: FreeNodeKind, extra: Partial<FreeNode> = {}) {
       onSelect={noop}
       onDragStart={noop}
       onDelete={noop}
+      onWireStart={noop}
       onRename={noop}
     />,
   )
@@ -35,6 +36,21 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain('role="group"')
     expect(html).toContain('tabindex="0"')
     expect(html).toContain('aria-label="商品主图节点，按 Enter 打开配置"')
+  })
+
+  it("renders imported media as an output-only source without config copy", () => {
+    const html = renderNode("image_asset", {
+      title: "商品原图",
+      previewUrl: "/api/v1/media/source.png",
+      previewKind: "image",
+      outputUri: "file:///uploads/source.png",
+      status: "success",
+    })
+
+    expect(html).toContain('aria-label="商品原图素材节点，可连接到下游"')
+    expect(html).toContain('data-port="out"')
+    expect(html).not.toContain('data-port="in"')
+    expect(html).not.toContain("打开配置")
   })
 
   it.each([

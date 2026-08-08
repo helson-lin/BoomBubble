@@ -29,6 +29,8 @@ from boombuble.orchestrator.canvas_ports import (
 )
 
 NODE_KINDS = (
+    "image_asset",
+    "video_asset",
     "gen_image",
     "gen_video",
     "tts",
@@ -43,6 +45,8 @@ NODE_KINDS = (
 )
 MAX_GRAPH_REVISIONS = 30
 DEFAULT_TITLES = {
+    "image_asset": "图片素材",
+    "video_asset": "视频素材",
     "gen_image": "生图",
     "gen_video": "生视频",
     "tts": "配音",

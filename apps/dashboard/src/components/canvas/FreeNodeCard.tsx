@@ -17,7 +17,11 @@ import {
 
 import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { InlineTitle } from "@/components/ui/inline-title"
-import { FREE_NODE_W, type FreeNode } from "@/lib/freeCanvas"
+import {
+  FREE_NODE_W,
+  isMediaAssetNode,
+  type FreeNode,
+} from "@/lib/freeCanvas"
 import { cn } from "@/lib/utils"
 
 /** Agent task node icons — maps workflow_plan task ids to lucide glyphs. */
@@ -38,6 +42,22 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
   running: string
   failed: string
 } {
+  if (kind === "image_asset") {
+    return {
+      Icon: ImageIcon,
+      idle: "等待载入图片",
+      running: "图片导入中…",
+      failed: "图片载入失败",
+    }
+  }
+  if (kind === "video_asset") {
+    return {
+      Icon: Film,
+      idle: "等待载入视频",
+      running: "视频导入中…",
+      failed: "视频载入失败",
+    }
+  }
   if (kind === "gen_video") {
     return {
       Icon: Film,
@@ -210,9 +230,9 @@ export function FreeNodeCard({
   }, [onMeasure])
 
   const icon =
-    node.kind === "gen_image" ? (
+    node.kind === "gen_image" || node.kind === "image_asset" ? (
       <ImageIcon className="size-3" />
-    ) : node.kind === "gen_video" ? (
+    ) : node.kind === "gen_video" || node.kind === "video_asset" ? (
       <Film className="size-3" />
     ) : node.kind === "tts" || node.kind === "bgm" ? (
       <AudioLines className="size-3" />
@@ -236,6 +256,7 @@ export function FreeNodeCard({
       <Bot className="size-3" />
     )
   const isTask = node.kind === "task"
+  const isAsset = isMediaAssetNode(node.kind)
   const emptyState = nodeEmptyState(node.kind)
   const EmptyStateIcon = emptyState.Icon
 
@@ -245,7 +266,11 @@ export function FreeNodeCard({
       data-free-node={node.id}
       role="group"
       tabIndex={0}
-      aria-label={`${node.title}节点，按 Enter 打开配置`}
+      aria-label={
+        isAsset
+          ? `${node.title}素材节点，可连接到下游`
+          : `${node.title}节点，按 Enter 打开配置`
+      }
       className={cn(
         "group/node glass-node absolute flex flex-col overflow-visible rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55",
         !isTask && "aspect-[3/4]",
@@ -269,26 +294,28 @@ export function FreeNodeCard({
       }}
     >
       {/* Connection anchors stay quiet until the node is active. */}
-      <div
-        data-port="in"
-        className="pointer-events-none absolute left-0 top-1/2 z-30 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
-        aria-hidden
-      >
-        <span
-          className={cn(
-            "flex size-2.5 items-center justify-center rounded-full border border-white/45 bg-[oklch(0.15_0.01_280/0.96)] text-white/70 shadow-lg transition-all duration-150 group-hover/node:size-6",
-            selected && "size-6 border-primary/60 text-primary",
-          )}
+      {!isAsset && (
+        <div
+          data-port="in"
+          className="pointer-events-none absolute left-0 top-1/2 z-30 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+          aria-hidden
         >
-          <Plus
+          <span
             className={cn(
-              "size-3 opacity-0 transition-opacity group-hover/node:opacity-100",
-              selected && "opacity-100",
+              "flex size-2.5 items-center justify-center rounded-full border border-white/45 bg-[oklch(0.15_0.01_280/0.96)] text-white/70 shadow-lg transition-all duration-150 group-hover/node:size-6",
+              selected && "size-6 border-primary/60 text-primary",
             )}
-            strokeWidth={1.8}
-          />
-        </span>
-      </div>
+          >
+            <Plus
+              className={cn(
+                "size-3 opacity-0 transition-opacity group-hover/node:opacity-100",
+                selected && "opacity-100",
+              )}
+              strokeWidth={1.8}
+            />
+          </span>
+        </div>
+      )}
       {(onWireStart || isTask) && (
         <button
           type="button"

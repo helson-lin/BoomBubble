@@ -1,5 +1,9 @@
 import type { runFreeNode } from "@/lib/api"
-import type { FreeGraph, FreeNode } from "@/lib/freeCanvas"
+import {
+  isMediaAssetNode,
+  type FreeGraph,
+  type FreeNode,
+} from "@/lib/freeCanvas"
 
 type FreeNodeRunRequest = Parameters<typeof runFreeNode>[1]
 
@@ -31,6 +35,9 @@ export function buildCanvasNodeRunRequest({
 }: CanvasNodeRunInput): FreeNodeRunRequest {
   if (node.kind === "task") {
     throw new Error("任务节点由 Agent 编排，不能直接运行")
+  }
+  if (isMediaAssetNode(node.kind)) {
+    throw new Error("素材节点仅作为输入或输出，不能直接运行")
   }
   const textContent = node.content?.trim() ? node.content : node.prompt
   const prompt =

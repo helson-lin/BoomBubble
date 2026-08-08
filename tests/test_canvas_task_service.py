@@ -174,6 +174,24 @@ def test_graph_orchestration_does_not_leak_media_defaults_into_text_or_tts(
     assert request.model == expected_model
 
 
+@pytest.mark.parametrize("kind", ["image_asset", "video_asset"])
+def test_uploaded_media_nodes_cannot_become_execution_requests(kind):
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        current_version=1,
+        meta={},
+        product_brief={},
+    )
+    node = {"id": "source", "kind": kind, "outputUri": "file:///uploads/source"}
+
+    with pytest.raises(ValueError, match="素材节点仅作为输入或输出，不能直接运行"):
+        CanvasTaskService.request_from_node(
+            job=job,
+            graph={"nodes": [node], "edges": []},
+            node=node,
+        )
+
+
 def test_activity_contract_is_stable_and_truthful():
     now = datetime.now(UTC)
     task = SimpleNamespace(
