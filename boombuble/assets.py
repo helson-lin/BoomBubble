@@ -15,6 +15,16 @@ from boombuble.db.models import Artifact, Asset, VideoJob
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov"}
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".aac"}
+DOCUMENT_EXTENSIONS = {
+    ".pdf",
+    ".html",
+    ".htm",
+    ".md",
+    ".markdown",
+    ".txt",
+    ".json",
+    ".csv",
+}
 
 
 def asset_kind(uri: str, artifact_type: str | None = None) -> str:
@@ -25,6 +35,8 @@ def asset_kind(uri: str, artifact_type: str | None = None) -> str:
         return "video"
     if suffix in AUDIO_EXTENSIONS or artifact_type == "audio":
         return "audio"
+    if suffix in DOCUMENT_EXTENSIONS:
+        return "document"
     return "other"
 
 

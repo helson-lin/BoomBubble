@@ -419,6 +419,7 @@ async def create_video_job(
         product_uris = [
             *body.product.assets.images,
             *body.product.assets.videos,
+            *(attachment.uri for attachment in body.product.assets.files),
             *([body.product.assets.logo] if body.product.assets.logo else []),
         ]
         await ensure_uris_access(session, product_uris, user)
@@ -612,6 +613,31 @@ async def stream_agent_message(
     job_project_id = job.project_id
     job_trace_id = str(job.trace_id or "")
     job_product_brief = dict(job.product_brief or {})
+    if body.reference_images or body.attachments:
+        attachment_uris = [
+            *body.reference_images,
+            *(attachment.uri for attachment in body.attachments),
+        ]
+        await ensure_uris_access(session, attachment_uris, user)
+        assets = dict(job_product_brief.get("assets") or {})
+        images = [str(item) for item in assets.get("images") or [] if str(item)]
+        for uri in body.reference_images:
+            if uri not in images:
+                images.append(uri)
+        files = [
+            dict(item)
+            for item in assets.get("files") or []
+            if isinstance(item, dict) and item.get("uri")
+        ]
+        known_file_uris = {str(item["uri"]) for item in files}
+        for attachment in body.attachments:
+            if attachment.uri not in known_file_uris:
+                files.append(attachment.model_dump(mode="json"))
+                known_file_uris.add(attachment.uri)
+        assets.update({"images": images[:9], "files": files[:10]})
+        job_product_brief = {**job_product_brief, "assets": assets}
+        job.product_brief = job_product_brief
+        await session.commit()
     conversation = await _project_conversation(
         session,
         project_id=job_project_id,
@@ -773,6 +799,13 @@ async def stream_agent_message(
         yield f"data: {json.dumps(session_event, ensure_ascii=False)}\n\n"
 
         try:
+            attachment_files = (product_brief.get("assets") or {}).get("files") or []
+            if attachment_files:
+                from boombuble.agents.attachment_context import load_attachment_context
+
+                product_brief["attachment_context"] = await load_attachment_context(
+                    attachment_files
+                )
             settings = get_settings()
             runtime = ReactAgentRuntime(
                 job_id=jid,

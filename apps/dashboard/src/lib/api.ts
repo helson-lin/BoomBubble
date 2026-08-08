@@ -72,7 +72,11 @@ export interface CreateJobPayload {
     selling_points?: string[]
     evidence_points?: string[]
     promo?: { discount_text?: string; cta?: string }
-    assets?: { images?: string[]; logo?: string }
+    assets?: {
+      images?: string[]
+      files?: Array<{ uri: string; name: string; mime_type: string }>
+      logo?: string
+    }
     brand?: { tone?: string; colors?: string[]; name?: string }
     platform?: string
     duration_sec?: number
@@ -267,10 +271,20 @@ export interface AgentLlmSelection {
   model: string
 }
 
+export interface AgentAttachment {
+  uri: string
+  url: string
+  name: string
+  mime_type: string
+  kind: "image" | "document"
+}
+
 export interface AgentStreamOptions {
   signal?: AbortSignal
   firstEventTimeoutMs?: number
   idleTimeoutMs?: number
+  referenceImages?: string[]
+  attachments?: AgentAttachment[]
 }
 
 export interface MediaChannelItem {
@@ -562,6 +576,18 @@ export async function streamAgentMessage(
           ? {
               llm_provider: llmSelection.provider,
               llm_model: llmSelection.model,
+            }
+          : {}),
+        ...(options?.referenceImages?.length
+          ? { reference_images: options.referenceImages }
+          : {}),
+        ...(options?.attachments?.length
+          ? {
+              attachments: options.attachments.map(({ uri, name, mime_type }) => ({
+                uri,
+                name,
+                mime_type,
+              })),
             }
           : {}),
       }),
@@ -921,6 +947,29 @@ export async function uploadProductImages(files: FileList | File[]) {
     /** Consumable URLs (CDN / API proxy) for LLM / Agent / external APIs. */
     urls: string[]
     count: number
+  }>
+}
+
+export async function uploadAgentAttachments(
+  files: FileList | File[],
+  projectId?: string,
+) {
+  const form = new FormData()
+  for (const file of Array.from(files)) form.append("files", file)
+  if (projectId) form.append("project_id", projectId)
+  const res = await fetch("/api/v1/uploads/attachments", {
+    method: "POST",
+    body: form,
+    credentials: "include",
+  })
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("boombuble:auth-required"))
+  }
+  if (!res.ok) throw new Error(await responseErrorMessage(res))
+  return res.json() as Promise<{
+    items: AgentAttachment[]
+    count: number
+    storage: string
   }>
 }
 

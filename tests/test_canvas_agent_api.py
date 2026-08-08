@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -155,6 +155,64 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
     agent_run = session.add.call_args.args[0]
     assert agent_run.provider == "deepseek"
     assert agent_run.model == "deepseek-reasoner"
+    await response.body_iterator.aclose()
+
+
+async def test_agent_stream_persists_authorized_attachments_on_project(monkeypatch):
+    project_id = uuid.uuid4()
+    conversation = SimpleNamespace(id=uuid.uuid4(), project_id=project_id)
+    job = SimpleNamespace(
+        meta={"work_mode": "free"},
+        project_id=project_id,
+        trace_id=str(uuid.uuid4()),
+        product_brief={"assets": {"images": []}},
+    )
+    session = SimpleNamespace(commit=AsyncMock())
+    authorize_uris = AsyncMock()
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
+    monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(routes_jobs, "ensure_uris_access", authorize_uris)
+    monkeypatch.setattr(
+        routes_jobs,
+        "_project_conversation",
+        AsyncMock(return_value=conversation),
+    )
+
+    response = await routes_jobs.stream_agent_message(
+        str(uuid.uuid4()),
+        AgentMessageRequest(
+            message="读取附件",
+            reference_images=["file:///uploads/reference.png"],
+            attachments=[
+                {
+                    "uri": "file:///uploads/brief.md",
+                    "name": "brief.md",
+                    "mime_type": "text/markdown",
+                }
+            ],
+        ),
+        SimpleNamespace(),
+        session,
+        _user(),
+    )
+
+    assert isinstance(response, StreamingResponse)
+    authorize_uris.assert_awaited_once_with(
+        session,
+        ["file:///uploads/reference.png", "file:///uploads/brief.md"],
+        ANY,
+    )
+    assert job.product_brief["assets"] == {
+        "images": ["file:///uploads/reference.png"],
+        "files": [
+            {
+                "uri": "file:///uploads/brief.md",
+                "name": "brief.md",
+                "mime_type": "text/markdown",
+            }
+        ],
+    }
+    session.commit.assert_awaited_once()
     await response.body_iterator.aclose()
 
 

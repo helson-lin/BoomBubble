@@ -41,6 +41,12 @@ def _guess_media_type(path: Path) -> str:
         ".webp": "image/webp",
         ".gif": "image/gif",
         ".json": "application/json",
+        ".pdf": "application/pdf",
+        ".html": "text/html",
+        ".htm": "text/html",
+        ".md": "text/markdown",
+        ".markdown": "text/markdown",
+        ".csv": "text/csv",
         ".srt": "application/x-subrip",
         ".txt": "text/plain",
     }.get(ext, "application/octet-stream")

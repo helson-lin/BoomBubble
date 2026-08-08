@@ -7,13 +7,14 @@ import {
   ChevronDown,
   Circle,
   Expand,
+  FileText,
   GripHorizontal,
-  ImagePlus,
   History,
   Loader2,
   Minimize2,
   MessageSquarePlus,
   Minus,
+  Paperclip,
   Square,
   Sparkles,
   Video,
@@ -26,6 +27,7 @@ import { MarkdownText } from "@/components/ui/markdown";
 import { ReferenceStack } from "@/components/ui/reference-stack";
 import { mediaUriUrl } from "@/lib/api";
 import type {
+  AgentAttachment,
   AgentLlmSelection,
   AgentSessionMessage,
   AgentSessionSummary,
@@ -168,6 +170,7 @@ export type ComposerForm = {
   pain_points: string;
   target_audience: string;
   images: string;
+  attachments: AgentAttachment[];
   platform: string;
   style: string;
   template_id: string;
@@ -431,6 +434,9 @@ export function ComposerBar({
     .split("\n")
     .map((s) => s.trim())
     .filter(Boolean);
+  const documentAttachments = form.attachments.filter(
+    (attachment) => attachment.kind === "document",
+  );
   const hasConversation = Boolean(
     messages.length || agentReply || agentQuestions.length || toolCalls.length,
   );
@@ -897,18 +903,20 @@ export function ComposerBar({
               )}
             >
               {/* Attachment previews start at the top-left of the border. */}
-              {(imageList.length > 0 || uploading) && (
-                <div className="flex shrink-0 items-start gap-2 overflow-visible px-2.5 pt-2 pb-1">
+              {(imageList.length > 0 ||
+                documentAttachments.length > 0 ||
+                uploading) && (
+                <div className="flex shrink-0 flex-wrap items-start gap-2 px-2.5 pt-2 pb-1">
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
                     disabled={uploading || busy}
                     className="flex size-9 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 bg-white/[0.04] text-[9px] text-muted-foreground transition hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40"
-                    title="添加参考图"
-                    aria-label="添加参考图"
+                    title="添加附件"
+                    aria-label="添加附件"
                   >
-                    <ImagePlus className="size-3.5 text-primary" />
-                    <span>参考</span>
+                    <Paperclip className="size-3.5 text-primary" />
+                    <span>添加</span>
                   </button>
                   <ReferenceStack
                     size="sm"
@@ -932,6 +940,32 @@ export function ComposerBar({
                       );
                     }}
                   />
+                  {documentAttachments.map((attachment) => (
+                    <div
+                      key={attachment.uri}
+                      className="flex h-9 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] pl-2 pr-1 text-[10px] text-foreground/80"
+                      title={attachment.name}
+                    >
+                      <FileText className="size-3.5 shrink-0 text-primary" />
+                      <span className="min-w-0 truncate">{attachment.name}</span>
+                      <button
+                        type="button"
+                        className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        onClick={() =>
+                          onChange(
+                            "attachments",
+                            form.attachments.filter(
+                              (item) => item.uri !== attachment.uri,
+                            ),
+                          )
+                        }
+                        aria-label={`移除附件 ${attachment.name}`}
+                        title={`移除附件 ${attachment.name}`}
+                      >
+                        <XCircle className="size-3.5" />
+                      </button>
+                    </div>
+                  ))}
                   {imageList.length > 5 && (
                     <span className="self-center text-[10px] text-muted-foreground">
                       +{imageList.length - 5}
@@ -973,7 +1007,7 @@ export function ComposerBar({
                   <input
                     ref={fileRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp,application/pdf,text/html,text/markdown,text/plain,application/json,text/csv,.pdf,.html,.htm,.md,.markdown,.txt,.json,.csv"
                     multiple
                     className="hidden"
                     onChange={(e) => {
@@ -985,11 +1019,11 @@ export function ComposerBar({
                     type="button"
                     onClick={() => fileRef.current?.click()}
                     disabled={uploading || busy}
-                    className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-foreground/90 transition hover:bg-white/8 disabled:opacity-40"
-                    title="添加参考素材"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground/90 transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
+                    title="添加附件（图片、PDF、HTML、Markdown、文本）"
+                    aria-label="添加附件"
                   >
-                    <ImagePlus className="size-3.5 text-primary" />
-                    参考素材
+                    <Paperclip className="size-4 text-primary" />
                   </button>
                   <select
                     aria-label="选择 Agent 模型"

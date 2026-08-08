@@ -269,6 +269,25 @@ const server = http.createServer(async (request, response) => {
     if (request.method === "GET" && path === "/api/v1/video-jobs") {
       return json(response, 200, { projects: [], total: 0 })
     }
+    if (request.method === "POST" && path === "/api/v1/uploads/attachments") {
+      const body = await readBuffer(request)
+      const text = body.toString("latin1")
+      const items = []
+      if (/brief\.md|text\/markdown/i.test(text)) {
+        items.push({
+          uri: "file:///uploads/e2e-brief.md",
+          url: "/api/v1/media?uri=file%3A%2F%2F%2Fuploads%2Fe2e-brief.md",
+          kind: "document",
+          mime_type: "text/markdown",
+          name: "brief.md",
+        })
+      }
+      return json(response, 200, {
+        items,
+        count: items.length,
+        storage: "local",
+      })
+    }
     if (request.method === "POST" && path === "/api/v1/uploads/media") {
       const body = await readBuffer(request)
       const text = body.toString("latin1")

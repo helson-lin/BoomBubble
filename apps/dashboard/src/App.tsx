@@ -131,6 +131,7 @@ import {
   extractVideoKeyframes,
   saveFreeGraph,
   streamAgentMessage,
+  uploadAgentAttachments,
   uploadProductImages,
   uploadCanvasMedia,
   type AgentLlmSelection,
@@ -486,6 +487,7 @@ const DEFAULT_FORM: ComposerForm = {
   pain_points: "",
   target_audience: "",
   images: "",
+  attachments: [],
   platform: "",
   style: "",
   template_id: "",
@@ -3307,12 +3309,31 @@ function DashboardShell() {
     setUploading(true);
     setError(null);
     try {
-      const res = await uploadProductImages(files);
-      const uris = (res.uris || []) as string[];
-      if (uris.length) {
+      const res = await uploadAgentAttachments(files, job?.project_id);
+      const imageUris = res.items
+        .filter((item) => item.kind === "image")
+        .map((item) => item.uri);
+      const documents = res.items.filter((item) => item.kind === "document");
+      if (imageUris.length || documents.length) {
         setForm((prev) => {
           const cur = lines(prev.images);
-          return { ...prev, images: [...cur, ...uris].join("\n") };
+          const knownImages = new Set(cur);
+          const knownDocuments = new Set(
+            prev.attachments.map((attachment) => attachment.uri),
+          );
+          return {
+            ...prev,
+            images: [
+              ...cur,
+              ...imageUris.filter((uri) => !knownImages.has(uri)),
+            ].join("\n"),
+            attachments: [
+              ...prev.attachments,
+              ...documents.filter(
+                (attachment) => !knownDocuments.has(attachment.uri),
+              ),
+            ],
+          };
         });
         void refreshAssets();
       }
@@ -3457,6 +3478,7 @@ function DashboardShell() {
         const hasProjectContext = Boolean(
           form.product_name.trim() ||
           form.images.trim() ||
+          form.attachments.length > 0 ||
           form.selling_points.trim(),
         );
         const created = await createVideoJob({
@@ -3468,7 +3490,14 @@ function DashboardShell() {
                   selling_points: lines(form.selling_points),
                   pain_points: lines(form.pain_points),
                   target_audience: lines(form.target_audience),
-                  assets: { images: lines(form.images) },
+                  assets: {
+                    images: lines(form.images),
+                    files: form.attachments.map(({ uri, name, mime_type }) => ({
+                      uri,
+                      name,
+                      mime_type,
+                    })),
+                  },
                   platform: form.platform.trim() || undefined,
                   style: form.template_id || form.style || undefined,
                   image_model: form.image_model || undefined,
@@ -3587,7 +3616,11 @@ function DashboardShell() {
           }
         },
         agentLlmSelection || undefined,
-        { signal: streamController.signal },
+        {
+          signal: streamController.signal,
+          referenceImages: lines(form.images),
+          attachments: form.attachments,
+        },
       );
       await refreshJob(targetJobId);
       await loadAgentSessions(targetJobId, streamedSessionId);

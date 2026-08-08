@@ -16,9 +16,16 @@ class BrandInfo(BaseModel):
     name: str | None = None
 
 
+class ProductAttachment(BaseModel):
+    uri: str = Field(min_length=1, max_length=2048)
+    name: str = Field(min_length=1, max_length=240)
+    mime_type: str = Field(min_length=1, max_length=120)
+
+
 class ProductAssets(BaseModel):
     images: list[str] = Field(default_factory=list, min_length=0)
     videos: list[str] = Field(default_factory=list)
+    files: list[ProductAttachment] = Field(default_factory=list, max_length=10)
     logo: str | None = None
 
 

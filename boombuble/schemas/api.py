@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from boombuble.schemas.enums import ArtifactType, JobStatus, TaskStatus
-from boombuble.schemas.product import ProductBrief
+from boombuble.schemas.product import ProductAttachment, ProductBrief
 
 
 class CreateVideoJobRequest(BaseModel):
@@ -55,6 +55,8 @@ class AgentMessageRequest(BaseModel):
         pattern="^(volcengine|tencent|newapi|minimax|deepseek|openai_compatible)$",
     )
     llm_model: str | None = Field(default=None, min_length=1, max_length=240)
+    reference_images: list[str] = Field(default_factory=list, max_length=9)
+    attachments: list[ProductAttachment] = Field(default_factory=list, max_length=10)
 
 
 class AgentSessionMessage(BaseModel):

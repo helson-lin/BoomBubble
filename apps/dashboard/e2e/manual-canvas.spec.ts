@@ -222,6 +222,43 @@ test("Agent uses a configured LLM model selected in the composer", async ({
   await expect(modelSelect).toHaveValue("deepseek\u001fdeepseek-reasoner")
 })
 
+test("Agent accepts document attachments and sends them as project context", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+
+  await expect(page.getByRole("button", { name: "添加附件" })).toBeVisible()
+  await page.locator('input[type="file"][accept*=".md"]').setInputFiles({
+    name: "brief.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# 产品说明\n突出全天续航与轻量设计"),
+  })
+  await expect(page.getByText("brief.md", { exact: true })).toBeVisible()
+
+  await page.getByPlaceholder(/描述你想完成的任务/).fill("根据附件整理产品卖点")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+  await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  const state = await stateResponse.json()
+  expect(state.createPayloads[0].product.assets.files).toEqual([
+    {
+      uri: "file:///uploads/e2e-brief.md",
+      name: "brief.md",
+      mime_type: "text/markdown",
+    },
+  ])
+  expect(state.agentMessages[0].attachments).toEqual([
+    {
+      uri: "file:///uploads/e2e-brief.md",
+      name: "brief.md",
+      mime_type: "text/markdown",
+    },
+  ])
+})
+
 test("a stalled Agent turn can be stopped and the composer recovers", async ({
   page,
   request,
