@@ -440,12 +440,12 @@ async def run_gen_video(
     text = apply_style_lock(text, effective_style_lock)
     camera = camera_control_from_node(camera_control)
     text = apply_camera_control(text, camera)
-    from boombuble.media.model_catalog import TENCENT_VIDEO_MODELS, VIDEO_MODELS
-
-    model_spec = next(
-        (item for item in [*VIDEO_MODELS, *TENCENT_VIDEO_MODELS] if item["id"] == model),
-        None,
+    from boombuble.media.model_catalog import (
+        get_video_model_spec,
+        validate_video_parameters,
     )
+
+    model_spec = get_video_model_spec(model, provider)
     max_references = int((model_spec or {}).get("max_reference_images") or 1)
     unique_uris = list(dict.fromkeys(uri for uri in parent_uris if uri))
     if required_reference_count > max_references:
@@ -478,11 +478,30 @@ async def run_gen_video(
 
     storage = get_storage()
     ratio = (aspect_ratio or settings.volc_video_ratio or "9:16").strip().replace("：", ":")
-    dur = int(duration_sec or settings.volc_video_duration_sec)
-    dur = max(
-        int((model_spec or {}).get("duration_min") or 4),
-        min(int((model_spec or {}).get("duration_max") or 15), dur),
+    dur = int(
+        duration_sec
+        or (model_spec or {}).get("default_duration")
+        or settings.volc_video_duration_sec
     )
+    selected_resolution = resolution or (
+        str(
+            (model_spec or {}).get("default_resolution")
+            or (model_spec or {}).get("resolutions", [""])[0]
+        )
+        if (model_spec or {}).get("resolutions")
+        else settings.volc_video_resolution
+    )
+    constraint = validate_video_parameters(
+        model_id=model,
+        provider=provider,
+        duration=dur,
+        resolution=selected_resolution,
+        aspect_ratio=ratio,
+    )
+    if constraint:
+        raise ValueError(
+            f"video_model_constraint: {constraint['message']}"
+        )
 
     artifacts: list[dict[str, Any]] = []
     clips: list[dict[str, Any]] = []
@@ -498,7 +517,7 @@ async def run_gen_video(
                 prompt=text,
                 duration=dur,
                 ratio=ratio,
-                resolution=resolution or settings.volc_video_resolution,
+                resolution=selected_resolution,
                 generate_audio=True,
                 model=model,
                 mode=mode,

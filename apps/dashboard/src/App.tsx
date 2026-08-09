@@ -91,6 +91,7 @@ import {
   type FreeNode,
   type FreeNodeKind,
 } from "@/lib/freeCanvas";
+import { preferredVideoParameters } from "@/lib/videoModelCapabilities";
 import { resolveCanvasPorts } from "@/lib/canvasPorts";
 import { AppSidebar, type NavKey } from "@/components/shell/AppSidebar";
 import { AssetsPanel } from "@/components/shell/AssetsPanel";
@@ -1841,6 +1842,10 @@ function DashboardShell() {
         videoModel: form.video_model,
         imageProvider: imageChannelOptions[0]?.id,
         videoProvider: videoChannelOptions[0]?.id,
+        ...preferredVideoParameters(
+          videoModelOptions.find((model) => model.id === form.video_model) ||
+            videoModelOptions[0],
+        ),
       },
     );
     setFreeNodes((prev) => [...prev, n]);
@@ -1869,6 +1874,10 @@ function DashboardShell() {
         videoModel: form.video_model,
         imageProvider: imageChannelOptions[0]?.id,
         videoProvider: videoChannelOptions[0]?.id,
+        ...preferredVideoParameters(
+          videoModelOptions.find((model) => model.id === form.video_model) ||
+            videoModelOptions[0],
+        ),
       },
     );
     setFreeNodes((nodes) => [...nodes, created.node]);
@@ -2154,6 +2163,10 @@ function DashboardShell() {
         videoModel: form.video_model,
         imageProvider: imageChannelOptions[0]?.id,
         videoProvider: videoChannelOptions[0]?.id,
+        ...preferredVideoParameters(
+          videoModelOptions.find((model) => model.id === form.video_model) ||
+            videoModelOptions[0],
+        ),
       },
     );
     setFreeNodes((prev) => [...prev, n]);
@@ -3398,6 +3411,10 @@ function DashboardShell() {
         videoModel: form.video_model,
         imageProvider: imageChannelOptions[0]?.id,
         videoProvider: videoChannelOptions[0]?.id,
+        ...preferredVideoParameters(
+          videoModelOptions.find((model) => model.id === form.video_model) ||
+            videoModelOptions[0],
+        ),
       },
     );
     const node: FreeNode = {

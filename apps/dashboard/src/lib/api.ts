@@ -234,8 +234,16 @@ export interface MediaModelItem {
   is_default?: boolean
   duration_min?: number
   duration_max?: number
+  /** Exact durations supported by this model. */
+  duration_options?: number[]
+  default_duration?: number
   /** Image: supported pixel sizes e.g. "1440x2560" */
   resolutions?: string[]
+  default_resolution?: string
+  /** Exact duration choices for each video resolution. */
+  resolution_duration_options?: Record<string, number[]>
+  /** Empty means the current generation mode follows its reference image. */
+  aspect_ratios?: string[]
   /** Video: supported i2v modes e.g. "first_frame" | "last_frame" */
   modes?: string[]
   /** Whether this image/video model accepts reference images. */

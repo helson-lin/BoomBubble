@@ -195,21 +195,34 @@ class MiniMaxClient:
         image_url = image_url or next((item for item in (image_urls or []) if item), None)
         if not image_url:
             raise ValueError("MiniMax image-to-video requires a reference image")
+        use_model = model or self.video_model
+        selected_resolution = resolution or "768P"
+        from boombuble.media.model_catalog import validate_video_parameters
+
+        constraint = validate_video_parameters(
+            model_id=use_model,
+            provider="minimax",
+            duration=int(duration or 6),
+            resolution=selected_resolution,
+        )
+        if constraint:
+            raise ValueError(f"video_model_constraint: {constraint['message']}")
         data = await self._request(
             "POST",
             "/v1/video_generation",
             json_body={
-                "model": model or self.video_model,
+                "model": use_model,
                 "first_frame_image": image_url,
                 "prompt": prompt,
-                "duration": max(6, min(10, int(duration or 6))),
+                "duration": int(duration or 6),
+                "resolution": selected_resolution,
                 "prompt_optimizer": False,
             },
         )
         task_id = data.get("task_id") or (data.get("data") or {}).get("task_id")
         if not task_id:
             raise RuntimeError(f"MiniMax video task missing task_id: {data}")
-        return await self.wait_video(str(task_id), model=model)
+        return await self.wait_video(str(task_id), model=use_model)
 
     async def wait_video(
         self,

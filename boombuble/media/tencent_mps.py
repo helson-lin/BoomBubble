@@ -105,13 +105,6 @@ class TencentMpsVideoClient:
             "腾讯云 MPS 视频需要可公网访问的参考图 URL；请为对象存储配置公开 CDN 域名后重试"
         )
 
-    @staticmethod
-    def _duration(model: str, duration: int) -> int:
-        if model == "minimax-video-v2.3":
-            return 6
-        upper = 16 if model == "vidu-video-q3" else 15
-        return max(3, min(upper, int(duration or 5)))
-
     async def generate_i2v(
         self,
         *,
@@ -139,18 +132,37 @@ class TencentMpsVideoClient:
             raise ValueError("Tencent MPS image-to-video requires a reference image")
         references = [self._public_reference(item) for item in references]
 
+        from boombuble.media.model_catalog import (
+            get_video_model_spec,
+            validate_video_parameters,
+        )
+
+        selected_duration = int(duration or 5)
+        selected_resolution = (resolution or "720P").upper()
+        constraint = validate_video_parameters(
+            model_id=use_model,
+            provider="tencent",
+            duration=selected_duration,
+            resolution=selected_resolution,
+            aspect_ratio=ratio,
+        )
+        if constraint:
+            raise ValueError(f"video_model_constraint: {constraint['message']}")
+        model_spec = get_video_model_spec(use_model, "tencent") or {}
+
         body: dict[str, Any] = {
             "ModelName": model_name,
             "ModelVersion": model_version,
             "Prompt": prompt,
             "ImageUrl": references[0],
-            "Duration": self._duration(use_model, duration),
+            "Duration": selected_duration,
             "ExtraParameters": {
                 "EnableAudio": bool(generate_audio),
-                "Resolution": (resolution or "720P").upper(),
-                "AspectRatio": ratio.replace("：", ":"),
+                "Resolution": selected_resolution,
             },
         }
+        if model_spec.get("aspect_ratios"):
+            body["ExtraParameters"]["AspectRatio"] = ratio.replace("：", ":")
         if use_model == "vidu-video-q3" and mode == "reference":
             body.pop("ImageUrl", None)
             body["ImageInfos"] = [

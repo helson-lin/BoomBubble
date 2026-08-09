@@ -19,6 +19,18 @@ from boombuble.provider_config import (
 
 Kind = Literal["image", "video"]
 PROCESSING_KINDS = ("remove_background", "outpaint", "upscale", "inpaint")
+COMMON_VIDEO_ASPECT_RATIOS = [
+    "16:9",
+    "9:16",
+    "1:1",
+    "4:3",
+    "3:4",
+    "21:9",
+]
+
+
+def _duration_map(resolutions: list[str], durations: list[int]) -> dict[str, list[int]]:
+    return {resolution: list(durations) for resolution in resolutions}
 
 MEDIA_CHANNELS: dict[str, dict[str, dict[str, Any]]] = {
     "image": {
@@ -183,10 +195,17 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "label": "Seedance 2.0 Mini",
         "family": "seedance",
         "tier": "mini",
-        "best_for": "默认图生视频 · 4–15s",
+        "best_for": "高频图生视频 · 4–15s",
         "duration_min": 4,
         "duration_max": 15,
-        "resolutions": ["720p", "1080p"],
+        "duration_options": list(range(4, 16)),
+        "default_duration": 5,
+        "resolutions": ["480p", "720p"],
+        "default_resolution": "720p",
+        "resolution_duration_options": _duration_map(
+            ["480p", "720p"], list(range(4, 16))
+        ),
+        "aspect_ratios": COMMON_VIDEO_ASPECT_RATIOS,
         "modes": ["first_frame", "last_frame", "reference"],
         "supports_reference_images": True,
         "max_reference_images": 9,
@@ -197,10 +216,17 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "family": "seedance",
         "tier": "pro",
         "best_for": "更高画质（需控制台已开通）",
-        "duration_min": 4,
+        "duration_min": 2,
         "duration_max": 12,
-        "resolutions": ["720p", "1080p"],
-        "modes": ["first_frame", "last_frame", "reference"],
+        "duration_options": list(range(2, 13)),
+        "default_duration": 5,
+        "resolutions": ["480p", "720p", "1080p"],
+        "default_resolution": "720p",
+        "resolution_duration_options": _duration_map(
+            ["480p", "720p", "1080p"], list(range(2, 13))
+        ),
+        "aspect_ratios": [*COMMON_VIDEO_ASPECT_RATIOS, "adaptive"],
+        "modes": ["first_frame", "last_frame"],
         "supports_reference_images": True,
         "max_reference_images": 1,
     },
@@ -210,10 +236,17 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "family": "seedance",
         "tier": "legacy",
         "best_for": "旧版兼容",
-        "duration_min": 5,
-        "duration_max": 10,
-        "resolutions": ["720p"],
-        "modes": ["first_frame"],
+        "duration_min": 2,
+        "duration_max": 12,
+        "duration_options": list(range(2, 13)),
+        "default_duration": 5,
+        "resolutions": ["480p", "720p", "1080p"],
+        "default_resolution": "720p",
+        "resolution_duration_options": _duration_map(
+            ["480p", "720p", "1080p"], list(range(2, 13))
+        ),
+        "aspect_ratios": COMMON_VIDEO_ASPECT_RATIOS,
+        "modes": ["first_frame", "last_frame"],
         "supports_reference_images": True,
         "max_reference_images": 1,
     },
@@ -257,7 +290,16 @@ TENCENT_VIDEO_MODELS: list[dict[str, Any]] = [
         "provider": "tencent",
         "duration_min": 3,
         "duration_max": 15,
+        "duration_options": list(range(3, 16)),
+        "default_duration": 5,
         "resolutions": ["720P", "1080P", "4K"],
+        "default_resolution": "720P",
+        "resolution_duration_options": _duration_map(
+            ["720P", "1080P", "4K"], list(range(3, 16))
+        ),
+        # Tencent's AspectRatio field is text-to-video only for Kling. This
+        # application currently executes Kling with a first/last frame.
+        "aspect_ratios": [],
         "modes": ["first_frame", "last_frame"],
         "supports_reference_images": True,
         "max_reference_images": 2,
@@ -270,8 +312,13 @@ TENCENT_VIDEO_MODELS: list[dict[str, Any]] = [
         "best_for": "6 秒文生视频与图生视频",
         "provider": "tencent",
         "duration_min": 6,
-        "duration_max": 6,
+        "duration_max": 10,
+        "duration_options": [6, 10],
+        "default_duration": 6,
         "resolutions": ["768P", "1080P"],
+        "default_resolution": "768P",
+        "resolution_duration_options": {"768P": [6, 10], "1080P": [6]},
+        "aspect_ratios": [],
         "modes": ["first_frame"],
         "supports_reference_images": True,
         "max_reference_images": 1,
@@ -281,16 +328,158 @@ TENCENT_VIDEO_MODELS: list[dict[str, Any]] = [
         "label": "Vidu Video Q3",
         "family": "vidu",
         "tier": "reference",
-        "best_for": "多主体参考与最长 16 秒音画视频",
+        "best_for": "多主体参考与音画视频",
         "provider": "tencent",
-        "duration_min": 3,
-        "duration_max": 16,
-        "resolutions": ["540P", "720P", "1080P"],
+        "duration_min": 1,
+        "duration_max": 10,
+        "duration_options": list(range(1, 11)),
+        "default_duration": 5,
+        "resolutions": ["720P", "1080P"],
+        "default_resolution": "720P",
+        "resolution_duration_options": _duration_map(
+            ["720P", "1080P"], list(range(1, 11))
+        ),
+        "aspect_ratios": ["16:9", "9:16", "1:1"],
         "modes": ["reference"],
         "supports_reference_images": True,
         "max_reference_images": 7,
     },
 ]
+
+
+MINIMAX_VIDEO_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "MiniMax-Hailuo-2.3",
+        "label": "MiniMax Hailuo 2.3",
+        "family": "hailuo",
+        "tier": "quality",
+        "best_for": "高质量文生/图生视频",
+        "provider": "minimax",
+        "duration_min": 6,
+        "duration_max": 10,
+        "duration_options": [6, 10],
+        "default_duration": 6,
+        "resolutions": ["768P", "1080P"],
+        "default_resolution": "768P",
+        "resolution_duration_options": {"768P": [6, 10], "1080P": [6]},
+        "aspect_ratios": [],
+        "modes": ["first_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
+    },
+    {
+        "id": "MiniMax-Hailuo-2.3-Fast",
+        "label": "MiniMax Hailuo 2.3 Fast",
+        "family": "hailuo",
+        "tier": "fast",
+        "best_for": "高性价比图生视频",
+        "provider": "minimax",
+        "duration_min": 6,
+        "duration_max": 10,
+        "duration_options": [6, 10],
+        "default_duration": 6,
+        "resolutions": ["768P", "1080P"],
+        "default_resolution": "768P",
+        "resolution_duration_options": {"768P": [6, 10], "1080P": [6]},
+        "aspect_ratios": [],
+        "modes": ["first_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
+    },
+    {
+        "id": "MiniMax-Hailuo-02",
+        "label": "MiniMax Hailuo 02",
+        "family": "hailuo",
+        "tier": "legacy",
+        "best_for": "兼容 512P 图生视频",
+        "provider": "minimax",
+        "duration_min": 6,
+        "duration_max": 10,
+        "duration_options": [6, 10],
+        "default_duration": 6,
+        "resolutions": ["512P", "768P", "1080P"],
+        "default_resolution": "768P",
+        "resolution_duration_options": {
+            "512P": [6, 10],
+            "768P": [6, 10],
+            "1080P": [6],
+        },
+        "aspect_ratios": [],
+        "modes": ["first_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
+    },
+]
+
+
+def get_video_model_spec(
+    model_id: str | None, provider: str | None = None
+) -> dict[str, Any] | None:
+    """Return the authoritative capability row for a known video model."""
+
+    model = str(model_id or "").strip()
+    selected_provider = str(provider or "").strip().lower()
+    catalogs = [*VIDEO_MODELS, *TENCENT_VIDEO_MODELS, *MINIMAX_VIDEO_MODELS]
+    return next(
+        (
+            dict(item)
+            for item in catalogs
+            if item["id"].lower() == model.lower()
+            and (
+                not selected_provider
+                or str(item.get("provider") or "volcengine") == selected_provider
+            )
+        ),
+        None,
+    )
+
+
+def validate_video_parameters(
+    *,
+    model_id: str | None,
+    provider: str | None = None,
+    duration: int | None = None,
+    resolution: str | None = None,
+    aspect_ratio: str | None = None,
+) -> dict[str, Any] | None:
+    """Validate a known model without constraining administrator-defined models."""
+
+    spec = get_video_model_spec(model_id, provider)
+    if spec is None:
+        return None
+    durations = [int(item) for item in spec.get("duration_options") or []]
+    resolutions = [str(item) for item in spec.get("resolutions") or []]
+    ratio_options = [str(item) for item in spec.get("aspect_ratios") or []]
+    selected_resolution = str(resolution or "").strip()
+    selected_ratio = str(aspect_ratio or "").strip().replace("：", ":")
+    selected_duration = int(duration) if duration is not None else None
+    problems: list[str] = []
+    if selected_resolution and resolutions and selected_resolution not in resolutions:
+        problems.append(f"分辨率仅支持 {', '.join(resolutions)}")
+    if selected_duration is not None and durations and selected_duration not in durations:
+        problems.append(f"单段时长仅支持 {', '.join(f'{item}s' for item in durations)}")
+    resolution_durations = spec.get("resolution_duration_options") or {}
+    allowed_for_resolution = resolution_durations.get(selected_resolution) or []
+    if (
+        selected_resolution
+        and selected_duration is not None
+        and allowed_for_resolution
+        and selected_duration not in allowed_for_resolution
+    ):
+        problems.append(
+            f"{selected_resolution} 仅支持 "
+            + ", ".join(f"{item}s" for item in allowed_for_resolution)
+        )
+    if selected_ratio and ratio_options and selected_ratio not in ratio_options:
+        problems.append(f"比例仅支持 {', '.join(ratio_options)}")
+    if not problems:
+        return None
+    return {
+        "error": "video_model_constraint",
+        "message": f"{spec.get('label') or spec['id']} 参数不符合模型要求：{'；'.join(problems)}",
+        "model": spec["id"],
+        "capabilities": spec,
+    }
 
 
 def list_image_models() -> list[dict[str, Any]]:
@@ -494,23 +683,36 @@ def list_video_models() -> list[dict[str, Any]]:
         or s.minimax_video_model
     )
     if _channel_configured("minimax", kind="video"):
+        minimax_spec = next(
+            (item for item in MINIMAX_VIDEO_MODELS if item["id"] == minimax_model),
+            {},
+        )
         out.append(
             {
+                **minimax_spec,
                 "id": minimax_model,
-                "label": "MiniMax Hailuo",
-                "family": "hailuo",
-                "tier": "channel",
-                "best_for": "MiniMax 图生视频",
+                "label": minimax_spec.get("label") or "MiniMax Hailuo",
+                "family": minimax_spec.get("family") or "hailuo",
+                "tier": minimax_spec.get("tier") or "channel",
+                "best_for": minimax_spec.get("best_for") or "MiniMax 图生视频",
                 "provider": "minimax",
                 "is_default": (
                     default_provider == "minimax" and minimax_model == default
                 ),
-                "duration_min": 6,
-                "duration_max": 10,
-                "resolutions": ["768P", "1080P"],
-                "modes": ["first_frame"],
-                "supports_reference_images": True,
-                "max_reference_images": 1,
+                "duration_min": minimax_spec.get("duration_min", 6),
+                "duration_max": minimax_spec.get("duration_max", 10),
+                "duration_options": minimax_spec.get("duration_options", [6, 10]),
+                "resolutions": minimax_spec.get("resolutions", ["768P", "1080P"]),
+                "resolution_duration_options": minimax_spec.get(
+                    "resolution_duration_options",
+                    {"768P": [6, 10], "1080P": [6]},
+                ),
+                "aspect_ratios": minimax_spec.get("aspect_ratios", []),
+                "modes": minimax_spec.get("modes", ["first_frame"]),
+                "supports_reference_images": minimax_spec.get(
+                    "supports_reference_images", True
+                ),
+                "max_reference_images": minimax_spec.get("max_reference_images", 1),
             }
         )
         minimax_config = effective_config("minimax", "video")
@@ -519,23 +721,44 @@ def list_video_models() -> list[dict[str, Any]]:
                 row["id"] == custom_model and row.get("provider") == "minimax"
                 for row in out
             ):
+                spec = next(
+                    (
+                        item
+                        for item in MINIMAX_VIDEO_MODELS
+                        if item["id"] == custom_model
+                    ),
+                    {},
+                )
                 out.append(
                     {
+                        **spec,
                         "id": custom_model,
-                        "label": custom_model,
-                        "family": "hailuo",
-                        "tier": "channel",
-                        "best_for": "MiniMax 管理员配置",
+                        "label": spec.get("label") or custom_model,
+                        "family": spec.get("family") or "hailuo",
+                        "tier": spec.get("tier") or "channel",
+                        "best_for": spec.get("best_for") or "MiniMax 管理员配置",
                         "provider": "minimax",
                         "is_default": (
                             default_provider == "minimax" and custom_model == default
                         ),
-                        "duration_min": 6,
-                        "duration_max": 10,
-                        "resolutions": ["768P", "1080P"],
-                        "modes": ["first_frame"],
-                        "supports_reference_images": True,
-                        "max_reference_images": 1,
+                        "duration_min": spec.get("duration_min", 6),
+                        "duration_max": spec.get("duration_max", 10),
+                        "duration_options": spec.get("duration_options", [6, 10]),
+                        "resolutions": spec.get(
+                            "resolutions", ["768P", "1080P"]
+                        ),
+                        "resolution_duration_options": spec.get(
+                            "resolution_duration_options",
+                            {"768P": [6, 10], "1080P": [6]},
+                        ),
+                        "aspect_ratios": spec.get("aspect_ratios", []),
+                        "modes": spec.get("modes", ["first_frame"]),
+                        "supports_reference_images": spec.get(
+                            "supports_reference_images", True
+                        ),
+                        "max_reference_images": spec.get(
+                            "max_reference_images", 1
+                        ),
                     }
                 )
     tencent_config = effective_config("tencent", "video")

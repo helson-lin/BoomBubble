@@ -88,6 +88,38 @@ def test_react_decision_normalizes_excess_clarifying_options():
     ]
 
 
+async def test_agent_rejects_single_video_node_longer_than_model_limit():
+    job = _canvas_job([])
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-video-constraints",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成 60 秒视频"}],
+        job_meta=job.meta,
+        session=session,
+    )
+
+    output, artifacts = await runtime._execute(
+        "canvas_add_node",
+        {
+            "kind": "gen_video",
+            "model": "doubao-seedance-2-0-mini-260615",
+            "model_provider": "volcengine",
+            "duration_sec": 60,
+            "video_resolution": "720p",
+            "aspect_ratio": "9:16",
+        },
+    )
+
+    assert output["ok"] is False
+    assert output["error"] == "video_model_constraint"
+    assert "拆成多个视频节点" in output["instruction"]
+    assert output["nodes"] == []
+    assert artifacts == []
+
+
 async def test_attachment_without_explicit_goal_asks_before_canvas_mutation(monkeypatch):
     chat = AsyncMock()
     monkeypatch.setattr(react_agent, "chat_structured", chat)

@@ -234,15 +234,21 @@ export function isMediaAssetNode(
   return kind === "image_asset" || kind === "video_asset"
 }
 
+export type FreeNodeDefaults = {
+  imageModel?: string
+  videoModel?: string
+  imageProvider?: string
+  videoProvider?: string
+  videoResolution?: string
+  durationSec?: number
+  aspectRatio?: string
+  videoMode?: string
+}
+
 export function createFreeNode(
   kind: FreeNodeKind,
   pos: { x: number; y: number },
-  defaults?: {
-    imageModel?: string
-    videoModel?: string
-    imageProvider?: string
-    videoProvider?: string
-  },
+  defaults?: FreeNodeDefaults,
 ): FreeNode {
   return {
     id: newFreeNodeId(),
@@ -267,11 +273,18 @@ export function createFreeNode(
     aspectRatio:
       kind === "tts" || kind === "text" || isMediaAssetNode(kind)
         ? undefined
-        : "9:16",
+        : kind === "gen_video"
+          ? defaults && Object.hasOwn(defaults, "aspectRatio")
+            ? defaults.aspectRatio
+            : "9:16"
+          : "9:16",
     imageSize: kind === "gen_image" ? "1440x2560" : undefined,
-    videoResolution: kind === "gen_video" ? "720p" : undefined,
-    videoMode: kind === "gen_video" ? "first_frame" : undefined,
-    durationSec: kind === "gen_video" ? 10 : undefined,
+    videoResolution:
+      kind === "gen_video" ? defaults?.videoResolution || "720p" : undefined,
+    videoMode:
+      kind === "gen_video" ? defaults?.videoMode || "first_frame" : undefined,
+    durationSec:
+      kind === "gen_video" ? defaults?.durationSec || 10 : undefined,
     variantCount: kind === "gen_image" || kind === "gen_video" ? 1 : undefined,
     cameraControl:
       kind === "gen_image" || kind === "gen_video"
@@ -314,12 +327,7 @@ export function createContextNode(
   kind: FreeNodeKind,
   nodes: FreeNode[],
   edges: FreeEdge[],
-  defaults?: {
-    imageModel?: string
-    videoModel?: string
-    imageProvider?: string
-    videoProvider?: string
-  },
+  defaults?: FreeNodeDefaults,
 ): { node: FreeNode; edge: FreeEdge | null } {
   const x = source.x + FREE_NODE_W + 72
   let y = source.y

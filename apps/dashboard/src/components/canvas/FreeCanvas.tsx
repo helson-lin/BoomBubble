@@ -25,7 +25,6 @@ import {
 } from "@/lib/api"
 import {
   ASPECT_OPTIONS,
-  DURATION_OPTIONS,
   FREE_NODE_H,
   FREE_NODE_W,
   canConnect,
@@ -39,6 +38,12 @@ import {
 import { resolveCanvasPorts } from "@/lib/canvasPorts"
 import { cn } from "@/lib/utils"
 import { buildCanvasNodeRunRequest } from "@/lib/canvasExecution"
+import {
+  aspectRatioLabel,
+  preferredVideoParameters,
+  videoAspectRatios,
+  videoDurationOptions,
+} from "@/lib/videoModelCapabilities"
 
 type WireState = { from: string; x: number; y: number }
 type SpawnMenu = {
@@ -266,6 +271,15 @@ function FreeNodeCard({
   const bad = node.status === "failed"
   const Icon = node.kind === "gen_image" ? ImageIcon : Film
   const models = node.kind === "gen_image" ? imageModels : videoModels
+  const selectedVideoModel =
+    node.kind === "gen_video"
+      ? videoModels.find((model) => model.id === node.model) || videoModels[0]
+      : undefined
+  const videoRatios = videoAspectRatios(selectedVideoModel)
+  const videoDurations = videoDurationOptions(
+    selectedVideoModel,
+    node.videoResolution,
+  )
 
   function toggleVideo(e: React.MouseEvent) {
     e.stopPropagation()
@@ -432,7 +446,15 @@ function FreeNodeCard({
         <div className="grid grid-cols-2 gap-1">
           <Select
             value={node.model || models[0]?.id || ""}
-            onChange={(v) => onChange(node.id, { model: v })}
+            onChange={(v) => {
+              const selectedModel = models.find((model) => model.id === v)
+              onChange(node.id, {
+                model: v,
+                ...(node.kind === "gen_video"
+                  ? preferredVideoParameters(selectedModel, node)
+                  : {}),
+              })
+            }}
             options={(models.length
               ? models
               : [{ id: node.model || "", label: node.model || "默认" }]
@@ -440,22 +462,31 @@ function FreeNodeCard({
             title="模型"
             ariaLabel="模型"
           />
-          <Select
-            value={node.aspectRatio || "9:16"}
-            onChange={(v) => onChange(node.id, { aspectRatio: v })}
-            options={ASPECT_OPTIONS.map((a) => ({
-              value: a.id,
-              label: a.label,
-            }))}
-            title="比例"
-            ariaLabel="画面比例"
-          />
+          {(node.kind !== "gen_video" || videoRatios.length > 0) && (
+            <Select
+              value={node.aspectRatio || videoRatios[0] || "9:16"}
+              onChange={(v) => onChange(node.id, { aspectRatio: v })}
+              options={
+                node.kind === "gen_video"
+                  ? videoRatios.map((ratio) => ({
+                      value: ratio,
+                      label: aspectRatioLabel(ratio),
+                    }))
+                  : ASPECT_OPTIONS.map((a) => ({
+                      value: a.id,
+                      label: a.label,
+                    }))
+              }
+              title="比例"
+              ariaLabel="画面比例"
+            />
+          )}
         </div>
         {node.kind === "gen_video" && (
           <Select
             value={String(node.durationSec || 10)}
             onChange={(v) => onChange(node.id, { durationSec: Number(v) })}
-            options={DURATION_OPTIONS.map((d) => ({
+            options={videoDurations.map((d) => ({
               value: String(d),
               label: `${d}s`,
             }))}
@@ -579,6 +610,9 @@ export function FreeCanvas({
     : videoModel
       ? [{ id: videoModel, label: videoModel }]
       : []
+  const defaultVideoParameters = preferredVideoParameters(
+    vidModels.find((model) => model.id === videoModel) || vidModels[0],
+  )
 
   const toCanvas = useCallback((clientX: number, clientY: number) => {
     const el = scrollRef.current
@@ -614,6 +648,7 @@ export function FreeCanvas({
         videoModel,
         imageProvider: imageChannels[0]?.id,
         videoProvider: videoChannels[0]?.id,
+        ...defaultVideoParameters,
       },
     )
     persist({ ...g, nodes: [...g.nodes, n] })
@@ -723,6 +758,7 @@ export function FreeCanvas({
         videoModel,
         imageProvider: imageChannels[0]?.id,
         videoProvider: videoChannels[0]?.id,
+        ...defaultVideoParameters,
       },
     )
     const g = graphRef.current

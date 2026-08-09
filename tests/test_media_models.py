@@ -11,6 +11,7 @@ from boombuble.media.model_catalog import (
     list_video_channels,
     list_video_models,
     validate_llm_selection,
+    validate_video_parameters,
 )
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 
@@ -122,6 +123,46 @@ def test_resolve_video_model_priority():
         product_brief={"video_model": "doubao-seedance-2-0-mini-260615"},
     )
     assert mid == "doubao-seedance-1-5-pro-251215"
+
+
+def test_video_catalog_exposes_official_parameter_combinations():
+    models = {item["id"]: item for item in list_video_models()}
+    seedance = models["doubao-seedance-2-0-mini-260615"]
+    assert seedance["resolutions"] == ["480p", "720p"]
+    assert seedance["duration_options"] == list(range(4, 16))
+    assert seedance["aspect_ratios"] == ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+
+
+def test_video_parameter_validation_rejects_long_clip_and_invalid_combo():
+    too_long = validate_video_parameters(
+        model_id="doubao-seedance-2-0-mini-260615",
+        provider="volcengine",
+        duration=60,
+        resolution="720p",
+        aspect_ratio="9:16",
+    )
+    assert too_long is not None
+    assert too_long["error"] == "video_model_constraint"
+    assert "单段时长" in too_long["message"]
+
+    invalid_minimax_combo = validate_video_parameters(
+        model_id="MiniMax-Hailuo-2.3-Fast",
+        provider="minimax",
+        duration=10,
+        resolution="1080P",
+    )
+    assert invalid_minimax_combo is not None
+    assert "1080P 仅支持 6s" in invalid_minimax_combo["message"]
+
+    assert (
+        validate_video_parameters(
+            model_id="MiniMax-Hailuo-2.3-Fast",
+            provider="minimax",
+            duration=10,
+            resolution="768P",
+        )
+        is None
+    )
 
 
 def test_media_channels_only_include_configured_providers(monkeypatch):

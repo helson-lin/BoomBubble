@@ -245,7 +245,7 @@ async def test_tencent_mps_maps_video_models_and_reference_images(monkeypatch):
             "https://cdn.example/subject-b.jpg",
         ],
         prompt="主体一致的视频",
-        duration=12,
+        duration=10,
         resolution="1080P",
         model="vidu-video-q3",
         mode="reference",
@@ -255,7 +255,7 @@ async def test_tencent_mps_maps_video_models_and_reference_images(monkeypatch):
     create = calls[0][1]
     assert create["ModelName"] == "Vidu"
     assert create["ModelVersion"] == "Q3"
-    assert create["Duration"] == 12
+    assert create["Duration"] == 10
     assert create["ImageInfos"] == [
         {
             "ImageUrl": "https://cdn.example/subject-a.jpg",

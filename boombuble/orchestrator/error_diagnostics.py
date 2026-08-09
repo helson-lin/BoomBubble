@@ -44,7 +44,15 @@ def classify_canvas_error(error: BaseException | str) -> dict[str, Any]:
         "provider_task_id": provider_task_id,
         "technical_message": safe,
     }
-    if _contains(
+    if _contains(safe, "video_model_constraint"):
+        detail = safe.split("video_model_constraint:", 1)[-1].strip()
+        diagnostic.update(
+            error_code="video_parameter_unsupported",
+            error_category="parameter",
+            retryable=False,
+            user_message=detail or "视频参数不符合当前模型支持范围。",
+        )
+    elif _contains(
         safe,
         "429",
         "rate limit",

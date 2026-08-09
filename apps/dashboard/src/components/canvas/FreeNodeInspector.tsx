@@ -30,13 +30,19 @@ import {
   CAMERA_PRESETS,
   cameraSummary,
   DEFAULT_CAMERA_CONTROL,
-  DURATION_OPTIONS,
   fillUgcMasterPrompt,
   type FreeNode,
   type FreeNodeVariant,
 } from "@/lib/freeCanvas";
-import type { TemplateItem } from "@/lib/api";
+import type { MediaModelItem, TemplateItem } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import {
+  aspectRatioLabel,
+  preferredVideoParameters,
+  videoAspectRatios,
+  videoDurationOptions,
+  videoResolutionOptions,
+} from "@/lib/videoModelCapabilities";
 
 export type UgcPresetSlots = {
   productName?: string;
@@ -44,15 +50,7 @@ export type UgcPresetSlots = {
   mainBenefit?: string;
 };
 
-type ModelOption = {
-  id: string;
-  label?: string;
-  provider?: string;
-  resolutions?: string[];
-  modes?: string[];
-  supports_reference_images?: boolean;
-  max_reference_images?: number;
-};
+type ModelOption = MediaModelItem;
 
 type ChannelOption = { id: string; label: string };
 type ProcessingChannelOption = ChannelOption & {
@@ -82,10 +80,16 @@ const DEFAULT_VIDEO_MODES: SelectOption[] = [
 ];
 
 const RES_LABELS: Record<string, string> = {
-  "720p": "1K",
+  "480p": "480p",
+  "720p": "720p",
   "1080p": "1080p",
   "1440p": "2K",
   "2160p": "4K",
+  "512P": "512P",
+  "720P": "720P",
+  "768P": "768P",
+  "1080P": "1080P",
+  "4K": "4K",
 };
 
 const TTS_PROVIDERS: SelectOption[] = [{ value: "tencent", label: "腾讯云" }];
@@ -321,6 +325,16 @@ export function FreeNodeInspector({
     channelModels[0] ??
     undefined;
   const resolutions = currentModel?.resolutions ?? [];
+  const configurableVideoRatios =
+    node.kind === "gen_video" ? videoAspectRatios(currentModel) : [];
+  const availableVideoDurations =
+    node.kind === "gen_video"
+      ? videoDurationOptions(currentModel, node.videoResolution)
+      : [];
+  const availableVideoResolutions =
+    node.kind === "gen_video"
+      ? videoResolutionOptions(currentModel, node.durationSec)
+      : [];
   const modes =
     node.kind === "gen_video"
       ? currentModel?.modes?.length
@@ -438,7 +452,9 @@ export function FreeNodeInspector({
   const specSummary =
     node.kind === "gen_video"
       ? [
-          node.aspectRatio || "9:16",
+          configurableVideoRatios.length
+            ? node.aspectRatio || configurableVideoRatios[0]
+            : "比例跟随参考图",
           RES_LABELS[node.videoResolution || ""] ||
             node.videoResolution ||
             "分辨率",
@@ -510,23 +526,39 @@ export function FreeNodeInspector({
         <div
           className={cn(
             "grid gap-2",
-            node.kind === "gen_video" ? "grid-cols-3" : "grid-cols-2",
+            node.kind === "gen_video" && configurableVideoRatios.length
+              ? "grid-cols-3"
+              : "grid-cols-2",
           )}
         >
-          <label className="min-w-0">
-            <span className="mb-1 block text-[9px] text-muted-foreground">
-              比例
-            </span>
-            <Select
-              value={node.aspectRatio || "9:16"}
-              onChange={(value) => onChange({ aspectRatio: value })}
-              options={ASPECT_OPTIONS.map((item) => ({
-                value: item.id,
-                label: item.label,
-              }))}
-              ariaLabel="画面比例"
-            />
-          </label>
+          {(node.kind === "gen_image" || configurableVideoRatios.length > 0) && (
+            <label className="min-w-0">
+              <span className="mb-1 block text-[9px] text-muted-foreground">
+                比例
+              </span>
+              <Select
+                value={
+                  node.aspectRatio ||
+                  (node.kind === "gen_video"
+                    ? configurableVideoRatios[0]
+                    : "9:16")
+                }
+                onChange={(value) => onChange({ aspectRatio: value })}
+                options={
+                  node.kind === "gen_video"
+                    ? configurableVideoRatios.map((ratio) => ({
+                        value: ratio,
+                        label: aspectRatioLabel(ratio),
+                      }))
+                    : ASPECT_OPTIONS.map((item) => ({
+                        value: item.id,
+                        label: item.label,
+                      }))
+                }
+                ariaLabel="画面比例"
+              />
+            </label>
+          )}
           {node.kind === "gen_image" && resolutions.length > 0 && (
             <label className="min-w-0">
               <span className="mb-1 block text-[9px] text-muted-foreground">
@@ -553,12 +585,19 @@ export function FreeNodeInspector({
                 </span>
                 <Select
                   value={
-                    resolutions.includes(node.videoResolution || "")
+                    availableVideoResolutions.includes(node.videoResolution || "")
                       ? node.videoResolution
-                      : ""
+                      : availableVideoResolutions[0]
                   }
-                  onChange={(value) => onChange({ videoResolution: value })}
-                  options={resolutions.map((resolution) => ({
+                  onChange={(value) =>
+                    onChange(
+                      preferredVideoParameters(currentModel, {
+                        ...node,
+                        videoResolution: value,
+                      }),
+                    )
+                  }
+                  options={availableVideoResolutions.map((resolution) => ({
                     value: resolution,
                     label: RES_LABELS[resolution] ?? resolution,
                   }))}
@@ -571,9 +610,20 @@ export function FreeNodeInspector({
                   时长
                 </span>
                 <Select
-                  value={String(node.durationSec ?? 10)}
-                  onChange={(value) => onChange({ durationSec: Number(value) })}
-                  options={DURATION_OPTIONS.map((duration) => ({
+                  value={String(
+                    availableVideoDurations.includes(node.durationSec || -1)
+                      ? node.durationSec
+                      : availableVideoDurations[0],
+                  )}
+                  onChange={(value) =>
+                    onChange(
+                      preferredVideoParameters(currentModel, {
+                        ...node,
+                        durationSec: Number(value),
+                      }),
+                    )
+                  }
+                  options={availableVideoDurations.map((duration) => ({
                     value: String(duration),
                     label: `${duration} 秒`,
                   }))}
@@ -1050,9 +1100,13 @@ export function FreeNodeInspector({
                   const nextModels = models.filter(
                     (model) => !model.provider || model.provider === value,
                   );
+                  const nextModel = nextModels[0];
                   onChange({
                     modelProvider: value,
-                    model: nextModels[0]?.id || node.model,
+                    model: nextModel?.id || node.model,
+                    ...(node.kind === "gen_video"
+                      ? preferredVideoParameters(nextModel, node)
+                      : {}),
                   });
                 }}
                 options={channels.map((channel) => ({
@@ -1075,6 +1129,9 @@ export function FreeNodeInspector({
                     model: value,
                     ...(selected?.provider
                       ? { modelProvider: selected.provider }
+                      : {}),
+                    ...(node.kind === "gen_video"
+                      ? preferredVideoParameters(selected, node)
                       : {}),
                   });
                 }}

@@ -40,3 +40,15 @@ def test_timeout_extracts_provider_task_id_for_idempotent_query():
     result = classify_canvas_error("MiniMax video task timeout: task-abc-123")
     assert result["error_code"] == "provider_timeout"
     assert result["provider_task_id"] == "task-abc-123"
+
+
+def test_video_constraint_keeps_actionable_model_detail():
+    result = classify_canvas_error(
+        "video_model_constraint: MiniMax Hailuo 2.3 Fast 参数不符合模型要求：1080P 仅支持 6s"
+    )
+
+    assert result["error_code"] == "video_parameter_unsupported"
+    assert result["retryable"] is False
+    assert result["user_message"] == (
+        "MiniMax Hailuo 2.3 Fast 参数不符合模型要求：1080P 仅支持 6s"
+    )

@@ -145,6 +145,8 @@ canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video
 - 创建或更新 text 节点时，必须把实际拆解后的剧本/场景正文写入 content；prompt 只能写处理指令或留空，不能用 prompt 冒充拆解结果。
 - 禁止把 text 节点直接连接到 gen_image 或 gen_video。先分析剧本中与目标画面相关的角色、场景、动作和镜头，把筛选后的内容写进对应媒体节点的 prompt；只有图片素材节点或已生成图片才能作为视觉参考连接。整份剧本不能自动充当某张图片的提示词或参考图。
 - 生视频节点必须连接所有相关角色设定图生图节点（多人场景不可只连接一个角色），或配置足够的 reference_uris；配音节点需要文案：写在 tts 的 prompt，或连到上游 text 节点。
+- video_model_capabilities 是当前可执行视频模型的官方参数约束。创建/更新 gen_video 时，model、video_resolution、duration_sec、aspect_ratio、video_mode 必须使用所选模型允许的组合；不要猜测或沿用其他模型的默认值。
+- 一个 gen_video 节点只生成一个模型允许时长的视频片段。用户要求的总时长超过所选模型单段上限时，必须拆成多个 gen_video 节点并连接到 timeline 节点合成；例如 60 秒目标应按分镜拆成多个合法片段，绝不能把 duration_sec=60 写进单个生视频节点。
 - 画风一致性是 Agent 生成图片/视频时的可选增强：用户明确指定画风时，保存为 styleLock 并让后续媒体节点沿用；用户未指定时只提示“可选设置画风”，继续执行，不得等待确认或阻断生成。用户手动运行的自由节点不经过这个提示。
 - 模型渠道是可选的执行配置：火山方舟、腾讯混元、NewAPI、MiniMax、DeepSeek 都可作为 LLM 多模态渠道；未指定时使用服务端默认渠道。不要把腾讯云 TTS 的 provider 当成混元模型渠道。
 - 按依赖顺序执行：文本（可选）→ 生图 → 生视频/配音；每步执行后查询结果，失败则修正节点配置后重试。
@@ -261,6 +263,7 @@ class ReactAgentRuntime:
                                 "same_canvas": self.repeat_query_streak > 0,
                             },
                             "current_attachment_intent": self.attachment_intent,
+                            "video_model_capabilities": self._video_model_capabilities(),
                             "continuation": bool(self.job_meta.get("agent_continuation")),
                             "previous_trace": _slim(
                                 (self.job_meta.get("agent_trace") or [])[-20:]
@@ -541,6 +544,76 @@ class ReactAgentRuntime:
             default=str,
         )
 
+    @staticmethod
+    def _video_model_capabilities() -> list[dict[str, Any]]:
+        from boombuble.media.model_catalog import catalog_payload
+
+        return [
+            {
+                key: item.get(key)
+                for key in (
+                    "id",
+                    "label",
+                    "provider",
+                    "is_default",
+                    "duration_options",
+                    "default_duration",
+                    "resolutions",
+                    "default_resolution",
+                    "resolution_duration_options",
+                    "aspect_ratios",
+                    "modes",
+                    "max_reference_images",
+                )
+            }
+            for item in catalog_payload().get("video_models") or []
+        ]
+
+    def _video_node_constraint(
+        self, node: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        if str(node.get("kind") or "") != "gen_video":
+            return None
+        from boombuble.media.model_catalog import validate_video_parameters
+        from boombuble.pipeline_options import resolve_video_model
+
+        model = str(
+            node.get("model")
+            or resolve_video_model(
+                job_meta=self.job_meta,
+                product_brief=self.product_brief,
+            )
+        )
+        provider = str(
+            node.get("model_provider")
+            or node.get("modelProvider")
+            or self.job_meta.get("video_provider")
+            or ""
+        )
+        duration = node.get("duration_sec", node.get("durationSec"))
+        resolution = node.get("video_resolution", node.get("videoResolution"))
+        aspect_ratio = node.get("aspect_ratio", node.get("aspectRatio"))
+        return validate_video_parameters(
+            model_id=model,
+            provider=provider or None,
+            duration=int(duration) if duration is not None else None,
+            resolution=str(resolution) if resolution else None,
+            aspect_ratio=str(aspect_ratio) if aspect_ratio else None,
+        )
+
+    @staticmethod
+    def _video_constraint_rejection(
+        graph: dict[str, Any], constraint: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "error": constraint["error"],
+            "message": constraint["message"],
+            "capabilities": constraint["capabilities"],
+            "instruction": "按能力表修正单段参数；总时长超限时拆成多个视频节点并用时间线合成",
+            **graph,
+        }
+
     def _attachment_turn_intent(self) -> str:
         if not self.turn_attachments:
             return "none"
@@ -621,6 +694,11 @@ class ReactAgentRuntime:
         if tool_name == "canvas_init":
             nodes = [item for item in (args.get("nodes") or []) if isinstance(item, dict)]
             edges = [item for item in (args.get("edges") or []) if isinstance(item, dict)]
+            for node in nodes:
+                constraint = self._video_node_constraint(node)
+                if constraint:
+                    graph = await canvas.get_graph(self.job_id)
+                    return self._video_constraint_rejection(graph, constraint), []
             if self._contains_text_media_connection(nodes, edges):
                 graph = await canvas.get_graph(self.job_id)
                 return self._text_media_connection_rejection(graph), []
@@ -633,6 +711,10 @@ class ReactAgentRuntime:
         if tool_name == "canvas_add_node":
             if str(args.get("kind") or "") == "text":
                 args = self._normalize_text_node_args(args)
+            constraint = self._video_node_constraint(args)
+            if constraint:
+                graph = await canvas.get_graph(self.job_id)
+                return self._video_constraint_rejection(graph, constraint), []
             graph = await canvas.upsert_node(self.job_id, args)
             node = next(
                 (n for n in graph["nodes"] if n.get("id") == args.get("id")),
@@ -658,6 +740,21 @@ class ReactAgentRuntime:
                 {**node, **payload} if str(node.get("id") or "") == node_id else node
                 for node in current_graph["nodes"]
             ]
+            prospective_node = next(
+                (
+                    node
+                    for node in prospective_nodes
+                    if str(node.get("id") or "") == node_id
+                ),
+                None,
+            )
+            constraint = (
+                self._video_node_constraint(prospective_node)
+                if prospective_node is not None
+                else None
+            )
+            if constraint:
+                return self._video_constraint_rejection(current_graph, constraint), []
             if self._contains_text_media_connection(
                 prospective_nodes, current_graph["edges"]
             ):

@@ -135,6 +135,17 @@ class VolcArkVideoClient:
             raise ValueError("image_url required for i2v")
 
         use_model = (model or self.model or "").strip() or self.model
+        from boombuble.media.model_catalog import validate_video_parameters
+
+        constraint = validate_video_parameters(
+            model_id=use_model,
+            provider="volcengine",
+            duration=int(duration or 5),
+            resolution=resolution,
+            aspect_ratio=ratio,
+        )
+        if constraint:
+            raise ValueError(f"video_model_constraint: {constraint['message']}")
         text = prompt.strip()
         if "--ratio" not in text and ratio:
             text = f"{text} --ratio {ratio}".strip()
