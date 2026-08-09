@@ -1,18 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AudioLines,
   ChevronDown,
-  FileText,
-  Film,
-  Image as ImageIcon,
   ImagePlus,
   Loader2,
-  Lock,
   Play,
   Check,
   Sparkles,
   SlidersHorizontal,
-  Scissors,
   X,
 } from "lucide-react";
 
@@ -254,23 +248,6 @@ export function FreeNodeInspector({
         : {}),
     });
   }
-
-  const icon =
-    node.kind === "gen_image" ? (
-      <ImageIcon className="size-3" />
-    ) : node.kind === "gen_video" ? (
-      <Film className="size-3" />
-    ) : node.kind === "text" || node.kind === "subtitle" ? (
-      <FileText className="size-3" />
-    ) : node.kind === "timeline" ? (
-      <Scissors className="size-3" />
-    ) : ["remove_background", "outpaint", "upscale", "inpaint"].includes(
-        node.kind,
-      ) ? (
-      <ImageIcon className="size-3" />
-    ) : (
-      <AudioLines className="size-3" />
-    );
 
   const models =
     node.kind === "gen_image"
@@ -724,6 +701,16 @@ export function FreeNodeInspector({
     missingVideoReference ||
     processingProviderUnavailable;
 
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      onClose();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
   return (
     <aside
       data-free-inspector
@@ -740,30 +727,6 @@ export function FreeNodeInspector({
         className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
         aria-hidden
       />
-
-      <header className="flex h-9 items-center justify-between gap-2 border-b border-white/6 px-3">
-        <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-            {icon}
-          </span>
-          <span className="truncate">{node.title} 配置</span>
-          {node.locked && (
-            <span className="flex items-center gap-1 rounded-full bg-primary/12 px-1.5 py-0.5 text-[9px] font-normal text-primary">
-              <Lock className="size-2.5" /> 已锁定
-            </span>
-          )}
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-7 shrink-0 text-muted-foreground"
-          onClick={onClose}
-          aria-label="关闭配置"
-        >
-          <X className="size-3.5" />
-        </Button>
-      </header>
 
       <fieldset
         disabled={node.locked}
