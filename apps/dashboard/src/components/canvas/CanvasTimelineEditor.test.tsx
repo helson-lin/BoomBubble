@@ -47,10 +47,10 @@ describe("CanvasTimelineEditor", () => {
     expect(html).toContain('aria-label="调整片段出点"');
     expect(html).toContain('aria-label="时间线播放头"');
     expect(html).toContain("00:01");
-    expect(html).not.toContain("1.9s");
+    expect(html).toContain("拖动两端 裁剪素材");
+    expect(html).toContain('aria-label="播放预览"');
     expect(html).toContain('aria-label="保存剪辑"');
     expect(html).toContain('aria-label="保存剪辑并合成"');
-    expect(html).not.toContain("播放当前片段");
   });
 
   it("ignores a cleared media event target instead of reading duration from null", () => {

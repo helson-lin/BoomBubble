@@ -858,7 +858,27 @@ export function FreeNodeInspector({
           </div>
         )}
         {node.kind === "timeline" && (
-          <div className="border-b border-white/6 p-3">
+          <div className="p-3 pt-2.5">
+            <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+              <div className="min-w-0">
+                <p className="truncate text-[12px] font-semibold text-foreground">
+                  {node.title}
+                </p>
+                <p className="text-[10px] text-muted-foreground">
+                  {timelineEditorClips.length
+                    ? `${timelineEditorClips.length} 段素材 · 拖两端裁剪，点 ✓ 合成`
+                    : "连接上游视频后即可剪辑"}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭配置"
+                onClick={onClose}
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
             <CanvasTimelineEditor
               clips={timelineEditorClips}
               operationConfig={node.operationConfig}
