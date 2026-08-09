@@ -15,6 +15,10 @@ import {
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import {
+  MediaPlayer,
+  type MediaPlayerHandle,
+} from "@/components/ui/media-player"
 import { type AssetItem } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
@@ -510,7 +514,7 @@ function AssetLightbox({
 }) {
   const isVideo = asset.kind === "video"
   const [mediaFailed, setMediaFailed] = useState(false)
-  const videoRef = useRef<HTMLVideoElement>(null)
+  const playerRef = useRef<MediaPlayerHandle>(null)
   const stageRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -527,13 +531,12 @@ function AssetLightbox({
   }, [onClose])
 
   useEffect(() => {
-    if (!isVideo || !videoRef.current) return
-    const v = videoRef.current
-    void v.play().catch(() => {})
+    if (!isVideo) return
+    void playerRef.current?.play().catch(() => {})
   }, [isVideo, asset.url])
 
   async function enterFullscreen() {
-    const el = videoRef.current || stageRef.current
+    const el = playerRef.current?.video || stageRef.current
     if (!el) return
     try {
       if (el.requestFullscreen) {
@@ -547,7 +550,7 @@ function AssetLightbox({
           el as HTMLElement & { webkitRequestFullscreen: () => void }
         ).webkitRequestFullscreen()
       }
-      if (videoRef.current) void videoRef.current.play().catch(() => {})
+      void playerRef.current?.play().catch(() => {})
     } catch {
       /* ignore */
     }
@@ -640,15 +643,18 @@ function AssetLightbox({
         {mediaFailed ? (
           <MediaPlaceholder />
         ) : isVideo ? (
-          <video
-            ref={videoRef}
+          <MediaPlayer
+            ref={playerRef}
             src={asset.url}
+            aspectRatio="16/9"
+            fit="contain"
             controls
             autoPlay
-            playsInline
+            muted={false}
+            preload="auto"
             onError={() => setMediaFailed(true)}
-            className="max-h-full max-w-full rounded-lg bg-black shadow-2xl outline-none"
-            style={{ maxHeight: "calc(100vh - 7rem)" }}
+            className="w-full max-w-5xl rounded-lg shadow-2xl ring-1 ring-white/10 outline-none"
+            aria-label={asset.name}
           />
         ) : (
           <img

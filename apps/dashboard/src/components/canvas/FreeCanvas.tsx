@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { createPortal } from "react-dom"
 import {
   Film,
   Image as ImageIcon,
@@ -15,6 +14,7 @@ import { InlineTitle } from "@/components/ui/inline-title"
 import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { AutoTextarea } from "@/components/ui/auto-textarea"
 import { Button } from "@/components/ui/button"
+import { MediaLightbox } from "@/components/ui/media-player"
 import { Select } from "@/components/ui/select"
 import {
   artifactContentUrl,
@@ -112,82 +112,13 @@ function PreviewLightbox({
   title: string
   onClose: () => void
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null)
-  useEffect(() => {
-    const prev = document.body.style.overflow
-    document.body.style.overflow = "hidden"
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault()
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    // capture phase so canvas handlers can't swallow Escape
-    window.addEventListener("keydown", onKey, true)
-    return () => {
-      document.body.style.overflow = prev
-      window.removeEventListener("keydown", onKey, true)
-    }
-  }, [onClose])
-
-  // Portal to body — avoids being trapped by ancestor overflow/stacking
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[200] flex flex-col bg-black/90"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title || "预览"}
-    >
-      {/* Full-screen dimmer — click anywhere outside media to close */}
-      <button
-        type="button"
-        className="absolute inset-0 cursor-default"
-        aria-label="关闭预览"
-        onClick={onClose}
-      />
-      <div className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-4 py-3">
-        <p className="min-w-0 truncate text-sm text-white/90">{title}</p>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="hidden text-[11px] text-white/40 sm:inline">
-            Esc 或点击空白关闭
-          </span>
-          <button
-            type="button"
-            className="flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
-            onClick={(e) => {
-              e.stopPropagation()
-              onClose()
-            }}
-            aria-label="关闭"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-      </div>
-      <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4 pointer-events-none">
-        {kind === "video" ? (
-          <video
-            ref={videoRef}
-            src={url}
-            controls
-            autoPlay
-            playsInline
-            className="pointer-events-auto max-h-full max-w-full rounded-lg shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-        ) : (
-          <img
-            src={url}
-            alt=""
-            className="pointer-events-auto max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-            draggable={false}
-          />
-        )}
-      </div>
-    </div>,
-    document.body,
+  return (
+    <MediaLightbox
+      url={url}
+      kind={kind}
+      title={title}
+      onClose={onClose}
+    />
   )
 }
 

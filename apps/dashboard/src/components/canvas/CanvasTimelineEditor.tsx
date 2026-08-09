@@ -40,6 +40,10 @@ import {
   timelinePixelsToTime,
   timelineTimeToPixels,
 } from "@/lib/timelineEditorModel";
+import {
+  MediaPlayer,
+  type MediaPlayerHandle,
+} from "@/components/ui/media-player";
 import { cn } from "@/lib/utils";
 
 export type TimelineEditorClip = {
@@ -387,7 +391,7 @@ export function CanvasTimelineEditor({
   const rootRef = useRef<HTMLElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const previewRef = useRef<HTMLVideoElement>(null);
+  const previewRef = useRef<MediaPlayerHandle>(null);
   const playRafRef = useRef<number | null>(null);
   const segmentsRef = useRef<TimelineSegment[]>([]);
   const selectedIdRef = useRef<string | null>(null);
@@ -603,13 +607,13 @@ export function CanvasTimelineEditor({
 
   // Keep muted flag on the element (also after src changes).
   useEffect(() => {
-    const video = previewRef.current;
+    const video = previewRef.current?.video;
     if (video) video.muted = muted;
   }, [muted, playhead, playing]);
 
   // Sync preview frame to playhead when paused.
   useEffect(() => {
-    const video = previewRef.current;
+    const video = previewRef.current?.video;
     const row = segmentAtOutputTime(playhead) || selectedSegment;
     if (!video || !row?.source.url || playing) return;
     const target = sourceTimeAtPlayhead(playhead, row);
@@ -629,7 +633,7 @@ export function CanvasTimelineEditor({
       previewRef.current?.pause();
       return;
     }
-    const video = previewRef.current;
+    const video = previewRef.current?.video;
     const total = outputDurationRef.current;
     if (!video || total <= 0) {
       setPlaying(false);
@@ -1080,31 +1084,31 @@ export function CanvasTimelineEditor({
       }}
       className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      {/* Preview player — full width to align with the track below */}
-      <div className="relative mb-3 aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/12">
-        {previewUrl ? (
-          <video
-            ref={previewRef}
-            key={previewRow?.source.id || "preview"}
-            src={previewUrl}
-            muted={muted}
-            playsInline
-            preload="auto"
-            className="size-full object-contain"
-            onLoadedMetadata={(event) => {
-              const video = event.currentTarget;
-              video.muted = muted;
-              const row = segmentAtOutputTime(playhead) || selectedSegment;
-              if (row) video.currentTime = sourceTimeAtPlayhead(playhead, row);
-              if (playing) void video.play().catch(() => setPlaying(false));
-            }}
-          />
-        ) : (
-          <div className="flex size-full flex-col items-center justify-center gap-2 text-muted-foreground">
-            <Film className="size-6 opacity-50" aria-hidden />
-            <span className="text-[11px]">等待视频素材</span>
-          </div>
-        )}
+      {/* Preview player — fixed 16:9 frame via shared MediaPlayer */}
+      <div className="relative mb-3 w-full overflow-hidden rounded-xl ring-1 ring-white/12">
+        <MediaPlayer
+          ref={previewRef}
+          key={previewRow?.source.id || "preview"}
+          src={previewUrl}
+          aspectRatio="16/9"
+          fit="contain"
+          muted={muted}
+          preload="auto"
+          className="rounded-xl"
+          empty={
+            <>
+              <Film className="size-6 opacity-50" aria-hidden />
+              <span className="text-[11px]">等待视频素材</span>
+            </>
+          }
+          onLoadedMetadata={(event) => {
+            const video = event.currentTarget;
+            video.muted = muted;
+            const row = segmentAtOutputTime(playhead) || selectedSegment;
+            if (row) video.currentTime = sourceTimeAtPlayhead(playhead, row);
+            if (playing) void video.play().catch(() => setPlaying(false));
+          }}
+        />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 to-transparent" />
         <div className="absolute inset-x-0 bottom-2 flex flex-wrap items-center justify-center gap-1.5 px-2">
           <button
@@ -1161,7 +1165,8 @@ export function CanvasTimelineEditor({
             onClick={() => {
               setMuted((value) => {
                 const next = !value;
-                if (previewRef.current) previewRef.current.muted = next;
+                const video = previewRef.current?.video;
+                if (video) video.muted = next;
                 return next;
               });
             }}

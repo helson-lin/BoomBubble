@@ -71,6 +71,7 @@ import {
   FreeNodeInspector,
   type FreeNodeReference,
 } from "@/components/canvas/FreeNodeInspector";
+import { MediaLightbox } from "@/components/ui/media-player";
 import {
   FREE_NODE_H,
   FREE_NODE_W,
@@ -5105,50 +5106,12 @@ function DashboardShell() {
       )}
 
       {mediaPreview && (
-        <div
-          className="fixed inset-0 z-[200] flex flex-col bg-black/90"
-          role="dialog"
-          aria-modal="true"
-          aria-label={mediaPreview.title || "预览"}
-        >
-          {/* Dimmer — click anywhere outside media to close */}
-          <button
-            type="button"
-            className="absolute inset-0 cursor-default"
-            aria-label="关闭预览"
-            onClick={() => setMediaPreview(null)}
-          />
-          <div className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-4 py-3">
-            <p className="min-w-0 truncate text-sm text-white/90">
-              {mediaPreview.title}
-            </p>
-            <button
-              type="button"
-              className="flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
-              onClick={() => setMediaPreview(null)}
-              aria-label="关闭"
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-          <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4">
-            {mediaPreview.kind === "video" ? (
-              <video
-                src={mediaPreview.url}
-                controls
-                autoPlay
-                playsInline
-                className="max-h-full max-w-full rounded-lg shadow-2xl"
-              />
-            ) : (
-              <img
-                src={mediaPreview.url}
-                alt=""
-                className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-              />
-            )}
-          </div>
-        </div>
+        <MediaLightbox
+          url={mediaPreview.url}
+          kind={mediaPreview.kind === "video" ? "video" : "image"}
+          title={mediaPreview.title}
+          onClose={() => setMediaPreview(null)}
+        />
       )}
     </div>
   );
