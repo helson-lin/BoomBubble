@@ -386,7 +386,12 @@ export function CanvasTimelineEditor({
   const previewRef = useRef<HTMLVideoElement>(null);
   const playRafRef = useRef<number | null>(null);
   const segmentsRef = useRef<TimelineSegment[]>([]);
+  const selectedIdRef = useRef<string | null>(null);
+  const operationConfigRef = useRef(operationConfig);
+  const onApplyRef = useRef(onApply);
   clipsRef.current = clips;
+  operationConfigRef.current = operationConfig;
+  onApplyRef.current = onApply;
 
   const [durations, setDurations] = useState<ClipDurationMap>({});
   const [segments, setSegments] = useState<TimelineSegment[]>(() =>
@@ -409,6 +414,7 @@ export function CanvasTimelineEditor({
   );
 
   segmentsRef.current = segments;
+  selectedIdRef.current = selectedId;
 
   function focusEditor() {
     rootRef.current?.focus({ preventScroll: true });
@@ -712,15 +718,70 @@ export function CanvasTimelineEditor({
   }
 
   function deleteSelected() {
-    if (!selectedSegment || segments.length <= 1) return;
-    const next = segments.filter(
-      (segment) => segment.id !== selectedSegment.segment.id,
-    );
+    const current = segmentsRef.current;
+    if (current.length <= 1) return;
+    const selected = selectedIdRef.current;
+    const id =
+      selected && current.some((segment) => segment.id === selected)
+        ? selected
+        : current[0]?.id;
+    if (!id) return;
+    const index = current.findIndex((segment) => segment.id === id);
+    const next = current.filter((segment) => segment.id !== id);
     const nextSelected =
-      next[Math.min(selectedIndex, next.length - 1)]?.id || null;
+      next[Math.min(Math.max(0, index), next.length - 1)]?.id || null;
     setPlaying(false);
     applySegments(next, { selectId: nextSelected });
   }
+
+  // Global Delete/Backspace while this timeline card is the active editor.
+  // Capture phase so it wins over the canvas free-node delete shortcut.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.matches("input, textarea, select") ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      const root = rootRef.current;
+      if (!root) return;
+      const active = document.activeElement as HTMLElement | null;
+      const card = root.closest("[data-free-node]");
+      const inThisEditor =
+        active === root ||
+        root.contains(active) ||
+        target?.closest?.("[data-timeline-editor]") === root ||
+        Boolean(card && (card.contains(active) || card.contains(target)));
+      if (!inThisEditor) return;
+      const current = segmentsRef.current;
+      if (current.length <= 1) return;
+      const selected = selectedIdRef.current;
+      const id =
+        selected && current.some((segment) => segment.id === selected)
+          ? selected
+          : current[0]?.id;
+      if (!id) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const index = current.findIndex((segment) => segment.id === id);
+      const next = current.filter((segment) => segment.id !== id);
+      const nextSelected =
+        next[Math.min(Math.max(0, index), next.length - 1)]?.id || null;
+      setPlaying(false);
+      setSegments(next);
+      setSelectedId(nextSelected);
+      setDirty(false);
+      onApplyRef.current({
+        ...operationConfigRef.current,
+        ...serializeTimelineConfig(next, operationConfigRef.current),
+      });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   function seekFromClientX(clientX: number) {
     const track = trackRef.current;
@@ -921,7 +982,7 @@ export function CanvasTimelineEditor({
             muted
             playsInline
             preload="metadata"
-            className="size-full object-cover"
+            className="size-full object-contain"
             onLoadedMetadata={(event) => {
               const video = event.currentTarget;
               const row = segmentAtOutputTime(playhead) || selectedSegment;
@@ -1248,8 +1309,8 @@ export function CanvasTimelineEditor({
       <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-11 pr-2 text-[10px] text-muted-foreground">
         <span className="rounded-md bg-white/[0.05] px-2 py-1 text-foreground/75 ring-1 ring-white/8">
           {tool === "blade"
-            ? "点击片段切片 · S 播放头切断"
-            : "点击选片段 · 拖两端裁剪 · ⌘/Ctrl+滚轮缩放"}
+            ? "点击片段切片 · S 切断 · Delete 删除"
+            : "点击选片段 · Delete 删除 · ⌘/Ctrl+滚轮缩放"}
         </span>
         {dirty && (
           <span className="text-primary/80" aria-label="有未保存修改">
@@ -1309,7 +1370,7 @@ export function CanvasTimelineEditor({
         <button
           type="button"
           aria-label="删除当前片段"
-          title="Delete 删除当前选中片段"
+          title="Delete / Backspace 删除当前选中片段"
           onClick={() => {
             focusEditor();
             deleteSelected();
@@ -1318,6 +1379,9 @@ export function CanvasTimelineEditor({
           className="flex h-7 items-center gap-1 rounded-md px-2 hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
         >
           <Trash2 className="size-3" aria-hidden /> 删除
+          <kbd className="ml-0.5 rounded bg-white/8 px-1 text-[9px] text-muted-foreground">
+            Del
+          </kbd>
         </button>
         <button
           type="button"

@@ -1193,13 +1193,12 @@ function DashboardShell() {
         return;
       }
       if (event.key === "Backspace" || event.key === "Delete") {
-        // Inline timeline editor owns Delete for segment cuts — never escalate
-        // to free-node deletion while the editor (or its focus) is active.
+        // Inline timeline editor owns Delete/Backspace for segment removal.
         const active = document.activeElement as HTMLElement | null;
-        const target = event.target as HTMLElement | null;
+        const eventTarget = event.target as HTMLElement | null;
         if (
           active?.closest?.("[data-timeline-editor]") ||
-          target?.closest?.("[data-timeline-editor]")
+          eventTarget?.closest?.("[data-timeline-editor]")
         ) {
           return;
         }
@@ -1213,6 +1212,19 @@ function DashboardShell() {
         const agentIds = marqueeIds.filter((id) =>
           visibleCanvasNodes.some((node) => node.id === id),
         );
+        // When only timeline node(s) are selected, Delete is segment-edit —
+        // remove free nodes via the card × control instead.
+        if (
+          freeIds.length > 0 &&
+          agentIds.length === 0 &&
+          freeIds.every(
+            (id) =>
+              freeNodesRef.current.find((node) => node.id === id)?.kind ===
+              "timeline",
+          )
+        ) {
+          return;
+        }
         if (freeIds.length === 0 && agentIds.length === 0) return;
         event.preventDefault();
         const count = freeIds.length + agentIds.length;
