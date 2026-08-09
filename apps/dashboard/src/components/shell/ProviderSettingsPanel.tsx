@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import apimartIcon from "@/assets/providers/apimart.svg"
 import deepseekIcon from "@/assets/providers/deepseek-color.svg"
 import hunyuanIcon from "@/assets/providers/hunyuan-color.svg"
 import minimaxIcon from "@/assets/providers/minimax-color.svg"
@@ -76,11 +77,16 @@ const RUNNINGHUB_WORKFLOWS = [
 ] as const
 
 const PROVIDER_ICONS: Record<string, string> = {
+  apimart: apimartIcon,
   deepseek: deepseekIcon,
   minimax: minimaxIcon,
   newapi: newapiIcon,
   tencent: hunyuanIcon,
   volcengine: volcengineIcon,
+}
+
+const PROVIDER_DEFAULT_BASE_URLS: Record<string, string> = {
+  apimart: "https://api.apimart.ai/v1",
 }
 
 type Draft = ProviderConfigPatch & {
@@ -93,7 +99,7 @@ function makeDraft(item: ProviderConfigItem): Draft {
   return {
     enabled: item.enabled,
     is_default: item.is_default,
-    base_url: item.base_url,
+    base_url: item.base_url || PROVIDER_DEFAULT_BASE_URLS[item.provider] || "",
     default_model: item.default_model,
     models: item.models,
     api_key: "",
@@ -362,6 +368,7 @@ export function ProviderSettingsPanel({
                     const secretVisible = visibleSecrets[key]
                     const expanded = expandedKey === key
                     const providerIcon = PROVIDER_ICONS[item.provider]
+                    const providerIconIsMask = item.provider === "apimart"
                     const supportsRemoteCatalog = !(
                       item.capability === "processing" ||
                       (item.provider === "tencent" && ["video", "tts"].includes(item.capability))
@@ -396,7 +403,22 @@ export function ProviderSettingsPanel({
                                 expanded ? "text-primary" : "text-muted-foreground",
                               )}
                             >
-                              {providerIcon ? (
+                              {providerIcon && providerIconIsMask ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="size-5 bg-current"
+                                  style={{
+                                    WebkitMaskImage: `url(${providerIcon})`,
+                                    WebkitMaskPosition: "center",
+                                    WebkitMaskRepeat: "no-repeat",
+                                    WebkitMaskSize: "contain",
+                                    maskImage: `url(${providerIcon})`,
+                                    maskPosition: "center",
+                                    maskRepeat: "no-repeat",
+                                    maskSize: "contain",
+                                  }}
+                                />
+                              ) : providerIcon ? (
                                 <img src={providerIcon} alt="" className="size-5 object-contain" aria-hidden="true" />
                               ) : (
                                 <KeyRound className="size-4" />
@@ -484,7 +506,9 @@ export function ProviderSettingsPanel({
                                         base_url: event.target.value,
                                       })
                                     }
-                                    placeholder="https://api.example.com/v1"
+                                    placeholder={
+                                      PROVIDER_DEFAULT_BASE_URLS[item.provider] || "https://api.example.com/v1"
+                                    }
                                   />
                                 </label>
                               )}
