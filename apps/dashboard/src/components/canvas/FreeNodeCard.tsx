@@ -446,6 +446,10 @@ export function FreeNodeCard({
               e.stopPropagation()
               onSelect()
             }}
+            onWheel={(e) => {
+              // Timeline owns horizontal pan/zoom; never bubble to canvas pan.
+              e.stopPropagation()
+            }}
           >
             {node.status === "running" && (
               <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/55 backdrop-blur-[2px]">

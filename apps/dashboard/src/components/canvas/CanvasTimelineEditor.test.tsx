@@ -52,7 +52,8 @@ describe("CanvasTimelineEditor", () => {
     expect(html).toContain('aria-label="调整片段出点"');
     expect(html).toContain('aria-label="时间线播放头"');
     expect(html).toContain("00:01");
-    expect(html).toContain("点击选片段");
+    expect(html).toContain("滚轮平移时间轴");
+    expect(html).toContain("本段/全片预览");
     expect(html).toContain('aria-label="切片工具"');
     expect(html).toContain('aria-label="在播放头切片"');
     expect(html).toContain('aria-label="选择工具"');
@@ -64,7 +65,9 @@ describe("CanvasTimelineEditor", () => {
     expect(html).toContain("Delete 删除");
     expect(html).toContain("object-contain");
     expect(html).toContain('data-timeline-editor="true"');
-    expect(html).toContain('aria-label="播放预览"');
+    expect(html).toContain('aria-label="播放本段"');
+    expect(html).toContain('aria-label="播放全片"');
+    expect(html).toContain('aria-label="静音预览"');
     expect(html).toContain('aria-label="保存剪辑"');
     expect(html).toContain('aria-label="保存剪辑并合成"');
   });

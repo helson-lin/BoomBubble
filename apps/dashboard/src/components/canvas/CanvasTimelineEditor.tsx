@@ -12,6 +12,8 @@ import {
   RotateCcw,
   Scissors,
   Trash2,
+  Volume2,
+  VolumeX,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -49,6 +51,8 @@ export type TimelineEditorClip = {
 
 type ClipDurationMap = Record<string, number>;
 type EditorTool = "select" | "blade";
+/** timeline = full cut; segment = only the selected clip. */
+type PlayScope = "timeline" | "segment";
 
 type TrackSegment = {
   segment: TimelineSegment;
@@ -402,11 +406,18 @@ export function CanvasTimelineEditor({
   );
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [playScope, setPlayScope] = useState<PlayScope>("segment");
+  const [muted, setMuted] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [tool, setTool] = useState<EditorTool>("select");
   /** 1 = auto-fit scale; user can zoom in/out for finer cuts. */
   const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
+  const playScopeRef = useRef<PlayScope>("segment");
+  const trackSegmentsRef = useRef<TrackSegment[]>([]);
+  zoomRef.current = zoom;
+  playScopeRef.current = playScope;
   const previousOrderKeyRef = useRef(
     hydrateTimelineSegments(clips, operationConfig)
       .map((segment) => segment.id)
@@ -533,6 +544,9 @@ export function CanvasTimelineEditor({
         (item) => item.segment.id === selectedSegment.segment.id,
       )
     : -1;
+  trackSegmentsRef.current = trackSegments;
+  const outputDurationRef = useRef(outputDuration);
+  outputDurationRef.current = outputDuration;
 
   function sourceTimeAtPlayhead(head: number, row = selectedSegment) {
     if (!row) return 0;
@@ -569,6 +583,30 @@ export function CanvasTimelineEditor({
     setPlaying(false);
   }, [orderKey, selectedSegment?.outputStart]);
 
+  function rowAtOutputTime(time: number, rows = trackSegmentsRef.current) {
+    return (
+      rows.find((item) => time >= item.outputStart && time < item.outputEnd) ||
+      rows.find((item) => time >= item.outputStart && time <= item.outputEnd) ||
+      rows.at(-1) ||
+      null
+    );
+  }
+
+  function sourceTimeForRow(head: number, row: TrackSegment) {
+    const local = clamp(
+      head - row.outputStart,
+      0,
+      Math.max(0, row.outputEnd - row.outputStart),
+    );
+    return row.edit.start + local;
+  }
+
+  // Keep muted flag on the element (also after src changes).
+  useEffect(() => {
+    const video = previewRef.current;
+    if (video) video.muted = muted;
+  }, [muted, playhead, playing]);
+
   // Sync preview frame to playhead when paused.
   useEffect(() => {
     const video = previewRef.current;
@@ -581,7 +619,7 @@ export function CanvasTimelineEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playhead, playing, selectedSegment?.segment.id, trackSegments]);
 
-  // Full-timeline playback: advance playhead across segments, swap source video.
+  // Playback: timeline-wide or selected-segment only, with audio when unmuted.
   useEffect(() => {
     if (!playing) {
       if (playRafRef.current !== null) {
@@ -592,42 +630,74 @@ export function CanvasTimelineEditor({
       return;
     }
     const video = previewRef.current;
-    if (!video || outputDuration <= 0) {
+    const total = outputDurationRef.current;
+    if (!video || total <= 0) {
       setPlaying(false);
       return;
     }
+    video.muted = muted;
+
+    const resolveEnd = (head: number) => {
+      if (playScopeRef.current !== "segment") return total;
+      const rows = trackSegmentsRef.current;
+      const selected = selectedIdRef.current;
+      const row =
+        rows.find((item) => item.segment.id === selected) ||
+        rowAtOutputTime(head, rows);
+      return row?.outputEnd ?? total;
+    };
+
+    const resolveStart = (head: number) => {
+      if (playScopeRef.current !== "segment") {
+        return head >= total - 0.05 ? 0 : head;
+      }
+      const rows = trackSegmentsRef.current;
+      const selected = selectedIdRef.current;
+      const row =
+        rows.find((item) => item.segment.id === selected) ||
+        rowAtOutputTime(head, rows);
+      if (!row) return head;
+      // Restart the segment when playhead sits past / at its end.
+      if (head < row.outputStart || head >= row.outputEnd - 0.05) {
+        return row.outputStart;
+      }
+      return head;
+    };
 
     let last = performance.now();
+
+    const syncVideo = (head: number) => {
+      const row = rowAtOutputTime(head);
+      if (!row?.source.url) return;
+      const target = sourceTimeForRow(head, row);
+      if (Math.abs(video.currentTime - target) > 0.12) {
+        video.currentTime = target;
+      }
+      if (video.paused) void video.play().catch(() => setPlaying(false));
+    };
+
+    setPlayhead((head) => {
+      const start = resolveStart(head);
+      // Defer seek until after React applies the correct src for this head.
+      queueMicrotask(() => syncVideo(start));
+      return start;
+    });
+
     const tick = (now: number) => {
       const dt = (now - last) / 1000;
       last = now;
       setPlayhead((current) => {
+        const end = resolveEnd(current);
         const next = current + dt;
-        if (next >= outputDuration - 0.001) {
+        if (next >= end - 0.001) {
           setPlaying(false);
-          return outputDuration;
+          return end;
         }
-        const row = segmentAtOutputTime(next);
-        if (row && video.src !== row.source.url && row.source.url) {
-          // src change handled via key on video element below; keep time sync
-        }
-        if (row) {
-          const target = sourceTimeAtPlayhead(next, row);
-          if (Math.abs(video.currentTime - target) > 0.12) {
-            video.currentTime = target;
-          }
-          if (video.paused) void video.play().catch(() => setPlaying(false));
-        }
+        syncVideo(next);
         return next;
       });
       playRafRef.current = requestAnimationFrame(tick);
     };
-
-    const startRow = segmentAtOutputTime(playhead) || selectedSegment;
-    if (startRow?.source.url) {
-      video.currentTime = sourceTimeAtPlayhead(playhead, startRow);
-      void video.play().catch(() => setPlaying(false));
-    }
     playRafRef.current = requestAnimationFrame(tick);
     return () => {
       if (playRafRef.current !== null) {
@@ -637,7 +707,32 @@ export function CanvasTimelineEditor({
       video.pause();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, outputDuration]);
+  }, [playing, muted, playScope]);
+
+  // Trap wheel on the whole editor so trackpad pan never moves the canvas.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.ctrlKey || event.metaKey) {
+        const direction = event.deltaY > 0 ? -1 : 1;
+        const next = clampTimelineZoom(
+          zoomRef.current + direction * TIMELINE_ZOOM_STEP,
+        );
+        zoomRef.current = next;
+        setZoom(next);
+        return;
+      }
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+      // Trackpads send deltaX; mouse wheels mainly deltaY — both pan the strip.
+      scroller.scrollLeft += event.deltaX + event.deltaY;
+    };
+    root.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => root.removeEventListener("wheel", onWheel, true);
+  }, []);
 
   function outputTimeToPixels(seconds: number) {
     return timelineTimeToPixels(
@@ -817,12 +912,25 @@ export function CanvasTimelineEditor({
     });
   }
 
-  function togglePlay() {
+  function togglePlay(scope: PlayScope = playScope) {
     if (outputDuration <= 0) return;
-    if (playhead >= outputDuration - 0.05) {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (scope !== playScope) setPlayScope(scope);
+    playScopeRef.current = scope;
+    if (scope === "segment" && selectedSegment) {
+      if (
+        playhead < selectedSegment.outputStart ||
+        playhead >= selectedSegment.outputEnd - 0.05
+      ) {
+        setPlayhead(selectedSegment.outputStart);
+      }
+    } else if (playhead >= outputDuration - 0.05) {
       setPlayhead(0);
     }
-    setPlaying((value) => !value);
+    setPlaying(true);
   }
 
   function canSplitAt(outputTime: number, row = segmentAtOutputTime(outputTime)) {
@@ -923,7 +1031,7 @@ export function CanvasTimelineEditor({
         if (event.key === " " && !target.matches("button")) {
           event.preventDefault();
           event.stopPropagation();
-          togglePlay();
+          togglePlay(playScope);
           return;
         }
         if (event.key === "v" || event.key === "V") {
@@ -979,14 +1087,16 @@ export function CanvasTimelineEditor({
             ref={previewRef}
             key={previewRow?.source.id || "preview"}
             src={previewUrl}
-            muted
+            muted={muted}
             playsInline
-            preload="metadata"
+            preload="auto"
             className="size-full object-contain"
             onLoadedMetadata={(event) => {
               const video = event.currentTarget;
+              video.muted = muted;
               const row = segmentAtOutputTime(playhead) || selectedSegment;
               if (row) video.currentTime = sourceTimeAtPlayhead(playhead, row);
+              if (playing) void video.play().catch(() => setPlaying(false));
             }}
           />
         ) : (
@@ -995,23 +1105,73 @@ export function CanvasTimelineEditor({
             <span className="text-[11px]">等待视频素材</span>
           </div>
         )}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/70 to-transparent" />
-        <div className="absolute inset-x-0 bottom-2 flex items-center justify-center gap-2">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 to-transparent" />
+        <div className="absolute inset-x-0 bottom-2 flex flex-wrap items-center justify-center gap-1.5 px-2">
           <button
             type="button"
-            aria-label={playing ? "暂停预览" : "播放预览"}
+            aria-label={playing && playScope === "segment" ? "暂停本段" : "播放本段"}
             disabled={!previewUrl}
-            onClick={togglePlay}
-            className="pointer-events-auto flex items-center gap-2 rounded-full border border-white/15 bg-black/55 px-3 py-1.5 text-[11px] tabular-nums text-white/95 shadow-lg backdrop-blur-md transition hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-40"
+            onClick={() => togglePlay("segment")}
+            className={cn(
+              "pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] tabular-nums text-white/95 shadow-lg backdrop-blur-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-40",
+              playing && playScope === "segment"
+                ? "border-primary/50 bg-primary/80"
+                : "border-white/15 bg-black/55 hover:bg-black/70",
+            )}
           >
-            {playing ? (
+            {playing && playScope === "segment" ? (
               <Pause className="size-3.5 fill-current" aria-hidden />
             ) : (
               <Play className="size-3.5 translate-x-px fill-current" aria-hidden />
             )}
-            <span>
-              {timeLabel(playhead)} / {timeLabel(outputDuration)}
-            </span>
+            <span>本段</span>
+          </button>
+          <button
+            type="button"
+            aria-label={playing && playScope === "timeline" ? "暂停全片" : "播放全片"}
+            disabled={!previewUrl}
+            onClick={() => togglePlay("timeline")}
+            className={cn(
+              "pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] tabular-nums text-white/95 shadow-lg backdrop-blur-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-40",
+              playing && playScope === "timeline"
+                ? "border-primary/50 bg-primary/80"
+                : "border-white/15 bg-black/55 hover:bg-black/70",
+            )}
+          >
+            {playing && playScope === "timeline" ? (
+              <Pause className="size-3.5 fill-current" aria-hidden />
+            ) : (
+              <Play className="size-3.5 translate-x-px fill-current" aria-hidden />
+            )}
+            <span>全片</span>
+          </button>
+          <span className="pointer-events-none rounded-full border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11px] tabular-nums text-white/90 backdrop-blur-md">
+            {timeLabel(playhead)}
+            {" / "}
+            {playScope === "segment" && selectedSegment
+              ? timeLabel(selectedSegment.outputEnd - selectedSegment.outputStart)
+              : timeLabel(outputDuration)}
+          </span>
+          <button
+            type="button"
+            aria-label={muted ? "打开预览声音" : "静音预览"}
+            aria-pressed={!muted}
+            title={muted ? "打开音频" : "静音"}
+            disabled={!previewUrl}
+            onClick={() => {
+              setMuted((value) => {
+                const next = !value;
+                if (previewRef.current) previewRef.current.muted = next;
+                return next;
+              });
+            }}
+            className="pointer-events-auto flex size-8 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/90 shadow-lg backdrop-blur-md transition hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-40"
+          >
+            {muted ? (
+              <VolumeX className="size-3.5" aria-hidden />
+            ) : (
+              <Volume2 className="size-3.5" aria-hidden />
+            )}
           </button>
         </div>
       </div>
@@ -1121,21 +1281,6 @@ export function CanvasTimelineEditor({
           <div
             ref={scrollRef}
             className="overflow-x-auto overscroll-x-contain [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
-            onWheel={(event) => {
-              // Ctrl/⌘ + wheel or pinch-zoom → scale the timeline (not the canvas).
-              if (event.ctrlKey || event.metaKey) {
-                event.preventDefault();
-                event.stopPropagation();
-                const direction = event.deltaY > 0 ? -1 : 1;
-                changeZoom(zoom + direction * TIMELINE_ZOOM_STEP);
-                return;
-              }
-              // Shift + wheel → horizontal pan of the strip.
-              if (event.shiftKey && scrollRef.current) {
-                event.preventDefault();
-                scrollRef.current.scrollLeft += event.deltaY;
-              }
-            }}
           >
             <div
               ref={trackRef}
@@ -1310,7 +1455,7 @@ export function CanvasTimelineEditor({
         <span className="rounded-md bg-white/[0.05] px-2 py-1 text-foreground/75 ring-1 ring-white/8">
           {tool === "blade"
             ? "点击片段切片 · S 切断 · Delete 删除"
-            : "点击选片段 · Delete 删除 · ⌘/Ctrl+滚轮缩放"}
+            : "滚轮平移时间轴 · 本段/全片预览 · 可开声音"}
         </span>
         {dirty && (
           <span className="text-primary/80" aria-label="有未保存修改">
