@@ -325,6 +325,34 @@ def test_apimart_effective_config_keeps_documented_models(monkeypatch):
     assert "gemini-2.5-flash-image-preview" in models
 
 
+def test_apimart_documentation_catalog_covers_current_media_families():
+    image_models = apimart_documented_models("image")
+    video_models = apimart_documented_models("video")
+
+    assert len(image_models) == 29
+    assert {
+        "flux-2-pro",
+        "gpt-image-2-official",
+        "gemini-3.1-flash-lite-image",
+        "qwen-image-3.0-pro",
+        "doubao-seedream-5-0-pro",
+        "wan2.7-image-pro",
+    }.issubset(image_models)
+    assert len(video_models) == 36
+    assert {
+        "doubao-seedance-2.5",
+        "flux-3-video",
+        "kling-v3",
+        "MiniMax-H3",
+        "sora-2-pro",
+        "veo3.1-quality-official",
+        "wan2.7",
+    }.issubset(video_models)
+    assert "kling-v2-6-motion-control" not in video_models
+    assert "MiniMax-H3-Regeneration" not in video_models
+    assert "wan2.7-videoedit" not in video_models
+
+
 def test_runninghub_processing_provider_requires_default_and_successful_test(monkeypatch):
     config = {
         "provider": "runninghub",
