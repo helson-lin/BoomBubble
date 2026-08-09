@@ -1,16 +1,23 @@
 import { useEffect, useState, type FormEvent } from "react"
 import {
-  ArrowUpRight,
+  ArrowRight,
   CircleAlert,
   Eye,
   EyeOff,
-  Image as ImageIcon,
   Loader2,
+  Lock,
+  Sparkles,
 } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
 
 import { getCurrentUser, login } from "@/lib/api"
 import { message } from "@/lib/message"
+
+const STUDIO_POINTS = [
+  { label: "自由画布", detail: "节点直接创建与运行" },
+  { label: "图片 · 视频", detail: "统一工作区交付" },
+  { label: "Agent 可选", detail: "需要时再协作" },
+] as const
 
 export function LoginPage() {
   const navigate = useNavigate()
@@ -29,6 +36,7 @@ export function LoginPage() {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if (!username.trim() || !password) return
     setBusy(true)
     setError(null)
     try {
@@ -46,40 +54,66 @@ export function LoginPage() {
   }
 
   return (
-    <main className="auth-page">
-      <div className="auth-shell">
+    <main className="auth-page canvas-dot-grid">
+      <div className="auth-shell glass-deep">
         <section className="auth-intro" aria-labelledby="auth-intro-title">
+          <div className="auth-intro-glow" aria-hidden />
           <div className="auth-brand" aria-label="BoomBuble">
-            <span className="auth-mark">
-              <ImageIcon size={18} strokeWidth={2.2} />
+            <span className="auth-mark" aria-hidden>
+              <Sparkles size={17} strokeWidth={2.1} />
             </span>
             <span className="auth-brand-name">BoomBuble</span>
           </div>
+
           <div className="auth-intro-copy">
-            <h2 id="auth-intro-title">继续创作。</h2>
-            <p>项目、素材和生成结果，都在同一个工作区里。</p>
+            <h2 id="auth-intro-title">
+              关灯
+              <br />
+              继续创作。
+            </h2>
+            <p>
+              图片、视频与节点在同一工作室。需要时再让 Agent
+              协助——从不以对话为门槛。
+            </p>
           </div>
+
+          <ul className="auth-points" aria-label="产品能力">
+            {STUDIO_POINTS.map((item) => (
+              <li key={item.label}>
+                <span className="auth-point-label">{item.label}</span>
+                <span className="auth-point-detail">{item.detail}</span>
+              </li>
+            ))}
+          </ul>
         </section>
 
-        <section className="auth-panel glass-deep" aria-labelledby="auth-title">
+        <section className="auth-panel" aria-labelledby="auth-title">
           <div className="auth-heading">
-            <h1 id="auth-title">登录</h1>
-            <p>进入你的创作工作区。</p>
+            <h1 id="auth-title">登录工作区</h1>
+            <p>使用账号进入项目、资产与画布。</p>
           </div>
-          <form onSubmit={submit} className="auth-form">
+
+          <form onSubmit={submit} className="auth-form" noValidate>
             <div className="auth-field">
               <label htmlFor="auth-username">账号</label>
               <input
                 id="auth-username"
                 name="username"
                 autoFocus
+                required
                 value={username}
-                onChange={(event) => setUsername(event.target.value)}
+                onChange={(event) => {
+                  setUsername(event.target.value)
+                  if (error) setError(null)
+                }}
                 autoComplete="username"
                 placeholder="输入账号"
                 aria-invalid={Boolean(error)}
+                aria-required="true"
+                disabled={busy}
               />
             </div>
+
             <div className="auth-field">
               <label htmlFor="auth-password">密码</label>
               <div className="auth-password-wrap">
@@ -87,12 +121,18 @@ export function LoginPage() {
                   id="auth-password"
                   name="password"
                   type={showPassword ? "text" : "password"}
+                  required
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  onChange={(event) => {
+                    setPassword(event.target.value)
+                    if (error) setError(null)
+                  }}
                   autoComplete="current-password"
                   placeholder="输入密码"
                   aria-invalid={Boolean(error)}
+                  aria-required="true"
                   aria-describedby={error ? "auth-error" : undefined}
+                  disabled={busy}
                 />
                 <button
                   className="auth-password-toggle"
@@ -100,16 +140,20 @@ export function LoginPage() {
                   onClick={() => setShowPassword((visible) => !visible)}
                   aria-label={showPassword ? "隐藏密码" : "显示密码"}
                   title={showPassword ? "隐藏密码" : "显示密码"}
+                  disabled={busy}
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
             </div>
+
             {error && (
               <p className="auth-error" id="auth-error" role="alert">
-                <CircleAlert size={15} /> <span>{error}</span>
+                <CircleAlert size={15} aria-hidden />
+                <span>{error}</span>
               </p>
             )}
+
             <button
               className="auth-submit"
               disabled={busy || !username.trim() || !password}
@@ -117,21 +161,23 @@ export function LoginPage() {
             >
               {busy ? (
                 <>
-                  <Loader2 size={16} className="animate-spin" /> 正在登录
+                  <Loader2 size={16} className="animate-spin" aria-hidden />
+                  正在登录…
                 </>
               ) : (
                 <>
                   <span>进入工作区</span>
-                  <ArrowUpRight className="auth-submit-arrow" size={16} />
+                  <ArrowRight className="auth-submit-arrow" size={16} aria-hidden />
                 </>
               )}
             </button>
           </form>
+
           <div className="auth-footnote">
-            <span className="auth-footnote-icon">
-              <ImageIcon size={13} />
+            <span className="auth-footnote-icon" aria-hidden>
+              <Lock size={12} strokeWidth={2.2} />
             </span>
-            <p>会话使用安全 Cookie 保存。</p>
+            <p>会话以安全 Cookie 保存在本机，关闭浏览器后需重新登录。</p>
           </div>
         </section>
       </div>
