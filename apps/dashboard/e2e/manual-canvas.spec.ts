@@ -61,7 +61,8 @@ test("Agent conversation stays on the populated manual canvas", async ({ page, r
 
   await node.click()
   await page.getByPlaceholder("输入文本内容…").fill(editedContent)
-  await page.getByRole("button", { name: "关闭配置" }).click()
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-free-inspector]")).toHaveCount(0)
 
   const projectUrl = page.url()
   await page.getByRole("button", { name: "收起 Agent" }).click()
@@ -163,7 +164,8 @@ test("Agent conversation materializes a populated draft without blanking it", as
   const node = page.locator("[data-free-node]").first()
   await node.click()
   await page.getByPlaceholder("输入文本内容…").fill(content)
-  await page.getByRole("button", { name: "关闭配置" }).click()
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-free-inspector]")).toHaveCount(0)
 
   await page.getByRole("button", { name: "收起 Agent" }).click()
   await page.getByRole("button", { name: "展开创作 Agent" }).click()
@@ -296,12 +298,15 @@ test("professional editing and media-processing nodes are available on an empty 
   await expect(page.getByText("时间线轨道", { exact: true })).toBeVisible()
   await expect(page.getByText("连接视频节点后，可在这里调整片段顺序。")).toBeVisible()
 
-  await page.getByRole("button", { name: "关闭配置" }).click()
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-free-inspector]")).toHaveCount(0)
   await page.getByRole("button", { name: "打开素材处理节点菜单" }).click()
   await page.getByRole("button", { name: /超分/ }).click()
   await page.locator("[data-free-node]").filter({ hasText: "超分" }).click()
+  await expect(page.getByRole("button", { name: "素材处理渠道" })).toHaveText(
+    "本地处理",
+  )
   await expect(page.getByRole("button", { name: "超分倍率" })).toBeVisible()
-  await expect(page.getByText(/配置 RunningHub 后使用对应 AI 工作流/)).toBeVisible()
 
   const toolbar = page.getByRole("toolbar", { name: "超分快捷工具" })
   await expect(toolbar).toBeVisible()

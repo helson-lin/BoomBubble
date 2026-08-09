@@ -154,9 +154,7 @@ def test_graph_orchestration_builds_the_shared_execution_snapshot(kind):
         ("tts", None),
     ],
 )
-def test_graph_orchestration_does_not_leak_media_defaults_into_text_or_tts(
-    kind, expected_model
-):
+def test_graph_orchestration_does_not_leak_media_defaults_into_text_or_tts(kind, expected_model):
     job = SimpleNamespace(
         id=uuid.uuid4(),
         current_version=1,
@@ -490,9 +488,7 @@ async def test_fifo_blocks_then_advances_and_failure_converges_downstream(monkey
 
 
 @pytest.mark.parametrize("initial_status", ["pending", "running"])
-async def test_cancel_replay_has_no_artifact_or_node_mutation(
-    monkeypatch, initial_status
-):
+async def test_cancel_replay_has_no_artifact_or_node_mutation(monkeypatch, initial_status):
     task = _task(
         status=initial_status,
         lease_token="lease" if initial_status == "running" else None,
@@ -647,7 +643,9 @@ async def test_same_snapshot_reuses_completed_task_without_dispatch(monkeypatch)
         meta={"work_mode": "free"},
         product_brief={},
     )
-    session = _Session(scalar_lists=[[], lambda: [row for row in session.added if isinstance(row, JobTask)]])
+    session = _Session(
+        scalar_lists=[[], lambda: [row for row in session.added if isinstance(row, JobTask)]]
+    )
     dispatch = AsyncMock()
     monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
     service = CanvasTaskService(session)

@@ -57,7 +57,9 @@ async def _put_json(ctx: AgentContext, rel: str, data: dict[str, Any]) -> str:
     return await storage.put_bytes(_key(ctx, rel), payload, content_type="application/json")
 
 
-async def _put_text(ctx: AgentContext, rel: str, text: str, content_type: str = "text/plain") -> str:
+async def _put_text(
+    ctx: AgentContext, rel: str, text: str, content_type: str = "text/plain"
+) -> str:
     storage = get_storage()
     return await storage.put_bytes(_key(ctx, rel), text.encode("utf-8"), content_type=content_type)
 
@@ -99,7 +101,9 @@ class ValidateProductAgent(BaseAgent):
 
         ok = bool(brief.get("product_name"))
         if not ok:
-            return AgentResult(success=False, error="商品校验失败: " + "; ".join(issues), retryable=False)
+            return AgentResult(
+                success=False, error="商品校验失败: " + "; ".join(issues), retryable=False
+            )
 
         out = {
             "stage": "validate_product",
@@ -145,7 +149,11 @@ class ScriptAgent(BaseAgent):
         # Rough timeline for duration
         segs = [
             {"start": 0.0, "end": 2.8, "text": hooks[0]},
-            {"start": 2.8, "end": min(8.0, duration * 0.4), "text": f"{name}，{sp0}，解决{pain0}。"},
+            {
+                "start": 2.8,
+                "end": min(8.0, duration * 0.4),
+                "text": f"{name}，{sp0}，解决{pain0}。",
+            },
             {
                 "start": min(8.0, duration * 0.4),
                 "end": min(14.0, duration * 0.7),
@@ -200,7 +208,8 @@ class ComplianceAgent(BaseAgent):
         report = {
             "risk_level": "medium" if hits else "low",
             "issues": [
-                {"type": "absolute_claim", "text": w, "suggestion": f"避免使用「{w}」"} for w in hits
+                {"type": "absolute_claim", "text": w, "suggestion": f"避免使用「{w}」"}
+                for w in hits
             ],
             "approved": True,
             "message": "合规审核通过（规则 demo）",
@@ -283,7 +292,10 @@ class StoryboardAgent(BaseAgent):
             "stage": "generate_storyboard",
             "message": f"已拆 {len(shots)} 个镜头 + 字幕（demo）",
             "shot_count": len(shots),
-            "shots": [{"id": s["shot_id"], "subtitle": s["subtitle"], "motion": s["motion"]} for s in shots],
+            "shots": [
+                {"id": s["shot_id"], "subtitle": s["subtitle"], "motion": s["motion"]}
+                for s in shots
+            ],
         }
         return AgentResult(
             success=True,
@@ -348,10 +360,7 @@ class VoiceAgent(BaseAgent):
     async def run(self, ctx: AgentContext) -> AgentResult:
         await asyncio.sleep(0.55)
         name = _product_name(ctx)
-        script_text = (
-            f"还在为使用困扰发愁吗？{name}，核心卖点已就绪。"
-            f"{_promo_cta(ctx)}"
-        )
+        script_text = f"还在为使用困扰发愁吗？{name}，核心卖点已就绪。{_promo_cta(ctx)}"
         # Fake audio marker file (not real TTS)
         uri = await _put_text(
             ctx,
@@ -481,7 +490,7 @@ class ExperimentAgent(BaseAgent):
         variants = []
         for i, hook in enumerate(
             [
-                f"还在为痛点发愁吗？",
+                "还在为痛点发愁吗？",
                 f"{name}，卖点真的有感",
                 f"种草{name}，点这里",
             ]

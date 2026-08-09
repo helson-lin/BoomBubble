@@ -13,9 +13,7 @@ from boombuble.orchestrator.canvas import CanvasService
 
 def _mock_node_execution(monkeypatch, output):
     del output
-    mock = AsyncMock(
-        return_value=SimpleNamespace(id=uuid.uuid4(), status="pending")
-    )
+    mock = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4(), status="pending"))
 
     class Service:
         def __init__(self, _session):
@@ -199,7 +197,10 @@ async def test_script_image_request_confirms_relevant_visual_scope(monkeypatch):
 
     assert {
         "type": "question",
-        "message": "生成《第一集剧本.md》相关图片前，需要先确定图片与剧本的对应范围。你想先做哪一类？",
+        "message": (
+            "生成《第一集剧本.md》相关图片前，需要先确定图片与剧本的对应范围。"
+            "你想先做哪一类？"
+        ),
         "options": ["角色设定图", "场景图", "逐镜头分镜图", "先分析剧本"],
     } in events
     assert events[-1] == {"type": "done", "status": "waiting"}

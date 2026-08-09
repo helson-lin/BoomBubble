@@ -14,7 +14,7 @@ import json
 import time
 import uuid
 import wave
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -51,7 +51,7 @@ def _tc3_authorization(
     timestamp: int,
 ) -> dict[str, str]:
     """Build TC3-HMAC-SHA256 headers for Tencent Cloud API."""
-    date = datetime.fromtimestamp(timestamp, tz=timezone.utc).strftime("%Y-%m-%d")
+    date = datetime.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%d")
     http_request_method = "POST"
     canonical_uri = "/"
     canonical_querystring = ""

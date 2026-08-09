@@ -83,7 +83,7 @@ describe("manual canvas execution scopes", () => {
 describe("canvas control accessibility", () => {
   it("keeps task and history controls above and clear of the Agent dock", () => {
     expect(CANVAS_P0_CONTROLS_CLASSNAME).toContain("top-14 z-40")
-    expect(CANVAS_P0_CONTROLS_CLASSNAME).toContain("lg:right-[24rem]")
+    expect(CANVAS_P0_CONTROLS_CLASSNAME).toContain("lg:right-[29rem]")
   })
 })
 

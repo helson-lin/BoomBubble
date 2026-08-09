@@ -55,11 +55,16 @@ def test_snapshot_changes_when_execution_affecting_input_changes(monkeypatch):
         "boombuble.orchestrator.run_snapshot.provider_runtime_snapshot",
         lambda: {"llm": {"provider": "newapi", "model": "gpt", "config_version": 1}},
     )
-    monkeypatch.setattr("boombuble.orchestrator.run_snapshot.get_provider_override", lambda *_: None)
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.get_provider_override", lambda *_: None
+    )
     monkeypatch.setattr("boombuble.orchestrator.run_snapshot.effective_config", lambda *_: {})
     base = NodeExecutionRequest(job_id="job", node_id="node", kind="text", content="one")
     changed = base.model_copy(update={"content": "two"})
-    assert build_run_snapshot(base)["input_fingerprint"] != build_run_snapshot(changed)["input_fingerprint"]
+    assert (
+        build_run_snapshot(base)["input_fingerprint"]
+        != build_run_snapshot(changed)["input_fingerprint"]
+    )
 
 
 def test_processing_snapshot_uses_runninghub_capability(monkeypatch):
@@ -82,11 +87,7 @@ def test_processing_snapshot_uses_runninghub_capability(monkeypatch):
         lambda *_: {
             "default_model": "workflow",
             "base_url": "https://www.runninghub.cn",
-            "config": {
-                "workflows": {
-                    "upscale": {"endpoint": "/run/workflow/2004148282525949953"}
-                }
-            },
+            "config": {"workflows": {"upscale": {"endpoint": "/run/workflow/2004148282525949953"}}},
         },
     )
 
