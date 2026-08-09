@@ -265,8 +265,28 @@ export function reorderTimelineClips(
   return next;
 }
 
+/** Fit scale: keep a typical track width ~520px at zoom=1. */
 export function timelinePixelsPerSecond(outputDuration: number) {
   return Math.max(32, Math.min(120, 520 / Math.max(outputDuration, 0.2)));
+}
+
+export const TIMELINE_ZOOM_MIN = 0.25;
+export const TIMELINE_ZOOM_MAX = 6;
+export const TIMELINE_ZOOM_STEP = 0.25;
+
+export function clampTimelineZoom(zoom: number) {
+  const safe = Number.isFinite(zoom) ? zoom : 1;
+  return Math.min(TIMELINE_ZOOM_MAX, Math.max(TIMELINE_ZOOM_MIN, safe));
+}
+
+/** Effective px/s after user zoom (zoom=1 is the auto-fit scale). */
+export function timelineZoomedPixelsPerSecond(
+  outputDuration: number,
+  zoom: number,
+) {
+  const fit = timelinePixelsPerSecond(outputDuration);
+  // Allow finer scrubbing when zoomed in; still cap extremes.
+  return Math.max(8, Math.min(480, fit * clampTimelineZoom(zoom)));
 }
 
 export function timelineTimeToPixels(seconds: number, pixelsPerSecond: number) {

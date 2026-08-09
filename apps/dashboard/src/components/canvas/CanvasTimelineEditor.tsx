@@ -5,12 +5,15 @@ import {
   ChevronRight,
   Download,
   Film,
+  GripVertical,
   MousePointer2,
   Pause,
   Play,
   RotateCcw,
   Scissors,
   Trash2,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 
 import type {
@@ -19,6 +22,7 @@ import type {
   TimelineSegment,
 } from "@/lib/freeCanvas";
 import {
+  clampTimelineZoom,
   hydrateTimelineSegments,
   mediaDuration,
   MIN_CLIP_SECONDS,
@@ -26,8 +30,11 @@ import {
   reorderTimelineClips,
   serializeTimelineConfig,
   splitTimelineSegment,
+  TIMELINE_ZOOM_MAX,
+  TIMELINE_ZOOM_MIN,
+  TIMELINE_ZOOM_STEP,
   timelinePixelDeltaToSeconds,
-  timelinePixelsPerSecond as getTimelinePixelsPerSecond,
+  timelineZoomedPixelsPerSecond,
   timelinePixelsToTime,
   timelineTimeToPixels,
 } from "@/lib/timelineEditorModel";
@@ -224,7 +231,7 @@ function TimelineClip({
   selected,
   dragging,
   tool,
-  onSelect,
+  onSelectAt,
   onBlade,
   onEdit,
   onCommit,
@@ -238,7 +245,8 @@ function TimelineClip({
   selected: boolean;
   dragging: boolean;
   tool: EditorTool;
-  onSelect: () => void;
+  /** Select this segment and seek to the click position (output time via clientX). */
+  onSelectAt: (clientX: number) => void;
   onBlade: (clientX: number) => void;
   onEdit: (edit: TimelineClipEdit) => void;
   onCommit: () => void;
@@ -252,16 +260,8 @@ function TimelineClip({
     <div
       role="group"
       aria-label={`${partLabel}，片段 ${index + 1}`}
-      draggable={tool === "select"}
-      onDragStart={(event) => {
-        if (tool !== "select") {
-          event.preventDefault();
-          return;
-        }
-        event.dataTransfer.effectAllowed = "move";
-        onDragStart();
-      }}
-      onDragEnd={onDragEnd}
+      data-timeline-segment={segment.segment.id}
+      data-selected={selected ? "true" : "false"}
       onDragOver={(event) => {
         if (tool === "select") event.preventDefault();
       }}
@@ -282,8 +282,8 @@ function TimelineClip({
         className={cn(
           "size-full overflow-hidden rounded-[7px]",
           selected
-            ? "ring-2 ring-white shadow-[0_0_0_1px_oklch(1_0_0/0.35)]"
-            : "ring-1 ring-white/12 opacity-80 group-hover/clip:opacity-100",
+            ? "ring-2 ring-primary shadow-[0_0_0_1px_oklch(1_0_0/0.35),0_0_16px_oklch(0.75_0.12_250/0.35)]"
+            : "ring-1 ring-white/12 opacity-85 group-hover/clip:opacity-100 group-hover/clip:ring-white/30",
         )}
       >
         <Filmstrip
@@ -293,22 +293,46 @@ function TimelineClip({
           width={width}
         />
       </div>
+      {/* Hit target: click always selects (and seeks). Not draggable — drag uses the grip. */}
       <button
         type="button"
         aria-label={
           tool === "blade" ? `在此处切片 ${partLabel}` : `选择${partLabel}`
         }
         aria-pressed={selected}
+        onPointerDown={(event) => {
+          // Stop the track seek handler from fighting selection; we handle it.
+          event.stopPropagation();
+        }}
         onClick={(event) => {
+          event.stopPropagation();
           if (tool === "blade") {
             onBlade(event.clientX);
             return;
           }
-          onSelect();
+          onSelectAt(event.clientX);
         }}
         className="absolute inset-0 z-10 rounded-[7px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
       />
-      <span className="pointer-events-none absolute left-1.5 top-1 z-20 max-w-[calc(100%-12px)] truncate rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white/90">
+      {tool === "select" && (
+        <button
+          type="button"
+          draggable
+          aria-label={`拖动排序 ${partLabel}`}
+          title="拖动排序"
+          className="absolute left-0.5 top-1/2 z-30 flex h-8 w-4 -translate-y-1/2 cursor-grab items-center justify-center rounded bg-black/55 text-white/75 opacity-0 transition hover:bg-black/75 hover:text-white active:cursor-grabbing group-hover/clip:opacity-100"
+          onPointerDown={(event) => event.stopPropagation()}
+          onDragStart={(event) => {
+            event.stopPropagation();
+            event.dataTransfer.effectAllowed = "move";
+            onDragStart();
+          }}
+          onDragEnd={onDragEnd}
+        >
+          <GripVertical className="size-3" aria-hidden />
+        </button>
+      )}
+      <span className="pointer-events-none absolute left-5 top-1 z-20 max-w-[calc(100%-28px)] truncate rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white/90">
         {index + 1} · {partLabel}
       </span>
       <span className="pointer-events-none absolute bottom-1 right-1.5 z-20 rounded bg-black/65 px-1 py-0.5 text-[9px] tabular-nums text-white/80">
@@ -356,7 +380,9 @@ export function CanvasTimelineEditor({
   onApplyAndRun: (config: FreeNodeOperationConfig) => void;
 }) {
   const clipsRef = useRef(clips);
+  const rootRef = useRef<HTMLElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLVideoElement>(null);
   const playRafRef = useRef<number | null>(null);
   const segmentsRef = useRef<TimelineSegment[]>([]);
@@ -374,6 +400,8 @@ export function CanvasTimelineEditor({
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [tool, setTool] = useState<EditorTool>("select");
+  /** 1 = auto-fit scale; user can zoom in/out for finer cuts. */
+  const [zoom, setZoom] = useState(1);
   const previousOrderKeyRef = useRef(
     hydrateTimelineSegments(clips, operationConfig)
       .map((segment) => segment.id)
@@ -381,6 +409,10 @@ export function CanvasTimelineEditor({
   );
 
   segmentsRef.current = segments;
+
+  function focusEditor() {
+    rootRef.current?.focus({ preventScroll: true });
+  }
 
   const sourceIds = clips.map((clip) => clip.id).join("|");
   const configKey = JSON.stringify({
@@ -443,7 +475,7 @@ export function CanvasTimelineEditor({
       (sum, item) => sum + item.edit.end - item.edit.start,
       0,
     );
-    const pixelsPerSecond = getTimelinePixelsPerSecond(totalOutput);
+    const pixelsPerSecond = timelineZoomedPixelsPerSecond(totalOutput, zoom);
     let outputCursor = 0;
 
     // Part labels: "开场" or "开场 · 2/3" when sliced
@@ -470,17 +502,23 @@ export function CanvasTimelineEditor({
         edit,
         outputStart: outputCursor,
         outputEnd: outputCursor + outputLength,
-        width: Math.max(48, outputLength * pixelsPerSecond),
+        width: Math.max(36, outputLength * pixelsPerSecond),
         partLabel,
       };
       outputCursor = row.outputEnd;
       return row;
     });
-  }, [durations, segments, sourceById]);
+  }, [durations, segments, sourceById, zoom]);
 
   const outputDuration = trackSegments.at(-1)?.outputEnd || 0;
-  const timelinePixelsPerSecond = getTimelinePixelsPerSecond(outputDuration);
-  const trackWidth = Math.max(480, outputDuration * timelinePixelsPerSecond + 24);
+  const timelinePixelsPerSecond = timelineZoomedPixelsPerSecond(
+    outputDuration,
+    zoom,
+  );
+  const trackWidth = Math.max(
+    320,
+    outputDuration * timelinePixelsPerSecond + 48,
+  );
   const selectedSegment =
     trackSegments.find((item) => item.segment.id === selectedId) ||
     trackSegments[0];
@@ -686,13 +724,36 @@ export function CanvasTimelineEditor({
 
   function seekFromClientX(clientX: number) {
     const track = trackRef.current;
-    if (!track) return;
+    if (!track) return 0;
+    // getBoundingClientRect already shifts with horizontal scroll of the parent.
     const rect = track.getBoundingClientRect();
     const next = pixelsToOutputTime(clientX - rect.left);
     setPlayhead(next);
     setPlaying(false);
     const row = segmentAtOutputTime(next);
     if (row) setSelectedId(row.segment.id);
+    return next;
+  }
+
+  function selectSegmentAtClientX(segmentId: string, clientX: number) {
+    focusEditor();
+    setSelectedId(segmentId);
+    setPlaying(false);
+    seekFromClientX(clientX);
+  }
+
+  function changeZoom(nextZoom: number, anchorOutputTime = playhead) {
+    const clamped = clampTimelineZoom(nextZoom);
+    setZoom(clamped);
+    // Keep playhead roughly in view after zoom.
+    queueMicrotask(() => {
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+      const pps = timelineZoomedPixelsPerSecond(outputDuration, clamped);
+      const target =
+        timelineTimeToPixels(anchorOutputTime, pps) - scroller.clientWidth / 2;
+      scroller.scrollLeft = Math.max(0, target);
+    });
   }
 
   function togglePlay() {
@@ -736,12 +797,15 @@ export function CanvasTimelineEditor({
   }
 
   function bladeOnSegment(row: TrackSegment, clientX: number) {
+    focusEditor();
+    setSelectedId(row.segment.id);
     const track = trackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
     const outputTime = pixelsToOutputTime(clientX - rect.left);
     // Clamp cut inside this segment's output range.
     const clamped = clamp(outputTime, row.outputStart, row.outputEnd);
+    setPlayhead(clamped);
     splitAtOutputTime(clamped);
   }
 
@@ -753,6 +817,7 @@ export function CanvasTimelineEditor({
     return (
       <div
         role="region"
+        data-timeline-editor
         aria-label="画布视频剪辑台"
         className="flex h-28 flex-col items-center justify-center gap-2 rounded-2xl bg-[oklch(0.12_0.01_280/0.96)] px-4 text-[11px] text-muted-foreground ring-1 ring-white/10"
       >
@@ -785,40 +850,66 @@ export function CanvasTimelineEditor({
 
   return (
     <section
+      ref={rootRef}
+      data-timeline-editor
       aria-label="画布视频剪辑台"
       tabIndex={0}
+      onPointerDown={() => focusEditor()}
       onKeyDown={(event) => {
         const target = event.target as HTMLElement;
         if (target.matches("input, textarea")) return;
 
         if (event.key === " " && !target.matches("button")) {
           event.preventDefault();
+          event.stopPropagation();
           togglePlay();
           return;
         }
         if (event.key === "v" || event.key === "V") {
           event.preventDefault();
+          event.stopPropagation();
           setTool("select");
           return;
         }
         if (event.key === "c" || event.key === "C" || event.key === "b" || event.key === "B") {
           // C / B: blade mode (Premiere C, CapCut-style cut)
           event.preventDefault();
+          event.stopPropagation();
           setTool("blade");
           return;
         }
         if (event.key === "s" || event.key === "S") {
           // S: split at playhead
           event.preventDefault();
+          event.stopPropagation();
           splitAtPlayhead();
+          return;
+        }
+        if (event.key === "=" || event.key === "+") {
+          event.preventDefault();
+          event.stopPropagation();
+          changeZoom(zoom + TIMELINE_ZOOM_STEP);
+          return;
+        }
+        if (event.key === "-" || event.key === "_") {
+          event.preventDefault();
+          event.stopPropagation();
+          changeZoom(zoom - TIMELINE_ZOOM_STEP);
+          return;
+        }
+        if (event.key === "0") {
+          event.preventDefault();
+          event.stopPropagation();
+          changeZoom(1);
           return;
         }
         if (event.key === "Delete" || event.key === "Backspace") {
           event.preventDefault();
+          event.stopPropagation();
           deleteSelected();
         }
       }}
-      className="focus-visible:outline-none"
+      className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {/* Preview player */}
       <div className="relative mx-auto mb-3 aspect-video w-full max-w-md overflow-hidden rounded-xl bg-black ring-1 ring-white/12">
@@ -926,7 +1017,65 @@ export function CanvasTimelineEditor({
         </div>
 
         <div className="min-w-0 flex-1 overflow-hidden rounded-2xl bg-[oklch(0.13_0.01_280/0.97)] px-3 pb-3 pt-2.5 shadow-[0_18px_42px_oklch(0_0_0/0.4)] ring-1 ring-white/14">
-          <div className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[10px] text-white/45">
+              {trackSegments.length} 段 · 成片 {timeLabel(outputDuration, true)}
+            </span>
+            <div
+              role="group"
+              aria-label="时间轴缩放"
+              className="flex items-center gap-0.5"
+            >
+              <button
+                type="button"
+                aria-label="缩小时间轴"
+                title="缩小 (−)"
+                disabled={zoom <= TIMELINE_ZOOM_MIN}
+                onClick={() => changeZoom(zoom - TIMELINE_ZOOM_STEP)}
+                className="flex size-7 items-center justify-center rounded-md text-white/70 transition hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-30"
+              >
+                <ZoomOut className="size-3.5" aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label="重置时间轴缩放"
+                title="适应宽度 (0)"
+                onClick={() => changeZoom(1)}
+                className="min-w-12 rounded-md px-1.5 py-1 text-center text-[10px] tabular-nums text-white/75 transition hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                aria-label="放大时间轴"
+                title="放大 (+)"
+                disabled={zoom >= TIMELINE_ZOOM_MAX}
+                onClick={() => changeZoom(zoom + TIMELINE_ZOOM_STEP)}
+                className="flex size-7 items-center justify-center rounded-md text-white/70 transition hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-30"
+              >
+                <ZoomIn className="size-3.5" aria-hidden />
+              </button>
+            </div>
+          </div>
+          <div
+            ref={scrollRef}
+            className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]"
+            onWheel={(event) => {
+              // Ctrl/⌘ + wheel or pinch-zoom → scale the timeline (not the canvas).
+              if (event.ctrlKey || event.metaKey) {
+                event.preventDefault();
+                event.stopPropagation();
+                const direction = event.deltaY > 0 ? -1 : 1;
+                changeZoom(zoom + direction * TIMELINE_ZOOM_STEP);
+                return;
+              }
+              // Shift + wheel → horizontal pan of the strip.
+              if (event.shiftKey && scrollRef.current) {
+                event.preventDefault();
+                scrollRef.current.scrollLeft += event.deltaY;
+              }
+            }}
+          >
             <div
               ref={trackRef}
               className={cn(
@@ -938,7 +1087,15 @@ export function CanvasTimelineEditor({
                 if ((event.target as HTMLElement).closest('[role="slider"]')) {
                   return;
                 }
-                // Blade mode: click empty track still seeks; cut happens on clip click.
+                if (
+                  (event.target as HTMLElement).closest(
+                    "[data-timeline-segment]",
+                  )
+                ) {
+                  return;
+                }
+                // Click empty ruler/gutter seeks without fighting segment clicks.
+                focusEditor();
                 seekFromClientX(event.clientX);
               }}
             >
@@ -967,11 +1124,9 @@ export function CanvasTimelineEditor({
                     selected={row.segment.id === selectedSegment?.segment.id}
                     dragging={draggedId === row.segment.id}
                     tool={tool}
-                    onSelect={() => {
-                      setSelectedId(row.segment.id);
-                      setPlayhead(row.outputStart);
-                      setPlaying(false);
-                    }}
+                    onSelectAt={(clientX) =>
+                      selectSegmentAtClientX(row.segment.id, clientX)
+                    }
                     onBlade={(clientX) => bladeOnSegment(row, clientX)}
                     onEdit={(edit) => {
                       setSegments((current) =>
@@ -1093,8 +1248,8 @@ export function CanvasTimelineEditor({
       <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-11 pr-2 text-[10px] text-muted-foreground">
         <span className="rounded-md bg-white/[0.05] px-2 py-1 text-foreground/75 ring-1 ring-white/8">
           {tool === "blade"
-            ? "点击胶片切片 · S 在播放头切断"
-            : "拖两端裁剪 · S 切片 · C 刀片工具"}
+            ? "点击片段切片 · S 播放头切断"
+            : "点击选片段 · 拖两端裁剪 · ⌘/Ctrl+滚轮缩放"}
         </span>
         {dirty && (
           <span className="text-primary/80" aria-label="有未保存修改">
@@ -1102,10 +1257,33 @@ export function CanvasTimelineEditor({
           </span>
         )}
         <span className="min-w-0 flex-1 truncate tabular-nums">
-          {selectedSegment?.partLabel} · 入点{" "}
-          {timeLabel(selectedSegment?.edit.start || 0, true)} · 出点{" "}
-          {timeLabel(selectedSegment?.edit.end || 0, true)}
+          {selectedSegment ? (
+            <>
+              已选 {selectedSegment.partLabel} · 入点{" "}
+              {timeLabel(selectedSegment.edit.start, true)} · 出点{" "}
+              {timeLabel(selectedSegment.edit.end, true)}
+            </>
+          ) : (
+            "点击片段以选中"
+          )}
         </span>
+        <button
+          type="button"
+          aria-label="切片选中片段"
+          title={
+            splitReady
+              ? "在播放头处切片选中片段 (S)"
+              : "先点击选中片段，再把播放头移到中间"
+          }
+          disabled={!splitReady}
+          onClick={() => {
+            focusEditor();
+            splitAtPlayhead();
+          }}
+          className="flex h-7 items-center gap-1 rounded-md px-2 text-foreground/85 ring-1 ring-white/10 transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-30"
+        >
+          <Scissors className="size-3" aria-hidden /> 切片
+        </button>
         <button
           type="button"
           aria-label="片段前移"
@@ -1131,9 +1309,12 @@ export function CanvasTimelineEditor({
         <button
           type="button"
           aria-label="删除当前片段"
-          title="Delete 删除当前片段（保留素材，可从上游重新接入）"
-          onClick={deleteSelected}
-          disabled={segments.length <= 1}
+          title="Delete 删除当前选中片段"
+          onClick={() => {
+            focusEditor();
+            deleteSelected();
+          }}
+          disabled={segments.length <= 1 || !selectedSegment}
           className="flex h-7 items-center gap-1 rounded-md px-2 hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
         >
           <Trash2 className="size-3" aria-hidden /> 删除
@@ -1151,6 +1332,7 @@ export function CanvasTimelineEditor({
             setPlayhead(0);
             setPlaying(false);
             setTool("select");
+            setZoom(1);
             applySegments(next, { selectId: next[0]?.id || null });
           }}
           className="flex size-7 items-center justify-center rounded-md hover:bg-white/6 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"

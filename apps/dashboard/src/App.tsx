@@ -1193,6 +1193,16 @@ function DashboardShell() {
         return;
       }
       if (event.key === "Backspace" || event.key === "Delete") {
+        // Inline timeline editor owns Delete for segment cuts — never escalate
+        // to free-node deletion while the editor (or its focus) is active.
+        const active = document.activeElement as HTMLElement | null;
+        const target = event.target as HTMLElement | null;
+        if (
+          active?.closest?.("[data-timeline-editor]") ||
+          target?.closest?.("[data-timeline-editor]")
+        ) {
+          return;
+        }
         // Prefer deleting a focused edge; otherwise confirm node deletion.
         if (selectedEdge) {
           event.preventDefault();

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  clampTimelineZoom,
   hydrateTimelineSegments,
   mediaDuration,
   reorderTimelineClips,
@@ -11,6 +12,7 @@ import {
   timelinePixelsPerSecond,
   timelinePixelsToTime,
   timelineTimeToPixels,
+  timelineZoomedPixelsPerSecond,
 } from "@/lib/timelineEditorModel";
 
 import { CanvasTimelineEditor } from "./CanvasTimelineEditor";
@@ -50,10 +52,16 @@ describe("CanvasTimelineEditor", () => {
     expect(html).toContain('aria-label="调整片段出点"');
     expect(html).toContain('aria-label="时间线播放头"');
     expect(html).toContain("00:01");
-    expect(html).toContain("拖两端裁剪");
+    expect(html).toContain("点击选片段");
     expect(html).toContain('aria-label="切片工具"');
     expect(html).toContain('aria-label="在播放头切片"');
     expect(html).toContain('aria-label="选择工具"');
+    expect(html).toContain('aria-label="时间轴缩放"');
+    expect(html).toContain('aria-label="放大时间轴"');
+    expect(html).toContain('aria-label="缩小时间轴"');
+    expect(html).toContain('aria-label="切片选中片段"');
+    expect(html).toContain('aria-label="删除当前片段"');
+    expect(html).toContain('data-timeline-editor="true"');
     expect(html).toContain('aria-label="播放预览"');
     expect(html).toContain('aria-label="保存剪辑"');
     expect(html).toContain('aria-label="保存剪辑并合成"');
@@ -177,5 +185,14 @@ describe("CanvasTimelineEditor", () => {
       trim_start_sec: 0,
       trim_end_sec: 1.5,
     });
+  });
+
+  it("scales pixels-per-second with zoom while clamping extremes", () => {
+    const fit = timelinePixelsPerSecond(10);
+    expect(timelineZoomedPixelsPerSecond(10, 1)).toBeCloseTo(fit);
+    expect(timelineZoomedPixelsPerSecond(10, 2)).toBeCloseTo(fit * 2);
+    expect(timelineZoomedPixelsPerSecond(10, 0.1)).toBeGreaterThanOrEqual(8);
+    expect(clampTimelineZoom(99)).toBe(6);
+    expect(clampTimelineZoom(0)).toBe(0.25);
   });
 });
