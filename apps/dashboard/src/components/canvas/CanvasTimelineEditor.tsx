@@ -911,8 +911,8 @@ export function CanvasTimelineEditor({
       }}
       className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      {/* Preview player */}
-      <div className="relative mx-auto mb-3 aspect-video w-full max-w-md overflow-hidden rounded-xl bg-black ring-1 ring-white/12">
+      {/* Preview player — full width to align with the track below */}
+      <div className="relative mb-3 aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/12">
         {previewUrl ? (
           <video
             ref={previewRef}
@@ -921,7 +921,7 @@ export function CanvasTimelineEditor({
             muted
             playsInline
             preload="metadata"
-            className="size-full object-contain"
+            className="size-full object-cover"
             onLoadedMetadata={(event) => {
               const video = event.currentTarget;
               const row = segmentAtOutputTime(playhead) || selectedSegment;
@@ -1059,7 +1059,7 @@ export function CanvasTimelineEditor({
           </div>
           <div
             ref={scrollRef}
-            className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]"
+            className="overflow-x-auto overscroll-x-contain [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
             onWheel={(event) => {
               // Ctrl/⌘ + wheel or pinch-zoom → scale the timeline (not the canvas).
               if (event.ctrlKey || event.metaKey) {
