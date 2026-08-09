@@ -8,6 +8,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 火山方舟（豆包）OpenAI 兼容默认入口
 DEFAULT_VOLC_LLM_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
+_PRODUCTION_ENVS = {"prod", "production"}
+_INSECURE_AUTH_PASSWORDS = {"boombuble-dev", "change-this-before-deploy"}
+_INSECURE_AUTH_SECRETS = {
+    "boombuble-local-session-secret-change-me",
+    "generate-a-long-random-value-before-deploy",
+}
+_INSECURE_PROVIDER_SECRETS = {
+    "",
+    "generate-a-different-long-random-value-before-deploy",
+}
 
 
 class Settings(BaseSettings):
@@ -290,14 +300,27 @@ class Settings(BaseSettings):
     # Job pipeline
     max_task_retries: int = Field(default=2, ge=0)
 
+    @property
+    def production_mode(self) -> bool:
+        return self.app_env.strip().lower() in _PRODUCTION_ENVS
+
     @model_validator(mode="after")
     def _resolve_llm_for_provider(self) -> "Settings":
         """When provider is volcengine, prefer VOLC_LLM_* then fall back to LLM_*."""
-        if self.app_env.lower() in {"prod", "production"}:
-            if self.auth_password == "boombuble-dev":
+        if self.production_mode:
+            if self.auth_password in _INSECURE_AUTH_PASSWORDS or len(self.auth_password) < 12:
                 raise ValueError("AUTH_PASSWORD must be changed in production")
-            if self.auth_secret == "boombuble-local-session-secret-change-me":
-                raise ValueError("AUTH_SECRET must be changed in production")
+            if self.auth_secret in _INSECURE_AUTH_SECRETS or len(self.auth_secret) < 32:
+                raise ValueError("AUTH_SECRET must be a strong unique value in production")
+            if (
+                self.provider_config_secret in _INSECURE_PROVIDER_SECRETS
+                or len(self.provider_config_secret) < 32
+                or self.provider_config_secret == self.auth_secret
+            ):
+                raise ValueError(
+                    "PROVIDER_CONFIG_SECRET must be a strong value distinct from AUTH_SECRET "
+                    "in production"
+                )
         if self.hyperframes_enabled and len(self.hyperframes_render_token) < 24:
             raise ValueError(
                 "HYPERFRAMES_RENDER_TOKEN must contain at least 24 characters when enabled"

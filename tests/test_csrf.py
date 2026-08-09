@@ -58,3 +58,52 @@ def test_production_rejects_default_bootstrap_secrets():
             auth_password="custom-password",
             auth_secret="boombuble-local-session-secret-change-me",
         )
+
+
+@pytest.mark.parametrize("app_env", ["prod", "production", " PRODUCTION "])
+def test_production_rejects_documented_placeholder_secrets(app_env):
+    with pytest.raises(ValueError, match="AUTH_PASSWORD"):
+        Settings(
+            _env_file=None,
+            app_env=app_env,
+            auth_password="change-this-before-deploy",
+            auth_secret="a" * 32,
+            provider_config_secret="b" * 32,
+        )
+    with pytest.raises(ValueError, match="AUTH_SECRET"):
+        Settings(
+            _env_file=None,
+            app_env=app_env,
+            auth_password="a-strong-password",
+            auth_secret="generate-a-long-random-value-before-deploy",
+            provider_config_secret="b" * 32,
+        )
+    with pytest.raises(ValueError, match="PROVIDER_CONFIG_SECRET"):
+        Settings(
+            _env_file=None,
+            app_env=app_env,
+            auth_password="a-strong-password",
+            auth_secret="a" * 32,
+            provider_config_secret="generate-a-different-long-random-value-before-deploy",
+        )
+
+
+def test_production_requires_distinct_provider_encryption_secret():
+    shared = "a" * 32
+    with pytest.raises(ValueError, match="PROVIDER_CONFIG_SECRET"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            auth_password="a-strong-password",
+            auth_secret=shared,
+            provider_config_secret=shared,
+        )
+
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        auth_password="a-strong-password",
+        auth_secret="a" * 32,
+        provider_config_secret="b" * 32,
+    )
+    assert settings.production_mode is True

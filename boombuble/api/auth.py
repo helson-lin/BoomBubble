@@ -235,7 +235,7 @@ async def login(
         max_age=ttl,
         httponly=True,
         samesite="lax",
-        secure=get_settings().app_env == "prod",
+        secure=get_settings().production_mode,
         path="/",
     )
     return AuthResponse(user=user_out)
@@ -265,7 +265,14 @@ async def logout(
                 resource_id=stored.id,
             )
             await db.commit()
-    response.delete_cookie(AUTH_COOKIE, path="/")
+    settings = get_settings()
+    response.delete_cookie(
+        AUTH_COOKIE,
+        path="/",
+        secure=settings.production_mode,
+        httponly=True,
+        samesite="lax",
+    )
 
 
 @router.get(

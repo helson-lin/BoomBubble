@@ -6,9 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.sql import Select
 
+from boombuble.api import auth
 from boombuble.api.deps import session_dep
 from boombuble.api.main import app
-from boombuble.config import get_settings
+from boombuble.config import Settings, get_settings
 from boombuble.db.models import AuditLog, User, UserSession
 from boombuble.security import hash_password
 
@@ -143,6 +144,31 @@ def test_login_reads_database_hash_and_me_resolves_user(auth_session):
         assert logout.status_code == 204
         assert client.get("/api/v1/auth/me").status_code == 401
         assert auth_session.sessions[0].revoked_at is not None
+
+
+def test_production_environment_sets_secure_session_cookie(auth_session, monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        auth_password="a-strong-password",
+        auth_secret="a" * 32,
+        provider_config_secret="b" * 32,
+    )
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": get_settings().auth_username,
+                "password": "database-only-password",
+            },
+        )
+        logout_response = client.post("/api/v1/auth/logout")
+
+    assert response.status_code == 200
+    assert "Secure" in response.headers.get("set-cookie", "")
+    assert "Secure" in logout_response.headers.get("set-cookie", "")
 
 
 def test_protected_api_rejects_anonymous_requests():
