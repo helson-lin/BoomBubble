@@ -60,3 +60,4 @@ class ArtifactType(StrEnum):
     PRODUCT_BRIEF = "product_brief"
     COMPLIANCE = "compliance"
     QA = "qa"
+    VARIANT_MANIFEST = "variant_manifest"

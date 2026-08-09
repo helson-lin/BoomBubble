@@ -1,0 +1,31 @@
+{
+  "round": 1,
+  "goal": "Verify the real local runtime and configured provider surface.",
+  "ownedTasks": ["task-3", "task-4"],
+  "deliverables": [
+    "Real PostgreSQL test results",
+    "Migration head verification",
+    "Redis connectivity evidence",
+    "Configured-provider smoke result or an explicit credential blocker"
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "All opt-in real PostgreSQL tests execute without being skipped",
+      "howToCheck": "Load .env and run RUN_REAL_SECURITY=1 pytest tests/test_real_*.py",
+      "hardFail": true
+    },
+    {
+      "criterion": "Database schema is at Alembic head and Redis answers ping",
+      "howToCheck": "Run alembic current and a redis ping through the configured client",
+      "hardFail": true
+    },
+    {
+      "criterion": "Each configured provider is reported as passed or failed from a real minimal request",
+      "howToCheck": "Run provider-specific smoke command with secret-safe output",
+      "hardFail": false
+    }
+  ],
+  "nonGoals": ["Provisioning new provider accounts", "Paid image or video batch generation"],
+  "handoffPaths": ["docs/implementation/tasks-3-6-20260809/round-01-evaluation.json"],
+  "notes": ["Unavailable credentials are a truthful external blocker, not a simulated pass."]
+}

@@ -1,0 +1,26 @@
+{
+  "round": 2,
+  "goal": "Replace pipeline QA and variants demo fallbacks with production implementations.",
+  "ownedTasks": ["task-5"],
+  "deliverables": ["Production QA agent", "Production variant agent", "Registry wiring", "Focused tests"],
+  "verificationPlan": [
+    {
+      "criterion": "QA_CHECK no longer resolves to a demo agent and returns actionable structured evidence",
+      "howToCheck": "Registry and agent unit tests",
+      "hardFail": true
+    },
+    {
+      "criterion": "GENERATE_VARIANTS creates traceable variants from completed source artifacts without claiming new media generation",
+      "howToCheck": "Agent unit tests covering empty and populated inputs",
+      "hardFail": true
+    },
+    {
+      "criterion": "Manual canvas creation and execution remain independent of Agent messages",
+      "howToCheck": "Existing backend, frontend, and E2E gates",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": ["Computer-vision aesthetic scoring", "Provider-specific regeneration loops"],
+  "handoffPaths": ["boombuble/agents", "tests"],
+  "notes": ["A deterministic real QA implementation is preferable to an LLM call that can fabricate media evidence."]
+}

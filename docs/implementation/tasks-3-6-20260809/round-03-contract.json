@@ -1,0 +1,21 @@
+{
+  "round": 3,
+  "goal": "Align documentation and reduce one high-risk oversized-module boundary.",
+  "ownedTasks": ["task-6"],
+  "deliverables": ["Accurate README", "One bounded extraction", "Regression tests"],
+  "verificationPlan": [
+    {
+      "criterion": "README no longer describes implemented FFmpeg and QA behavior as missing",
+      "howToCheck": "Text review against registry and render implementation",
+      "hardFail": true
+    },
+    {
+      "criterion": "One cohesive concern is extracted from an oversized module without behavior change",
+      "howToCheck": "Focused tests plus full lint/test/build/E2E gates",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": ["Splitting every file over 1000 lines", "UI redesign"],
+  "handoffPaths": ["README.md", "boombuble", "apps/dashboard/src"],
+  "notes": ["Prefer an extraction with pure functions and existing test coverage."]
+}

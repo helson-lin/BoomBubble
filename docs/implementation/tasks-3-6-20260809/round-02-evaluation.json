@@ -1,0 +1,26 @@
+{
+  "round": 2,
+  "status": "passed",
+  "criteria": [
+    {
+      "criterion": "QA_CHECK uses deterministic persisted evidence",
+      "result": "passed",
+      "evidence": "DeterministicQAAgent reports media source, compose, duration, coverage, audio, compliance, and creative structure checks without fabricated resolution or subtitle claims"
+    },
+    {
+      "criterion": "GENERATE_VARIANTS is operationally truthful",
+      "result": "passed",
+      "evidence": "VariantManifestAgent emits one variant_manifest artifact, traceable source versions, and media_generated=false; it never labels JSON as video"
+    },
+    {
+      "criterion": "Registry and regressions are covered",
+      "result": "passed",
+      "evidence": "8 focused quality-agent tests passed; full backend suite passed; dashboard artifact mapping has focused coverage"
+    }
+  ],
+  "limitations": [
+    "Variants are reference-only manifests over completed media; they are not newly rendered videos.",
+    "A degraded compliance fallback produces a QA warning requiring human review.",
+    "A failed QA content verdict is persisted but does not yet change the job state into a publication-review state."
+  ]
+}

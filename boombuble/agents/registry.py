@@ -12,6 +12,7 @@ from boombuble.agents.llm_agents import (
     LLMStoryboardAgent,
 )
 from boombuble.agents.planner_agent import WorkflowPlannerAgent
+from boombuble.agents.quality_agents import DeterministicQAAgent, VariantManifestAgent
 from boombuble.agents.render_agent import VolcRenderAgent
 from boombuble.agents.voice_agent import TencentVoiceAgent
 from boombuble.schemas.enums import TaskName
@@ -24,7 +25,8 @@ def build_agent_registry() -> dict[TaskName, BaseAgent]:
     - Voice → 腾讯云 TTS（精品音色）
     - Asset → 火山 Seedream 生图
     - Render → 火山 Seedance 图生视频
-    - QA / Variants → demo placeholders
+    - QA → deterministic evidence checks
+    - Variants → traceable existing-media manifests (no implicit generation)
     """
     agents = build_demo_registry()
     agents[TaskName.PLAN_WORKFLOW] = WorkflowPlannerAgent()
@@ -35,4 +37,6 @@ def build_agent_registry() -> dict[TaskName, BaseAgent]:
     agents[TaskName.SYNTHESIZE_VOICE] = TencentVoiceAgent()
     agents[TaskName.PROCESS_ASSETS] = VolcAssetAgent()
     agents[TaskName.COMPOSE_VIDEO] = VolcRenderAgent()
+    agents[TaskName.QA_CHECK] = DeterministicQAAgent()
+    agents[TaskName.GENERATE_VARIANTS] = VariantManifestAgent()
     return agents

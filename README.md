@@ -1,13 +1,13 @@
 # BoomBuble
 
-通用 AI 视频与图片制作平台 — 用户描述目标并提供素材，Agent 自主分析、调用创作能力、检查结果并持续迭代；复杂任务才按需呈现节点计划。
+通用 AI 视频与图片制作平台 — 用户可在空白画布直接添加、配置、连接、运行和重跑图片、视频、文本与 TTS 节点；Agent 是按需启用的创作助手，可分析目标、调用能力并持续迭代。
 
 Agent 与产品架构：`docs/agent-planner.md`
 商品视频能力域：`docs/product-video-agent-design.md`
 技术选型：`docs/mvp-tech-stack.md`
 Agent 工具清单：`docs/agent-tools.md`
 
-## 当前进度（骨架）
+## 当前能力与限制
 
 - [x] 统一 Schema（ProductBrief / Script / Storyboard / Job API）
 - [x] Postgres 表结构 + Alembic 迁移
@@ -19,16 +19,12 @@ Agent 工具清单：`docs/agent-tools.md`
 - [x] Script / Compliance / Storyboard 真实 LLM（OpenAI-compatible / 火山方舟）
 - [x] 腾讯云 TTS（精品音色）
 - [x] 火山 Seedream 生图 + Seedance 图生视频
-- [ ] FFmpeg 混流成片 / QA
+- [x] FFmpeg 混流成片 + 可选 HyperFrames 专业时间线
+- [x] 基于真实运行元数据的确定性 QA 与可追溯变体清单
 
-## 计划列表
+## 后续计划
 
-- [ ] **镜头控制（生图 / 生视频）**
-  - 在生图、生视频节点配置中增加水平角度、垂直角度和镜头距离控制。
-  - 提供正面、左前 45°、右前 45°、侧面、特写、全身等快捷预设。
-  - 将镜头参数持久化到 `free_graph`，并随节点执行传入后端。
-  - 首期将参数编译为结构化镜头提示词，兼容当前 Seedream / Seedance 链路。
-  - 后续根据模型能力接入原生相机参数，并为生视频增加推近、拉远和环绕等镜头运动。
+- [ ] 根据模型能力接入原生相机参数，并为生视频补充推近、拉远和环绕等镜头运动。当前水平角度、垂直角度、镜头距离、快捷预设、持久化和提示词编译已经接入。
 
 ## 快速开始
 
@@ -122,7 +118,13 @@ npm run dev
 ### 6. 创建任务示例（curl）
 
 ```bash
-curl -s -X POST http://localhost:8000/api/v1/video-jobs \
+curl -s -c /tmp/boombuble-cookie.jar \
+  -X POST http://localhost:8000/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"change-this-before-deploy"}'
+
+curl -s -b /tmp/boombuble-cookie.jar \
+  -X POST http://localhost:8000/api/v1/video-jobs \
   -H 'Content-Type: application/json' \
   -d '{
     "product": {
@@ -185,7 +187,7 @@ docs/               # 设计与选型
 - 生图：`process_assets`（火山方舟 **Seedream**）
 - 视频：`compose_video`（火山方舟 **Seedance** 图生视频）
 
-QA / 多变体仍为 demo 占位。完整混流成片待 FFmpeg。
+FFmpeg 已用于本地混流成片；启用 HyperFrames 时可使用独立渲染服务，并可在失败时回退到 FFmpeg。QA 根据真实合成元数据输出可行动报告；领域多变体阶段输出关联源成片的可追溯清单，不会把清单伪装成新生成的视频。
 
 ### 火山生图 / 视频
 

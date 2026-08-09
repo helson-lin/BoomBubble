@@ -1,0 +1,46 @@
+{
+  "title": "BoomBuble production-readiness tasks 3-6",
+  "problem": "Close the remaining gap between the reliable internal MVP and a production-verifiable release without weakening the user-controlled canvas path.",
+  "userOutcomes": [
+    "Operators can verify PostgreSQL, Redis, worker, migration, and authorization invariants against real local services.",
+    "Configured media providers have an explicit, minimal smoke-test path that never pretends an unavailable provider succeeded.",
+    "Pipeline QA and variant generation produce real deterministic or LLM-backed results instead of demo placeholder artifacts.",
+    "Project documentation matches the implemented runtime and high-risk large modules have a bounded extraction path."
+  ],
+  "scope": {
+    "mustHave": [
+      "Run the opt-in real PostgreSQL tests against the healthy local stack.",
+      "Document and execute safe provider smoke checks for configured providers.",
+      "Replace QA_CHECK and GENERATE_VARIANTS demo registry entries with production agents and tests.",
+      "Update stale README completion claims.",
+      "Complete at least one low-risk extraction from an oversized module with regression coverage."
+    ],
+    "shouldHave": [
+      "Migration head verification and rollback guidance.",
+      "A final report with verified and externally blocked items separated."
+    ],
+    "outOfScope": [
+      "Adding credentials that are not already configured.",
+      "Large paid image or video generation runs.",
+      "A wholesale frontend or API rewrite.",
+      "Changing the manual-canvas-first product boundary."
+    ]
+  },
+  "acceptanceThemes": [
+    "feature_completeness",
+    "functionality",
+    "code_quality",
+    "operational_truthfulness"
+  ],
+  "constraints": [
+    "Preserve the three pre-existing uncommitted dashboard changes.",
+    "Never expose provider credentials in logs or artifacts.",
+    "Every file-changing implementation ends in a scoped git commit.",
+    "Do not claim external provider success without a real response."
+  ],
+  "risks": [
+    "Only providers already configured in the local environment can be smoke-tested; unconfigured channels remain explicitly out of scope.",
+    "Real provider calls may incur a small charge.",
+    "Oversized modules require incremental extraction to avoid broad regressions."
+  ]
+}

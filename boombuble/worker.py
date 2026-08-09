@@ -205,7 +205,9 @@ async def _load_prior_outputs(
     for task in result.scalars().all():
         # First hit is highest version due to order_by desc
         if task.task_name not in prior:
-            prior[task.task_name] = task.output_json or {}
+            output = dict(task.output_json or {})
+            output.setdefault("_source_version", task.version)
+            prior[task.task_name] = output
     return prior
 
 

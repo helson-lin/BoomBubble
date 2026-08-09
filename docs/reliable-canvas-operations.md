@@ -75,9 +75,9 @@ E2E 使用内存假 API，不读取本地数据库、Redis、模型凭据或 Age
 
 ```bash
 RUN_REAL_SECURITY=1 uv run --extra dev pytest -q \
-  tests/test_real_canvas_versions.py \
   tests/test_real_canvas_tasks.py \
-  tests/test_real_persistence.py
+  tests/test_real_persistence.py \
+  tests/test_real_security.py
 ```
 
 数据库迁移发布前至少验证：

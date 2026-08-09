@@ -4,15 +4,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
-  type ReactNode,
 } from "react";
 import {
   AudioLines,
-  ArrowUpRight,
-  CircleAlert,
-  Eye,
-  EyeOff,
   FileText,
   Film,
   Image as ImageIcon,
@@ -40,6 +34,8 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AuthGate } from "@/components/auth/AuthGate";
+import { LoginPage } from "@/components/auth/LoginPage";
 import {
   ComposerBar,
   type AgentToolCall,
@@ -91,6 +87,7 @@ import {
   type FreeNode,
   type FreeNodeKind,
 } from "@/lib/freeCanvas";
+import { normalizeFreeGraph } from "@/lib/canvasGraphHydration";
 import { preferredVideoParameters } from "@/lib/videoModelCapabilities";
 import { resolveCanvasPorts } from "@/lib/canvasPorts";
 import { AppSidebar, type NavKey } from "@/components/shell/AppSidebar";
@@ -111,7 +108,6 @@ import {
   getVideoJob,
   healthz,
   getCurrentUser,
-  login,
   logout,
   isPreviewableMedia,
   listAssets,
@@ -272,177 +268,6 @@ function loadFreeGraph(projectKey: string): {
   return { nodes: [], edges: [] };
 }
 
-function durableMediaPreview(
-  value: {
-    previewUrl?: unknown;
-    remoteUrl?: unknown;
-    outputUri?: unknown;
-    artifactId?: unknown;
-  },
-  projectJobId?: string,
-): string | null {
-  const artifactId = String(value.artifactId || "").trim();
-  if (projectJobId && artifactId) {
-    return artifactContentUrl(projectJobId, artifactId);
-  }
-  // Persisted output storage is stable; provider remote URLs are commonly
-  // signed for only a few hours and must remain the final fallback.
-  for (const candidate of [
-    value.outputUri,
-    value.previewUrl,
-    value.remoteUrl,
-  ]) {
-    const raw = typeof candidate === "string" ? candidate.trim() : "";
-    if (!raw) continue;
-    if (/^(https?:|data:|blob:|\/)/.test(raw)) return raw;
-    return mediaUriUrl(raw);
-  }
-  return null;
-}
-
-/** Validate a server/local graph and repair old Agent nodes stacked at 0,0. */
-function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGraph {
-  if (!raw || typeof raw !== "object") return { nodes: [], edges: [] };
-  const graph = raw as {
-    nodes?: unknown;
-    edges?: unknown;
-    styleLock?: unknown;
-    style_lock?: unknown;
-  };
-  if (!Array.isArray(graph.nodes)) return { nodes: [], edges: [] };
-  const occupied = new Set<string>();
-  const nodes = graph.nodes
-    .filter(
-      (value): value is Record<string, unknown> =>
-        Boolean(value) && typeof value === "object",
-    )
-    .filter(
-      (node) =>
-        typeof node.id === "string" &&
-        [
-          "image_asset",
-          "video_asset",
-          "gen_image",
-          "gen_video",
-          "tts",
-          "text",
-          "subtitle",
-          "bgm",
-          "timeline",
-          "remove_background",
-          "outpaint",
-          "upscale",
-          "inpaint",
-        ].includes(String(node.kind)),
-    )
-    .map((node, index) => {
-      let x = typeof node.x === "number" ? node.x : 48 + index * 256;
-      let y = typeof node.y === "number" ? node.y : 56;
-      // Older Agent graphs defaulted every generated node to the same point.
-      while (occupied.has(`${x}:${y}`)) x += 256;
-      occupied.add(`${x}:${y}`);
-      const variants = Array.isArray(node.variants)
-        ? (node.variants as Array<Record<string, unknown>>).map((variant) => ({
-            id: String(variant.id || ""),
-            status: String(variant.status || "success") as FreeNode["status"],
-            previewUrl: durableMediaPreview(variant, projectJobId),
-            previewKind:
-              variant.previewKind === "video" ? "video" : "image",
-            outputUri: variant.outputUri ? String(variant.outputUri) : null,
-            remoteUrl: variant.remoteUrl ? String(variant.remoteUrl) : null,
-            artifactId: variant.artifactId ? String(variant.artifactId) : null,
-          }))
-        : undefined;
-      const selectedVariant = variants?.find(
-        (variant) => variant.id === String(node.selectedVariantId || ""),
-      );
-      const selectedIndex = Math.max(
-        0,
-        variants?.findIndex((variant) => variant.id === selectedVariant?.id) ?? 0,
-      );
-      const nodeArtifactIds = Array.isArray(node.artifactIds)
-        ? node.artifactIds.map(String)
-        : [];
-      return {
-        ...node,
-        id: String(node.id),
-        kind: String(node.kind) as FreeNodeKind,
-        title: String(node.title || "节点"),
-        prompt: String(node.prompt || ""),
-        content:
-          typeof node.content === "string"
-            ? node.content
-            : String(node.kind) === "text"
-              ? String(node.prompt || "")
-              : undefined,
-        variants,
-        previewUrl: durableMediaPreview(
-          {
-            previewUrl: node.previewUrl,
-            remoteUrl: node.remoteUrl,
-            outputUri: selectedVariant?.outputUri || node.outputUri,
-            artifactId:
-              selectedVariant?.artifactId || nodeArtifactIds[selectedIndex],
-          },
-          projectJobId,
-        ),
-        variantCount:
-          typeof node.variantCount === "number" && node.variantCount > 0
-            ? Math.min(8, node.variantCount)
-            : ["gen_image", "gen_video"].includes(String(node.kind))
-              ? 1
-              : undefined,
-        videoMode:
-          String(node.kind) === "gen_video"
-            ? String(node.videoMode || "first_frame")
-            : typeof node.videoMode === "string"
-              ? node.videoMode
-              : undefined,
-        videoResolution:
-          String(node.kind) === "gen_video"
-            ? String(node.videoResolution || "720p")
-            : typeof node.videoResolution === "string"
-              ? node.videoResolution
-              : undefined,
-        durationSec:
-          String(node.kind) === "gen_video"
-            ? typeof node.durationSec === "number"
-              ? node.durationSec
-              : 10
-            : typeof node.durationSec === "number"
-              ? node.durationSec
-              : undefined,
-        x,
-        y,
-      } as FreeNode;
-    });
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const edges = Array.isArray(graph.edges)
-    ? (graph.edges as Array<Record<string, unknown>>)
-        .filter(
-          (edge) =>
-            edge &&
-            typeof edge === "object" &&
-            typeof edge.from === "string" &&
-            typeof edge.to === "string" &&
-            nodeIds.has(edge.from) &&
-            nodeIds.has(edge.to),
-        )
-        .map((edge) => ({
-          id: String(edge.id || `e_${edge.from}_${edge.to}`),
-          from: String(edge.from),
-          to: String(edge.to),
-        }))
-    : [];
-  const styleLock =
-    typeof graph.styleLock === "string"
-      ? graph.styleLock
-      : typeof (graph as { style_lock?: unknown }).style_lock === "string"
-        ? String((graph as { style_lock?: unknown }).style_lock)
-        : undefined;
-  return { nodes, edges, ...(styleLock ? { styleLock } : {}) };
-}
-
 function loadHiddenNodes(projectKey: string): string[] {
   try {
     const v = localStorage.getItem(HIDDEN_KEY(projectKey));
@@ -590,172 +415,6 @@ export default function App() {
       />
       <Route path="*" element={<Navigate to="/projects" replace />} />
     </Routes>
-  );
-}
-
-function AuthGate({ children }: { children: ReactNode }) {
-  const location = useLocation();
-  const [state, setState] = useState<
-    "checking" | "authenticated" | "anonymous"
-  >("checking");
-
-  const check = useCallback(() => {
-    setState("checking");
-    getCurrentUser()
-      .then(() => setState("authenticated"))
-      .catch(() => setState("anonymous"));
-  }, []);
-
-  useEffect(() => {
-    check();
-    const handler = () => setState("anonymous");
-    window.addEventListener("boombuble:auth-required", handler);
-    return () => window.removeEventListener("boombuble:auth-required", handler);
-  }, [check]);
-
-  if (state === "checking") {
-    return (
-      <div className="auth-loading">
-        <Loader2 className="animate-spin" size={18} /> 正在验证登录状态…
-      </div>
-    );
-  }
-  if (state === "anonymous") {
-    return (
-      <Navigate
-        to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
-        replace
-      />
-    );
-  }
-  return <>{children}</>;
-}
-
-function LoginPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    getCurrentUser()
-      .then(() => navigate("/projects", { replace: true }))
-      .catch(() => undefined);
-  }, [navigate]);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await login(username.trim(), password);
-      const params = new URLSearchParams(location.search);
-      const next = params.get("next");
-      navigate(next?.startsWith("/") ? next : "/projects", { replace: true });
-    } catch {
-      const detail = "账号或密码错误，请重试";
-      setError(detail);
-      message.error(detail);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <main className="auth-page">
-      <div className="auth-shell">
-        <section className="auth-intro" aria-labelledby="auth-intro-title">
-          <div className="auth-brand" aria-label="BoomBuble">
-            <span className="auth-mark">
-              <ImageIcon size={18} strokeWidth={2.2} />
-            </span>
-            <span className="auth-brand-name">BoomBuble</span>
-          </div>
-
-          <div className="auth-intro-copy">
-            <h2 id="auth-intro-title">继续创作。</h2>
-            <p>项目、素材和生成结果，都在同一个工作区里。</p>
-          </div>
-        </section>
-
-        <section className="auth-panel glass-deep" aria-labelledby="auth-title">
-          <div className="auth-heading">
-            <h1 id="auth-title">登录</h1>
-            <p>进入你的创作工作区。</p>
-          </div>
-          <form onSubmit={submit} className="auth-form">
-            <div className="auth-field">
-              <label htmlFor="auth-username">账号</label>
-              <input
-                id="auth-username"
-                name="username"
-                autoFocus
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                autoComplete="username"
-                placeholder="输入账号"
-                aria-invalid={Boolean(error)}
-              />
-            </div>
-            <div className="auth-field">
-              <label htmlFor="auth-password">密码</label>
-              <div className="auth-password-wrap">
-                <input
-                  id="auth-password"
-                  name="password"
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  placeholder="输入密码"
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error ? "auth-error" : undefined}
-                />
-                <button
-                  className="auth-password-toggle"
-                  type="button"
-                  onClick={() => setShowPassword((visible) => !visible)}
-                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                  title={showPassword ? "隐藏密码" : "显示密码"}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-            {error && (
-              <p className="auth-error" id="auth-error" role="alert">
-                <CircleAlert size={15} /> <span>{error}</span>
-              </p>
-            )}
-            <button
-              className="auth-submit"
-              disabled={busy || !username.trim() || !password}
-              type="submit"
-            >
-              {busy ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" /> 正在登录
-                </>
-              ) : (
-                <>
-                  <span>进入工作区</span>
-                  <ArrowUpRight className="auth-submit-arrow" size={16} />
-                </>
-              )}
-            </button>
-          </form>
-          <div className="auth-footnote">
-            <span className="auth-footnote-icon">
-              <ImageIcon size={13} />
-            </span>
-            <p>会话使用安全 Cookie 保存。</p>
-          </div>
-        </section>
-      </div>
-    </main>
   );
 }
 
