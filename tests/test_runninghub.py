@@ -1,14 +1,17 @@
+import io
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from PIL import Image
 
 from boombuble.media.runninghub import (
     RunningHubClient,
     _published_endpoint_path,
     discover_processing_bindings,
+    embed_mask_as_source_alpha,
     has_processing_workflow,
     validate_processing_config,
 )
@@ -35,31 +38,48 @@ def _config() -> dict:
 
 def _workflow_json() -> dict:
     return {
-        "10": {
+        "107": {
             "class_type": "LoadImage",
             "inputs": {"image": "source.png"},
-            "_meta": {"title": "Load Source Image"},
+            "_meta": {"title": "加载图像"},
         },
-        "11": {
-            "class_type": "LoadImage",
-            "inputs": {"image": "mask.png"},
-            "_meta": {"title": "Load Mask Image"},
+        "223": {
+            "class_type": "PrimitiveStringMultiline",
+            "inputs": {"value": "默认提示词"},
+            "_meta": {"title": "String (Multiline)"},
         },
-        "12": {
-            "class_type": "QwenImageEdit",
-            "inputs": {"prompt": "重绘内容", "image": ["10", 0]},
-            "_meta": {"title": "Positive Prompt"},
+        "284": {
+            "class_type": "TextEncodeQwenImageEditPlusCustom_lrzjason",
+            "inputs": {
+                "instruction": "固定指令",
+                "prompt": ["223", 0],
+                "image": ["107", 0],
+            },
+            "_meta": {"title": "TextEncodeQwenImageEditPlus"},
         },
-        "13": {
-            "class_type": "GrowMask",
-            "inputs": {"mask": ["11", 0], "grow_mask_by": 8},
-            "_meta": {"title": "Grow Mask"},
+        "323": {
+            "class_type": "InpaintCrop",
+            "inputs": {
+                "image": ["107", 0],
+                "mask": ["107", 1],
+                "padding": 32,
+                "blur_mask_pixels": 8,
+            },
+            "_meta": {"title": "局部重绘（裁剪）"},
         },
         "14": {
             "class_type": "KSampler",
             "inputs": {"steps": 20, "model": ["20", 0]},
         },
     }
+
+
+def _png_bytes(*, mode: str, pixels: list, size: tuple[int, int]) -> bytes:
+    image = Image.new(mode, size)
+    image.putdata(pixels)
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
 
 
 def test_runninghub_processing_config_allows_per_feature_endpoints():
@@ -72,11 +92,26 @@ def test_runninghub_processing_config_allows_per_feature_endpoints():
 
 def test_runninghub_discovers_processing_bindings_from_workflow_json():
     assert discover_processing_bindings(_workflow_json(), kind="inpaint") == {
-        "input": "10.image",
-        "mask": "11.image",
-        "prompt": "12.prompt",
-        "parameters": {"repair_radius": "13.grow_mask_by"},
+        "input": "107.image",
+        "mask_mode": "source_alpha",
+        "prompt": "223.value",
     }
+
+
+def test_runninghub_embeds_white_edit_mask_in_source_alpha():
+    source = _png_bytes(
+        mode="RGB",
+        pixels=[(255, 0, 0), (0, 255, 0)],
+        size=(2, 1),
+    )
+    mask = _png_bytes(mode="L", pixels=[255, 0], size=(2, 1))
+
+    merged = embed_mask_as_source_alpha(source, mask)
+
+    with Image.open(io.BytesIO(merged)) as image:
+        assert image.mode == "RGBA"
+        alpha = image.getchannel("A")
+        assert [alpha.getpixel((x, 0)) for x in range(2)] == [0, 255]
 
 
 async def test_runninghub_connection_validation_discovers_every_endpoint():
@@ -152,10 +187,8 @@ async def test_runninghub_uploads_inputs_submits_workflow_and_queries_v2_result(
             assert "apiKey" not in body
             assert "accessPassword" not in body
             assert body["nodeInfoList"] == [
-                {"nodeId": "10", "fieldName": "image", "fieldValue": "openapi/input-1.png"},
-                {"nodeId": "11", "fieldName": "image", "fieldValue": "openapi/input-2.png"},
-                {"nodeId": "12", "fieldName": "prompt", "fieldValue": "重绘杯子"},
-                {"nodeId": "13", "fieldName": "grow_mask_by", "fieldValue": 32},
+                {"nodeId": "107", "fieldName": "image", "fieldValue": "openapi/input-1.png"},
+                {"nodeId": "223", "fieldName": "value", "fieldValue": "重绘杯子"},
                 {"nodeId": "14", "fieldName": "steps", "fieldValue": 24},
             ]
             return httpx.Response(
@@ -186,8 +219,12 @@ async def test_runninghub_uploads_inputs_submits_workflow_and_queries_v2_result(
     result = await client.run_processing_workflow(
         kind="inpaint",
         config=_config(),
-        source_bytes=b"source",
-        mask_bytes=b"mask",
+        source_bytes=_png_bytes(
+            mode="RGB",
+            pixels=[(255, 0, 0), (0, 255, 0)],
+            size=(2, 1),
+        ),
+        mask_bytes=_png_bytes(mode="L", pixels=[255, 0], size=(2, 1)),
         prompt="重绘杯子",
         operation_config={"repair_radius": 32},
         access_password="workflow-pass",
@@ -197,7 +234,6 @@ async def test_runninghub_uploads_inputs_submits_workflow_and_queries_v2_result(
     assert result.urls == ["https://cdn.example/result.png"]
     assert [request.url.path for request in requests] == [
         "/api/openapi/getJsonApiFormat",
-        "/openapi/v2/media/upload/binary",
         "/openapi/v2/media/upload/binary",
         "/run/workflow/2004148282525949953",
         "/openapi/v2/query",

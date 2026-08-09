@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import re
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from PIL import Image, ImageOps
 
 RUNNINGHUB_PROCESSING_KINDS = ("outpaint", "upscale", "inpaint")
 _PUBLISHED_ENDPOINT = re.compile(r"/run/workflow/([0-9]+)")
@@ -78,6 +80,7 @@ def discover_processing_bindings(
     media: list[tuple[str, str, bool]] = []
     prompts: list[tuple[str, str, bool]] = []
     scalar_fields: list[tuple[str, str]] = []
+    linked_inputs: list[tuple[str, int, str, str, str]] = []
     for raw_node_id, raw_node in sorted(
         workflow_json.items(), key=lambda item: _node_sort_key(str(item[0]))
     ):
@@ -95,7 +98,23 @@ def discover_processing_bindings(
             )
         ).lower()
         for raw_field_name, value in inputs.items():
-            if isinstance(value, (dict, list)):
+            if isinstance(value, list):
+                if value:
+                    try:
+                        output_index = int(value[1]) if len(value) > 1 else 0
+                    except (TypeError, ValueError):
+                        output_index = 0
+                    linked_inputs.append(
+                        (
+                            str(value[0]),
+                            output_index,
+                            node_id,
+                            str(raw_field_name),
+                            descriptor,
+                        )
+                    )
+                continue
+            if isinstance(value, dict):
                 continue
             field_name = str(raw_field_name)
             normalized = field_name.lower()
@@ -120,7 +139,10 @@ def discover_processing_bindings(
                 "prompt",
                 "positive_prompt",
                 "instruction",
-            }:
+            } or (
+                normalized == "value"
+                and any(marker in descriptor for marker in ("string", "text", "prompt"))
+            ):
                 prompts.append(
                     (
                         node_id,
@@ -141,9 +163,25 @@ def discover_processing_bindings(
         "input": f"{source_candidates[0][0]}.{source_candidates[0][1]}"
     }
     if kind == "inpaint":
-        if not mask_candidates:
+        source_id = source_candidates[0][0]
+        uses_source_alpha_as_mask = any(
+            linked_source_id == source_id
+            and output_index == 1
+            and ("mask" in target_field.lower() or "mask" in target_descriptor)
+            for (
+                linked_source_id,
+                output_index,
+                _target_id,
+                target_field,
+                target_descriptor,
+            ) in linked_inputs
+        )
+        if mask_candidates:
+            bindings["mask"] = f"{mask_candidates[0][0]}.{mask_candidates[0][1]}"
+        elif uses_source_alpha_as_mask:
+            bindings["mask_mode"] = "source_alpha"
+        else:
             raise ValueError("RunningHub 无法自动识别局部重绘的遮罩节点")
-        bindings["mask"] = f"{mask_candidates[0][0]}.{mask_candidates[0][1]}"
     positive_prompts = [item for item in prompts if not item[2]]
     if positive_prompts:
         bindings["prompt"] = f"{positive_prompts[0][0]}.{positive_prompts[0][1]}"
@@ -172,6 +210,23 @@ def discover_processing_bindings(
     if parameters:
         bindings["parameters"] = parameters
     return bindings
+
+
+def embed_mask_as_source_alpha(source_bytes: bytes, mask_bytes: bytes) -> bytes:
+    """Encode a white-is-edit mask for ComfyUI LoadImage's mask output."""
+
+    with Image.open(io.BytesIO(source_bytes)) as source_image:
+        source = source_image.convert("RGBA")
+    with Image.open(io.BytesIO(mask_bytes)) as mask_image:
+        mask = mask_image.convert("L")
+    if mask.size != source.size:
+        mask = mask.resize(source.size, Image.Resampling.LANCZOS)
+    # ComfyUI LoadImage exposes mask as 1 - alpha, so white edit regions
+    # need transparent alpha and black protected regions need opaque alpha.
+    source.putalpha(ImageOps.invert(mask))
+    output = io.BytesIO()
+    source.save(output, format="PNG")
+    return output.getvalue()
 
 
 def validate_processing_config(config: dict[str, Any]) -> None:
@@ -322,7 +377,9 @@ class RunningHubClient:
     ) -> dict[str, Any]:
         resolved = dict(workflow)
         has_required_bindings = bool(resolved.get("input")) and (
-            kind != "inpaint" or bool(resolved.get("mask"))
+            kind != "inpaint"
+            or bool(resolved.get("mask"))
+            or resolved.get("mask_mode") == "source_alpha"
         )
         if has_required_bindings:
             return resolved
@@ -468,7 +525,14 @@ class RunningHubClient:
             kind=kind,
             workflow=dict(config["workflows"][kind]),
         )
-        source_name = await self.upload_image(source_bytes, filename=f"{kind}_source.png")
+        source_upload = source_bytes
+        if workflow.get("mask_mode") == "source_alpha":
+            if mask_bytes is None:
+                raise ValueError("RunningHub 局部重绘需要遮罩图")
+            source_upload = embed_mask_as_source_alpha(source_bytes, mask_bytes)
+        source_name = await self.upload_image(
+            source_upload, filename=f"{kind}_source.png"
+        )
         node_info: list[dict[str, Any]] = [
             _node_override(workflow["input"], source_name, label=f"{kind}.input")
         ]
