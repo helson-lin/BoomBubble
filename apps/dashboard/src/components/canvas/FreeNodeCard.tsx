@@ -194,6 +194,7 @@ export function FreeNodeCard({
   node,
   selected,
   marqueeSelected,
+  wireHighlight,
   onSelect,
   onDragStart,
   onDelete,
@@ -206,6 +207,8 @@ export function FreeNodeCard({
   selected: boolean
   /** Captured by the canvas marquee (batch selection) — outer outline marker. */
   marqueeSelected?: boolean
+  /** Live wire-drag target feedback from another node's output port. */
+  wireHighlight?: "valid" | "invalid" | null
   onSelect: () => void
   onDragStart: (e: React.PointerEvent) => void
   onDelete: () => void
@@ -294,7 +297,12 @@ export function FreeNodeCard({
           ? "border border-primary/50 ring-2 ring-primary/35 z-10"
           : "border border-white/10 hover:border-white/20",
         marqueeSelected &&
+          !selected &&
           "outline-2 outline-offset-2 outline-primary/70",
+        wireHighlight === "valid" &&
+          "z-20 border-emerald-400/70 ring-2 ring-emerald-400/45",
+        wireHighlight === "invalid" &&
+          "z-20 border-destructive/70 ring-2 ring-destructive/40",
       )}
       style={{ left: node.x, top: node.y, width: FREE_NODE_W }}
       onClick={(e) => {

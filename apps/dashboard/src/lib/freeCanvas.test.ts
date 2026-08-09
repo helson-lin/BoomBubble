@@ -3,11 +3,45 @@ import { describe, expect, it } from "vitest"
 import {
   FREE_NODE_H,
   FREE_NODE_W,
+  canConnect,
+  connectBlockedReason,
   createContextNode,
   createFreeNode,
   createImportedMediaNode,
   createKeyframeMediaNodes,
+  type FreeGraph,
 } from "@/lib/freeCanvas"
+
+describe("connectBlockedReason", () => {
+  it("explains incompatible port types", () => {
+    const tts = createFreeNode("tts", { x: 0, y: 0 })
+    const image = createFreeNode("gen_image", { x: 200, y: 0 })
+    const graph: FreeGraph = { nodes: [tts, image], edges: [] }
+
+    expect(canConnect(graph, tts.id, image.id)).toBe(false)
+    expect(connectBlockedReason(graph, tts.id, image.id)).toMatch(/无法连接/)
+  })
+
+  it("blocks self, duplicate, and cycle links", () => {
+    const a = createFreeNode("gen_image", { x: 0, y: 0 })
+    const b = createFreeNode("gen_video", { x: 200, y: 0 })
+    const edge = { id: "e1", from: a.id, to: b.id }
+    const graph: FreeGraph = { nodes: [a, b], edges: [edge] }
+
+    expect(connectBlockedReason(graph, a.id, a.id)).toMatch(/自身/)
+    expect(connectBlockedReason(graph, a.id, b.id)).toMatch(/已经连过/)
+    expect(connectBlockedReason(graph, b.id, a.id)).toMatch(/循环/)
+  })
+
+  it("allows a compatible image → video link", () => {
+    const a = createFreeNode("gen_image", { x: 0, y: 0 })
+    const b = createFreeNode("gen_video", { x: 200, y: 0 })
+    const graph: FreeGraph = { nodes: [a, b], edges: [] }
+
+    expect(connectBlockedReason(graph, a.id, b.id)).toBeNull()
+    expect(canConnect(graph, a.id, b.id)).toBe(true)
+  })
+})
 
 describe("createContextNode", () => {
   it("creates and wires a compatible image-processing node", () => {

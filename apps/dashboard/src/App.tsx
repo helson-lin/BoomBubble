@@ -75,6 +75,7 @@ import {
   FREE_NODE_H,
   FREE_NODE_W,
   canConnect,
+  connectBlockedReason,
   createContextNode,
   createFreeNode,
   createImportedMediaNode,
@@ -572,6 +573,8 @@ function DashboardShell() {
     from: string;
     x: number;
     y: number;
+    hoverTarget?: string | null;
+    hoverValid?: boolean | null;
   } | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [minimapCollapsed, setMinimapCollapsed] = useState(false);
@@ -1131,56 +1134,46 @@ function DashboardShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- switch only on key change
   }, [layoutKey]);
 
-  // Selected wiring auto-resets like the two-step delete confirmation.
+  // Escape closes overlays and clears canvas selection focus.
   useEffect(() => {
-    if (!selectedEdge) return;
-    const t = window.setTimeout(() => setSelectedEdge(null), 2500);
-    return () => window.clearTimeout(t);
-  }, [selectedEdge]);
-
-  // Escape closes the full-screen media preview.
-  useEffect(() => {
-    if (!mediaPreview) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMediaPreview(null);
+      if (e.key !== "Escape") return;
+      if (mediaPreview) {
+        setMediaPreview(null);
+        return;
+      }
+      if (spawnMenu) {
+        setSpawnMenu(null);
+        return;
+      }
+      if (deleteTarget) {
+        setDeleteTarget(null);
+        return;
+      }
+      if (selectedEdge) {
+        setSelectedEdge(null);
+        return;
+      }
+      if (marqueeIds.length > 0 || selectedFreeNode || selectedNode) {
+        setMarqueeIds([]);
+        setSelectedFreeNode(null);
+        setSelectedNode(null);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mediaPreview]);
-
-  // Escape also dismisses the wire-drop node picker.
-  useEffect(() => {
-    if (!spawnMenu) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSpawnMenu(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [spawnMenu]);
-
-  // Escape also closes the global delete confirmation.
-  useEffect(() => {
-    if (!deleteTarget) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDeleteTarget(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [deleteTarget]);
-
-  // Escape also clears the marquee selection.
-  useEffect(() => {
-    if (marqueeIds.length === 0) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMarqueeIds([]);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [marqueeIds]);
+  }, [
+    mediaPreview,
+    spawnMenu,
+    deleteTarget,
+    selectedEdge,
+    marqueeIds,
+    selectedFreeNode,
+    selectedNode,
+  ]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return;
       const target = event.target as HTMLElement | null;
       if (
         target?.matches("input, textarea, select") ||
@@ -1188,9 +1181,34 @@ function DashboardShell() {
       ) {
         return;
       }
-      event.preventDefault();
-      if (event.shiftKey) redoCanvasEdit();
-      else undoCanvasEdit();
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "z"
+      ) {
+        event.preventDefault();
+        if (event.shiftKey) redoCanvasEdit();
+        else undoCanvasEdit();
+        return;
+      }
+      if (event.key === "Backspace" || event.key === "Delete") {
+        // Prefer deleting a focused edge; otherwise confirm node deletion.
+        if (selectedEdge) {
+          event.preventDefault();
+          deleteFreeEdge(selectedEdge);
+          return;
+        }
+        const freeIds = selectedFreeNodeIds();
+        const agentIds = marqueeIds.filter((id) =>
+          visibleCanvasNodes.some((node) => node.id === id),
+        );
+        if (freeIds.length === 0 && agentIds.length === 0) return;
+        event.preventDefault();
+        const count = freeIds.length + agentIds.length;
+        setDeleteTarget({
+          title: count === 1 ? "选中的节点" : `已选 ${count} 个节点`,
+          onConfirm: deleteMarqueeSelection,
+        });
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1331,7 +1349,15 @@ function DashboardShell() {
     if (marqueeDrag.current) {
       marqueeDrag.current = null;
       if (marquee) {
-        setMarqueeIds(nodesInMarquee(marquee));
+        const hits = nodesInMarquee(marquee);
+        setMarqueeIds(hits);
+        const freeHits = hits.filter((id) =>
+          freeNodesRef.current.some((node) => node.id === id),
+        );
+        // One free hit → open inspector; multi-select keeps focus clear.
+        setSelectedFreeNode(freeHits.length === 1 ? freeHits[0] : null);
+        setSelectedNode(null);
+        setSelectedEdge(null);
       }
       setMarquee(null);
       return;
@@ -1440,10 +1466,27 @@ function DashboardShell() {
     return hit;
   }
 
-  /** Batch-delete every node captured by the marquee. */
+  /**
+   * Unified free-node selection: marquee multi-select plus the focused card.
+   * Used by run-selected, batch delete, and the selection count badge.
+   */
+  function selectedFreeNodeIds(): string[] {
+    const freeIdSet = new Set(freeNodesRef.current.map((node) => node.id));
+    const ids = new Set<string>();
+    for (const id of marqueeIds) {
+      if (freeIdSet.has(id)) ids.add(id);
+    }
+    if (selectedFreeNode && freeIdSet.has(selectedFreeNode)) {
+      ids.add(selectedFreeNode);
+    }
+    return [...ids];
+  }
+
+  /** Batch-delete every free/agent node in the current selection set. */
   function deleteMarqueeSelection() {
-    const agentIds = new Set(visibleCanvasNodes.map((n) => n.id));
-    const freeIds = marqueeIds.filter((id) => !agentIds.has(id));
+    const agentIdSet = new Set(visibleCanvasNodes.map((n) => n.id));
+    const freeIds = selectedFreeNodeIds();
+    const agentIds = marqueeIds.filter((id) => agentIdSet.has(id));
     const lockedIds = new Set(
       freeNodesRef.current.filter((node) => node.locked).map((node) => node.id),
     );
@@ -1457,8 +1500,8 @@ function DashboardShell() {
         edges.filter((edge) => !deleting.has(edge.from) && !deleting.has(edge.to)),
       );
     }
-    for (const id of marqueeIds) {
-      if (agentIds.has(id)) hideNode(id);
+    for (const id of agentIds) {
+      hideNode(id);
     }
     if (freeIds.some((id) => lockedIds.has(id))) {
       message.warning("已跳过锁定节点，请先解锁再删除");
@@ -1466,6 +1509,7 @@ function DashboardShell() {
     setMarqueeIds([]);
     setSelectedNode(null);
     setSelectedFreeNode(null);
+    setSelectedEdge(null);
   }
 
   /** Add a free node from the bottom palette, centered under the viewport. */
@@ -1473,7 +1517,7 @@ function DashboardShell() {
     rememberCanvasEdit("add-node");
     userEditedCanvasRef.current = true;
     const agentPanelWidth = showComposer
-      ? Math.min(23 * 16, window.innerWidth * 0.92) + 24
+      ? Math.min(28 * 16, window.innerWidth * 0.92) + 24
       : 0;
     const usableWidth = Math.max(
       FREE_NODE_W + 48,
@@ -1759,27 +1803,37 @@ function DashboardShell() {
     setSelectedEdge(null);
   }
 
+  function currentFreeGraph(edges = freeEdgesRef.current): FreeGraph {
+    return {
+      nodes: freeNodesRef.current,
+      edges,
+      styleLock: freeNodesRef.current.find((n) => n.styleLock)?.styleLock,
+    };
+  }
+
   /** Wire two free nodes, respecting canvas rules (e.g. video needs image upstream). */
-  function connectFreeNodes(from: string, to: string) {
+  function connectFreeNodes(from: string, to: string): boolean {
     const lockedEndpoint = freeNodesRef.current.find(
       (node) => (node.id === from || node.id === to) && node.locked,
     );
     if (lockedEndpoint) {
       message.warning("节点已锁定，请先解锁再修改连线");
-      return;
+      return false;
+    }
+    const blocked = connectBlockedReason(currentFreeGraph(), from, to);
+    if (blocked) {
+      message.warning(blocked);
+      return false;
     }
     rememberCanvasEdit(`connect:${from}:${to}`);
     userEditedCanvasRef.current = true;
     setFreeEdges((prev) => {
-      const graph: FreeGraph = {
-        nodes: freeNodes,
-        edges: prev,
-        styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
-      };
+      const graph = currentFreeGraph(prev);
       if (!canConnect(graph, from, to)) return prev;
       return [...prev, { id: `fe_${from}_${to}_${Date.now()}`, from, to }];
     });
     setSelectedEdge(null);
+    return true;
   }
 
   function deleteFreeEdge(id: string) {
@@ -1821,20 +1875,28 @@ function DashboardShell() {
         ),
       },
     );
-    setFreeNodes((prev) => [...prev, n]);
+    const nextNodes = [...freeNodesRef.current, n];
+    freeNodesRef.current = nextNodes;
+    setFreeNodes(nextNodes);
     setFreeEdges((prev) => {
       const graph: FreeGraph = {
-        nodes: [...freeNodes, n],
+        nodes: nextNodes,
         edges: prev,
-        styleLock: freeNodes.find((item) => item.styleLock)?.styleLock,
+        styleLock: nextNodes.find((item) => item.styleLock)?.styleLock,
       };
-      if (!canConnect(graph, from, n.id)) return prev;
+      const blocked = connectBlockedReason(graph, from, n.id);
+      if (blocked) {
+        // Node still appears so the user can rewire later; explain the miss.
+        queueMicrotask(() => message.warning(`节点已创建，但未连线：${blocked}`));
+        return prev;
+      }
       return [
         ...prev,
         { id: `fe_${from}_${n.id}_${Date.now()}`, from, to: n.id },
       ];
     });
     setSelectedNode(null);
+    setMarqueeIds([n.id]);
     setSelectedFreeNode(n.id);
     setSpawnMenu(null);
   }
@@ -1851,10 +1913,39 @@ function DashboardShell() {
   function onWireStart(e: React.PointerEvent, fromId: string) {
     e.stopPropagation();
     const start = toCanvasPoint(e.clientX, e.clientY);
-    setWire({ from: fromId, x: start.x, y: start.y });
+    setWire({
+      from: fromId,
+      x: start.x,
+      y: start.y,
+      hoverTarget: null,
+      hoverValid: null,
+    });
+    const resolveHover = (clientX: number, clientY: number) => {
+      const el = document.elementFromPoint(clientX, clientY);
+      const nodeEl = el?.closest?.("[data-free-node]") as HTMLElement | null;
+      const toId = nodeEl?.getAttribute("data-free-node");
+      if (!toId || toId === fromId) {
+        return { hoverTarget: null as string | null, hoverValid: null as boolean | null };
+      }
+      return {
+        hoverTarget: toId,
+        hoverValid: canConnect(currentFreeGraph(), fromId, toId),
+      };
+    };
     const move = (ev: PointerEvent) => {
       const p = toCanvasPoint(ev.clientX, ev.clientY);
-      setWire((w) => (w ? { ...w, x: p.x, y: p.y } : null));
+      const hover = resolveHover(ev.clientX, ev.clientY);
+      setWire((w) =>
+        w
+          ? {
+              ...w,
+              x: p.x,
+              y: p.y,
+              hoverTarget: hover.hoverTarget,
+              hoverValid: hover.hoverValid,
+            }
+          : null,
+      );
     };
     const up = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", move);
@@ -1943,9 +2034,9 @@ function DashboardShell() {
       scope === "downstream"
         ? selectedFreeNode
           ? [selectedFreeNode]
-          : []
+          : selectedFreeNodeIds().slice(0, 1)
         : scope === "selected"
-          ? marqueeIds
+          ? selectedFreeNodeIds()
           : [];
     const ordered = executionOrder(
       { nodes: freeNodesRef.current, edges: freeEdgesRef.current },
@@ -3778,6 +3869,7 @@ function DashboardShell() {
           // Blank canvas: deselect node (LoveArt / TapNow style)
           if (selectedNode) setSelectedNode(null);
           if (selectedFreeNode) setSelectedFreeNode(null);
+          if (selectedEdge) setSelectedEdge(null);
           if (spawnMenu) setSpawnMenu(null);
           setMarqueeIds([]);
           // Shift + drag = marquee multi-select (no canvas text selection)
@@ -3836,9 +3928,7 @@ function DashboardShell() {
           canUndo={historyTick >= 0 && undoStackRef.current.length > 0}
           canRedo={historyTick >= 0 && redoStackRef.current.length > 0}
           selectedNode={freeNodes.find((node) => node.id === selectedFreeNode)}
-          selectedCount={marqueeIds.filter((id) =>
-            freeNodes.some((node) => node.id === id),
-          ).length}
+          selectedCount={selectedFreeNodeIds().length}
           tasks={canvasTaskState.tasks}
           taskTitles={Object.fromEntries(
             freeNodes.map((node) => [node.id, node.title]),
@@ -4068,6 +4158,8 @@ function DashboardShell() {
               const dimmedByNodeSelection = Boolean(
                 selectedFreeNode && !relatedToSelectedNode,
               );
+              const midX = (x1 + x2) / 2;
+              const midY = (y1 + y2) / 2;
               return (
                 <g
                   key={edge.id}
@@ -4082,11 +4174,11 @@ function DashboardShell() {
                     className="pointer-events-auto"
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (selected) {
-                        deleteFreeEdge(edge.id);
-                      } else {
-                        setSelectedEdge(edge.id);
-                      }
+                      setSelectedFreeNode(null);
+                      setSelectedNode(null);
+                      setMarqueeIds([]);
+                      // First click selects; use the delete chip or Delete key to remove.
+                      setSelectedEdge(selected ? null : edge.id);
                     }}
                   />
                   {relatedToSelectedNode && !selected && (
@@ -4131,6 +4223,36 @@ function DashboardShell() {
                       className="free-pipeline-flow pointer-events-none"
                     />
                   )}
+                  {selected && (
+                    <g
+                      className="pointer-events-auto"
+                      transform={`translate(${midX}, ${midY})`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteFreeEdge(edge.id);
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      role="button"
+                      tabIndex={0}
+                      aria-label="删除连线"
+                    >
+                      <title>删除连线（或按 Delete）</title>
+                      <circle
+                        r={11}
+                        fill="oklch(0.18 0.02 25 / 0.95)"
+                        stroke="oklch(0.7 0.16 25 / 0.9)"
+                        strokeWidth={1.25}
+                        className="cursor-pointer"
+                      />
+                      <path
+                        d="M -3.5 -3.5 L 3.5 3.5 M 3.5 -3.5 L -3.5 3.5"
+                        stroke="oklch(0.82 0.12 25)"
+                        strokeWidth={1.6}
+                        strokeLinecap="round"
+                        className="pointer-events-none"
+                      />
+                    </g>
+                  )}
                 </g>
               );
             })}
@@ -4142,11 +4264,17 @@ function DashboardShell() {
                 const x1 = from.x;
                 const y1 = from.y;
                 const mx = (x1 + wire.x) / 2;
+                const stroke =
+                  wire.hoverTarget == null
+                    ? "oklch(0.86 0.04 95 / 0.85)"
+                    : wire.hoverValid
+                      ? "oklch(0.72 0.14 155 / 0.95)"
+                      : "oklch(0.65 0.18 25 / 0.95)";
                 return (
                   <path
                     d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${wire.y}, ${wire.x} ${wire.y}`}
                     fill="none"
-                    stroke="oklch(0.86 0.04 95 / 0.85)"
+                    stroke={stroke}
                     strokeWidth={2}
                     strokeDasharray="5 4"
                     className="pointer-events-none"
@@ -4160,8 +4288,12 @@ function DashboardShell() {
             <FreeNodeCard
               key={node.id}
               node={node}
-              selected={selectedFreeNode === node.id}
-              marqueeSelected={marqueeIds.includes(node.id)}
+              selected={
+                selectedFreeNode === node.id || marqueeIds.includes(node.id)
+              }
+              marqueeSelected={
+                marqueeIds.includes(node.id) && selectedFreeNode !== node.id
+              }
               onSelect={() => {
                 // Drag-and-release emits a synthetic click — consume the
                 // suppress flag so moving a node never opens the inspector.
@@ -4170,9 +4302,10 @@ function DashboardShell() {
                   return;
                 }
                 setSelectedNode(null);
-                setMarqueeIds([]);
-                // LiveArt-style: clicking the card selects it and opens the
-                // config inspector below; blank canvas deselects.
+                setSelectedEdge(null);
+                // Single-click enters the unified selection set so
+                // "运行已选" / Delete / batch bar all see this node.
+                setMarqueeIds([node.id]);
                 setSelectedFreeNode(node.id);
               }}
               onDragStart={(e) => onFreeNodeDragStart(e, node.id)}
@@ -4183,6 +4316,13 @@ function DashboardShell() {
                 })
               }
               onWireStart={(e) => onWireStart(e, node.id)}
+              wireHighlight={
+                wire?.hoverTarget === node.id
+                  ? wire.hoverValid
+                    ? "valid"
+                    : "invalid"
+                  : null
+              }
               onMeasure={(h) =>
                 setNodeHeights((prev) =>
                   prev[node.id] === h ? prev : { ...prev, [node.id]: h },
@@ -4226,7 +4366,8 @@ function DashboardShell() {
               height={nodeHeights[node.id]}
               onOpenConfig={() => {
                 setSelectedNode(null);
-                setMarqueeIds([]);
+                setSelectedEdge(null);
+                setMarqueeIds([node.id]);
                 setSelectedFreeNode(node.id);
               }}
             />
@@ -4497,36 +4638,52 @@ function DashboardShell() {
           </div>
         )}
 
-        {/* Batch-selection toolbar (marquee multi-select) */}
-        {marqueeIds.length > 0 && (
-          <div className="absolute bottom-20 left-1/2 z-30 -translate-x-1/2">
-            <div className="glass-deep flex items-center gap-2 rounded-lg border border-white/12 px-3.5 py-2 shadow-lg shadow-black/30">
-              <span className="text-[11px] text-foreground/90">
-                已选 {marqueeIds.length} 个节点
-              </span>
-              <span className="h-3 w-px bg-white/10" />
-              <button
-                type="button"
-                onClick={() =>
-                  setDeleteTarget({
-                    title: `已选 ${marqueeIds.length} 个节点`,
-                    onConfirm: deleteMarqueeSelection,
-                  })
-                }
-                className="text-[11px] font-medium text-destructive transition hover:text-destructive/80"
-              >
-                删除
-              </button>
-              <button
-                type="button"
-                onClick={() => setMarqueeIds([])}
-                className="text-[11px] text-muted-foreground transition hover:text-foreground"
-              >
-                取消
-              </button>
+        {/* Selection toolbar — multi-select always; single-select when marquee/agent mix */}
+        {(() => {
+          const freeCount = selectedFreeNodeIds().length;
+          const agentCount = marqueeIds.filter((id) =>
+            visibleCanvasNodes.some((node) => node.id === id),
+          ).length;
+          const total = freeCount + agentCount;
+          // Avoid stacking a 1-node bar over the palette; card delete is enough.
+          if (total < 2 && agentCount === 0) return null;
+          return (
+            <div className="absolute bottom-20 left-1/2 z-30 -translate-x-1/2">
+              <div className="glass-deep flex items-center gap-2 rounded-lg border border-white/12 px-3.5 py-2 shadow-lg shadow-black/30">
+                <span className="text-[11px] text-foreground/90">
+                  已选 {total} 个节点
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  Delete 删除
+                </span>
+                <span className="h-3 w-px bg-white/10" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeleteTarget({
+                      title: `已选 ${total} 个节点`,
+                      onConfirm: deleteMarqueeSelection,
+                    })
+                  }
+                  className="text-[11px] font-medium text-destructive transition hover:text-destructive/80"
+                >
+                  删除
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMarqueeIds([]);
+                    setSelectedFreeNode(null);
+                    setSelectedNode(null);
+                  }}
+                  className="text-[11px] text-muted-foreground transition hover:text-foreground"
+                >
+                  取消
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Node palette — add free nodes (gen image / gen video / TTS) */}
         {showCanvas && (

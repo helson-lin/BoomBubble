@@ -470,19 +470,22 @@ export function childIds(graph: FreeGraph, nodeId: string): string[] {
   return graph.edges.filter((e) => e.from === nodeId).map((e) => e.to)
 }
 
-export function canConnect(
+/** Human-readable reason when a free-canvas edge cannot be created. */
+export function connectBlockedReason(
   graph: FreeGraph,
   from: string,
   to: string,
-): boolean {
-  if (from === to) return false
-  if (graph.edges.some((e) => e.from === from && e.to === to)) return false
+): string | null {
+  if (from === to) return "不能连接到自身"
+  if (graph.edges.some((e) => e.from === from && e.to === to)) {
+    return "这两节点已经连过了"
+  }
   const seen = new Set<string>([to])
   const q = [to]
   while (q.length) {
     const cur = q.pop()!
     for (const c of childIds(graph, cur)) {
-      if (c === from) return false
+      if (c === from) return "不能形成循环依赖"
       if (!seen.has(c)) {
         seen.add(c)
         q.push(c)
@@ -491,10 +494,21 @@ export function canConnect(
   }
   const a = graph.nodes.find((n) => n.id === from)
   const b = graph.nodes.find((n) => n.id === to)
-  if (!a || !b) return false
-  return Boolean(
-    resolveCanvasPorts(a.kind, b.kind, graph.edges, to, undefined, undefined),
-  )
+  if (!a || !b) return "目标节点不存在"
+  if (
+    !resolveCanvasPorts(a.kind, b.kind, graph.edges, to, undefined, undefined)
+  ) {
+    return `「${a.title}」无法连接到「${b.title}」（类型不兼容或输入已占满）`
+  }
+  return null
+}
+
+export function canConnect(
+  graph: FreeGraph,
+  from: string,
+  to: string,
+): boolean {
+  return connectBlockedReason(graph, from, to) === null
 }
 
 export function freeCanvasSize(graph: FreeGraph) {
