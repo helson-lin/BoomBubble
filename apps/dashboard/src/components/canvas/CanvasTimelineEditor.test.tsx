@@ -2,8 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  hydrateTimelineSegments,
   mediaDuration,
   reorderTimelineClips,
+  serializeTimelineConfig,
+  splitTimelineSegment,
   timelinePixelDeltaToSeconds,
   timelinePixelsPerSecond,
   timelinePixelsToTime,
@@ -47,7 +50,10 @@ describe("CanvasTimelineEditor", () => {
     expect(html).toContain('aria-label="调整片段出点"');
     expect(html).toContain('aria-label="时间线播放头"');
     expect(html).toContain("00:01");
-    expect(html).toContain("拖动两端 裁剪素材");
+    expect(html).toContain("拖两端裁剪");
+    expect(html).toContain('aria-label="切片工具"');
+    expect(html).toContain('aria-label="在播放头切片"');
+    expect(html).toContain('aria-label="选择工具"');
     expect(html).toContain('aria-label="播放预览"');
     expect(html).toContain('aria-label="保存剪辑"');
     expect(html).toContain('aria-label="保存剪辑并合成"');
@@ -104,5 +110,72 @@ describe("CanvasTimelineEditor", () => {
     );
 
     expect(html).toContain("连接一个或多个视频节点后");
+  });
+
+  it("splits a segment at a source-time cut and keeps both halves ordered", () => {
+    const segments = hydrateTimelineSegments(
+      [{ id: "clip-a" }],
+      {
+        timeline_segments: [
+          {
+            id: "seg-a",
+            source_id: "clip-a",
+            trim_start_sec: 0,
+            trim_end_sec: 5,
+          },
+        ],
+      },
+    );
+    const next = splitTimelineSegment(segments, "seg-a", 2, 5);
+    expect(next).not.toBeNull();
+    expect(next).toHaveLength(2);
+    expect(next![0]).toMatchObject({
+      id: "seg-a",
+      source_id: "clip-a",
+      trim_start_sec: 0,
+      trim_end_sec: 2,
+    });
+    expect(next![1]).toMatchObject({
+      source_id: "clip-a",
+      trim_start_sec: 2,
+      trim_end_sec: 5,
+    });
+    expect(next![1].id).not.toBe("seg-a");
+  });
+
+  it("refuses blade cuts that would leave a sub-minimum half", () => {
+    const segments = [
+      {
+        id: "seg-a",
+        source_id: "clip-a",
+        trim_start_sec: 0,
+        trim_end_sec: 1,
+      },
+    ];
+    expect(splitTimelineSegment(segments, "seg-a", 0.05, 1)).toBeNull();
+    expect(splitTimelineSegment(segments, "seg-a", 0.95, 1)).toBeNull();
+  });
+
+  it("serializes multi-cut segments for the timeline renderer", () => {
+    const config = serializeTimelineConfig([
+      {
+        id: "seg-1",
+        source_id: "clip-a",
+        trim_start_sec: 0,
+        trim_end_sec: 1.5,
+      },
+      {
+        id: "seg-2",
+        source_id: "clip-a",
+        trim_start_sec: 2,
+        trim_end_sec: 4,
+      },
+    ]);
+    expect(config.timeline_segments).toHaveLength(2);
+    expect(config.clip_order).toEqual(["clip-a"]);
+    expect(config.clip_edits?.["clip-a"]).toMatchObject({
+      trim_start_sec: 0,
+      trim_end_sec: 1.5,
+    });
   });
 });

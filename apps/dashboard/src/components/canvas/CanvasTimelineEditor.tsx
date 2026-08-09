@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Download,
   Film,
-  GripVertical,
   MousePointer2,
   Pause,
   Play,
@@ -17,10 +16,16 @@ import {
 import type {
   FreeNodeOperationConfig,
   TimelineClipEdit,
+  TimelineSegment,
 } from "@/lib/freeCanvas";
 import {
+  hydrateTimelineSegments,
   mediaDuration,
+  MIN_CLIP_SECONDS,
+  normalizeSegmentEdit,
   reorderTimelineClips,
+  serializeTimelineConfig,
+  splitTimelineSegment,
   timelinePixelDeltaToSeconds,
   timelinePixelsPerSecond as getTimelinePixelsPerSecond,
   timelinePixelsToTime,
@@ -36,18 +41,19 @@ export type TimelineEditorClip = {
 };
 
 type ClipDurationMap = Record<string, number>;
-type ClipEditMap = Record<string, TimelineClipEdit>;
+type EditorTool = "select" | "blade";
 
 type TrackSegment = {
-  clip: TimelineEditorClip;
+  segment: TimelineSegment;
+  source: TimelineEditorClip;
   duration: number;
   edit: { start: number; end: number };
   outputStart: number;
   outputEnd: number;
   width: number;
+  partLabel: string;
 };
 
-const MIN_CLIP_SECONDS = 0.2;
 const FRAME_CELL_PX = 36;
 
 function clamp(value: number, min: number, max: number) {
@@ -60,38 +66,6 @@ function timeLabel(seconds: number, precise = false) {
   const wholeSeconds = Math.floor(safe % 60);
   const base = `${String(minutes).padStart(2, "0")}:${String(wholeSeconds).padStart(2, "0")}`;
   return precise ? `${base}.${Math.floor((safe % 1) * 10)}` : base;
-}
-
-function initialClipOrder(
-  clips: TimelineEditorClip[],
-  configured: string[] | undefined,
-  excluded: string[] | undefined = [],
-) {
-  const requested = configured || [];
-  const excludedSet = new Set(excluded);
-  return [
-    ...requested.filter(
-      (id) => clips.some((clip) => clip.id === id) && !excludedSet.has(id),
-    ),
-    ...clips
-      .map((clip) => clip.id)
-      .filter((id) => !requested.includes(id) && !excludedSet.has(id)),
-  ];
-}
-
-function normalizedEdit(edit: TimelineClipEdit | undefined, duration: number) {
-  const safeDuration = Math.max(duration, MIN_CLIP_SECONDS);
-  const start = clamp(
-    Number(edit?.trim_start_sec || 0),
-    0,
-    Math.max(0, safeDuration - MIN_CLIP_SECONDS),
-  );
-  const end = clamp(
-    Number(edit?.trim_end_sec || safeDuration),
-    Math.min(safeDuration, start + MIN_CLIP_SECONDS),
-    safeDuration,
-  );
-  return { start, end };
 }
 
 /** Dense filmstrip: denser frame grid when the segment is wider. */
@@ -181,7 +155,7 @@ function TrimHandle({
   max: number;
   pixelsPerSecond: number;
   onChange: (value: number) => void;
-  onCommit?: () => void;
+  onCommit: () => void;
 }) {
   return (
     <button
@@ -191,33 +165,29 @@ function TrimHandle({
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
-      aria-valuetext={`${side === "start" ? "入点" : "出点"} ${timeLabel(value, true)}`}
-      className="absolute inset-y-[-6px] z-30 w-5 -translate-x-1/2 touch-none cursor-ew-resize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-      style={{ left: side === "start" ? "0%" : "100%" }}
+      aria-valuetext={timeLabel(value, true)}
+      className={cn(
+        "absolute top-0 z-30 h-full w-3 touch-none cursor-ew-resize focus-visible:outline-none",
+        side === "start" ? "left-0 -translate-x-1/2" : "right-0 translate-x-1/2",
+      )}
       onPointerDown={(event) => {
         event.preventDefault();
         event.stopPropagation();
         event.currentTarget.setPointerCapture(event.pointerId);
-        const initialX = event.clientX;
-        const initialValue = value;
-        const update = (clientX: number) => {
-          onChange(
-            clamp(
-              initialValue +
-                timelinePixelDeltaToSeconds(
-                  clientX - initialX,
-                  pixelsPerSecond,
-                ),
-              min,
-              max,
-            ),
+        const originX = event.clientX;
+        const originValue = value;
+        const onMove = (moveEvent: PointerEvent) => {
+          const delta = timelinePixelDeltaToSeconds(
+            moveEvent.clientX - originX,
+            pixelsPerSecond,
           );
+          // Trim handles edit source time: dragging left handle right increases start.
+          onChange(clamp(originValue + delta, min, max));
         };
-        const onMove = (moveEvent: PointerEvent) => update(moveEvent.clientX);
         const onUp = () => {
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
-          onCommit?.();
+          onCommit();
         };
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp, { once: true });
@@ -225,20 +195,24 @@ function TrimHandle({
       onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
-        onChange(
-          clamp(value + (event.key === "ArrowLeft" ? -0.1 : 0.1), min, max),
-        );
-        onCommit?.();
+        event.stopPropagation();
+        const step = event.key === "ArrowLeft" ? -0.1 : 0.1;
+        onChange(clamp(value + step, min, max));
+        onCommit();
       }}
     >
       <span
         className={cn(
-          "pointer-events-none absolute inset-y-0 left-1/2 flex w-[7px] -translate-x-1/2 items-center justify-center bg-white text-black/70 shadow-[0_6px_18px_oklch(0_0_0/0.55)]",
-          side === "start" ? "rounded-l-[5px]" : "rounded-r-[5px]",
+          "pointer-events-none absolute top-1/2 h-10 w-1.5 -translate-y-1/2 rounded-full bg-white shadow-[0_0_0_1px_oklch(0_0_0/0.45)]",
+          side === "start" ? "left-1/2 -translate-x-1/2" : "left-1/2 -translate-x-1/2",
         )}
-      >
-        <GripVertical className="size-2.5" aria-hidden />
-      </span>
+      />
+      <span
+        className={cn(
+          "pointer-events-none absolute top-1/2 size-3 -translate-y-1/2 rounded-sm border border-white/80 bg-white",
+          side === "start" ? "left-0" : "right-0",
+        )}
+      />
     </button>
   );
 }
@@ -249,7 +223,9 @@ function TimelineClip({
   index,
   selected,
   dragging,
+  tool,
   onSelect,
+  onBlade,
   onEdit,
   onCommit,
   onDragStart,
@@ -261,27 +237,36 @@ function TimelineClip({
   index: number;
   selected: boolean;
   dragging: boolean;
+  tool: EditorTool;
   onSelect: () => void;
+  onBlade: (clientX: number) => void;
   onEdit: (edit: TimelineClipEdit) => void;
   onCommit: () => void;
   onDragStart: () => void;
   onDragEnd: () => void;
   onDrop: (placement: "before" | "after") => void;
 }) {
-  const { clip, duration, edit, width } = segment;
+  const { source, duration, edit, width, partLabel } = segment;
 
   return (
     <div
       role="group"
-      aria-label={`${clip.title}，片段 ${index + 1}`}
-      draggable
+      aria-label={`${partLabel}，片段 ${index + 1}`}
+      draggable={tool === "select"}
       onDragStart={(event) => {
+        if (tool !== "select") {
+          event.preventDefault();
+          return;
+        }
         event.dataTransfer.effectAllowed = "move";
         onDragStart();
       }}
       onDragEnd={onDragEnd}
-      onDragOver={(event) => event.preventDefault()}
+      onDragOver={(event) => {
+        if (tool === "select") event.preventDefault();
+      }}
       onDrop={(event) => {
+        if (tool !== "select") return;
         event.preventDefault();
         const rect = event.currentTarget.getBoundingClientRect();
         onDrop(event.clientX < rect.left + rect.width / 2 ? "before" : "after");
@@ -289,6 +274,7 @@ function TimelineClip({
       className={cn(
         "group/clip relative h-[58px] shrink-0 overflow-visible transition-[opacity,filter] duration-150",
         dragging && "opacity-40",
+        tool === "blade" && "cursor-crosshair",
       )}
       style={{ width }}
     >
@@ -301,7 +287,7 @@ function TimelineClip({
         )}
       >
         <Filmstrip
-          url={clip.url}
+          url={source.url}
           start={edit.start}
           end={edit.end}
           width={width}
@@ -309,12 +295,26 @@ function TimelineClip({
       </div>
       <button
         type="button"
-        aria-label={`选择${clip.title}`}
+        aria-label={
+          tool === "blade" ? `在此处切片 ${partLabel}` : `选择${partLabel}`
+        }
         aria-pressed={selected}
-        onClick={onSelect}
-        className="absolute inset-0 z-10 cursor-pointer rounded-[7px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+        onClick={(event) => {
+          if (tool === "blade") {
+            onBlade(event.clientX);
+            return;
+          }
+          onSelect();
+        }}
+        className="absolute inset-0 z-10 rounded-[7px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
       />
-      {selected && (
+      <span className="pointer-events-none absolute left-1.5 top-1 z-20 max-w-[calc(100%-12px)] truncate rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white/90">
+        {index + 1} · {partLabel}
+      </span>
+      <span className="pointer-events-none absolute bottom-1 right-1.5 z-20 rounded bg-black/65 px-1 py-0.5 text-[9px] tabular-nums text-white/80">
+        {timeLabel(edit.end - edit.start, true)}
+      </span>
+      {selected && tool === "select" && (
         <>
           <TrimHandle
             side="start"
@@ -359,128 +359,165 @@ export function CanvasTimelineEditor({
   const trackRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLVideoElement>(null);
   const playRafRef = useRef<number | null>(null);
+  const segmentsRef = useRef<TimelineSegment[]>([]);
   clipsRef.current = clips;
 
   const [durations, setDurations] = useState<ClipDurationMap>({});
-  const [order, setOrder] = useState(() =>
-    initialClipOrder(
-      clips,
-      operationConfig?.clip_order,
-      operationConfig?.excluded_clip_ids,
-    ),
-  );
-  const [edits, setEdits] = useState<ClipEditMap>(
-    () => operationConfig?.clip_edits || {},
+  const [segments, setSegments] = useState<TimelineSegment[]>(() =>
+    hydrateTimelineSegments(clips, operationConfig),
   );
   const [selectedId, setSelectedId] = useState<string | null>(
-    () =>
-      initialClipOrder(
-        clips,
-        operationConfig?.clip_order,
-        operationConfig?.excluded_clip_ids,
-      )[0] || null,
-  );
-  const [excludedIds, setExcludedIds] = useState<string[]>(
-    () => operationConfig?.excluded_clip_ids || [],
+    () => hydrateTimelineSegments(clips, operationConfig)[0]?.id || null,
   );
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
-  const previousOrderKeyRef = useRef(order.join("|"));
+  const [tool, setTool] = useState<EditorTool>("select");
+  const previousOrderKeyRef = useRef(
+    hydrateTimelineSegments(clips, operationConfig)
+      .map((segment) => segment.id)
+      .join("|"),
+  );
 
-  const clipIds = clips.map((clip) => clip.id).join("|");
+  segmentsRef.current = segments;
+
+  const sourceIds = clips.map((clip) => clip.id).join("|");
   const configKey = JSON.stringify({
+    segments: operationConfig?.timeline_segments || [],
     order: operationConfig?.clip_order || [],
     edits: operationConfig?.clip_edits || {},
     excluded: operationConfig?.excluded_clip_ids || [],
   });
 
   useEffect(() => {
-    const snapshot = JSON.parse(configKey) as {
-      order: string[];
-      edits: ClipEditMap;
-      excluded: string[];
-    };
-    const nextOrder = initialClipOrder(
-      clipsRef.current,
-      snapshot.order,
-      snapshot.excluded,
-    );
-    setOrder(nextOrder);
-    setEdits(snapshot.edits);
-    setExcludedIds(snapshot.excluded);
+    const next = hydrateTimelineSegments(clipsRef.current, {
+      timeline_segments: operationConfig?.timeline_segments,
+      clip_order: operationConfig?.clip_order,
+      clip_edits: operationConfig?.clip_edits,
+      excluded_clip_ids: operationConfig?.excluded_clip_ids,
+    });
+    setSegments(next);
     setSelectedId((current) =>
-      current && nextOrder.includes(current) ? current : nextOrder[0] || null,
+      current && next.some((segment) => segment.id === current)
+        ? current
+        : next[0]?.id || null,
     );
     setDirty(false);
-  }, [clipIds, configKey]);
+    // only rehydrate when upstream sources / saved config change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceIds, configKey]);
 
-  const orderedClips = useMemo(
-    () =>
-      order
-        .map((id) => clips.find((clip) => clip.id === id))
-        .filter((clip): clip is TimelineEditorClip => Boolean(clip)),
-    [clips, order],
-  );
+  const sourceById = useMemo(() => {
+    const map = new Map<string, TimelineEditorClip>();
+    for (const clip of clips) map.set(clip.id, clip);
+    return map;
+  }, [clips]);
 
   const trackSegments = useMemo(() => {
-    const rawDurations = orderedClips.map(
-      (clip) => durations[clip.id] || clip.durationSec || 1,
-    );
-    const normalized = orderedClips.map((clip, index) => {
-      const duration = rawDurations[index];
-      return { clip, duration, edit: normalizedEdit(edits[clip.id], duration) };
-    });
+    const normalized = segments
+      .map((segment) => {
+        const source = sourceById.get(segment.source_id);
+        if (!source) return null;
+        const duration =
+          durations[source.id] || source.durationSec || 1;
+        return {
+          segment,
+          source,
+          duration,
+          edit: normalizeSegmentEdit(segment, duration),
+        };
+      })
+      .filter(
+        (
+          item,
+        ): item is {
+          segment: TimelineSegment;
+          source: TimelineEditorClip;
+          duration: number;
+          edit: { start: number; end: number };
+        } => Boolean(item),
+      );
+
     const totalOutput = normalized.reduce(
       (sum, item) => sum + item.edit.end - item.edit.start,
       0,
     );
     const pixelsPerSecond = getTimelinePixelsPerSecond(totalOutput);
     let outputCursor = 0;
-    return normalized.map(({ clip, duration, edit }): TrackSegment => {
+
+    // Part labels: "开场" or "开场 · 2/3" when sliced
+    const sourceCounts = new Map<string, number>();
+    for (const item of normalized) {
+      sourceCounts.set(
+        item.source.id,
+        (sourceCounts.get(item.source.id) || 0) + 1,
+      );
+    }
+    const sourceIndex = new Map<string, number>();
+
+    return normalized.map(({ segment, source, duration, edit }): TrackSegment => {
       const outputLength = edit.end - edit.start;
-      const segment = {
-        clip,
+      const seen = (sourceIndex.get(source.id) || 0) + 1;
+      sourceIndex.set(source.id, seen);
+      const total = sourceCounts.get(source.id) || 1;
+      const partLabel =
+        total > 1 ? `${source.title} · ${seen}/${total}` : source.title;
+      const row: TrackSegment = {
+        segment,
+        source,
         duration,
         edit,
         outputStart: outputCursor,
         outputEnd: outputCursor + outputLength,
         width: Math.max(48, outputLength * pixelsPerSecond),
+        partLabel,
       };
-      outputCursor = segment.outputEnd;
-      return segment;
+      outputCursor = row.outputEnd;
+      return row;
     });
-  }, [durations, edits, orderedClips]);
+  }, [durations, segments, sourceById]);
 
   const outputDuration = trackSegments.at(-1)?.outputEnd || 0;
   const timelinePixelsPerSecond = getTimelinePixelsPerSecond(outputDuration);
   const trackWidth = Math.max(480, outputDuration * timelinePixelsPerSecond + 24);
   const selectedSegment =
-    trackSegments.find((segment) => segment.clip.id === selectedId) ||
+    trackSegments.find((item) => item.segment.id === selectedId) ||
     trackSegments[0];
   const selectedIndex = selectedSegment
     ? trackSegments.findIndex(
-        (segment) => segment.clip.id === selectedSegment.clip.id,
+        (item) => item.segment.id === selectedSegment.segment.id,
       )
     : -1;
 
-  /** Map output-time playhead → source time inside the active clip. */
-  function sourceTimeAtPlayhead(head: number, segment = selectedSegment) {
-    if (!segment) return 0;
+  function sourceTimeAtPlayhead(head: number, row = selectedSegment) {
+    if (!row) return 0;
     const local = clamp(
-      head - segment.outputStart,
+      head - row.outputStart,
       0,
-      Math.max(0, segment.outputEnd - segment.outputStart),
+      Math.max(0, row.outputEnd - row.outputStart),
     );
-    return segment.edit.start + local;
+    return row.edit.start + local;
+  }
+
+  function segmentAtOutputTime(time: number) {
+    return (
+      trackSegments.find(
+        (item) => time >= item.outputStart && time < item.outputEnd,
+      ) ||
+      trackSegments.find(
+        (item) => time >= item.outputStart && time <= item.outputEnd,
+      ) ||
+      trackSegments.at(-1) ||
+      null
+    );
   }
 
   useEffect(() => {
     setPlayhead((current) => clamp(current, 0, outputDuration));
   }, [outputDuration]);
 
-  const orderKey = order.join("|");
+  const orderKey = segments.map((segment) => segment.id).join("|");
   useEffect(() => {
     if (previousOrderKeyRef.current === orderKey) return;
     previousOrderKeyRef.current = orderKey;
@@ -488,17 +525,19 @@ export function CanvasTimelineEditor({
     setPlaying(false);
   }, [orderKey, selectedSegment?.outputStart]);
 
-  // Keep the preview video frame in sync with the playhead when paused.
+  // Sync preview frame to playhead when paused.
   useEffect(() => {
     const video = previewRef.current;
-    if (!video || !selectedSegment?.clip.url || playing) return;
-    const target = sourceTimeAtPlayhead(playhead, selectedSegment);
+    const row = segmentAtOutputTime(playhead) || selectedSegment;
+    if (!video || !row?.source.url || playing) return;
+    const target = sourceTimeAtPlayhead(playhead, row);
     if (Math.abs(video.currentTime - target) > 0.04) {
       video.currentTime = target;
     }
-  }, [playhead, playing, selectedSegment]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playhead, playing, selectedSegment?.segment.id, trackSegments]);
 
-  // Advance playhead while playing; stop at clip end (or overall end).
+  // Full-timeline playback: advance playhead across segments, swap source video.
   useEffect(() => {
     if (!playing) {
       if (playRafRef.current !== null) {
@@ -509,13 +548,10 @@ export function CanvasTimelineEditor({
       return;
     }
     const video = previewRef.current;
-    if (!video || !selectedSegment?.clip.url) {
+    if (!video || outputDuration <= 0) {
       setPlaying(false);
       return;
     }
-    const startSource = sourceTimeAtPlayhead(playhead, selectedSegment);
-    video.currentTime = startSource;
-    void video.play().catch(() => setPlaying(false));
 
     let last = performance.now();
     const tick = (now: number) => {
@@ -523,15 +559,31 @@ export function CanvasTimelineEditor({
       last = now;
       setPlayhead((current) => {
         const next = current + dt;
-        const clipEnd = selectedSegment.outputEnd;
-        if (next >= clipEnd - 0.001 || next >= outputDuration) {
+        if (next >= outputDuration - 0.001) {
           setPlaying(false);
-          return Math.min(clipEnd, outputDuration);
+          return outputDuration;
+        }
+        const row = segmentAtOutputTime(next);
+        if (row && video.src !== row.source.url && row.source.url) {
+          // src change handled via key on video element below; keep time sync
+        }
+        if (row) {
+          const target = sourceTimeAtPlayhead(next, row);
+          if (Math.abs(video.currentTime - target) > 0.12) {
+            video.currentTime = target;
+          }
+          if (video.paused) void video.play().catch(() => setPlaying(false));
         }
         return next;
       });
       playRafRef.current = requestAnimationFrame(tick);
     };
+
+    const startRow = segmentAtOutputTime(playhead) || selectedSegment;
+    if (startRow?.source.url) {
+      video.currentTime = sourceTimeAtPlayhead(playhead, startRow);
+      void video.play().catch(() => setPlaying(false));
+    }
     playRafRef.current = requestAnimationFrame(tick);
     return () => {
       if (playRafRef.current !== null) {
@@ -540,9 +592,8 @@ export function CanvasTimelineEditor({
       }
       video.pause();
     };
-    // Intentionally start playback from the current head when `playing` flips on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, selectedSegment?.clip.id, selectedSegment?.outputEnd, outputDuration]);
+  }, [playing, outputDuration]);
 
   function outputTimeToPixels(seconds: number) {
     return timelineTimeToPixels(
@@ -578,13 +629,15 @@ export function CanvasTimelineEditor({
     );
   }, [outputDuration]);
 
-  function config(): FreeNodeOperationConfig {
+  function configFrom(nextSegments: TimelineSegment[]): FreeNodeOperationConfig {
     return {
       ...operationConfig,
-      clip_order: order,
-      clip_edits: edits,
-      excluded_clip_ids: excludedIds,
+      ...serializeTimelineConfig(nextSegments, operationConfig),
     };
+  }
+
+  function config(): FreeNodeOperationConfig {
+    return configFrom(segments);
   }
 
   function commitConfig(next?: FreeNodeOperationConfig) {
@@ -592,39 +645,43 @@ export function CanvasTimelineEditor({
     setDirty(false);
   }
 
+  function applySegments(
+    next: TimelineSegment[],
+    options?: { selectId?: string | null; commit?: boolean },
+  ) {
+    setSegments(next);
+    if (options?.selectId !== undefined) setSelectedId(options.selectId);
+    setDirty(true);
+    if (options?.commit !== false) {
+      queueMicrotask(() => commitConfig(configFrom(next)));
+    }
+  }
+
   function moveSelected(delta: number) {
     if (!selectedSegment) return;
-    setOrder((current) => {
-      const next = [...current];
-      const index = next.indexOf(selectedSegment.clip.id);
-      const target = index + delta;
-      if (index < 0 || target < 0 || target >= next.length) return current;
-      [next[index], next[target]] = [next[target], next[index]];
-      const nextConfig: FreeNodeOperationConfig = {
-        ...operationConfig,
-        clip_order: next,
-        clip_edits: edits,
-        excluded_clip_ids: excludedIds,
-      };
-      queueMicrotask(() => commitConfig(nextConfig));
-      return next;
-    });
+    const ids = segments.map((segment) => segment.id);
+    const index = ids.indexOf(selectedSegment.segment.id);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= ids.length) return;
+    const nextIds = [...ids];
+    [nextIds[index], nextIds[target]] = [nextIds[target], nextIds[index]];
+    const byId = new Map(segments.map((segment) => [segment.id, segment]));
+    applySegments(
+      nextIds
+        .map((id) => byId.get(id))
+        .filter((item): item is TimelineSegment => Boolean(item)),
+    );
   }
 
   function deleteSelected() {
-    if (!selectedSegment) return;
-    const nextOrder = order.filter((id) => id !== selectedSegment.clip.id);
-    const nextExcluded = [...new Set([...excludedIds, selectedSegment.clip.id])];
-    setOrder(nextOrder);
-    setExcludedIds(nextExcluded);
-    setSelectedId(nextOrder[Math.min(selectedIndex, nextOrder.length - 1)] || null);
+    if (!selectedSegment || segments.length <= 1) return;
+    const next = segments.filter(
+      (segment) => segment.id !== selectedSegment.segment.id,
+    );
+    const nextSelected =
+      next[Math.min(selectedIndex, next.length - 1)]?.id || null;
     setPlaying(false);
-    commitConfig({
-      ...operationConfig,
-      clip_order: nextOrder,
-      clip_edits: edits,
-      excluded_clip_ids: nextExcluded,
-    });
+    applySegments(next, { selectId: nextSelected });
   }
 
   function seekFromClientX(clientX: number) {
@@ -634,26 +691,65 @@ export function CanvasTimelineEditor({
     const next = pixelsToOutputTime(clientX - rect.left);
     setPlayhead(next);
     setPlaying(false);
-    const segment =
-      trackSegments.find(
-        (item) => next >= item.outputStart && next < item.outputEnd,
-      ) ||
-      trackSegments.find(
-        (item) => next >= item.outputStart && next <= item.outputEnd,
-      ) ||
-      trackSegments.at(-1);
-    if (segment) setSelectedId(segment.clip.id);
+    const row = segmentAtOutputTime(next);
+    if (row) setSelectedId(row.segment.id);
   }
 
   function togglePlay() {
-    if (!selectedSegment?.clip.url || outputDuration <= 0) return;
-    if (playhead >= (selectedSegment.outputEnd || outputDuration) - 0.05) {
-      setPlayhead(selectedSegment.outputStart);
+    if (outputDuration <= 0) return;
+    if (playhead >= outputDuration - 0.05) {
+      setPlayhead(0);
     }
     setPlaying((value) => !value);
   }
 
-  if (!orderedClips.length) {
+  function canSplitAt(outputTime: number, row = segmentAtOutputTime(outputTime)) {
+    if (!row) return false;
+    const cut = sourceTimeAtPlayhead(outputTime, row);
+    return (
+      cut - row.edit.start >= MIN_CLIP_SECONDS &&
+      row.edit.end - cut >= MIN_CLIP_SECONDS
+    );
+  }
+
+  function splitAtOutputTime(outputTime: number) {
+    const row = segmentAtOutputTime(outputTime);
+    if (!row) return false;
+    const cut = sourceTimeAtPlayhead(outputTime, row);
+    const next = splitTimelineSegment(
+      segmentsRef.current,
+      row.segment.id,
+      cut,
+      row.duration,
+    );
+    if (!next) return false;
+    // Select the right half after the cut (common NLE behavior).
+    const right = next[next.findIndex((s) => s.id === row.segment.id) + 1];
+    setPlaying(false);
+    applySegments(next, { selectId: right?.id || row.segment.id });
+    setTool("select");
+    return true;
+  }
+
+  function splitAtPlayhead() {
+    return splitAtOutputTime(playhead);
+  }
+
+  function bladeOnSegment(row: TrackSegment, clientX: number) {
+    const track = trackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    const outputTime = pixelsToOutputTime(clientX - rect.left);
+    // Clamp cut inside this segment's output range.
+    const clamped = clamp(outputTime, row.outputStart, row.outputEnd);
+    splitAtOutputTime(clamped);
+  }
+
+  const previewRow = segmentAtOutputTime(playhead) || selectedSegment;
+  const previewUrl = previewRow?.source.url || null;
+  const splitReady = canSplitAt(playhead);
+
+  if (!trackSegments.length) {
     return (
       <div
         role="region"
@@ -670,16 +766,13 @@ export function CanvasTimelineEditor({
           <button
             type="button"
             onClick={() => {
-              const nextOrder = clips.map((clip) => clip.id);
-              setExcludedIds([]);
-              setOrder(nextOrder);
-              setSelectedId(clips[0]?.id || null);
-              commitConfig({
-                ...operationConfig,
-                clip_order: nextOrder,
-                clip_edits: edits,
+              const next = hydrateTimelineSegments(clips, {
+                clip_order: clips.map((clip) => clip.id),
+                clip_edits: {},
                 excluded_clip_ids: [],
               });
+              applySegments(next, { selectId: next[0]?.id || null });
+              setPlayhead(0);
             }}
             className="rounded-md px-2.5 py-1 text-primary hover:bg-white/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
@@ -690,16 +783,34 @@ export function CanvasTimelineEditor({
     );
   }
 
-  const previewUrl = selectedSegment?.clip.url || null;
-
   return (
     <section
       aria-label="画布视频剪辑台"
       tabIndex={0}
       onKeyDown={(event) => {
-        if (event.key === " " && !(event.target as HTMLElement).matches("button, input, textarea")) {
+        const target = event.target as HTMLElement;
+        if (target.matches("input, textarea")) return;
+
+        if (event.key === " " && !target.matches("button")) {
           event.preventDefault();
           togglePlay();
+          return;
+        }
+        if (event.key === "v" || event.key === "V") {
+          event.preventDefault();
+          setTool("select");
+          return;
+        }
+        if (event.key === "c" || event.key === "C" || event.key === "b" || event.key === "B") {
+          // C / B: blade mode (Premiere C, CapCut-style cut)
+          event.preventDefault();
+          setTool("blade");
+          return;
+        }
+        if (event.key === "s" || event.key === "S") {
+          // S: split at playhead
+          event.preventDefault();
+          splitAtPlayhead();
           return;
         }
         if (event.key === "Delete" || event.key === "Backspace") {
@@ -709,12 +820,12 @@ export function CanvasTimelineEditor({
       }}
       className="focus-visible:outline-none"
     >
-      {/* Preview — matches Lovart-style floating player above the strip */}
+      {/* Preview player */}
       <div className="relative mx-auto mb-3 aspect-video w-full max-w-md overflow-hidden rounded-xl bg-black ring-1 ring-white/12">
         {previewUrl ? (
           <video
             ref={previewRef}
-            key={selectedSegment?.clip.id || "preview"}
+            key={previewRow?.source.id || "preview"}
             src={previewUrl}
             muted
             playsInline
@@ -722,7 +833,8 @@ export function CanvasTimelineEditor({
             className="size-full object-contain"
             onLoadedMetadata={(event) => {
               const video = event.currentTarget;
-              video.currentTime = sourceTimeAtPlayhead(playhead);
+              const row = segmentAtOutputTime(playhead) || selectedSegment;
+              if (row) video.currentTime = sourceTimeAtPlayhead(playhead, row);
             }}
           />
         ) : (
@@ -752,16 +864,56 @@ export function CanvasTimelineEditor({
         </div>
       </div>
 
-      {/* Track row: side tools + filmstrip */}
+      {/* Tools + filmstrip track */}
       <div className="flex items-center gap-2">
         <div className="flex shrink-0 flex-col gap-1.5">
-          <span
-            className="flex size-9 items-center justify-center rounded-xl bg-white/[0.05] text-primary ring-1 ring-white/10"
-            title="裁剪模式"
-            aria-hidden
+          <button
+            type="button"
+            aria-label="选择工具"
+            aria-pressed={tool === "select"}
+            title="选择 (V) · 拖两端裁剪 · 拖片段排序"
+            onClick={() => setTool("select")}
+            className={cn(
+              "flex size-9 items-center justify-center rounded-xl ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              tool === "select"
+                ? "bg-primary/20 text-primary ring-primary/40"
+                : "bg-white/[0.05] text-muted-foreground ring-white/10 hover:bg-white/8 hover:text-foreground",
+            )}
+          >
+            <MousePointer2 className="size-3.5" aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label="切片工具"
+            aria-pressed={tool === "blade"}
+            title="切片 (C) · 点击片段或播放头处切断"
+            onClick={() => setTool((current) => (current === "blade" ? "select" : "blade"))}
+            className={cn(
+              "flex size-9 items-center justify-center rounded-xl ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              tool === "blade"
+                ? "bg-primary/20 text-primary ring-primary/40"
+                : "bg-white/[0.05] text-muted-foreground ring-white/10 hover:bg-white/8 hover:text-foreground",
+            )}
           >
             <Scissors className="size-3.5" aria-hidden />
-          </span>
+          </button>
+          <button
+            type="button"
+            aria-label="在播放头切片"
+            title={
+              splitReady
+                ? "在播放头处切片 (S)"
+                : "将播放头移到片段中间再切片（两端至少 0.2 秒）"
+            }
+            disabled={!splitReady}
+            onClick={() => splitAtPlayhead()}
+            className="flex size-9 items-center justify-center rounded-xl bg-white/[0.05] text-muted-foreground ring-1 ring-white/10 transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
+          >
+            <span className="relative flex size-3.5 items-center justify-center">
+              <Scissors className="size-3.5" aria-hidden />
+              <span className="absolute -bottom-0.5 left-1/2 h-2 w-px -translate-x-1/2 bg-current" />
+            </span>
+          </button>
           <button
             type="button"
             aria-label="保存剪辑"
@@ -777,12 +929,16 @@ export function CanvasTimelineEditor({
           <div className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
             <div
               ref={trackRef}
-              className="relative select-none"
+              className={cn(
+                "relative select-none",
+                tool === "blade" && "cursor-crosshair",
+              )}
               style={{ width: trackWidth }}
               onPointerDown={(event) => {
                 if ((event.target as HTMLElement).closest('[role="slider"]')) {
                   return;
                 }
+                // Blade mode: click empty track still seeks; cut happens on clip click.
                 seekFromClientX(event.clientX);
               }}
             >
@@ -802,64 +958,70 @@ export function CanvasTimelineEditor({
               </div>
 
               <div className="relative mt-1.5 flex items-center gap-0.5 pb-1">
-                {trackSegments.map((segment, index) => (
+                {trackSegments.map((row, index) => (
                   <TimelineClip
-                    key={segment.clip.id}
-                    segment={segment}
+                    key={row.segment.id}
+                    segment={row}
                     pixelsPerSecond={timelinePixelsPerSecond}
                     index={index}
-                    selected={segment.clip.id === selectedSegment?.clip.id}
-                    dragging={draggedId === segment.clip.id}
+                    selected={row.segment.id === selectedSegment?.segment.id}
+                    dragging={draggedId === row.segment.id}
+                    tool={tool}
                     onSelect={() => {
-                      setSelectedId(segment.clip.id);
-                      setPlayhead(segment.outputStart);
+                      setSelectedId(row.segment.id);
+                      setPlayhead(row.outputStart);
                       setPlaying(false);
                     }}
+                    onBlade={(clientX) => bladeOnSegment(row, clientX)}
                     onEdit={(edit) => {
-                      setEdits((current) => ({
-                        ...current,
-                        [segment.clip.id]: edit,
-                      }));
+                      setSegments((current) =>
+                        current.map((segment) =>
+                          segment.id === row.segment.id
+                            ? {
+                                ...segment,
+                                trim_start_sec: edit.trim_start_sec,
+                                trim_end_sec: edit.trim_end_sec,
+                              }
+                            : segment,
+                        ),
+                      );
                       setDirty(true);
                     }}
                     onCommit={() => {
-                      // Commit latest edits after handle release.
-                      setEdits((current) => {
-                        const nextConfig: FreeNodeOperationConfig = {
-                          ...operationConfig,
-                          clip_order: order,
-                          clip_edits: current,
-                          excluded_clip_ids: excludedIds,
-                        };
-                        queueMicrotask(() => commitConfig(nextConfig));
+                      setSegments((current) => {
+                        queueMicrotask(() =>
+                          commitConfig(configFrom(current)),
+                        );
                         return current;
                       });
                     }}
-                    onDragStart={() => setDraggedId(segment.clip.id)}
+                    onDragStart={() => setDraggedId(row.segment.id)}
                     onDragEnd={() => setDraggedId(null)}
                     onDrop={(placement) => {
-                      if (!draggedId || draggedId === segment.clip.id) return;
-                      setOrder((current) => {
-                        const next = reorderTimelineClips(
-                          current,
-                          draggedId,
-                          segment.clip.id,
-                          placement,
-                        );
-                        const nextConfig: FreeNodeOperationConfig = {
-                          ...operationConfig,
-                          clip_order: next,
-                          clip_edits: edits,
-                          excluded_clip_ids: excludedIds,
-                        };
-                        queueMicrotask(() => commitConfig(nextConfig));
-                        return next;
-                      });
+                      if (!draggedId || draggedId === row.segment.id) return;
+                      const ids = segments.map((segment) => segment.id);
+                      const nextIds = reorderTimelineClips(
+                        ids,
+                        draggedId,
+                        row.segment.id,
+                        placement,
+                      );
+                      const byId = new Map(
+                        segments.map((segment) => [segment.id, segment]),
+                      );
+                      applySegments(
+                        nextIds
+                          .map((id) => byId.get(id))
+                          .filter((item): item is TimelineSegment =>
+                            Boolean(item),
+                          ),
+                      );
                       setDraggedId(null);
                     }}
                   />
                 ))}
 
+                {/* Playhead */}
                 <button
                   type="button"
                   role="slider"
@@ -912,13 +1074,6 @@ export function CanvasTimelineEditor({
         </div>
 
         <div className="flex shrink-0 flex-col gap-1.5">
-          <span
-            className="flex size-9 items-center justify-center rounded-xl bg-white/[0.05] text-muted-foreground/80 ring-1 ring-white/10"
-            title="选择片段"
-            aria-hidden
-          >
-            <MousePointer2 className="size-3.5" aria-hidden />
-          </span>
           <button
             type="button"
             aria-label="保存剪辑并合成"
@@ -935,9 +1090,11 @@ export function CanvasTimelineEditor({
         </div>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-11 pr-11 text-[10px] text-muted-foreground">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-11 pr-2 text-[10px] text-muted-foreground">
         <span className="rounded-md bg-white/[0.05] px-2 py-1 text-foreground/75 ring-1 ring-white/8">
-          拖动两端 裁剪素材
+          {tool === "blade"
+            ? "点击胶片切片 · S 在播放头切断"
+            : "拖两端裁剪 · S 切片 · C 刀片工具"}
         </span>
         {dirty && (
           <span className="text-primary/80" aria-label="有未保存修改">
@@ -945,7 +1102,7 @@ export function CanvasTimelineEditor({
           </span>
         )}
         <span className="min-w-0 flex-1 truncate tabular-nums">
-          {selectedSegment?.clip.title} · 入点{" "}
+          {selectedSegment?.partLabel} · 入点{" "}
           {timeLabel(selectedSegment?.edit.start || 0, true)} · 出点{" "}
           {timeLabel(selectedSegment?.edit.end || 0, true)}
         </span>
@@ -973,30 +1130,28 @@ export function CanvasTimelineEditor({
         </button>
         <button
           type="button"
-          aria-label="删除当前素材"
-          title="Delete 删除当前素材"
+          aria-label="删除当前片段"
+          title="Delete 删除当前片段（保留素材，可从上游重新接入）"
           onClick={deleteSelected}
-          className="flex h-7 items-center gap-1 rounded-md px-2 hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          disabled={segments.length <= 1}
+          className="flex h-7 items-center gap-1 rounded-md px-2 hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
         >
           <Trash2 className="size-3" aria-hidden /> 删除
         </button>
         <button
           type="button"
           aria-label="重置剪辑"
-          title="重置剪辑"
+          title="重置为完整素材（撤销裁剪与切片）"
           onClick={() => {
-            const nextOrder = clips.map((clip) => clip.id);
-            setExcludedIds([]);
-            setOrder(nextOrder);
-            setEdits({});
-            setPlayhead(0);
-            setPlaying(false);
-            commitConfig({
-              ...operationConfig,
-              clip_order: nextOrder,
+            const next = hydrateTimelineSegments(clips, {
+              clip_order: clips.map((clip) => clip.id),
               clip_edits: {},
               excluded_clip_ids: [],
             });
+            setPlayhead(0);
+            setPlaying(false);
+            setTool("select");
+            applySegments(next, { selectId: next[0]?.id || null });
           }}
           className="flex size-7 items-center justify-center rounded-md hover:bg-white/6 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
@@ -1004,7 +1159,7 @@ export function CanvasTimelineEditor({
         </button>
       </div>
 
-      {/* Hidden metadata probes for accurate clip lengths */}
+      {/* Hidden metadata probes for accurate source lengths */}
       {clips.map((clip) =>
         clip.url ? (
           <video

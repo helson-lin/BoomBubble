@@ -41,6 +41,17 @@ export type TimelineClipEdit = {
   trim_end_sec?: number
 }
 
+/**
+ * One renderable timeline instance. Multiple segments may share the same
+ * upstream `source_id` after slicing a clip at the playhead.
+ */
+export type TimelineSegment = {
+  id: string
+  source_id: string
+  trim_start_sec?: number
+  trim_end_sec?: number
+}
+
 export type FreeNodeOperationConfig = {
   bgm_volume?: number
   burn_subtitles?: boolean
@@ -50,6 +61,9 @@ export type FreeNodeOperationConfig = {
   fill_mode?: "blur" | "transparent"
   background_threshold?: number
   repair_radius?: number
+  /** Preferred ordered segments (supports multi-cut from one source). */
+  timeline_segments?: TimelineSegment[]
+  /** Legacy source order; still written for older readers. */
   clip_order?: string[]
   clip_edits?: Record<string, TimelineClipEdit>
   excluded_clip_ids?: string[]

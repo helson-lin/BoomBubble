@@ -113,13 +113,64 @@ def _image_data_url(data: bytes) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
+def _apply_timeline_edit(
+    item: dict[str, Any],
+    raw_edit: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Copy a source clip dict and attach a validated trim window when present."""
+
+    rendered = dict(item)
+    if not isinstance(raw_edit, dict):
+        return rendered
+    try:
+        start = max(0.0, float(raw_edit.get("trim_start_sec") or 0))
+        raw_end = raw_edit.get("trim_end_sec")
+        end = float(raw_end) if raw_end is not None else None
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("时间线片段裁剪参数无效，请重新设置入点和出点") from exc
+    if end is not None and end - start < 0.2:
+        raise RuntimeError("每个时间线片段至少保留 0.2 秒")
+    rendered["timeline_clip_edit"] = {
+        "trim_start_sec": start,
+        "trim_end_sec": end,
+    }
+    return rendered
+
+
 def _ordered_timeline_clips(
     clips: list[dict[str, Any]],
     operation_config: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Apply the durable clip order used by the FFmpeg timeline renderer."""
+    """Apply the durable clip order used by the FFmpeg timeline renderer.
+
+    Prefer `timeline_segments` when present — each entry may re-use the same
+    upstream `source_id` with a different trim (blade / slice cuts). Fall back
+    to legacy `clip_order` + `clip_edits` for older projects.
+    """
 
     by_id = {str(item.get("node_id") or ""): item for item in clips}
+    raw_segments = operation_config.get("timeline_segments")
+    if isinstance(raw_segments, list) and raw_segments:
+        result: list[dict[str, Any]] = []
+        for segment in raw_segments:
+            if not isinstance(segment, dict):
+                continue
+            source_id = str(segment.get("source_id") or "")
+            source = by_id.get(source_id)
+            if source is None:
+                continue
+            result.append(
+                _apply_timeline_edit(
+                    source,
+                    {
+                        "trim_start_sec": segment.get("trim_start_sec"),
+                        "trim_end_sec": segment.get("trim_end_sec"),
+                    },
+                )
+            )
+        if result:
+            return result
+
     raw_order = operation_config.get("clip_order")
     order = [str(item) for item in raw_order] if isinstance(raw_order, list) else []
     raw_excluded = operation_config.get("excluded_clip_ids")
@@ -142,25 +193,13 @@ def _ordered_timeline_clips(
         raise RuntimeError("时间线至少需要保留一个视频片段")
     raw_edits = operation_config.get("clip_edits")
     edits = raw_edits if isinstance(raw_edits, dict) else {}
-    result: list[dict[str, Any]] = []
+    result = []
     for item in ordered:
-        rendered = dict(item)
         node_id = str(item.get("node_id") or "")
         raw_edit = edits.get(node_id)
-        if isinstance(raw_edit, dict):
-            try:
-                start = max(0.0, float(raw_edit.get("trim_start_sec") or 0))
-                raw_end = raw_edit.get("trim_end_sec")
-                end = float(raw_end) if raw_end is not None else None
-            except (TypeError, ValueError) as exc:
-                raise RuntimeError("时间线片段裁剪参数无效，请重新设置入点和出点") from exc
-            if end is not None and end - start < 0.2:
-                raise RuntimeError("每个时间线片段至少保留 0.2 秒")
-            rendered["timeline_clip_edit"] = {
-                "trim_start_sec": start,
-                "trim_end_sec": end,
-            }
-        result.append(rendered)
+        result.append(
+            _apply_timeline_edit(item, raw_edit if isinstance(raw_edit, dict) else None)
+        )
     return result
 
 

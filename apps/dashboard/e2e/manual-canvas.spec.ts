@@ -78,8 +78,15 @@ test("timeline node exposes an inline trim track and persists edits", async ({ p
   const firstTimeline = firstState.enqueueGraphSnapshots[0].nodes.find(
     (node: { kind: string }) => node.kind === "timeline",
   )
+  const firstSourceId =
+    firstTimeline.operationConfig.timeline_segments?.[0]?.source_id ||
+    firstTimeline.operationConfig.clip_order[0]
+  expect(firstTimeline.operationConfig.timeline_segments?.[0]).toMatchObject({
+    source_id: firstSourceId,
+    trim_start_sec: 0.1,
+  })
   expect(firstTimeline.operationConfig.clip_edits).toMatchObject({
-    [firstTimeline.operationConfig.clip_order[0]]: { trim_start_sec: 0.1 },
+    [firstSourceId]: { trim_start_sec: 0.1 },
   })
 
   const timelineNode = page.getByRole("group", {
@@ -106,8 +113,15 @@ test("timeline node exposes an inline trim track and persists edits", async ({ p
   const secondTimeline = secondState.enqueueGraphSnapshots[1].nodes.find(
     (node: { kind: string }) => node.kind === "timeline",
   )
+  const secondSourceId =
+    secondTimeline.operationConfig.timeline_segments?.[0]?.source_id ||
+    secondTimeline.operationConfig.clip_order[0]
+  expect(secondTimeline.operationConfig.timeline_segments?.[0]).toMatchObject({
+    source_id: secondSourceId,
+    trim_start_sec: 0.2,
+  })
   expect(secondTimeline.operationConfig.clip_edits).toMatchObject({
-    [secondTimeline.operationConfig.clip_order[0]]: { trim_start_sec: 0.2 },
+    [secondSourceId]: { trim_start_sec: 0.2 },
   })
 
   // Deselect then reselect — trim state remains on the inline editor.

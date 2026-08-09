@@ -28,14 +28,35 @@ export type TimelineEditorClipModel = {
   durationSec?: number;
 };
 
+export type TimelineSegmentModel = {
+  id: string;
+  source_id: string;
+  trim_start_sec?: number;
+  trim_end_sec?: number;
+};
+
+export type TimelineClipEditModel = {
+  trim_start_sec?: number;
+  trim_end_sec?: number;
+};
+
+export type TimelineOperationConfigModel = {
+  timeline_segments?: TimelineSegmentModel[];
+  clip_order?: string[];
+  clip_edits?: Record<string, TimelineClipEditModel>;
+  excluded_clip_ids?: string[];
+};
+
 const TIMELINE_SOURCE_KINDS = new Set([
   "video_asset",
   "gen_video",
   "timeline",
 ]);
 
+export const MIN_CLIP_SECONDS = 0.2;
+
 /**
- * Build ordered timeline clips from wired upstream video nodes.
+ * Build ordered timeline source clips from wired upstream video nodes.
  * Honors clip_order when present; drops non-video kinds.
  */
 export function buildTimelineEditorClips(
@@ -69,6 +90,163 @@ export function buildTimelineEditorClips(
         (item.outputUri ? mediaUriUrl(item.outputUri) : null),
     };
   });
+}
+
+export function newTimelineSegmentId(prefix = "seg") {
+  return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+export function normalizeSegmentEdit(
+  edit: TimelineClipEditModel | undefined,
+  sourceDuration: number,
+) {
+  const safeDuration = Math.max(sourceDuration, MIN_CLIP_SECONDS);
+  const start = clamp(
+    Number(edit?.trim_start_sec || 0),
+    0,
+    Math.max(0, safeDuration - MIN_CLIP_SECONDS),
+  );
+  const end = clamp(
+    Number(edit?.trim_end_sec ?? safeDuration),
+    Math.min(safeDuration, start + MIN_CLIP_SECONDS),
+    safeDuration,
+  );
+  return { start, end };
+}
+
+/**
+ * Build durable timeline segments from config + available sources.
+ * Prefers `timeline_segments`; falls back to legacy clip_order/clip_edits.
+ * Appends a full-length segment for newly wired sources not yet present.
+ */
+export function hydrateTimelineSegments(
+  sources: Array<{ id: string }>,
+  config?: TimelineOperationConfigModel | null,
+): TimelineSegmentModel[] {
+  const sourceIds = new Set(sources.map((item) => item.id));
+  const excluded = new Set(config?.excluded_clip_ids || []);
+  const rawSegments = config?.timeline_segments;
+
+  if (Array.isArray(rawSegments) && rawSegments.length > 0) {
+    const kept = rawSegments
+      .filter(
+        (segment) =>
+          segment &&
+          sourceIds.has(String(segment.source_id)) &&
+          !excluded.has(String(segment.source_id)),
+      )
+      .map((segment) => ({
+        id: String(segment.id || newTimelineSegmentId()),
+        source_id: String(segment.source_id),
+        trim_start_sec:
+          segment.trim_start_sec === undefined
+            ? undefined
+            : Number(segment.trim_start_sec),
+        trim_end_sec:
+          segment.trim_end_sec === undefined
+            ? undefined
+            : Number(segment.trim_end_sec),
+      }));
+    const presentSources = new Set(kept.map((segment) => segment.source_id));
+    for (const source of sources) {
+      if (excluded.has(source.id) || presentSources.has(source.id)) continue;
+      // Stable id so reconnecting the same source does not churn identity.
+      kept.push({ id: `src:${source.id}`, source_id: source.id });
+      presentSources.add(source.id);
+    }
+    return kept;
+  }
+
+  // Legacy: one segment per source in clip_order (or natural source order).
+  const requested = config?.clip_order || [];
+  const order = [
+    ...requested.filter((id) => sourceIds.has(id) && !excluded.has(id)),
+    ...sources
+      .map((item) => item.id)
+      .filter((id) => !requested.includes(id) && !excluded.has(id)),
+  ];
+  const edits = config?.clip_edits || {};
+  return order.map((sourceId) => {
+    const edit = edits[sourceId];
+    return {
+      id: `src:${sourceId}`,
+      source_id: sourceId,
+      trim_start_sec: edit?.trim_start_sec,
+      trim_end_sec: edit?.trim_end_sec,
+    };
+  });
+}
+
+/**
+ * Split a segment at a source-time cut point (blade tool / playhead cut).
+ * Returns null when the cut would leave either side shorter than min duration.
+ */
+export function splitTimelineSegment(
+  segments: TimelineSegmentModel[],
+  segmentId: string,
+  cutSourceTime: number,
+  sourceDuration: number,
+  minSeconds = MIN_CLIP_SECONDS,
+): TimelineSegmentModel[] | null {
+  const index = segments.findIndex((segment) => segment.id === segmentId);
+  if (index < 0) return null;
+  const segment = segments[index];
+  const { start, end } = normalizeSegmentEdit(segment, sourceDuration);
+  const cut = clamp(cutSourceTime, start, end);
+  if (cut - start < minSeconds || end - cut < minSeconds) return null;
+
+  const left: TimelineSegmentModel = {
+    ...segment,
+    trim_start_sec: start,
+    trim_end_sec: cut,
+  };
+  const right: TimelineSegmentModel = {
+    id: newTimelineSegmentId(),
+    source_id: segment.source_id,
+    trim_start_sec: cut,
+    trim_end_sec: end,
+  };
+  const next = [...segments];
+  next.splice(index, 1, left, right);
+  return next;
+}
+
+/** Serialize segments into operationConfig fields (segments + legacy mirrors). */
+export function serializeTimelineConfig(
+  segments: TimelineSegmentModel[],
+  base?: TimelineOperationConfigModel | null,
+): TimelineOperationConfigModel {
+  const clip_order: string[] = [];
+  const clip_edits: Record<string, TimelineClipEditModel> = {};
+  for (const segment of segments) {
+    if (!clip_order.includes(segment.source_id)) {
+      clip_order.push(segment.source_id);
+    }
+    // Legacy mirror keeps the first segment's trim for that source.
+    if (!clip_edits[segment.source_id]) {
+      clip_edits[segment.source_id] = {
+        trim_start_sec: segment.trim_start_sec,
+        trim_end_sec: segment.trim_end_sec,
+      };
+    }
+  }
+  return {
+    ...base,
+    timeline_segments: segments.map((segment) => ({
+      id: segment.id,
+      source_id: segment.source_id,
+      trim_start_sec: segment.trim_start_sec,
+      trim_end_sec: segment.trim_end_sec,
+    })),
+    clip_order,
+    clip_edits,
+    // Segment-level delete no longer excludes whole sources permanently.
+    excluded_clip_ids: [],
+  };
 }
 
 export function reorderTimelineClips(

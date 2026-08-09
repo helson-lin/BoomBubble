@@ -160,6 +160,56 @@ def test_timeline_clip_order_is_applied_without_mutating_inputs():
     assert [item["node_id"] for item in clips] == ["source-a", "source-b"]
 
 
+def test_timeline_segments_allow_multiple_cuts_from_one_source():
+    clips = [
+        {"node_id": "source-a", "uri": "file:///a.mp4", "port": "video"},
+        {"node_id": "source-b", "uri": "file:///b.mp4", "port": "video"},
+    ]
+    rendered = _ordered_timeline_clips(
+        clips,
+        {
+            "timeline_segments": [
+                {
+                    "id": "seg-1",
+                    "source_id": "source-a",
+                    "trim_start_sec": 0.0,
+                    "trim_end_sec": 1.2,
+                },
+                {
+                    "id": "seg-2",
+                    "source_id": "source-a",
+                    "trim_start_sec": 2.0,
+                    "trim_end_sec": 3.5,
+                },
+                {
+                    "id": "seg-3",
+                    "source_id": "source-b",
+                    "trim_start_sec": 0.5,
+                    "trim_end_sec": 2.0,
+                },
+            ]
+        },
+    )
+
+    assert [item["node_id"] for item in rendered] == [
+        "source-a",
+        "source-a",
+        "source-b",
+    ]
+    assert rendered[0]["timeline_clip_edit"] == {
+        "trim_start_sec": 0.0,
+        "trim_end_sec": 1.2,
+    }
+    assert rendered[1]["timeline_clip_edit"] == {
+        "trim_start_sec": 2.0,
+        "trim_end_sec": 3.5,
+    }
+    assert rendered[2]["timeline_clip_edit"] == {
+        "trim_start_sec": 0.5,
+        "trim_end_sec": 2.0,
+    }
+
+
 async def test_ffmpeg_timeline_clip_trim_is_precise(tmp_path):
     ffmpeg = find_ffmpeg()
     source = tmp_path / "source.mp4"
