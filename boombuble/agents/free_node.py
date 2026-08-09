@@ -868,9 +868,14 @@ async def run_canvas_media_operation(
                 snapshot.get("config") or provider_config.get("config") or {}
             )
             if not has_processing_workflow(workflows, kind):
-                selected_provider = "local"
-            else:
-                ensure_enabled("runninghub", "processing")
+                label = {
+                    "remove_background": "抠图",
+                    "outpaint": "扩图",
+                    "upscale": "超分",
+                    "inpaint": "局部重绘",
+                }.get(kind, kind)
+                raise RuntimeError(f"RunningHub 未配置{label}工作流，请切换到本地处理")
+            ensure_enabled("runninghub", "processing")
         if selected_provider == "runninghub":
             api_key = str(provider_config.get("api_key") or "")
             if not api_key:

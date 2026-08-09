@@ -385,7 +385,12 @@ class CanvasTaskService:
                 if kind == "gen_video"
                 else None
             ),
-            provider=node.get("provider") if kind == "tts" else node.get("modelProvider"),
+            provider=(
+                node.get("provider")
+                if kind
+                in {"tts", "remove_background", "outpaint", "upscale", "inpaint"}
+                else node.get("modelProvider")
+            ),
             voice=node.get("voice"),
             duration_sec=node.get("durationSec"),
             aspect_ratio=node.get("aspectRatio"),

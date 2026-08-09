@@ -20,6 +20,13 @@ export type CanvasNodeRunInput = {
   defaultVideoModel?: string
 }
 
+const PROCESSING_KINDS = new Set([
+  "remove_background",
+  "outpaint",
+  "upscale",
+  "inpaint",
+])
+
 /** Build the same API payload for the primary and compatibility canvas UIs. */
 export function buildCanvasNodeRunRequest({
   node,
@@ -79,7 +86,12 @@ export function buildCanvasNodeRunRequest({
           preset: node.cameraControl.preset,
         }
       : undefined,
-    provider: node.kind === "tts" ? node.provider : undefined,
+    provider:
+      node.kind === "tts"
+        ? node.provider
+        : PROCESSING_KINDS.has(node.kind)
+          ? node.provider || "local"
+          : undefined,
     voice: node.kind === "tts" ? node.voice : undefined,
   }
 }

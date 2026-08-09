@@ -2,6 +2,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from PIL import Image
 
 from boombuble.agents.free_node import _timeline_render_clips
@@ -52,7 +53,7 @@ def test_local_image_processors_create_real_png_outputs():
     assert repaired.size == (12, 8)
 
 
-async def test_runninghub_provider_falls_back_locally_when_kind_has_no_endpoint(
+async def test_runninghub_provider_rejects_kind_without_endpoint(
     monkeypatch,
 ):
     from boombuble.agents import free_node
@@ -73,27 +74,25 @@ async def test_runninghub_provider_falls_back_locally_when_kind_has_no_endpoint(
         },
     )
 
-    result = await free_node.run_canvas_media_operation(
-        job_id="job",
-        version=1,
-        node_id="cutout",
-        kind="remove_background",
-        prompt="",
-        parent_uris=["file:///source.png"],
-        input_media=[{"uri": "file:///source.png", "port": "image"}],
-        operation_config={},
-        provider="runninghub",
-        provider_config_snapshot={
-            "config": {
-                "workflows": {
-                    "outpaint": {"endpoint": "/run/workflow/2002"},
+    with pytest.raises(RuntimeError, match="未配置抠图工作流"):
+        await free_node.run_canvas_media_operation(
+            job_id="job",
+            version=1,
+            node_id="cutout",
+            kind="remove_background",
+            prompt="",
+            parent_uris=["file:///source.png"],
+            input_media=[{"uri": "file:///source.png", "port": "image"}],
+            operation_config={},
+            provider="runninghub",
+            provider_config_snapshot={
+                "config": {
+                    "workflows": {
+                        "outpaint": {"endpoint": "/run/workflow/2002"},
+                    }
                 }
-            }
-        },
-    )
-
-    assert result["image"]["method"] == "边缘背景估计抠图"
-    assert result["image"]["local_uri"] == "file:///stored/cutout.png"
+            },
+        )
 
 
 def test_subtitle_and_timeline_documents_are_durable_and_ordered():
@@ -254,6 +253,30 @@ def test_professional_ports_normalize_editing_graph():
         "image",
         "mask",
     ]
+
+
+def test_canvas_task_preserves_selected_processing_provider():
+    job = SimpleNamespace(
+        id="job-id",
+        current_version=1,
+        meta={"work_mode": "free"},
+        product_brief={},
+    )
+    node = {
+        "id": "upscale",
+        "kind": "upscale",
+        "provider": "runninghub",
+        "operationConfig": {"scale_factor": 4},
+    }
+
+    request = CanvasTaskService.request_from_node(
+        job=job,
+        graph={"nodes": [node], "edges": []},
+        node=node,
+    )
+
+    assert request.provider == "runninghub"
+    assert request.operation_config == {"scale_factor": 4}
 
 
 async def test_shared_executor_dispatches_local_professional_nodes(monkeypatch):

@@ -7,6 +7,7 @@ from boombuble.media.model_catalog import (
     list_image_channels,
     list_image_models,
     list_llm_channels,
+    list_processing_channels,
     list_video_channels,
     list_video_models,
     validate_llm_selection,
@@ -33,8 +34,47 @@ def test_catalog_has_defaults():
     assert all("api_key" not in item for item in cat["llm"]["channels"])
     assert cat["defaults"]["image_model"]
     assert cat["defaults"]["video_model"]
+    assert cat["processing_channels"][0] == {
+        "id": "local",
+        "label": "本地处理",
+        "protocol": "in_process",
+        "capabilities": ["remove_background", "outpaint", "upscale", "inpaint"],
+        "configured": True,
+        "available": True,
+    }
     assert isinstance(list_image_models(), list)
     assert isinstance(list_video_models(), list)
+
+
+def test_processing_catalog_exposes_runninghub_operations_without_secrets(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("runninghub", "processing"),
+        {
+            "provider": "runninghub",
+            "capability": "processing",
+            "enabled": True,
+            "is_default": False,
+            "version": 3,
+            "api_key": "rh-secret",
+            "default_model": "workflow",
+            "config": {
+                "workflows": {
+                    "outpaint": {"endpoint": "/run/workflow/2002"},
+                    "upscale": {"endpoint": "/run/workflow/2003"},
+                }
+            },
+            "last_test_status": "success",
+        },
+    )
+
+    runninghub = next(
+        item for item in list_processing_channels() if item["id"] == "runninghub"
+    )
+
+    assert runninghub["available"] is True
+    assert runninghub["capabilities"] == ["outpaint", "upscale"]
+    assert "api_key" not in runninghub
 
 
 def test_llm_catalog_exposes_and_validates_managed_model_choices(monkeypatch):

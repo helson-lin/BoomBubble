@@ -120,7 +120,8 @@ class FreeNodeRunRequest(BaseModel):
     reference_uris: list[str] = Field(default_factory=list, max_length=9)
     image_model: str | None = None
     video_model: str | None = None
-    # Model channel for media nodes. `provider` remains reserved for TTS.
+    # Model channel for generated media. `provider` is used by TTS and
+    # material-processing nodes.
     model_provider: str | None = Field(
         default=None,
         pattern="^(volcengine|tencent|minimax|newapi)$",
@@ -136,7 +137,7 @@ class FreeNodeRunRequest(BaseModel):
     # i2v mode e.g. "first_frame" | "last_frame" (per model support from model catalog)
     video_mode: str | None = None
     camera_control: dict[str, Any] | None = None
-    # TTS node: provider + voice override (falls back to env defaults)
+    # TTS or material-processing provider override.
     provider: str | None = None
     voice: str | None = None
     input_media: list[dict[str, Any]] = Field(default_factory=list)

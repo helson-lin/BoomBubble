@@ -47,7 +47,9 @@ def test_canvas_request_builder_forwards_text_and_tts_inputs():
     )
     assert 'node.kind === "text" || node.kind === "subtitle"' in source
     assert "? textContent" in source
-    assert 'provider: node.kind === "tts" ? node.provider : undefined' in source
+    assert 'node.kind === "tts"\n        ? node.provider' in source
+    assert "PROCESSING_KINDS.has(node.kind)" in source
+    assert '? node.provider || "local"' in source
     assert 'voice: node.kind === "tts" ? node.voice : undefined' in source
 
 

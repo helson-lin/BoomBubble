@@ -899,6 +899,9 @@ function DashboardShell() {
   const [videoChannelOptions, setVideoChannelOptions] = useState<
     MediaChannelItem[]
   >([]);
+  const [processingChannelOptions, setProcessingChannelOptions] = useState<
+    MediaChannelItem[]
+  >([]);
   const [providerConfigs, setProviderConfigs] = useState<ProviderConfigItem[]>([]);
   const [providerConfigsLoading, setProviderConfigsLoading] = useState(false);
   /** Path B: UGC master prompts for free-canvas gen_video presets */
@@ -3039,6 +3042,7 @@ function DashboardShell() {
       setVideoModelOptions(mediaModels.video_models || []);
       setImageChannelOptions(mediaModels.image_channels || []);
       setVideoChannelOptions(mediaModels.video_channels || []);
+      setProcessingChannelOptions(mediaModels.processing_channels || []);
       setForm((prev) => ({
         ...prev,
         image_model:
@@ -3097,6 +3101,7 @@ function DashboardShell() {
         setVideoModelOptions(res.video_models || []);
         setImageChannelOptions(res.image_channels || []);
         setVideoChannelOptions(res.video_channels || []);
+        setProcessingChannelOptions(res.processing_channels || []);
         setForm((prev) => ({
           ...prev,
           image_model:
@@ -4657,6 +4662,7 @@ function DashboardShell() {
                   videoModels={videoModelOptions}
                   imageChannels={imageChannelOptions}
                   videoChannels={videoChannelOptions}
+                  processingChannels={processingChannelOptions}
                   ugcTemplates={ugcTemplates}
                   ugcSlots={{
                     productName: form.product_name || undefined,
@@ -4923,10 +4929,10 @@ function DashboardShell() {
                   <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-lg border border-white/12 p-1 shadow-xl">
                   {(
                     [
-                      ["remove_background", "抠图", "本地背景移除"],
-                      ["outpaint", "扩图", "RunningHub 生成式扩图 · 本地备用"],
-                      ["upscale", "超分", "RunningHub AI 超分 · 本地备用"],
-                      ["inpaint", "局部重绘", "RunningHub 生成式重绘 · 本地备用"],
+                      ["remove_background", "抠图", "本地处理"],
+                      ["outpaint", "扩图", "本地 / RunningHub"],
+                      ["upscale", "超分", "本地 / RunningHub"],
+                      ["inpaint", "局部重绘", "本地 / RunningHub"],
                     ] as const
                   ).map(([kind, label, hint]) => (
                     <button

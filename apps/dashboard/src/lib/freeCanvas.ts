@@ -124,7 +124,7 @@ export type FreeNode = {
   variants?: FreeNodeVariant[]
   /** Candidate used as the node's primary output and downstream input. */
   selectedVariantId?: string
-  /** TTS only: provider e.g. "tencent" */
+  /** TTS or material-processing provider, e.g. "tencent" or "runninghub". */
   provider?: string
   /** TTS only: voice id e.g. "101001" */
   voice?: string
@@ -277,7 +277,12 @@ export function createFreeNode(
       kind === "gen_image" || kind === "gen_video"
         ? { ...DEFAULT_CAMERA_CONTROL }
         : undefined,
-    provider: kind === "tts" ? "tencent" : undefined,
+    provider:
+      kind === "tts"
+        ? "tencent"
+        : ["remove_background", "outpaint", "upscale", "inpaint"].includes(kind)
+          ? "local"
+          : undefined,
     voice: kind === "tts" ? "101001" : undefined,
     operationConfig:
       kind === "timeline"

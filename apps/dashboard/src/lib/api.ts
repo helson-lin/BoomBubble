@@ -254,6 +254,7 @@ export interface MediaModelsResponse {
   video_models: MediaModelItem[]
   image_channels?: MediaChannelItem[]
   video_channels?: MediaChannelItem[]
+  processing_channels?: MediaChannelItem[]
   defaults: {
     image_model: string
     video_model: string

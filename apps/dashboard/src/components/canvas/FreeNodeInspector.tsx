@@ -61,6 +61,11 @@ type ModelOption = {
 };
 
 type ChannelOption = { id: string; label: string };
+type ProcessingChannelOption = ChannelOption & {
+  capabilities?: string[];
+  configured?: boolean;
+  available?: boolean;
+};
 
 export type FreeNodeReference = {
   id: string;
@@ -100,6 +105,12 @@ const TTS_VOICES: SelectOption[] = [
   { value: "101007", label: "智萱" },
   { value: "101008", label: "智康" },
 ];
+const PROCESSING_KINDS = new Set([
+  "remove_background",
+  "outpaint",
+  "upscale",
+  "inpaint",
+]);
 
 /** Human-facing quality tier; keep the exact pixel size in the request value. */
 function imgResLabel(res: string): string {
@@ -133,6 +144,7 @@ export function FreeNodeInspector({
   videoModels = [],
   imageChannels = [],
   videoChannels = [],
+  processingChannels = [],
   ugcTemplates = [],
   ugcSlots,
   upstreamReferences = [],
@@ -154,6 +166,7 @@ export function FreeNodeInspector({
   videoModels?: ModelOption[];
   imageChannels?: ChannelOption[];
   videoChannels?: ChannelOption[];
+  processingChannels?: ProcessingChannelOption[];
   /** Path B: UGC prompt presets for gen_video */
   ugcTemplates?: TemplateItem[];
   ugcSlots?: UgcPresetSlots;
@@ -271,6 +284,46 @@ export function FreeNodeInspector({
       : node.kind === "gen_video"
         ? videoChannels
         : [];
+  const isProcessingNode = PROCESSING_KINDS.has(node.kind);
+  const currentProcessingProvider = node.provider || "local";
+  const effectiveProcessingChannels: ProcessingChannelOption[] =
+    processingChannels.length > 0
+      ? processingChannels
+      : [
+          {
+            id: "local",
+            label: "本地处理",
+            capabilities: [...PROCESSING_KINDS],
+            configured: true,
+            available: true,
+          },
+          {
+            id: "runninghub",
+            label: "RunningHub",
+            capabilities: [],
+            configured: false,
+            available: false,
+          },
+        ];
+  const selectedProcessingChannel = effectiveProcessingChannels.find(
+    (channel) => channel.id === currentProcessingProvider,
+  );
+  const processingProviderUnavailable =
+    isProcessingNode &&
+    currentProcessingProvider !== "local" &&
+    (!selectedProcessingChannel?.available ||
+      !selectedProcessingChannel.capabilities?.includes(node.kind));
+  const processingProviderOptions: SelectOption[] =
+    effectiveProcessingChannels.map((channel) => {
+      const disabled =
+        channel.id !== "local" &&
+        (!channel.available || !channel.capabilities?.includes(node.kind));
+      return {
+        value: channel.id,
+        label: disabled ? `${channel.label} · 未配置` : channel.label,
+        disabled,
+      };
+    });
   const currentProvider =
     node.modelProvider ||
     models.find((model) => model.id === node.model)?.provider ||
@@ -668,7 +721,8 @@ export function FreeNodeInspector({
     (requiresCopy && !copyValue.trim()) ||
     node.status === "running" ||
     node.locked ||
-    missingVideoReference;
+    missingVideoReference ||
+    processingProviderUnavailable;
 
   return (
     <aside
@@ -965,6 +1019,15 @@ export function FreeNodeInspector({
               maxRows={7}
               className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
             />
+          ) : isProcessingNode && currentProcessingProvider === "runninghub" ? (
+            <AutoTextarea
+              value={node.prompt}
+              onChange={(event) => onChange({ prompt: event.target.value })}
+              placeholder="描述希望 RunningHub 如何处理这张图片…"
+              minRows={3}
+              maxRows={7}
+              className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
+            />
           ) : (
             <div className="min-h-24 px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
               {node.kind === "timeline"
@@ -972,10 +1035,10 @@ export function FreeNodeInspector({
                 : node.kind === "bgm"
                   ? "连接一个音频节点，将其标记为背景音乐后接入时间线。"
                   : node.kind === "inpaint"
-                    ? "依次连接原图与黑白遮罩图；白色区域会执行局部重绘。配置 RunningHub 后使用生成式工作流，未配置时使用本地修复。"
+                    ? "依次连接原图与黑白遮罩图；白色区域会使用本地邻域修复。"
                     : node.kind === "remove_background"
-                      ? "连接一张上游图片后执行本地背景移除，不依赖 RunningHub。"
-                      : "连接上游图片后执行素材处理。配置 RunningHub 后使用对应 AI 工作流，未配置时使用本地处理。"}
+                      ? "连接一张上游图片后执行本地背景移除。"
+                      : "连接一张上游图片后使用本地处理。"}
             </div>
           )}
           {atPickerOpen && (
@@ -1032,6 +1095,14 @@ export function FreeNodeInspector({
             </>
           )}
         </div>
+        {processingProviderUnavailable && (
+          <p
+            role="alert"
+            className="border-t border-white/6 px-4 py-2 text-[10px] leading-snug text-warning"
+          >
+            RunningHub 尚未配置此处理工作流，请切换到本地处理或前往渠道设置完成配置。
+          </p>
+        )}
       </div>
 
       {node.kind !== "task" && (
@@ -1236,6 +1307,22 @@ export function FreeNodeInspector({
               </>
             )}
 
+            {isProcessingNode && (
+              <Select
+                value={currentProcessingProvider}
+                onChange={(value) => onChange({ provider: value })}
+                options={processingProviderOptions}
+                className="w-28 shrink-0"
+                ariaLabel="素材处理渠道"
+                title={
+                  processingProviderUnavailable
+                    ? "当前 RunningHub 工作流不可用"
+                    : "素材处理渠道"
+                }
+                variant="toolbar"
+              />
+            )}
+
             {(node.kind === "timeline" || node.kind === "bgm") && (
               <Select
                 value={String(node.operationConfig?.bgm_volume ?? 0.2)}
@@ -1300,28 +1387,31 @@ export function FreeNodeInspector({
                   ariaLabel="扩图像素"
                   variant="toolbar"
                 />
-                <Select
-                  value={node.operationConfig?.fill_mode ?? "blur"}
-                  onChange={(value) =>
-                    onChange({
-                      operationConfig: {
-                        ...node.operationConfig,
-                        fill_mode: value as "blur" | "transparent",
-                      },
-                    })
-                  }
-                  options={[
-                    { value: "blur", label: "模糊扩边" },
-                    { value: "transparent", label: "透明扩边" },
-                  ]}
-                  className="w-24 shrink-0"
-                  ariaLabel="扩图填充方式"
-                  variant="toolbar"
-                />
+                {currentProcessingProvider === "local" && (
+                  <Select
+                    value={node.operationConfig?.fill_mode ?? "blur"}
+                    onChange={(value) =>
+                      onChange({
+                        operationConfig: {
+                          ...node.operationConfig,
+                          fill_mode: value as "blur" | "transparent",
+                        },
+                      })
+                    }
+                    options={[
+                      { value: "blur", label: "模糊扩边" },
+                      { value: "transparent", label: "透明扩边" },
+                    ]}
+                    className="w-24 shrink-0"
+                    ariaLabel="扩图填充方式"
+                    variant="toolbar"
+                  />
+                )}
               </>
             )}
 
-            {node.kind === "remove_background" && (
+            {node.kind === "remove_background" &&
+              currentProcessingProvider === "local" && (
               <Select
                 value={String(node.operationConfig?.background_threshold ?? 36)}
                 onChange={(value) =>
@@ -1343,7 +1433,8 @@ export function FreeNodeInspector({
               />
             )}
 
-            {node.kind === "inpaint" && (
+            {node.kind === "inpaint" &&
+              currentProcessingProvider === "local" && (
               <Select
                 value={String(node.operationConfig?.repair_radius ?? 24)}
                 onChange={(value) =>
@@ -1363,6 +1454,15 @@ export function FreeNodeInspector({
                 variant="toolbar"
               />
             )}
+
+            {isProcessingNode &&
+              currentProcessingProvider === "runninghub" &&
+              node.kind === "inpaint" && (
+                <span className="inline-flex h-8 items-center gap-1.5 px-2 text-[10px] text-muted-foreground">
+                  <Sparkles className="size-3.5 text-primary/75" />
+                  Alpha 遮罩
+                </span>
+              )}
 
             {(node.kind === "gen_image" || node.kind === "gen_video") && (
               <div className="relative min-w-0">
@@ -1394,11 +1494,15 @@ export function FreeNodeInspector({
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              {(missingVideoReference || node.status === "running") && (
+              {(missingVideoReference ||
+                processingProviderUnavailable ||
+                node.status === "running") && (
                 <span className="max-w-20 truncate text-[9px] text-muted-foreground">
                   {missingVideoReference
                     ? "需要参考图"
-                    : "生成中…"}
+                    : processingProviderUnavailable
+                      ? "渠道未配置"
+                      : "生成中…"}
                 </span>
               )}
               <Button
@@ -1411,6 +1515,8 @@ export function FreeNodeInspector({
                 title={
                   missingVideoReference
                     ? "请连接上游生图或添加参考图"
+                    : processingProviderUnavailable
+                      ? "RunningHub 尚未配置此处理工作流"
                     : node.status === "running"
                       ? "运行中"
                       : "发送生成请求"

@@ -1,0 +1,88 @@
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it, vi } from "vitest"
+
+import type { CanvasP0Node } from "@/lib/canvasP0"
+
+import { FreeNodeInspector } from "./FreeNodeInspector"
+
+const processingChannels = [
+  {
+    id: "local",
+    label: "本地处理",
+    capabilities: ["remove_background", "outpaint", "upscale", "inpaint"],
+    configured: true,
+    available: true,
+  },
+  {
+    id: "runninghub",
+    label: "RunningHub",
+    capabilities: ["outpaint", "upscale", "inpaint"],
+    configured: true,
+    available: true,
+  },
+]
+
+function renderInspector(node: Partial<CanvasP0Node>) {
+  const completeNode: CanvasP0Node = {
+    id: "processing-node",
+    kind: "outpaint",
+    title: "扩图",
+    x: 0,
+    y: 0,
+    prompt: "",
+    status: "idle",
+    ...node,
+  }
+  return renderToStaticMarkup(
+    <FreeNodeInspector
+      node={completeNode}
+      x={0}
+      y={0}
+      processingChannels={processingChannels}
+      onChange={vi.fn()}
+      onRun={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  )
+}
+
+describe("FreeNodeInspector processing providers", () => {
+  it("shows local-only outpaint fill parameters for local processing", () => {
+    const html = renderInspector({
+      provider: "local",
+      operationConfig: { expand_pixels: 256, fill_mode: "blur" },
+    })
+
+    expect(html).toContain("本地处理")
+    expect(html).toContain("四周 256px")
+    expect(html).toContain("模糊扩边")
+    expect(html).not.toContain("描述希望 RunningHub")
+  })
+
+  it("shows RunningHub prompt and workflow-specific inpaint copy", () => {
+    const html = renderInspector({
+      kind: "inpaint",
+      title: "局部重绘",
+      provider: "runninghub",
+      prompt: "把杯子改成蓝色",
+      operationConfig: { repair_radius: 48 },
+    })
+
+    expect(html).toContain("RunningHub")
+    expect(html).toContain("把杯子改成蓝色")
+    expect(html).toContain("Alpha 遮罩")
+    expect(html).not.toContain("修复半径 48")
+  })
+
+  it("blocks a persisted RunningHub choice when that operation is unavailable", () => {
+    const html = renderInspector({
+      kind: "remove_background",
+      title: "抠图",
+      provider: "runninghub",
+    })
+
+    expect(html).toContain("RunningHub · 未配置")
+    expect(html).toContain("RunningHub 尚未配置此处理工作流")
+    expect(html).toContain("disabled=\"\"")
+  })
+})

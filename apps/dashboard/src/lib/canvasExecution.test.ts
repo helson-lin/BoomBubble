@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { buildCanvasNodeRunRequest } from "@/lib/canvasExecution"
-import { createImportedMediaNode } from "@/lib/freeCanvas"
+import { createFreeNode, createImportedMediaNode } from "@/lib/freeCanvas"
 
 describe("buildCanvasNodeRunRequest", () => {
   it("refuses to execute uploaded source media", () => {
@@ -18,5 +18,15 @@ describe("buildCanvasNodeRunRequest", () => {
     expect(() =>
       buildCanvasNodeRunRequest({ node, graph: {} }),
     ).toThrow("素材节点仅作为输入或输出，不能直接运行")
+  })
+
+  it("passes the selected material-processing provider to the API", () => {
+    const node = createFreeNode("upscale", { x: 0, y: 0 })
+    node.provider = "runninghub"
+
+    const request = buildCanvasNodeRunRequest({ node, graph: {} })
+
+    expect(request.provider).toBe("runninghub")
+    expect(request.operation_config).toEqual({ scale_factor: 2 })
   })
 })

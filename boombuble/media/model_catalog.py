@@ -18,6 +18,7 @@ from boombuble.provider_config import (
 )
 
 Kind = Literal["image", "video"]
+PROCESSING_KINDS = ("remove_background", "outpaint", "upscale", "inpaint")
 
 MEDIA_CHANNELS: dict[str, dict[str, dict[str, Any]]] = {
     "image": {
@@ -678,6 +679,7 @@ def catalog_payload() -> dict[str, Any]:
         "video_models": video_models,
         "image_channels": list_image_channels(),
         "video_channels": list_video_channels(),
+        "processing_channels": list_processing_channels(),
         "defaults": {
             "image_model": effective_config(
                 get_default_provider("image", s.image_provider), "image"
@@ -713,6 +715,39 @@ def list_image_channels() -> list[dict[str, Any]]:
 
 def list_video_channels() -> list[dict[str, Any]]:
     return _list_media_channels("video")
+
+
+def list_processing_channels() -> list[dict[str, Any]]:
+    """Return secret-free local and RunningHub processing capabilities."""
+
+    from boombuble.media.runninghub import has_processing_workflow
+
+    runninghub = effective_config("runninghub", "processing")
+    workflow_config = dict(runninghub.get("config") or {})
+    capabilities = [
+        kind
+        for kind in PROCESSING_KINDS
+        if has_processing_workflow(workflow_config, kind)
+    ]
+    runninghub_available = provider_available("runninghub", "processing")
+    return [
+        {
+            "id": "local",
+            "label": "本地处理",
+            "protocol": "in_process",
+            "capabilities": list(PROCESSING_KINDS),
+            "configured": True,
+            "available": True,
+        },
+        {
+            "id": "runninghub",
+            "label": "RunningHub",
+            "protocol": "runninghub_workflow",
+            "capabilities": capabilities,
+            "configured": bool(runninghub.get("configured")),
+            "available": bool(runninghub_available and capabilities),
+        },
+    ]
 
 
 def normalize_model_id(model_id: str | None, *, kind: Kind) -> str | None:
