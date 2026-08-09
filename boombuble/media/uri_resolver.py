@@ -11,17 +11,38 @@ every consumer resolves URIs through this module:
 
 from __future__ import annotations
 
+import ipaddress
 from urllib.parse import quote, urlparse
 
 from boombuble.config import get_settings
+
+
+def validate_public_https_url(uri: str) -> str:
+    """Reject remote URLs that are unsafe to hand to providers for fetching."""
+
+    parsed = urlparse(str(uri).strip())
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ValueError("remote media URL must use public HTTPS")
+    if parsed.username or parsed.password:
+        raise ValueError("remote media URL must not contain credentials")
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        raise ValueError("remote media URL host is not public")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return uri
+    if not address.is_global:
+        raise ValueError("remote media URL address is not public")
+    return uri
 
 
 def public_url(uri: str | None) -> str | None:
     """CDN/public URL for a storage URI when a public base is configured."""
     if not uri:
         return None
-    if uri.startswith("http://") or uri.startswith("https://"):
-        return uri
+    if uri.startswith(("http://", "https://")):
+        return validate_public_https_url(uri)
     settings = get_settings()
     base = (settings.storage_public_base_url or "").strip().rstrip("/")
     if base and uri.startswith("s3://"):

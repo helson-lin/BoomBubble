@@ -93,6 +93,9 @@ class AgentSessionDetailResponse(BaseModel):
 class AgentRunUsage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
+    media_cost_cny: float = 0.0
+    media_cost_unknown: bool = False
+    media_task_count: int = 0
 
 
 class AgentRunStatusResponse(BaseModel):
@@ -107,6 +110,9 @@ class AgentRunStatusResponse(BaseModel):
     model: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    media_cost_cny: float | None = None
+    media_cost_unknown: bool = False
+    media_task_count: int = 0
     failure_stage: str | None = None
     error_message: str | None = None
 

@@ -468,6 +468,7 @@ class CanvasTaskService:
         client_request_id: str,
         created_by_user_id: uuid.UUID | None,
         source: str,
+        agent_run_id: uuid.UUID | None = None,
     ) -> JobTask:
         job = await self._locked_job(job_id)
         existing = await self.session.scalar(
@@ -487,6 +488,7 @@ class CanvasTaskService:
             client_request_id=client_request_id,
             created_by_user_id=created_by_user_id,
             source=source,
+            agent_run_id=agent_run_id,
         )
         return tasks[0]
 
@@ -501,6 +503,7 @@ class CanvasTaskService:
         created_by_user_id: uuid.UUID | None,
         source: str,
         retry_of_task_id: uuid.UUID | None = None,
+        agent_run_id: uuid.UUID | None = None,
     ) -> tuple[uuid.UUID, list[JobTask]]:
         batch_id = uuid.uuid4()
         tasks: list[JobTask] = []
@@ -559,6 +562,7 @@ class CanvasTaskService:
                 run_scope=scope,
                 client_request_id=client_request_id,
                 created_by_user_id=created_by_user_id,
+                agent_run_id=agent_run_id,
                 retry_of_task_id=retry_of_task_id,
                 status=TaskStatus.PENDING.value,
                 version=1,

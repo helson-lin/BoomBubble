@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
@@ -19,7 +21,6 @@ from boombuble.media.uri_resolver import consume_url
 from boombuble.media.visual_style import (
     has_explicit_style_lock,
     infer_style_lock,
-    looks_like_character_reference,
 )
 from boombuble.orchestrator.canvas_estimates import estimate_nodes
 from boombuble.orchestrator.canvas_runtime import sanitize_run_message
@@ -370,6 +371,31 @@ def _compact_text(value: Any, limit: int = 180) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _conversation_context(
+    messages: list[dict[str, Any]], *, char_budget: int = 24000
+) -> list[dict[str, str]]:
+    """Keep recent dialogue within a deterministic model-context budget."""
+
+    selected: list[dict[str, str]] = []
+    remaining = max(1000, char_budget)
+    for item in reversed(messages[-20:]):
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "")
+        content = str(item.get("content") or "").strip()
+        if role not in {"user", "assistant"} or not content:
+            continue
+        content = content[: min(4000, remaining)]
+        if not content:
+            break
+        selected.append({"role": role, "content": content})
+        remaining -= len(content)
+        if remaining <= 0:
+            break
+    selected.reverse()
+    return selected
+
+
 def _canvas_context(graph: dict[str, Any], *, char_budget: int = 16000) -> dict[str, Any]:
     """Build a bounded canvas snapshot without destroying its JSON structure."""
 
@@ -500,6 +526,10 @@ class ReactAgentRuntime:
         request_base: str | None = None,
         max_media_runs: int = 4,
         cost_confirmation_cny: float = 5.0,
+        actor_user_id: uuid.UUID | None = None,
+        agent_run_id: uuid.UUID | None = None,
+        task_wait_timeout_sec: float = 120.0,
+        task_poll_interval_sec: float = 2.0,
     ) -> None:
         self.job_id = job_id
         self.version = version
@@ -528,13 +558,46 @@ class ReactAgentRuntime:
         self.request_base = str(request_base or "").rstrip("/") or None
         self.max_media_runs = max(1, int(max_media_runs))
         self.cost_confirmation_cny = max(0.0, float(cost_confirmation_cny))
+        self.actor_user_id = actor_user_id
+        self.agent_run_id = agent_run_id
+        self.task_wait_timeout_sec = max(0.01, float(task_wait_timeout_sec))
+        self.task_poll_interval_sec = max(0.01, float(task_poll_interval_sec))
         self.media_runs_started = 0
         self.known_media_cost_cny = 0.0
+        self.media_cost_unknown = False
+        self.task_wait_timed_out = False
         self.inspection_node_id: str | None = None
         self.attachment_intent = self._attachment_turn_intent()
         self.input_tokens = 0
         self.output_tokens = 0
         self.failure_stage: str | None = None
+        self.pending_approval = (
+            dict(job_meta.get("agent_pending_approval") or {})
+            if isinstance(job_meta.get("agent_pending_approval"), dict)
+            else None
+        )
+        self.turn_mutation_count = 0
+        self.turn_mutated_node_ids: set[str] = set()
+        self.turn_run_node_ids: set[str] = set()
+        self.turn_completed_node_ids: set[str] = set()
+        self.turn_task_ids: set[str] = set()
+        self.turn_artifact_count = 0
+        prior_scope = (
+            job_meta.get("agent_turn_scope")
+            if bool(job_meta.get("agent_continuation"))
+            and isinstance(job_meta.get("agent_turn_scope"), dict)
+            else {}
+        )
+        self.turn_mutated_node_ids.update(
+            str(item) for item in prior_scope.get("mutated_node_ids") or [] if str(item)
+        )
+        self.turn_run_node_ids.update(
+            str(item) for item in prior_scope.get("run_node_ids") or [] if str(item)
+        )
+        self.turn_task_ids.update(
+            str(item) for item in prior_scope.get("task_ids") or [] if str(item)
+        )
+        self.turn_goal = self._turn_goal()
 
     def usage_payload(self) -> dict[str, int]:
         return {
@@ -582,11 +645,97 @@ class ReactAgentRuntime:
             "type": "done",
             "status": status,
             "usage": self.usage_payload(),
+            "media_budget": {
+                "runs_started": self.media_runs_started,
+                "known_cost_cny": round(self.known_media_cost_cny, 4),
+                "has_unknown_cost": self.media_cost_unknown,
+            },
+            "turn_scope": {
+                "mutated_node_ids": sorted(self.turn_mutated_node_ids),
+                "run_node_ids": sorted(self.turn_run_node_ids),
+                "task_ids": sorted(self.turn_task_ids),
+            },
         }
         if self.failure_stage:
             payload["failure_stage"] = self.failure_stage
         payload.update(extra)
         return payload
+
+    def _turn_goal(self) -> dict[str, Any]:
+        """Derive the minimum server-enforced delivery contract for this turn."""
+
+        text = self._latest_user_text()
+        creation = any(marker in text for marker in _ATTACHMENT_CREATION_MARKERS)
+        media_markers = (
+            "图",
+            "图片",
+            "分镜",
+            "视频",
+            "配音",
+            "音频",
+            "音乐",
+            "关键帧",
+            "海报",
+            "封面",
+        )
+        requires_media = creation and (
+            self.attachment_intent == "creation"
+            or any(marker in text for marker in media_markers)
+        )
+        return {
+            "kind": "creation" if creation else "read_or_edit",
+            "requires_mutation": creation,
+            "requires_media_delivery": requires_media,
+        }
+
+    def _record_turn_progress(
+        self, tool_name: str, args: dict[str, Any], output: dict[str, Any], artifacts: list[dict[str, Any]]
+    ) -> None:
+        if output.get("ok") is False:
+            return
+        if tool_name in _CANVAS_MUTATION_TOOLS:
+            self.turn_mutation_count += 1
+        node_ids: set[str] = set()
+        for value in (output.get("node_id"), args.get("node_id"), args.get("id")):
+            if value:
+                node_ids.add(str(value))
+        if tool_name == "canvas_init":
+            node_ids.update(
+                str(item.get("id"))
+                for item in output.get("nodes") or []
+                if isinstance(item, dict) and item.get("id")
+            )
+        self.turn_mutated_node_ids.update(node_ids)
+        self.turn_artifact_count += len(artifacts)
+        if tool_name != "canvas_run_node":
+            return
+        self.turn_run_node_ids.update(node_ids)
+        task_id = str(output.get("task_id") or "").strip()
+        if task_id:
+            self.turn_task_ids.add(task_id)
+        status = str(output.get("status") or "").strip().lower()
+        if output.get("skipped") or status in {"success", "completed"}:
+            self.turn_completed_node_ids.update(node_ids)
+        elif not task_id and status not in {"pending", "running", "queued"}:
+            # Synchronous/manual-compatible executors may return the completed
+            # graph without a durable task id.
+            self.turn_completed_node_ids.update(node_ids)
+
+    def _response_blocker(self) -> str | None:
+        graph = self.job_meta.get("free_graph") or {}
+        pending = self._pending_node_ids(graph, target_ids=self.turn_run_node_ids)
+        pending = [item for item in pending if item not in self.turn_completed_node_ids]
+        if pending:
+            return f"本轮目标节点仍未完成：{', '.join(pending)}"
+        if self.turn_goal["requires_mutation"] and self.turn_mutation_count == 0:
+            return "用户要求创建内容，但本轮尚未执行任何画布修改。"
+        if (
+            self.turn_goal["requires_media_delivery"]
+            and not self.turn_run_node_ids
+            and self.turn_artifact_count == 0
+        ):
+            return "用户要求生成媒体，但本轮尚未执行任何目标媒体节点。"
+        return None
 
     async def run(self) -> AsyncIterator[dict[str, Any]]:
         yield {
@@ -613,18 +762,20 @@ class ReactAgentRuntime:
             return
         for step in range(1, self.max_steps + 1):
             completed_nodes = self._completed_nodes(self.job_meta.get("free_graph") or {})
+            include_visuals = step == 1 or bool(self.inspection_node_id)
+            decision_visual_inputs = self._visual_inputs() if include_visuals else []
             decision_task = asyncio.create_task(
                 chat_structured(
                     system=REACT_SYSTEM,
                     user=json.dumps(
                         {
-                            "conversation": self.conversation[-20:],
-                            "project": self.product_brief,
+                            "conversation": _conversation_context(self.conversation),
+                            "project": _slim(self.product_brief, 20000),
                             "current_canvas": _canvas_context(
                                 self.job_meta.get("free_graph") or {}
                             ),
                             "tool_contracts": _tool_contracts(),
-                            "visual_inputs": self._visual_inputs(),
+                            "visual_inputs": decision_visual_inputs,
                             "media_budget": {
                                 "max_runs_this_turn": self.max_media_runs,
                                 "runs_started": self.media_runs_started,
@@ -635,8 +786,15 @@ class ReactAgentRuntime:
                             "completed_tools": list(self.outputs),
                             "completed_nodes": completed_nodes,
                             "pending_node_ids": self._pending_node_ids(
-                                self.job_meta.get("free_graph") or {}
+                                self.job_meta.get("free_graph") or {},
+                                target_ids=self.turn_run_node_ids,
                             ),
+                            "turn_goal": self.turn_goal,
+                            "turn_scope": {
+                                "mutated_node_ids": sorted(self.turn_mutated_node_ids),
+                                "run_node_ids": sorted(self.turn_run_node_ids),
+                                "task_ids": sorted(self.turn_task_ids),
+                            },
                             "query_guard": {
                                 "repeated": self.repeat_query_streak,
                                 "same_canvas": self.repeat_query_streak > 0,
@@ -654,7 +812,7 @@ class ReactAgentRuntime:
                     schema=ReactDecision,
                     client=self.llm_client,
                     model=self.llm_model,
-                    image_urls=self._project_image_urls(),
+                    image_urls=[str(item["url"]) for item in decision_visual_inputs],
                     max_retries=1,
                 )
             )
@@ -707,6 +865,8 @@ class ReactAgentRuntime:
                 yield self._done_event("failed")
                 return
             self._record_usage(decide_meta if isinstance(decide_meta, dict) else {})
+            if self.inspection_node_id:
+                self.inspection_node_id = None
             yield {
                 "type": "trace",
                 "stage": "decide",
@@ -716,6 +876,23 @@ class ReactAgentRuntime:
             }
 
             if decision.action in {"ask", "respond"}:
+                if decision.action == "respond":
+                    blocker = self._response_blocker()
+                    if blocker:
+                        self.observations.append(
+                            {
+                                "tool": "completion_guard",
+                                "ok": False,
+                                "error": blocker,
+                            }
+                        )
+                        yield {
+                            "type": "trace",
+                            "stage": "completion_guard",
+                            "status": "blocked",
+                            "summary": blocker,
+                        }
+                        continue
                 message = decision.message.strip() or (
                     "请补充一个关键条件。" if decision.action == "ask" else "任务已处理完成。"
                 )
@@ -811,6 +988,9 @@ class ReactAgentRuntime:
                     "result": _slim(output),
                 }
                 self.observations.append(observation)
+                self._record_turn_progress(
+                    tool_name, decision.tool_input, output, artifacts
+                )
                 yield {
                     "type": "tool.result",
                     "id": call_id,
@@ -839,20 +1019,40 @@ class ReactAgentRuntime:
                             for item in output.get("confirmation_options") or []
                             if str(item).strip()
                         ][:4],
+                        **(
+                            {"approval": output["approval"]}
+                            if isinstance(output.get("approval"), dict)
+                            else {}
+                        ),
                     }
                     yield self._done_event("waiting")
                     return
+                if output.get("task_id") and output.get("status") == "pending":
+                    async for wait_event in self._wait_for_task(
+                        str(output["task_id"]), str(output.get("node_id") or "")
+                    ):
+                        yield wait_event
+                    if self.task_wait_timed_out:
+                        message = "媒体任务仍在后台生成。任务状态变化后可以继续本轮目标。"
+                        yield {"type": "message.start", "message": ""}
+                        for chunk in _chunks(message):
+                            yield {"type": "message.delta", "delta": chunk}
+                        yield {"type": "message.done", "message": message}
+                        yield self._done_event("waiting")
+                        return
                 if self.no_progress_streak >= 4:
                     message = "连续动作没有带来新的画布变化，已停止本轮以避免循环。"
                     yield {"type": "message.start", "message": ""}
                     for chunk in _chunks(message):
                         yield {"type": "message.delta", "delta": chunk}
                     yield {"type": "message.done", "message": message}
-                    yield self._done_event("complete")
+                    yield self._done_event(
+                        "waiting" if self._response_blocker() else "complete"
+                    )
                     return
             except Exception as exc:  # noqa: BLE001
                 safe_error = sanitize_run_message(str(exc))
-                self.failure_stage = f"tool.{tool_name or 'unknown'}"
+                recovered_error_stage = f"tool.{tool_name or 'unknown'}"
                 self.observations.append({"tool": tool_name, "ok": False, "error": safe_error})
                 yield {
                     "type": "tool.result",
@@ -861,7 +1061,7 @@ class ReactAgentRuntime:
                     "label": TOOL_LABELS[tool_name],
                     "status": "failed",
                     "summary": safe_error,
-                    "failure_stage": self.failure_stage,
+                    "recovered_error_stage": recovered_error_stage,
                 }
 
         message = "已达到本轮最大行动次数。我保留了调用记录，请确认是否继续。"
@@ -987,7 +1187,9 @@ class ReactAgentRuntime:
         return completed
 
     @staticmethod
-    def _pending_node_ids(graph: dict[str, Any]) -> list[str]:
+    def _pending_node_ids(
+        graph: dict[str, Any], *, target_ids: set[str] | None = None
+    ) -> list[str]:
         """Return nodes that still need execution or status observation.
 
         ``canvas_query`` is also used as a poll for generation nodes. A
@@ -1001,12 +1203,15 @@ class ReactAgentRuntime:
         for node in graph.get("nodes") or []:
             if not isinstance(node, dict):
                 continue
+            node_id = str(node.get("id") or "")
+            if target_ids is not None and node_id not in target_ids:
+                continue
             status = str(node.get("status") or "idle").strip().lower()
             # Only a successful node is complete. Failed/cancelled nodes are
             # still unfinished from the user's perspective and must remain
             # visible to the Agent for repair or an explicit explanation.
             if status != "success":
-                pending.append(str(node.get("id") or ""))
+                pending.append(node_id)
         return [node_id for node_id in pending if node_id]
 
     def _sync_graph(self, output: dict[str, Any]) -> None:
@@ -1017,6 +1222,11 @@ class ReactAgentRuntime:
         self.job_meta["free_graph"] = {
             "nodes": nodes,
             "edges": edges,
+            **(
+                {"revision": output.get("revision")}
+                if output.get("revision") is not None
+                else {}
+            ),
             **({"styleLock": output.get("styleLock")} if output.get("styleLock") else {}),
         }
 
@@ -1083,6 +1293,61 @@ class ReactAgentRuntime:
             duration=int(duration) if duration is not None else None,
             resolution=str(resolution) if resolution else None,
             aspect_ratio=str(aspect_ratio) if aspect_ratio else None,
+        )
+
+    def _image_node_constraint(
+        self, node: dict[str, Any], *, graph: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        if str(node.get("kind") or "") != "gen_image":
+            return None
+        from boombuble.media.model_catalog import validate_image_parameters
+        from boombuble.pipeline_options import resolve_image_model
+
+        model = str(
+            node.get("model")
+            or resolve_image_model(
+                job_meta=self.job_meta,
+                product_brief=self.product_brief,
+            )
+        )
+        provider = str(
+            node.get("model_provider")
+            or node.get("modelProvider")
+            or self.job_meta.get("image_provider")
+            or ""
+        )
+        references = {
+            str(uri)
+            for uri in (
+                node.get("reference_uris") or node.get("referenceUris") or []
+            )
+            if str(uri)
+        }
+        if graph is not None:
+            node_id = str(node.get("id") or "")
+            parent_ids = {
+                str(edge.get("from") or "")
+                for edge in graph.get("edges") or []
+                if str(edge.get("to") or "") == node_id
+            }
+            for candidate in graph.get("nodes") or []:
+                if str(candidate.get("id") or "") not in parent_ids:
+                    continue
+                uri = candidate.get("outputUri") or candidate.get("remoteUrl")
+                if uri:
+                    references.add(str(uri))
+        return validate_image_parameters(
+            model_id=model,
+            provider=provider or None,
+            resolution=str(
+                node.get("image_size") or node.get("imageSize") or ""
+            )
+            or None,
+            aspect_ratio=str(
+                node.get("aspect_ratio") or node.get("aspectRatio") or ""
+            )
+            or None,
+            reference_count=len(references),
         )
 
     @staticmethod
@@ -1171,37 +1436,118 @@ class ReactAgentRuntime:
             "",
         )
 
-    def _destructive_approved(self, operation: str) -> bool:
-        text = self._latest_user_text()
-        if not any(marker in text for marker in _CONFIRMATION_MARKERS):
-            return False
-        markers = {
-            "reset": ("重置", "清空", "覆盖", "替换画布"),
-            "delete_node": ("删除", "移除"),
-            "delete_edge": ("断开", "删除连线", "移除连线"),
-            "restore": ("恢复", "还原", "回退"),
-        }
-        return any(marker in text for marker in markers[operation])
-
-    def _cost_approved(self) -> bool:
-        text = self._latest_user_text()
-        return any(marker in text for marker in _COST_APPROVAL_MARKERS)
-
     @staticmethod
+    def _approval_fingerprint(
+        *, operation: str, target: str, revision: int, max_cost_cny: float | None
+    ) -> str:
+        raw = json.dumps(
+            {
+                "operation": operation,
+                "target": target,
+                "revision": revision,
+                "max_cost_cny": max_cost_cny,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _issue_approval(
+        self,
+        graph: dict[str, Any],
+        *,
+        operation: str,
+        target: str,
+        max_cost_cny: float | None = None,
+    ) -> dict[str, Any]:
+        revision = int(graph.get("revision") or 0)
+        approval = {
+            "id": f"approval_{uuid.uuid4().hex}",
+            "operation": operation,
+            "target": target,
+            "revision": revision,
+            "max_cost_cny": max_cost_cny,
+            "expires_at": int(time.time()) + 600,
+            "fingerprint": self._approval_fingerprint(
+                operation=operation,
+                target=target,
+                revision=revision,
+                max_cost_cny=max_cost_cny,
+            ),
+        }
+        self.pending_approval = approval
+        return approval
+
+    def _consume_approval(
+        self,
+        graph: dict[str, Any],
+        *,
+        operation: str,
+        target: str,
+        max_cost_cny: float | None = None,
+    ) -> str | None:
+        approval = self.pending_approval
+        if not isinstance(approval, dict):
+            return None
+        try:
+            if int(approval.get("expires_at") or 0) < int(time.time()):
+                self.pending_approval = None
+                return None
+        except (TypeError, ValueError):
+            return None
+        text = self._latest_user_text()
+        markers = _COST_APPROVAL_MARKERS if operation == "media_cost" else _CONFIRMATION_MARKERS
+        if not any(marker in text for marker in markers):
+            return None
+        approved_cost = approval.get("max_cost_cny")
+        expected = self._approval_fingerprint(
+            operation=operation,
+            target=target,
+            revision=int(graph.get("revision") or 0),
+            max_cost_cny=(
+                float(approved_cost) if approved_cost is not None else None
+            ),
+        )
+        if (
+            approval.get("operation") != operation
+            or approval.get("target") != target
+            or approval.get("fingerprint") != expected
+        ):
+            return None
+        if max_cost_cny is None:
+            if approved_cost is not None:
+                return None
+        elif approved_cost is None or float(max_cost_cny) > float(approved_cost):
+            return None
+        approval_id = str(approval.get("id") or "") or None
+        self.pending_approval = None
+        return approval_id
+
     def _approval_required(
+        self,
         graph: dict[str, Any],
         *,
         error: str,
         message: str,
         prompt: str,
+        operation: str,
+        target: str,
+        max_cost_cny: float | None = None,
         options: list[str] | None = None,
     ) -> dict[str, Any]:
+        approval = self._issue_approval(
+            graph,
+            operation=operation,
+            target=target,
+            max_cost_cny=max_cost_cny,
+        )
         return {
             "ok": False,
             "error": error,
             "message": message,
             "confirmation_prompt": prompt,
             "confirmation_options": options or ["确认并继续生成", "调整方案"],
+            "approval": approval,
             **graph,
         }
 
@@ -1223,16 +1569,24 @@ class ReactAgentRuntime:
             nodes = [item for item in (args.get("nodes") or []) if isinstance(item, dict)]
             edges = [item for item in (args.get("edges") or []) if isinstance(item, dict)]
             current_graph = await canvas.get_graph(self.job_id)
-            if current_graph.get("nodes") and not self._destructive_approved("reset"):
+            approval_id = self._consume_approval(
+                current_graph, operation="reset", target="canvas"
+            )
+            if current_graph.get("nodes") and not approval_id:
                 return self._approval_required(
                     current_graph,
                     error="canvas_reset_confirmation_required",
                     message="非空画布不能由 Agent 直接重置",
                     prompt="这会替换当前画布全部节点和连线。请明确回复“确认重置画布”，或改用增量编辑。",
+                    operation="reset",
+                    target="canvas",
                     options=["确认重置画布", "改用增量编辑"],
                 ), []
             for node in nodes:
-                constraint = self._video_node_constraint(node)
+                constraint = self._video_node_constraint(node) or self._image_node_constraint(
+                    node,
+                    graph={"nodes": nodes, "edges": edges},
+                )
                 if constraint:
                     return self._video_constraint_rejection(current_graph, constraint), []
             if self._contains_text_media_connection(nodes, edges):
@@ -1248,13 +1602,19 @@ class ReactAgentRuntime:
                 ),
                 reason="agent_reset" if current_graph.get("nodes") else "agent_init",
             )
-            return {"message": "画布已初始化", **graph}, []
+            return {
+                "message": "画布已初始化",
+                **({"approval_consumed": approval_id} if approval_id else {}),
+                **graph,
+            }, []
         if tool_name == "canvas_add_node":
             if str(args.get("kind") or "") == "text":
                 args = self._normalize_text_node_args(args)
-            constraint = self._video_node_constraint(args)
+            graph = await canvas.get_graph(self.job_id)
+            constraint = self._video_node_constraint(args) or self._image_node_constraint(
+                args, graph=graph
+            )
             if constraint:
-                graph = await canvas.get_graph(self.job_id)
                 return self._video_constraint_rejection(graph, constraint), []
             graph = await canvas.upsert_node(self.job_id, args)
             node = next(
@@ -1291,6 +1651,9 @@ class ReactAgentRuntime:
             )
             constraint = (
                 self._video_node_constraint(prospective_node)
+                or self._image_node_constraint(
+                    prospective_node, graph={**current_graph, "nodes": prospective_nodes}
+                )
                 if prospective_node is not None
                 else None
             )
@@ -1348,17 +1711,26 @@ class ReactAgentRuntime:
                     "message": f"节点 {node_id or '（空）'} 不存在",
                     **graph,
                 }, []
-            if not self._destructive_approved("delete_node"):
+            approval_id = self._consume_approval(
+                graph, operation="delete_node", target=node_id
+            )
+            if not approval_id:
                 title = str(node.get("title") or node_id)
                 return self._approval_required(
                     graph,
                     error="canvas_delete_confirmation_required",
                     message="删除节点前需要用户确认",
                     prompt=f"将删除节点“{title}”及与它相连的连线。请明确回复“确认删除节点”。",
+                    operation="delete_node",
+                    target=node_id,
                     options=["确认删除节点", "取消"],
                 ), []
             graph = await canvas.delete_node(self.job_id, node_id)
-            return {"message": "节点及关联连线已删除", **graph}, []
+            return {
+                "message": "节点及关联连线已删除",
+                "approval_consumed": approval_id,
+                **graph,
+            }, []
         if tool_name == "canvas_disconnect":
             graph = await canvas.get_graph(self.job_id)
             edge_id = str(args.get("edge_id") or "").strip()
@@ -1383,7 +1755,10 @@ class ReactAgentRuntime:
                     "message": "未找到唯一匹配的连线，请使用 canvas_query 获取 edge_id",
                     **graph,
                 }, []
-            if not self._destructive_approved("delete_edge"):
+            approval_id = self._consume_approval(
+                graph, operation="delete_edge", target=edge_id
+            )
+            if not approval_id:
                 return self._approval_required(
                     graph,
                     error="canvas_disconnect_confirmation_required",
@@ -1392,10 +1767,16 @@ class ReactAgentRuntime:
                         f"将断开 {edge.get('from')} → {edge.get('to')}。"
                         "请明确回复“确认断开连线”。"
                     ),
+                    operation="delete_edge",
+                    target=edge_id,
                     options=["确认断开连线", "取消"],
                 ), []
             graph = await canvas.delete_edge(self.job_id, edge_id)
-            return {"message": "连线已断开", **graph}, []
+            return {
+                "message": "连线已断开",
+                "approval_consumed": approval_id,
+                **graph,
+            }, []
         if tool_name == "canvas_restore_version":
             graph = await canvas.get_graph(self.job_id)
             try:
@@ -1407,21 +1788,30 @@ class ReactAgentRuntime:
                     "message": "version 必须是历史画布版本号",
                     **graph,
                 }, []
-            if not self._destructive_approved("restore"):
+            approval_id = self._consume_approval(
+                graph, operation="restore", target=str(version)
+            )
+            if not approval_id:
                 return self._approval_required(
                     graph,
                     error="canvas_restore_confirmation_required",
                     message="恢复历史画布前需要用户确认",
                     prompt=f"将把画布恢复到版本 {version}，并保存为一个新的头版本。请明确回复“确认恢复版本 {version}”。",
+                    operation="restore",
+                    target=str(version),
                     options=[f"确认恢复版本 {version}", "取消"],
                 ), []
             restored = await canvas.restore_version(
                 self.job_id,
                 version,
                 base_revision=int(graph.get("revision") or 0),
-                created_by_user_id=None,
+                created_by_user_id=self.actor_user_id,
             )
-            return {"message": f"已恢复画布版本 {version}", **restored}, []
+            return {
+                "message": f"已恢复画布版本 {version}",
+                "approval_consumed": approval_id,
+                **restored,
+            }, []
         if tool_name == "canvas_inspect_media":
             node_id = str(args.get("node_id") or "").strip()
             graph = await canvas.get_graph(self.job_id)
@@ -1511,10 +1901,15 @@ class ReactAgentRuntime:
                 if hasattr(self.session, "scalars")
                 else []
             )
-            active_tasks = [task for task in durable_tasks if task.status in {"pending", "running"}]
+            active_tasks = [
+                task
+                for task in durable_tasks
+                if task.status in {"pending", "running"}
+                and str(task.id) in self.turn_task_ids
+            ]
             pending_node_ids = list(
                 dict.fromkeys(
-                    self._pending_node_ids(graph)
+                    self._pending_node_ids(graph, target_ids=self.turn_run_node_ids)
                     + [str(task.node_id) for task in active_tasks if task.node_id]
                 )
             )
@@ -1570,6 +1965,73 @@ class ReactAgentRuntime:
         graph = await CanvasService(self.session).get_graph(self.job_id)
         return any(str(node.get("id") or "") == node_id for node in graph["nodes"])
 
+    async def _wait_for_task(
+        self, task_id: str, node_id: str
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Poll durable task state without spending additional LLM decisions."""
+
+        service = CanvasTaskService(self.session)
+        get_task = getattr(service, "get", None)
+        if not callable(get_task):
+            return
+        from boombuble.orchestrator.canvas import CanvasService
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.task_wait_timeout_sec
+        next_heartbeat = loop.time()
+        while True:
+            try:
+                task = await get_task(self.job_id, uuid.UUID(task_id))
+            except (LookupError, ValueError, TypeError):
+                return
+            status = str(getattr(task, "status", "") or "").lower()
+            if status in {"success", "cached", "failed", "cancelled", "canceled"}:
+                graph = await CanvasService(self.session).get_graph(self.job_id)
+                self._sync_graph(graph)
+                if status in {"success", "cached"}:
+                    self.turn_completed_node_ids.add(node_id)
+                self.observations.append(
+                    {
+                        "tool": "task_wait",
+                        "ok": status in {"success", "cached"},
+                        "result": {
+                            "task_id": task_id,
+                            "node_id": node_id,
+                            "status": status,
+                        },
+                    }
+                )
+                yield {
+                    "type": "task.done",
+                    "task_id": task_id,
+                    "node_id": node_id,
+                    "status": status,
+                    "output": graph,
+                }
+                return
+            now = loop.time()
+            if now >= deadline:
+                self.task_wait_timed_out = True
+                yield {
+                    "type": "task.waiting",
+                    "task_id": task_id,
+                    "node_id": node_id,
+                    "status": status or "pending",
+                    "message": "媒体任务仍在后台运行，本轮已暂停等待，不会继续消耗模型决策。",
+                }
+                return
+            if now >= next_heartbeat:
+                yield {
+                    "type": "heartbeat",
+                    "stage": "task_wait",
+                    "status": status or "pending",
+                    "summary": "媒体任务仍在后台生成…",
+                }
+                next_heartbeat = now + self.heartbeat_interval_sec
+            await asyncio.sleep(
+                min(self.task_poll_interval_sec, max(0.0, deadline - now))
+            )
+
     @staticmethod
     def _normalize_text_node_args(args: dict[str, Any]) -> dict[str, Any]:
         """Keep actual text-node content separate from execution instructions."""
@@ -1583,9 +2045,9 @@ class ReactAgentRuntime:
     async def _ensure_style_lock(self, node_id: str) -> tuple[str, list[str]] | None:
         """Apply an explicitly chosen visual lock, or return an optional notice.
 
-        The lock is project-scoped and is persisted before the media runner is
-        called. Only user messages participate in inference; the Agent's own
-        suggested options must never accidentally count as user confirmation.
+        The lock is node-scoped unless the latest user message explicitly asks
+        for a project-wide style. The Agent's own suggested options must never
+        accidentally count as user confirmation.
         A missing lock is informational only: Agent generation must continue.
         """
 
@@ -1603,18 +2065,18 @@ class ReactAgentRuntime:
         node_lock = node.get("styleLock")
         if has_explicit_style_lock(graph_lock):
             if node_lock != graph_lock:
-                await canvas.set_style_lock(self.job_id, str(graph_lock), graph=graph)
+                updated = await canvas.upsert_node(
+                    self.job_id,
+                    {"id": node_id, "styleLock": str(graph_lock)},
+                    reason="agent_style_inherit",
+                )
+                self._sync_graph(updated)
             return None
         if has_explicit_style_lock(node_lock):
-            await canvas.set_style_lock(self.job_id, str(node_lock), graph=graph)
             return None
 
-        user_texts = [
-            item.get("content")
-            for item in self.conversation
-            if isinstance(item, dict) and item.get("role") == "user"
-        ]
-        inferred = infer_style_lock(*user_texts, self.product_brief.get("style"))
+        latest_user_text = self._latest_user_text()
+        inferred = infer_style_lock(latest_user_text, self.product_brief.get("style"))
         if not inferred:
             # A follow-up such as “第一个” is a valid confirmation after the
             # previous turn displayed the four style buttons. Resolve it to
@@ -1624,7 +2086,7 @@ class ReactAgentRuntime:
                 for item in (self.job_meta.get("agent_question_options") or [])
                 if str(item).strip()
             ]
-            latest = str(user_texts[-1] if user_texts else "").strip().lower()
+            latest = latest_user_text
             ordinal_map = {
                 "第一个": 0,
                 "第一种": 0,
@@ -1648,7 +2110,19 @@ class ReactAgentRuntime:
             elif latest in {item.lower() for item in options}:
                 inferred = infer_style_lock(latest)
         if inferred:
-            await canvas.set_style_lock(self.job_id, inferred, graph=graph)
+            project_wide = any(
+                marker in latest_user_text
+                for marker in ("整个项目", "全局", "统一画风", "后续所有", "全部节点")
+            )
+            if project_wide:
+                updated = await canvas.set_style_lock(self.job_id, inferred, graph=graph)
+            else:
+                updated = await canvas.upsert_node(
+                    self.job_id,
+                    {"id": node_id, "styleLock": inferred},
+                    reason="agent_style_node",
+                )
+            self._sync_graph(updated)
             return None
 
         return (
@@ -1687,20 +2161,24 @@ class ReactAgentRuntime:
                     f"本轮已启动 {self.media_runs_started} 个媒体任务。"
                     "为避免意外费用，本轮不会继续提交；请检查现有结果后再确认继续。"
                 ),
+                operation="media_limit",
+                target=str(node.get("id") or ""),
                 options=["确认并继续生成", "先检查结果"],
             )
 
         estimate = await self._estimate_media_node(node)
         known_cost = float(estimate.get("known_cost_cny") or 0.0)
         projected = self.known_media_cost_cny + known_cost
-        requires_confirmation = (
-            projected > self.cost_confirmation_cny
-            or (
-                int(estimate.get("unknown_cost_nodes") or 0) > 0
-                and self.media_runs_started >= 1
-            )
+        has_unknown_cost = int(estimate.get("unknown_cost_nodes") or 0) > 0
+        requires_confirmation = projected > self.cost_confirmation_cny or has_unknown_cost
+        approval_limit = None if has_unknown_cost else projected
+        approval_id = self._consume_approval(
+            graph,
+            operation="media_cost",
+            target=str(node.get("id") or ""),
+            max_cost_cny=approval_limit,
         )
-        if requires_confirmation and not self._cost_approved():
+        if requires_confirmation and not approval_id:
             cost_text = (
                 f"已知预计累计约 ¥{projected:.2f}"
                 if not estimate.get("unknown_cost_nodes")
@@ -1716,6 +2194,9 @@ class ReactAgentRuntime:
                     error="cost_approval_required",
                     message="提交付费媒体任务前需要用户确认",
                     prompt=f"{cost_text}。请确认费用后再继续生成。",
+                    operation="media_cost",
+                    target=str(node.get("id") or ""),
+                    max_cost_cny=approval_limit,
                 ),
                 "estimate": estimate,
                 "budget": {
@@ -1726,7 +2207,8 @@ class ReactAgentRuntime:
                 },
             }
         node["_agent_estimated_cost_cny"] = known_cost
-        return None
+        node["_agent_cost_unknown"] = has_unknown_cost
+        return {"approval_consumed": approval_id} if approval_id else None
 
     async def _run_canvas_node(
         self, canvas: Any, node_id: str, *, force: bool = False
@@ -1760,34 +2242,18 @@ class ReactAgentRuntime:
                 **graph,
             }, []
 
-        budget_rejection = await self._media_budget_rejection(graph, node)
-        if budget_rejection is not None:
-            return budget_rejection, []
+        constraint = self._video_node_constraint(node) or self._image_node_constraint(
+            node, graph=graph
+        )
+        if constraint:
+            return self._video_constraint_rejection(graph, constraint), []
 
-        if kind == "gen_video":
-            character_nodes = [
-                candidate
-                for candidate in graph["nodes"]
-                if candidate.get("kind") == "gen_image"
-                and candidate.get("id") != node_id
-                and (
-                    candidate.get("referenceRole") == "character"
-                    or looks_like_character_reference(
-                        candidate.get("title"), candidate.get("prompt")
-                    )
-                )
-            ]
-            if character_nodes:
-                existing_edges = {(edge.get("from"), edge.get("to")) for edge in graph["edges"]}
-                for character in character_nodes:
-                    pair = (character.get("id"), node_id)
-                    if pair not in existing_edges:
-                        graph = await canvas.add_edge(
-                            self.job_id,
-                            str(character.get("id") or ""),
-                            node_id,
-                        )
-                        existing_edges.add(pair)
+        budget_result = await self._media_budget_rejection(graph, node)
+        if budget_result is not None and budget_result.get("ok") is False:
+            return budget_result, []
+        approval_consumed = (
+            str((budget_result or {}).get("approval_consumed") or "").strip() or None
+        )
 
         request = _request_from_canvas_node(
             job=SimpleNamespace(
@@ -1805,15 +2271,20 @@ class ReactAgentRuntime:
             request,
             force=force,
             client_request_id=client_request_id,
-            created_by_user_id=None,
+            created_by_user_id=self.actor_user_id,
             source="agent",
+            agent_run_id=self.agent_run_id,
         )
         deduplicated = str(getattr(task, "client_request_id", "")) != client_request_id
         if kind in _PAID_CANVAS_KINDS and not deduplicated:
             self.media_runs_started += 1
             self.known_media_cost_cny += float(node.pop("_agent_estimated_cost_cny", 0.0))
+            self.media_cost_unknown = self.media_cost_unknown or bool(
+                node.pop("_agent_cost_unknown", False)
+            )
         else:
             node.pop("_agent_estimated_cost_cny", None)
+            node.pop("_agent_cost_unknown", None)
         task_status = str(getattr(task, "status", "pending") or "pending")
         return {
             "ok": True,
@@ -1826,6 +2297,11 @@ class ReactAgentRuntime:
             "node_id": node_id,
             "status": task_status,
             "deduplicated": deduplicated,
+            **(
+                {"approval_consumed": approval_consumed}
+                if approval_consumed
+                else {}
+            ),
             "media_budget": {
                 "runs_started": self.media_runs_started,
                 "max_runs": self.max_media_runs,

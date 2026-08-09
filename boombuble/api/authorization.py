@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from boombuble.db.models import Artifact, Asset, Project, ProjectMember, VideoJob
+from boombuble.media.uri_resolver import validate_public_https_url
 
 READ_ROLES = {"owner", "admin", "editor", "operator", "viewer"}
 WRITE_ROLES = {"owner", "admin", "editor", "operator"}
@@ -188,6 +189,10 @@ async def ensure_uris_access(
 
     for uri in dict.fromkeys(str(item).strip() for item in uris if str(item).strip()):
         if uri.startswith(("http://", "https://")):
+            try:
+                validate_public_https_url(uri)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             continue
         await ensure_uri_access(session, uri, user)
 

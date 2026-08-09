@@ -2597,6 +2597,37 @@ function DashboardShell() {
     );
   }, [canvasTaskState.tasks]);
 
+  const refreshAgentRunStatus = useCallback(
+    async (targetJobId?: string | null) => {
+      const id = targetJobId || jobId;
+      if (!id) {
+        setAgentSlotActive(false);
+        return null as AgentRunStatus | null;
+      }
+      try {
+        const status = await getAgentRunStatus(id);
+        setAgentSlotActive(Boolean(status.active));
+        if (
+          status.input_tokens != null ||
+          status.output_tokens != null
+        ) {
+          setAgentUsage({
+            input_tokens: Number(status.input_tokens || 0),
+            output_tokens: Number(status.output_tokens || 0),
+          });
+        }
+        if (status.failure_stage) {
+          setAgentFailureStage(status.failure_stage);
+        }
+        return status;
+      } catch {
+        setAgentSlotActive(false);
+        return null;
+      }
+    },
+    [jobId],
+  );
+
   const refreshJob = useCallback(
     async (id?: string) => {
       const target = (id ?? jobId).trim();
@@ -2738,7 +2769,7 @@ function DashboardShell() {
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [applyServerFreeGraph, jobId],
+    [applyServerFreeGraph, jobId, refreshAgentRunStatus],
   );
 
   const loadAgentSessions = useCallback(
@@ -2795,7 +2826,6 @@ function DashboardShell() {
   }
 
   async function startAgentSession() {
-    if (busy) return;
     if (!jobId) {
       setActiveAgentSessionId(null);
       setAgentSessionMessages([]);
@@ -3293,34 +3323,6 @@ function DashboardShell() {
       }
       return next;
     });
-  }
-
-  async function refreshAgentRunStatus(targetJobId?: string | null) {
-    const id = targetJobId || jobId;
-    if (!id) {
-      setAgentSlotActive(false);
-      return null as AgentRunStatus | null;
-    }
-    try {
-      const status = await getAgentRunStatus(id);
-      setAgentSlotActive(Boolean(status.active));
-      if (
-        status.input_tokens != null ||
-        status.output_tokens != null
-      ) {
-        setAgentUsage({
-          input_tokens: Number(status.input_tokens || 0),
-          output_tokens: Number(status.output_tokens || 0),
-        });
-      }
-      if (status.failure_stage) {
-        setAgentFailureStage(status.failure_stage);
-      }
-      return status;
-    } catch {
-      setAgentSlotActive(false);
-      return null;
-    }
   }
 
   async function releaseStuckAgent() {

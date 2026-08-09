@@ -132,7 +132,7 @@ export function hydrateTimelineSegments(
   const rawSegments = config?.timeline_segments;
 
   if (Array.isArray(rawSegments) && rawSegments.length > 0) {
-    const kept = rawSegments
+    const kept: TimelineSegmentModel[] = rawSegments
       .filter(
         (segment) =>
           segment &&

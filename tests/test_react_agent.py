@@ -239,7 +239,10 @@ async def test_explicit_attachment_creation_goal_reaches_agent(monkeypatch):
     events = [event async for event in runtime.run()]
 
     assert events[-1]["type"] == "done"
-    assert events[-1]["status"] == "complete"
+    assert events[-1]["status"] == "limit"
+    assert any(
+        event.get("stage") == "completion_guard" for event in events
+    )
     assert "usage" in events[-1]
     assert payloads[0]["current_attachment_intent"] == "creation"
     assert payloads[0]["tool_contracts"]["canvas_add_node"]["required"] == ["kind"]
@@ -742,6 +745,7 @@ async def test_repeated_query_does_not_stop_when_nodes_are_unfinished(monkeypatc
         session=_FakeSession(job),
         max_steps=4,
     )
+    runtime.turn_run_node_ids.add("video_1")
 
     events = [event async for event in runtime.run()]
 
@@ -756,6 +760,56 @@ async def test_repeated_query_does_not_stop_when_nodes_are_unfinished(monkeypatc
     ]
     assert query_results[-1]["output"]["has_pending_work"] is True
     assert query_results[-1]["output"]["pending_node_ids"] == ["video_1"]
+
+
+async def test_runtime_waits_for_task_state_without_another_llm_decision(monkeypatch):
+    task_id = uuid.uuid4()
+    statuses = iter(["pending", "success"])
+
+    class TaskService:
+        def __init__(self, _session):
+            pass
+
+        async def get(self, _job_id, _task_id):
+            return SimpleNamespace(status=next(statuses))
+
+    completed_graph = {
+        "nodes": [
+            {
+                "id": "video",
+                "kind": "gen_video",
+                "status": "success",
+                "outputUri": "file:///video.mp4",
+            }
+        ],
+        "edges": [],
+        "revision": 4,
+    }
+    fake_canvas = SimpleNamespace(get_graph=AsyncMock(return_value=completed_graph))
+    monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
+    monkeypatch.setattr(
+        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
+    )
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="task-wait",
+        product_brief={},
+        conversation=[],
+        job_meta={"free_graph": {"nodes": [], "edges": []}},
+        session=object(),
+        task_wait_timeout_sec=1,
+        task_poll_interval_sec=0.01,
+    )
+
+    events = [
+        event async for event in runtime._wait_for_task(str(task_id), "video")
+    ]
+
+    assert events[-1]["type"] == "task.done"
+    assert events[-1]["status"] == "success"
+    assert runtime.turn_completed_node_ids == {"video"}
+    assert runtime.job_meta["free_graph"]["revision"] == 4
 
 
 async def test_canvas_query_fingerprint_keeps_node_scope_distinct():
@@ -975,6 +1029,9 @@ async def test_canvas_run_node_writes_media_back_to_agent_node(monkeypatch):
             "artifacts": [],
         },
     )
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 0}
+    )
 
     graph, _artifacts = await runtime._run_canvas_node(CanvasService(session), node_id)
 
@@ -1139,7 +1196,7 @@ async def test_agent_style_is_optional_when_running_image_node(monkeypatch):
     assert job.meta["free_graph"].get("styleLock") is None
 
 
-async def test_style_confirmation_is_persisted_to_graph():
+async def test_style_confirmation_is_scoped_to_target_node():
     node_id = "agent_image_style_confirmed"
     job = _canvas_job(
         [
@@ -1164,12 +1221,30 @@ async def test_style_confirmation_is_persisted_to_graph():
 
     assert await runtime._ensure_style_lock(node_id) is None
     graph = job.meta["free_graph"]
-    assert graph["styleLock"]
-    assert "写实" in graph["styleLock"]
-    assert graph["nodes"][0]["styleLock"] == graph["styleLock"]
+    assert graph.get("styleLock") is None
+    assert "写实" in graph["nodes"][0]["styleLock"]
 
 
-async def test_multiple_character_nodes_are_connected_to_video(monkeypatch):
+async def test_explicit_project_wide_style_is_persisted_to_graph():
+    node_id = "agent_image_global_style"
+    job = _canvas_job(
+        [{"id": node_id, "kind": "gen_image", "prompt": "产品图"}]
+    )
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-global-style",
+        product_brief={},
+        conversation=[{"role": "user", "content": "整个项目统一使用写实电影感"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    assert await runtime._ensure_style_lock(node_id) is None
+    assert "写实" in job.meta["free_graph"]["styleLock"]
+
+
+async def test_unrelated_character_nodes_are_not_connected_to_video(monkeypatch):
     video_id = "agent_video_two_roles"
     job = _canvas_job(
         [
@@ -1221,20 +1296,16 @@ async def test_multiple_character_nodes_are_connected_to_video(monkeypatch):
             "artifacts": [],
         },
     )
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 0}
+    )
 
     output, _ = await runtime._run_canvas_node(CanvasService(session), video_id)
 
-    assert {(edge["from"], edge["to"]) for edge in output["edges"]} == {
-        ("role_xiaomi", video_id),
-        ("role_ajie", video_id),
-    }
+    assert output["edges"] == []
     request = execute.await_args.args[1]
-    assert request.parent_uris == [
-        "https://cdn.example/xiaomi.jpg",
-        "https://cdn.example/ajie.jpg",
-    ]
-    assert request.required_reference_count == 2
-    assert request.video_mode == "reference"
+    assert request.parent_uris == []
+    assert request.required_reference_count == 0
 
 
 async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
@@ -1275,7 +1346,10 @@ async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
         trace_id="delete-confirmed",
         product_brief={},
         conversation=[{"role": "user", "content": "确认删除节点"}],
-        job_meta={"free_graph": graph},
+        job_meta={
+            "free_graph": graph,
+            "agent_pending_approval": rejected["approval"],
+        },
         session=object(),
     )
     deleted, _ = await confirmed._execute(
@@ -1283,7 +1357,15 @@ async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
     )
 
     assert deleted["nodes"] == []
+    assert deleted["approval_consumed"] == rejected["approval"]["id"]
     fake_canvas.delete_node.assert_awaited_once_with(confirmed.job_id, "voice")
+
+    replayed, _ = await confirmed._execute(
+        "canvas_delete_node", {"node_id": "voice"}
+    )
+    assert replayed["error"] == "canvas_delete_confirmation_required"
+    assert replayed["approval"]["id"] != rejected["approval"]["id"]
+    assert fake_canvas.delete_node.await_count == 1
 
 
 async def test_nonempty_canvas_reset_and_version_restore_are_guarded(monkeypatch):
@@ -1402,6 +1484,60 @@ async def test_media_budget_caps_calls_and_requires_high_cost_confirmation(monke
     assert started["media_budget"]["runs_started"] == 1
     assert capped["error"] == "media_budget_exhausted"
     assert enqueue.await_count == 1
+
+
+async def test_first_unknown_cost_media_run_requires_bound_confirmation():
+    node = {"id": "unknown-price", "kind": "gen_image", "prompt": "产品图"}
+    job = _canvas_job([node])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="unknown-cost",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成产品图"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 1}
+    )
+
+    rejected = await runtime._media_budget_rejection(
+        job.meta["free_graph"], node
+    )
+
+    assert rejected is not None
+    assert rejected["error"] == "cost_approval_required"
+    assert rejected["approval"]["operation"] == "media_cost"
+    assert rejected["approval"]["target"] == "unknown-price"
+    assert rejected["approval"]["max_cost_cny"] is None
+
+
+def test_agent_image_parameters_fail_fast_against_model_catalog():
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="image-constraint",
+        product_brief={},
+        conversation=[],
+        job_meta={},
+    )
+
+    constraint = runtime._image_node_constraint(
+        {
+            "id": "image",
+            "kind": "gen_image",
+            "model": "gpt-image-2",
+            "modelProvider": "apimart",
+            "aspectRatio": "7:5",
+            "imageSize": "8k",
+        },
+        graph={"nodes": [], "edges": []},
+    )
+
+    assert constraint is not None
+    assert constraint["error"] == "image_model_constraint"
+    assert "比例仅支持" in constraint["message"]
 
 
 async def test_runtime_surfaces_server_approval_as_a_deterministic_question(monkeypatch):

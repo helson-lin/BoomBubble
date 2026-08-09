@@ -754,11 +754,11 @@ class CanvasService:
             job,
             nodes,
             graph["edges"],
+            # A node-level style is local. Only ``set_style_lock`` may promote
+            # a style to the project-wide graph lock.
             style_lock=(
                 existing_style_lock
                 if has_explicit_style_lock(existing_style_lock)
-                else node.get("styleLock")
-                if has_explicit_style_lock(node.get("styleLock"))
                 else None
             ),
             reason=reason,

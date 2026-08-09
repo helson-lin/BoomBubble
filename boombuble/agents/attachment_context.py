@@ -14,7 +14,7 @@ from pypdf import PdfReader
 from boombuble.storage import get_storage
 
 MAX_ATTACHMENT_CHARS = 20_000
-MAX_TOTAL_ATTACHMENT_CHARS = 50_000
+MAX_TOTAL_ATTACHMENT_CHARS = 20_000
 MAX_PDF_PAGES = 40
 
 

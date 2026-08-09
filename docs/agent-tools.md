@@ -21,18 +21,22 @@
 
 核心实现：`boombuble/orchestrator/canvas.py` 的 `CanvasService`（节点/连线 CRUD，路由端点与 Agent 工具共用）；画布持久化于 `job.meta.free_graph`。
 
-## Agent 工具（6 个画布编排工具）
+## Agent 工具（10 个画布编排工具）
 
 `boombuble/agents/react_agent.py` — ReAct 循环，每轮三选一（tool / ask / respond）：
 
 | 工具 | 对应端点 | 参数 | 边界 |
 |---|---|---|---|
 | `canvas_init` | `PUT /free-graph` | `nodes`、`edges`（数组） | 全量重置画布 |
-| `canvas_add_node` | `POST /free-graph/nodes` | `kind`、`prompt`、`content`、`title`、`model`、`aspect_ratio`、`image_size`、`video_resolution`、`video_mode`、`duration_sec`、`provider`、`voice`、`reference_uris` | kind 限 `gen_image`/`gen_video`/`tts`/`text`；text 节点的实际正文必须写入 `content`，不传 id 时自动生成 |
+| `canvas_add_node` | `POST /free-graph/nodes` | `kind`、`prompt`、`content`、`title`、`model`、比例/分辨率/时长、`provider`、`voice`、`reference_uris` | 支持运行时 `CanvasNodeKind` 注册的生成、时间线和图像处理节点；text 正文写入 `content`，不传 id 时自动生成 |
 | `canvas_update_node` | `PUT /free-graph/nodes/{id}` | `node_id` + 同上字段 | 合并更新，不覆盖未涉及字段 |
 | `canvas_connect` | `POST /free-graph/edges` | `from`、`to`（节点 id） | 拒绝自环/重复/未知节点 |
-| `canvas_run_node` | `POST /free-nodes/run` | `node_id`、可选 `force` | 支持 `gen_image`/`gen_video`/`tts`/`text`；上游连线节点产物（remoteUrl/outputUri/artifactIds）自动作为参考图/输入，text 节点只校验并确认文案就绪，不生成媒体；生视频需上游生图或 `reference_uris`；已成功且有产物的节点默认跳过，只有用户明确要求重跑时才使用 `force=true`；执行后状态写回原节点 |
+| `canvas_run_node` | `POST /free-nodes/run` | `node_id`、可选 `force` | 只使用显式上游连线或节点 `reference_uris`；Agent 不会把项目中其他角色图自动接入。已成功节点默认跳过，明确重跑时才用 `force=true` |
 | `canvas_query` | `GET /free-graph`、`GET /{job_id}` | 可选 `node_id` | 返回画布/节点状态 |
+| `canvas_delete_node` | `DELETE /free-graph/nodes/{node_id}` | `node_id` | 需要与节点、画布版本绑定的一次性确认 |
+| `canvas_disconnect` | `DELETE /free-graph/edges/{edge_id}` | `edge_id` 或 `from`+`to` | 需要与连线、画布版本绑定的一次性确认 |
+| `canvas_restore_version` | 画布版本恢复 | `version` | 恢复为新的头版本，需要一次性确认 |
+| `canvas_inspect_media` | 读取节点媒体 | `node_id` | 将指定图片/缩略图加入下一次视觉判断；没有视频缩略图时只读取元数据 |
 
 ## 运行时边界
 

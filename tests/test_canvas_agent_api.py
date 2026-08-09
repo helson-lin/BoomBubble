@@ -18,6 +18,25 @@ def _user():
     return SimpleNamespace(id=str(uuid.uuid4()), role="owner")
 
 
+def test_agent_event_audit_payload_does_not_duplicate_full_graph():
+    compact = routes_jobs._agent_event_output(
+        {
+            "output": {
+                "message": "画布已更新",
+                "revision": 9,
+                "nodes": [{"id": f"node-{index}"} for index in range(80)],
+                "edges": [{"from": "a", "to": "b"}],
+            }
+        }
+    )
+
+    assert "nodes" not in compact
+    assert "edges" not in compact
+    assert compact["graph_summary"]["node_count"] == 80
+    assert compact["graph_summary"]["edge_count"] == 1
+    assert len(compact["graph_summary"]["node_ids"]) == 50
+
+
 def test_agent_session_summary_uses_first_user_and_latest_message():
     timestamp = datetime.now(UTC)
     conversation = SimpleNamespace(id=uuid.uuid4(), created_at=timestamp, updated_at=timestamp)
@@ -113,6 +132,9 @@ def test_agent_run_status_payload_includes_usage_and_stage():
         model="deepseek-reasoner",
         input_tokens=1200,
         output_tokens=340,
+        media_cost_cny=6.5,
+        media_cost_unknown=True,
+        media_task_count=2,
         failure_stage="decide.parse",
         error_message="LLM structured output failed",
     )
@@ -120,6 +142,9 @@ def test_agent_run_status_payload_includes_usage_and_stage():
     assert payload.active is False
     assert payload.input_tokens == 1200
     assert payload.output_tokens == 340
+    assert payload.media_cost_cny == 6.5
+    assert payload.media_cost_unknown is True
+    assert payload.media_task_count == 2
     assert payload.failure_stage == "decide.parse"
     assert payload.provider == "deepseek"
 
@@ -273,7 +298,7 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
     await response.body_iterator.aclose()
 
 
-async def test_agent_stream_persists_authorized_attachments_on_project(monkeypatch):
+async def test_agent_stream_authorizes_attachments_without_persisting_turn_scope(monkeypatch):
     project_id = uuid.uuid4()
     conversation = SimpleNamespace(id=uuid.uuid4(), project_id=project_id)
     job = SimpleNamespace(
@@ -317,17 +342,8 @@ async def test_agent_stream_persists_authorized_attachments_on_project(monkeypat
         ["file:///uploads/reference.png", "file:///uploads/brief.md"],
         ANY,
     )
-    assert job.product_brief["assets"] == {
-        "images": ["file:///uploads/reference.png"],
-        "files": [
-            {
-                "uri": "file:///uploads/brief.md",
-                "name": "brief.md",
-                "mime_type": "text/markdown",
-            }
-        ],
-    }
-    session.commit.assert_awaited_once()
+    assert job.product_brief["assets"] == {"images": []}
+    session.commit.assert_not_awaited()
     await response.body_iterator.aclose()
 
 

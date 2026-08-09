@@ -124,6 +124,8 @@ class Settings(BaseSettings):
     # A crashed stream must not block the project forever. A newer turn may
     # expire a run older than this lease before acquiring the project slot.
     react_run_lease_sec: int = Field(default=3600, ge=120, le=21600)
+    react_task_wait_timeout_sec: float = Field(default=120.0, ge=10.0, le=3600.0)
+    react_task_poll_interval_sec: float = Field(default=2.0, ge=0.25, le=30.0)
     # HTTP-layer retries inside OpenAI-compatible client (524/502/timeout)
     llm_http_retries: int = Field(default=3, ge=1, le=6)
 

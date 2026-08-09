@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     Numeric,
@@ -340,6 +341,12 @@ class JobTask(Base):
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     retry_of_task_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("job_tasks.id", ondelete="SET NULL"), nullable=True
     )
@@ -532,6 +539,9 @@ class AgentRun(Base):
     config_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    media_cost_cny: Mapped[float | None] = mapped_column(Float, nullable=True)
+    media_cost_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    media_task_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # e.g. decide.timeout | decide.parse | decide.http | tool.canvas_run_node
     failure_stage: Mapped[str | None] = mapped_column(Text, nullable=True)

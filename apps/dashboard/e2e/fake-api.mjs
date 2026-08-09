@@ -427,16 +427,14 @@ const server = http.createServer(async (request, response) => {
       }, 100)
       setTimeout(() => {
         response.write(frame({ type: "message.delta", delta: "当前画布。" }))
-      }, 300)
+      }, 750)
       setTimeout(() => {
         response.write(frame({ type: "message.done", message: reply }))
-      }, 500)
-      setTimeout(() => {
         if (streamGeneration === state.generation) {
           appendSessionMessage(session, "assistant", reply)
         }
         response.end(frame({ type: "done", status: "complete" }))
-      }, 600)
+      }, 900)
       return
     }
     if (path === `/api/v1/video-jobs/${jobId}/free-graph` && request.method === "PUT") {

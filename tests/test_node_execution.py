@@ -199,7 +199,7 @@ class _Canvas:
         return self.graph
 
 
-async def test_react_agent_auto_wires_characters_before_shared_execution(monkeypatch):
+async def test_react_agent_does_not_auto_wire_unrelated_characters(monkeypatch):
     seen: list[NodeExecutionRequest] = []
 
     class TaskService:
@@ -221,12 +221,15 @@ async def test_react_agent_auto_wires_characters_before_shared_execution(monkeyp
         session=None,
     )
     canvas = _Canvas()
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 0}
+    )
 
     output, artifacts = await runtime._run_canvas_node(canvas, "video")
 
-    assert canvas.graph["edges"] == [{"from": "character", "to": "video"}]
-    assert seen[0].parent_uris == ["file:///character.jpg"]
-    assert seen[0].required_reference_count == 1
+    assert canvas.graph["edges"] == []
+    assert seen[0].parent_uris == []
+    assert seen[0].required_reference_count == 0
     assert artifacts == []
     assert output["status"] == "pending"
     assert output["nodes"][1].get("outputUri") is None
@@ -356,7 +359,8 @@ def test_agent_sse_outer_failure_sanitizes_all_persisted_and_streamed_errors():
     assert "safe_error = sanitize_run_message(str(exc))" in handler
     assert "failed.error_message = safe_error" in handler
     assert "error_message=safe_error" in handler
-    assert 'error_event = {"type": "error", "message": safe_error}' in handler
+    assert '"message": safe_error' in handler
+    assert '"failure_stage": run_failure_stage or "runtime.error"' in handler
     assert handler.count("str(exc)") == 1
 
 
@@ -567,6 +571,9 @@ async def test_agent_enqueues_without_persisting_artifacts(monkeypatch):
             return SimpleNamespace(id=uuid.uuid4(), status="pending")
 
     monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 0}
+    )
     _output, artifacts = await runtime._run_canvas_node(canvas, "video")
     assert artifacts == []
     assert captured[0].kind == "gen_video"

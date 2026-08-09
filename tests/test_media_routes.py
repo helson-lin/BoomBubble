@@ -31,6 +31,21 @@ def test_public_url_http_uri_passthrough(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://cdn.example/image.png",
+        "https://localhost/image.png",
+        "https://127.0.0.1/image.png",
+        "https://169.254.169.254/latest/meta-data",
+        "https://user:password@cdn.example/image.png",
+    ],
+)
+def test_public_url_rejects_unsafe_provider_fetch_targets(uri):
+    with pytest.raises(ValueError):
+        uri_resolver.public_url(uri)
+
+
 def test_public_url_unconfigured_returns_none(monkeypatch):
     monkeypatch.setattr(uri_resolver, "get_settings", lambda: _settings_with(""))
     assert uri_resolver.public_url("s3://boombuble/jobs/j1/x/1.jpg") is None

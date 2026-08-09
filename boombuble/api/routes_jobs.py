@@ -92,6 +92,30 @@ LEGACY_RUN_WAIT_SECONDS = 900
 AGENT_STREAM_DELTA_INTERVAL_SECONDS = 0.035
 
 
+def _agent_event_output(event: dict[str, Any]) -> dict[str, Any]:
+    """Persist a bounded audit payload while SSE keeps the authoritative graph."""
+
+    raw = event.get("output") or event.get("result") or {}
+    if not isinstance(raw, dict):
+        return {"summary": str(raw)[:4000]}
+    nodes = raw.get("nodes") if isinstance(raw.get("nodes"), list) else None
+    edges = raw.get("edges") if isinstance(raw.get("edges"), list) else None
+    compact = {
+        key: value
+        for key, value in raw.items()
+        if key not in {"nodes", "edges", "free_graph"}
+    }
+    if nodes is not None or edges is not None:
+        compact["graph_summary"] = {
+            "revision": raw.get("revision"),
+            "node_count": len(nodes or []),
+            "edge_count": len(edges or []),
+            "node_ids": [str(item.get("id") or "") for item in (nodes or [])[:50]],
+        }
+    encoded = json.dumps(compact, ensure_ascii=False, default=str)
+    return compact if len(encoded) <= 16000 else {"summary": encoded[:16000] + "…"}
+
+
 async def _acquire_agent_run_slot(
     session: AsyncSession,
     project_id: uuid.UUID,
@@ -704,6 +728,9 @@ def _agent_run_status_payload(run: AgentRun | None, *, active: bool) -> AgentRun
         model=run.model,
         input_tokens=run.input_tokens,
         output_tokens=run.output_tokens,
+        media_cost_cny=getattr(run, "media_cost_cny", None),
+        media_cost_unknown=bool(getattr(run, "media_cost_unknown", False)),
+        media_task_count=int(getattr(run, "media_task_count", 0) or 0),
         failure_stage=getattr(run, "failure_stage", None),
         error_message=run.error_message,
     )
@@ -865,25 +892,6 @@ async def stream_agent_message(
             *(attachment.uri for attachment in body.attachments),
         ]
         await ensure_uris_access(session, attachment_uris, user)
-        assets = dict(job_product_brief.get("assets") or {})
-        images = [str(item) for item in assets.get("images") or [] if str(item)]
-        for uri in body.reference_images:
-            if uri not in images:
-                images.append(uri)
-        files = [
-            dict(item)
-            for item in assets.get("files") or []
-            if isinstance(item, dict) and item.get("uri")
-        ]
-        known_file_uris = {str(item["uri"]) for item in files}
-        for attachment in body.attachments:
-            if attachment.uri not in known_file_uris:
-                files.append(attachment.model_dump(mode="json"))
-                known_file_uris.add(attachment.uri)
-        assets.update({"images": images[:9], "files": files[:10]})
-        job_product_brief = {**job_product_brief, "assets": assets}
-        job.product_brief = job_product_brief
-        await session.commit()
     conversation = await _project_conversation(
         session,
         project_id=job_project_id,
@@ -906,12 +914,16 @@ async def stream_agent_message(
         product_brief = dict(job_product_brief)
         # Hand real URLs (CDN / API proxy) to the LLM instead of storage keys.
         assets = dict(product_brief.get("assets") or {})
-        image_uris = assets.get("images") or []
+        image_uris = list(assets.get("images") or [])
+        for uri in body.reference_images:
+            if uri not in image_uris:
+                image_uris.append(uri)
         if image_uris:
             from boombuble.media.uri_resolver import consume_url
 
             assets["images"] = [
-                consume_url(str(u), request_base=str(request.base_url)) for u in image_uris
+                consume_url(str(u), request_base=str(request.base_url))
+                for u in image_uris[:9]
             ]
             product_brief["assets"] = assets
         trace: list[dict] = []
@@ -921,6 +933,10 @@ async def stream_agent_message(
         run_input_tokens = 0
         run_output_tokens = 0
         run_failure_stage: str | None = None
+        run_media_cost_cny = 0.0
+        run_media_cost_unknown = False
+        run_media_task_count = 0
+        run_turn_scope: dict[str, Any] = {}
         settings = get_settings()
         # The project row lock closes the race between checking for a live run
         # and inserting the next one; stale runs expire after a bounded lease.
@@ -973,6 +989,19 @@ async def stream_agent_message(
             ).all()
         )
         stored_messages.reverse()
+        previous_assistant_meta = next(
+            (
+                dict(item.meta or {})
+                for item in reversed(stored_messages)
+                if item.role == "assistant" and isinstance(item.meta, dict)
+            ),
+            {},
+        )
+        pending_approval = (
+            dict(previous_assistant_meta.get("pending_approval") or {})
+            if isinstance(previous_assistant_meta.get("pending_approval"), dict)
+            else None
+        )
         history = [
             {"role": item.role, "content": item.content}
             for item in stored_messages
@@ -1040,7 +1069,7 @@ async def stream_agent_message(
         def begin_turn(current: dict[str, Any]) -> dict[str, Any]:
             previous_question_options = [
                 str(item)
-                for item in (current.get("agent_question_options") or [])
+                for item in (previous_assistant_meta.get("question_options") or [])
                 if str(item).strip()
             ]
             return {
@@ -1060,22 +1089,36 @@ async def stream_agent_message(
                 "agent_questions": [],
                 "agent_question_options": previous_question_options,
                 "agent_limit_reached": False,
-                "agent_continuation": bool(current.get("agent_limit_reached")),
+                "agent_continuation": bool(
+                    previous_assistant_meta.get("continuation")
+                ),
                 "workflow_plan": None,
             }
 
-        next_meta, version = await CanvasService(session).merge_job_meta(
-            jid,
-            begin_turn,
-            status=JobStatus.PLANNING.value,
-            increment_version=True,
-        )
+        try:
+            next_meta, version = await CanvasService(session).merge_job_meta(
+                jid,
+                begin_turn,
+                status=JobStatus.PLANNING.value,
+                increment_version=True,
+            )
+        except Exception:
+            await _finalize_orphaned_agent_run(
+                session,
+                agent_run_id=agent_run_id,
+                assistant_message_id=assistant_message_id,
+                conversation_id=conversation_id,
+                error_message="Agent 会话初始化失败，占用已自动释放",
+            )
+            raise
         meta = next_meta
         session_event = {"type": "session", "session_id": str(conversation_id)}
         yield f"data: {json.dumps(session_event, ensure_ascii=False)}\n\n"
 
         try:
-            attachment_files = (product_brief.get("assets") or {}).get("files") or []
+            attachment_files = [
+                attachment.model_dump(mode="json") for attachment in body.attachments
+            ]
             if attachment_files:
                 from boombuble.agents.attachment_context import load_attachment_context
 
@@ -1088,14 +1131,31 @@ async def stream_agent_message(
                 trace_id=trace_id,
                 product_brief=product_brief,
                 conversation=history[-20:],
-                # job.meta is expired after commit — use the snapshot we built
-                job_meta=dict(next_meta),
+                # Conversation-scoped state must not leak through project meta.
+                job_meta={
+                    **next_meta,
+                    "agent_question_options": previous_assistant_meta.get(
+                        "question_options"
+                    )
+                    or [],
+                    "agent_trace": previous_assistant_meta.get("trace") or [],
+                    "agent_continuation": bool(
+                        previous_assistant_meta.get("continuation")
+                    ),
+                    "agent_pending_approval": pending_approval,
+                    "agent_turn_scope": previous_assistant_meta.get("turn_scope")
+                    or {},
+                },
                 session=session,
                 max_steps=settings.react_max_steps,
                 step_timeout_sec=settings.react_step_timeout_sec,
                 request_base=str(request.base_url),
                 max_media_runs=settings.react_max_media_runs,
                 cost_confirmation_cny=settings.react_cost_confirmation_cny,
+                actor_user_id=uuid.UUID(user.id),
+                agent_run_id=agent_run_id,
+                task_wait_timeout_sec=settings.react_task_wait_timeout_sec,
+                task_poll_interval_sec=settings.react_task_poll_interval_sec,
                 turn_attachments=[
                     attachment.model_dump(mode="json") for attachment in body.attachments
                 ],
@@ -1132,6 +1192,24 @@ async def stream_agent_message(
                         )
                     except (TypeError, ValueError):
                         pass
+                media_budget = event.get("media_budget")
+                if isinstance(media_budget, dict):
+                    try:
+                        run_media_cost_cny = max(
+                            run_media_cost_cny,
+                            float(media_budget.get("known_cost_cny") or 0.0),
+                        )
+                        run_media_task_count = max(
+                            run_media_task_count,
+                            int(media_budget.get("runs_started") or 0),
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                    run_media_cost_unknown = run_media_cost_unknown or bool(
+                        media_budget.get("has_unknown_cost")
+                    )
+                if isinstance(event.get("turn_scope"), dict):
+                    run_turn_scope = dict(event["turn_scope"])
                 if event.get("failure_stage"):
                     run_failure_stage = str(event.get("failure_stage"))
                 if event.get("type") in {"trace", "tool.call", "tool.result"}:
@@ -1141,17 +1219,28 @@ async def stream_agent_message(
                             agent_run_id=agent_run_id,
                             event_type=str(event.get("type")),
                             tool_name=(
-                                str(event.get("tool") or event.get("tool_name") or event.get("name") or "")
+                                str(
+                                    event.get("tool")
+                                    or event.get("tool_name")
+                                    or event.get("name")
+                                    or ""
+                                )
                                 or None
                             ),
                             input_json=event.get("input")
                             or event.get("args")
                             or event.get("arguments")
                             or {},
-                            output_json=event.get("output") or event.get("result") or {},
+                            output_json=_agent_event_output(event),
                             sequence=len(trace) - 1,
                         )
                     )
+                if event.get("type") == "tool.result":
+                    output_payload = event.get("output")
+                    if isinstance(output_payload, dict) and output_payload.get(
+                        "approval_consumed"
+                    ):
+                        pending_approval = None
                 if event.get("type") == "message.done":
                     final_message = str(event.get("message") or "")
                 elif event.get("type") == "question":
@@ -1162,6 +1251,11 @@ async def stream_agent_message(
                     if not final_message:
                         final_message = str(event.get("message") or "")
                     question_options = [str(item) for item in event.get("options") or []]
+                    pending_approval = (
+                        dict(event.get("approval") or {})
+                        if isinstance(event.get("approval"), dict)
+                        else None
+                    )
                 elif event.get("type") == "done":
                     final_status = str(event.get("status") or "")
                 elif event.get("type") == "error":
@@ -1190,6 +1284,15 @@ async def stream_agent_message(
                 .values(
                     content=final_message,
                     status=message_status,
+                    meta={
+                        "question_options": question_options,
+                        "pending_approval": pending_approval,
+                        "trace": trace[-40:],
+                        "limit_reached": final_status == "limit",
+                        "continuation": final_status in {"limit", "waiting"}
+                        and bool(run_turn_scope),
+                        "turn_scope": run_turn_scope,
+                    },
                     completed_at=completed_at,
                 )
             )
@@ -1211,6 +1314,9 @@ async def stream_agent_message(
                     finished_at=datetime.now(UTC),
                     input_tokens=run_input_tokens or None,
                     output_tokens=run_output_tokens or None,
+                    media_cost_cny=run_media_cost_cny or None,
+                    media_cost_unknown=run_media_cost_unknown,
+                    media_task_count=run_media_task_count,
                     failure_stage=run_failure_stage,
                     error_message=(
                         final_message
@@ -1277,6 +1383,9 @@ async def stream_agent_message(
                     finished_at=cancelled_at,
                     input_tokens=run_input_tokens or None,
                     output_tokens=run_output_tokens or None,
+                    media_cost_cny=run_media_cost_cny or None,
+                    media_cost_unknown=run_media_cost_unknown,
+                    media_task_count=run_media_task_count,
                 )
             )
             await session.commit()
@@ -1334,6 +1443,9 @@ async def stream_agent_message(
                     finished_at=datetime.now(UTC),
                     input_tokens=run_input_tokens or None,
                     output_tokens=run_output_tokens or None,
+                    media_cost_cny=run_media_cost_cny or None,
+                    media_cost_unknown=run_media_cost_unknown,
+                    media_task_count=run_media_task_count,
                 )
             )
             await session.commit()
