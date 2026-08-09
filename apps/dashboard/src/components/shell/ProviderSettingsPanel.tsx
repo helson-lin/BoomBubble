@@ -61,42 +61,22 @@ const RUNNINGHUB_WORKFLOWS = [
   {
     kind: "remove_background",
     label: "AI 抠图",
-    fields: [
-      ["endpoint", "调用 Endpoint", "/run/workflow/2004…"],
-      ["input", "输入图映射", "10.image"],
-      ["parameters.background_threshold", "阈值映射（可选）", "12.threshold"],
-    ],
+    fields: [["endpoint", "调用 Endpoint", "/run/workflow/2004…"]],
   },
   {
     kind: "outpaint",
     label: "生成式扩图",
-    fields: [
-      ["endpoint", "调用 Endpoint", "/run/workflow/2004…"],
-      ["input", "输入图映射", "10.image"],
-      ["prompt", "提示词映射（可选）", "11.text"],
-      ["parameters.expand_pixels", "扩展像素映射（可选）", "12.pixels"],
-      ["parameters.fill_mode", "填充方式映射（可选）", "13.mode"],
-    ],
+    fields: [["endpoint", "调用 Endpoint", "/run/workflow/2004…"]],
   },
   {
     kind: "upscale",
     label: "AI 超分",
-    fields: [
-      ["endpoint", "调用 Endpoint", "/run/workflow/2004…"],
-      ["input", "输入图映射", "10.image"],
-      ["parameters.scale_factor", "倍率映射（可选）", "12.scale_by"],
-    ],
+    fields: [["endpoint", "调用 Endpoint", "/run/workflow/2004…"]],
   },
   {
     kind: "inpaint",
     label: "生成式局部重绘",
-    fields: [
-      ["endpoint", "调用 Endpoint", "/run/workflow/2004…"],
-      ["input", "原图映射", "10.image"],
-      ["mask", "遮罩映射", "11.image"],
-      ["prompt", "提示词映射", "12.text"],
-      ["parameters.repair_radius", "修复半径映射（可选）", "13.radius"],
-    ],
+    fields: [["endpoint", "调用 Endpoint", "/run/workflow/2004…"]],
   },
 ] as const
 
@@ -608,9 +588,9 @@ export function ProviderSettingsPanel({
                               {item.provider === "runninghub" && item.capability === "processing" && (
                                 <div className="grid gap-3 sm:col-span-2">
                                   <div>
-                                    <p className="text-[11px] font-medium text-foreground">RunningHub 已发布 API 映射</p>
+                                    <p className="text-[11px] font-medium text-foreground">RunningHub 已发布 API</p>
                                     <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
-                                      复制 API 详情页顶部的 /run/workflow/... 接口，不需要填写 workflowId。节点字段写成 nodeId.fieldName；提交后返回 taskId，用于查询结果。
+                                      每项只需复制 API 详情页顶部的 /run/workflow/... 接口。服务端会读取工作流 JSON 并自动识别图片、遮罩、提示词和可选参数节点。
                                     </p>
                                   </div>
                                   <div className="grid gap-3 lg:grid-cols-2">

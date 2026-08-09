@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,6 +62,118 @@ def _published_endpoint_path(value: Any) -> str:
     return f"/run/workflow/{match.group(1)}"
 
 
+def _workflow_id_from_endpoint(value: Any) -> str:
+    return _published_endpoint_path(value).rsplit("/", 1)[-1]
+
+
+def _node_sort_key(node_id: str) -> tuple[int, int | str]:
+    return (0, int(node_id)) if node_id.isdigit() else (1, node_id)
+
+
+def discover_processing_bindings(
+    workflow_json: dict[str, Any], *, kind: str
+) -> dict[str, Any]:
+    """Infer editable inputs from a ComfyUI API-format workflow."""
+
+    media: list[tuple[str, str, bool]] = []
+    prompts: list[tuple[str, str, bool]] = []
+    scalar_fields: list[tuple[str, str]] = []
+    for raw_node_id, raw_node in sorted(
+        workflow_json.items(), key=lambda item: _node_sort_key(str(item[0]))
+    ):
+        if not isinstance(raw_node, dict):
+            continue
+        node_id = str(raw_node_id)
+        inputs = raw_node.get("inputs")
+        if not isinstance(inputs, dict):
+            continue
+        meta = raw_node.get("_meta") if isinstance(raw_node.get("_meta"), dict) else {}
+        descriptor = " ".join(
+            (
+                str(raw_node.get("class_type") or ""),
+                str(meta.get("title") or ""),
+            )
+        ).lower()
+        for raw_field_name, value in inputs.items():
+            if isinstance(value, (dict, list)):
+                continue
+            field_name = str(raw_field_name)
+            normalized = field_name.lower()
+            scalar_fields.append((node_id, field_name))
+            if normalized in {
+                "image",
+                "images",
+                "image_path",
+                "image_url",
+                "mask",
+                "mask_image",
+            }:
+                media.append(
+                    (
+                        node_id,
+                        field_name,
+                        "mask" in normalized or "mask" in descriptor,
+                    )
+                )
+            if normalized in {
+                "text",
+                "prompt",
+                "positive_prompt",
+                "instruction",
+            }:
+                prompts.append(
+                    (
+                        node_id,
+                        field_name,
+                        "negative" in descriptor or "negative" in normalized,
+                    )
+                )
+
+    source_candidates = [item for item in media if not item[2]]
+    mask_candidates = [item for item in media if item[2]]
+    if kind == "inpaint" and not mask_candidates and len(source_candidates) >= 2:
+        mask_candidates = [source_candidates[1]]
+        source_candidates = [source_candidates[0], *source_candidates[2:]]
+    if not source_candidates:
+        raise ValueError(f"RunningHub 无法自动识别 {kind} 的输入图片节点")
+
+    bindings: dict[str, Any] = {
+        "input": f"{source_candidates[0][0]}.{source_candidates[0][1]}"
+    }
+    if kind == "inpaint":
+        if not mask_candidates:
+            raise ValueError("RunningHub 无法自动识别局部重绘的遮罩节点")
+        bindings["mask"] = f"{mask_candidates[0][0]}.{mask_candidates[0][1]}"
+    positive_prompts = [item for item in prompts if not item[2]]
+    if positive_prompts:
+        bindings["prompt"] = f"{positive_prompts[0][0]}.{positive_prompts[0][1]}"
+
+    parameter_names = {
+        "remove_background": {"background_threshold": ("background_threshold", "threshold")},
+        "outpaint": {
+            "expand_pixels": ("expand_pixels", "pixels", "padding"),
+            "fill_mode": ("fill_mode",),
+        },
+        "upscale": {"scale_factor": ("scale_factor", "scale_by", "upscale_by")},
+        "inpaint": {"repair_radius": ("repair_radius", "radius", "grow_mask_by")},
+    }.get(kind, {})
+    parameters: dict[str, str] = {}
+    for semantic_name, candidates in parameter_names.items():
+        match = next(
+            (
+                (node_id, field_name)
+                for node_id, field_name in scalar_fields
+                if field_name.lower() in candidates
+            ),
+            None,
+        )
+        if match:
+            parameters[semantic_name] = f"{match[0]}.{match[1]}"
+    if parameters:
+        bindings["parameters"] = parameters
+    return bindings
+
+
 def validate_processing_config(config: dict[str, Any]) -> None:
     workflows = config.get("workflows")
     if not isinstance(workflows, dict):
@@ -75,10 +188,6 @@ def validate_processing_config(config: dict[str, Any]) -> None:
             _published_endpoint_path(endpoint)
         elif not legacy_workflow_id:
             raise ValueError(f"RunningHub {kind} 缺少 endpoint")
-        _binding(workflow.get("input"), label=f"{kind}.input")
-        if kind == "inpaint":
-            _binding(workflow.get("mask"), label="inpaint.mask")
-            _binding(workflow.get("prompt"), label="inpaint.prompt")
         parameters = workflow.get("parameters") or {}
         if not isinstance(parameters, dict):
             raise ValueError(f"RunningHub {kind}.parameters 必须是对象")
@@ -172,6 +281,54 @@ class RunningHubClient:
         if not file_name:
             raise RuntimeError("RunningHub 上传成功但未返回 fileName")
         return str(file_name)
+
+    async def get_workflow_json(self, endpoint: str) -> dict[str, Any]:
+        workflow_id = _workflow_id_from_endpoint(endpoint)
+        payload = await self._request(
+            "POST",
+            "/api/openapi/getJsonApiFormat",
+            json_body={"apiKey": self.api_key, "workflowId": workflow_id},
+        )
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        prompt = data.get("prompt")
+        if isinstance(prompt, str):
+            try:
+                prompt = json.loads(prompt)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError("RunningHub 工作流 JSON 无法解析") from exc
+        if not isinstance(prompt, dict):
+            raise RuntimeError("RunningHub 未返回可识别的工作流 JSON")
+        return prompt
+
+    async def resolve_processing_workflow(
+        self, *, kind: str, workflow: dict[str, Any]
+    ) -> dict[str, Any]:
+        resolved = dict(workflow)
+        has_required_bindings = bool(resolved.get("input")) and (
+            kind != "inpaint" or bool(resolved.get("mask"))
+        )
+        if has_required_bindings:
+            return resolved
+        endpoint = resolved.get("endpoint")
+        if not endpoint:
+            raise ValueError(f"RunningHub {kind} 的旧配置缺少节点映射")
+        discovered = discover_processing_bindings(
+            await self.get_workflow_json(str(endpoint)), kind=kind
+        )
+        resolved = {**discovered, **resolved}
+        resolved["parameters"] = {
+            **dict(discovered.get("parameters") or {}),
+            **dict(resolved.get("parameters") or {}),
+        }
+        return resolved
+
+    async def validate_processing_workflows(self, config: dict[str, Any]) -> None:
+        validate_processing_config(config)
+        for kind in PROCESSING_KINDS:
+            await self.resolve_processing_workflow(
+                kind=kind,
+                workflow=dict(config["workflows"][kind]),
+            )
 
     async def create_workflow_task(
         self,
@@ -288,7 +445,10 @@ class RunningHubClient:
         access_password: str | None = None,
     ) -> RunningHubTaskResult:
         validate_processing_config(config)
-        workflow = dict(config["workflows"][kind])
+        workflow = await self.resolve_processing_workflow(
+            kind=kind,
+            workflow=dict(config["workflows"][kind]),
+        )
         source_name = await self.upload_image(source_bytes, filename=f"{kind}_source.png")
         node_info: list[dict[str, Any]] = [
             _node_override(workflow["input"], source_name, label=f"{kind}.input")

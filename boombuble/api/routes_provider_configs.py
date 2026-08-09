@@ -448,18 +448,17 @@ async def test_provider_config(
     config = effective_config(provider, capability)
     try:
         if provider == "runninghub" and capability == "processing":
-            from boombuble.media.runninghub import (
-                RunningHubClient,
-                validate_processing_config,
-            )
+            from boombuble.media.runninghub import RunningHubClient
 
-            validate_processing_config(dict(config.get("config") or {}))
             client = RunningHubClient(
                 api_key=str(config.get("api_key") or ""),
                 base_url=str(config.get("base_url") or "https://www.runninghub.cn"),
                 timeout_sec=30,
             )
             account = await client.account_status()
+            await client.validate_processing_workflows(
+                dict(config.get("config") or {})
+            )
             message = (
                 "RunningHub 连接成功"
                 f"（余额 {account.get('remainCoins') or account.get('remainMoney') or '可用'}）"
