@@ -6,9 +6,12 @@ from unittest.mock import ANY, AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 
 from boombuble.api import routes_jobs
-from boombuble.schemas.api import AgentMessageRequest
+from boombuble.orchestrator.service import OrchestratorService
+from boombuble.schemas.api import AgentMessageRequest, CreateVideoJobRequest
+from boombuble.schemas.enums import JobStatus
 
 
 def _user():
@@ -323,20 +326,20 @@ async def test_agent_stream_rejects_non_canvas_projects(monkeypatch, meta):
     assert caught.value.detail == "job is not canvas mode"
 
 
-async def test_legacy_planner_message_stays_agent_only(monkeypatch):
-    monkeypatch.setattr(
-        routes_jobs,
-        "get_authorized_job",
-        AsyncMock(return_value=SimpleNamespace(meta={"work_mode": "free"})),
+def test_create_request_rejects_removed_planner_runtime():
+    with pytest.raises(ValidationError):
+        CreateVideoJobRequest(agent_runtime="planner")
+
+
+async def test_orchestrator_does_not_start_agent_project_as_pipeline():
+    session = SimpleNamespace(commit=AsyncMock())
+    service = OrchestratorService(session)
+    service.get_job = AsyncMock(
+        return_value=SimpleNamespace(
+            status=JobStatus.CREATED.value,
+            meta={"work_mode": "agent"},
+        )
     )
 
-    with pytest.raises(HTTPException) as caught:
-        await routes_jobs.send_agent_message(
-            str(uuid.uuid4()),
-            AgentMessageRequest(message="继续处理当前画布"),
-            object(),
-            _user(),
-        )
-
-    assert caught.value.status_code == 400
-    assert caught.value.detail == "job is not an agent project"
+    assert await service.enqueue_start(uuid.uuid4()) == []
+    session.commit.assert_not_awaited()

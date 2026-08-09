@@ -51,7 +51,6 @@
 
 ```
 demo 全量 + 真实替换：
-  PLAN_WORKFLOW       → WorkflowPlannerAgent   （LLM 规划）
   GENERATE_SCRIPT     → LLMScriptAgent         （LLM 脚本）
   COMPLIANCE_REVIEW   → LLMComplianceAgent     （LLM 合规）
   BREAKDOWN_SCRIPT    → LLMBreakdownAgent      （LLM 拆解）

@@ -29,6 +29,8 @@ def build_agent_registry() -> dict[TaskName, BaseAgent]:
     - Variants → traceable existing-media manifests (no implicit generation)
     """
     agents = build_demo_registry()
+    # Historical queued PLAN_WORKFLOW tasks can still finish after an upgrade,
+    # but no public API creates or starts this task anymore.
     agents[TaskName.PLAN_WORKFLOW] = WorkflowPlannerAgent()
     agents[TaskName.GENERATE_SCRIPT] = LLMScriptAgent()
     agents[TaskName.COMPLIANCE_REVIEW] = LLMComplianceAgent()

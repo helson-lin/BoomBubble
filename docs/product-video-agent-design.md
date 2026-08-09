@@ -4,11 +4,11 @@
 
 ## 概述
 
-本文档给出商品营销视频这一能力域的工程实现方案。系统运行在通用 Agent 入口之下：用户先用自然语言描述目标，Planner 根据识别出的意图选择并连接商品解析、脚本生成、分镜生成、媒体生成、视频合成、审核质检和实验优化能力；执行器按服务端校验后的依赖运行节点，以提升稳定性、可观测性和批量化产能。[cite:5][cite:10]
+本文档给出商品营销视频这一能力域的工程实现方案。系统运行在通用 ReAct Agent 入口之下：用户先用自然语言描述目标，Agent 根据真实画布上下文选择并调用商品解析、脚本生成、分镜生成、媒体生成、视频合成、审核质检和实验优化能力；执行器运行持久化节点，以提升稳定性、可观测性和批量化产能。[cite:5][cite:10]
 
-该方案适用于商品推荐视频、数字人口播视频、短剧带货视频和参数对比类视频。相较于单体式“一个大模型做全流程”，Planner + 多 Agent 更适合处理素材校验、失败重试、并行生成、质量评分和多版本 A/B 测试。[cite:5][cite:11]
+该方案适用于商品推荐视频、数字人口播视频、短剧带货视频和参数对比类视频。相较于单体式“一个大模型做全流程”，ReAct 控制面与独立能力执行器更适合处理素材校验、失败重试、并行生成、质量评分和多版本 A/B 测试。[cite:5][cite:11]
 
-> 当前实现以 `docs/agent-planner.md` 为最新架构补充：前端不再让用户选择固定流水线或自由画布；固定 DAG 仅作为兼容历史项目，通用 Planner 先追问再选择能力域。
+> 当前实现以 `docs/agent-runtime.md` 为最新架构补充：前端不再暴露第二套 Agent 运行时；固定 DAG 仅作为兼容 Pipeline，Agent 对话统一通过 ReAct SSE 入口。
 
 ## 目标与边界
 
@@ -32,7 +32,7 @@
 
 | 层级 | 核心组件 | 主要职责 |
 |---|---|---|
-| 编排层 | Planner Agent、Orchestrator、Workflow Engine | 规划受约束节点图、状态管理、重试补偿、按依赖调度下游 Agent [cite:5] |
+| 编排层 | ReAct Agent、CanvasService、Orchestrator | 操作真实节点图、状态管理、重试补偿与 Pipeline 兼容调度 [cite:5] |
 | 验证层 | Product Validator、Asset Validator、Compliance Agent | 校验商品字段、图片/视频素材、敏感词与合规风险 [cite:5][cite:11] |
 | 生成层 | Script Agent、Storyboard Agent、Voice Agent、Avatar/Scene Agent、Subtitle Agent | 生成脚本、分镜、配音、画面片段、字幕和封面 [cite:5][cite:6] |
 | 后处理层 | Editor Agent、QA Agent、Experiment Agent、Publisher | 合成视频、评分、A/B 变体生成、导出与发布 [cite:5][cite:8][cite:10] |

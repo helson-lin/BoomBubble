@@ -13,8 +13,8 @@ class CreateVideoJobRequest(BaseModel):
     # Optional when adding another execution to an existing workspace.
     project_id: str | None = None
     project_name: str | None = Field(default=None, min_length=1, max_length=120)
-    # Optional for the general Agent entrypoint; the Planner can ask for
-    # context before a domain-specific brief exists.
+    # Optional for the general Agent entrypoint; the Agent can ask for context
+    # before a domain-specific brief exists.
     product: ProductBrief | None = None
     platform: str | None = None
     duration_sec: int | None = Field(default=None, ge=15, le=30)
@@ -37,11 +37,13 @@ class CreateVideoJobRequest(BaseModel):
     tts_enabled: bool | None = None
     # Natural-language intake submitted to the creative Agent
     agent_message: str | None = None
-    # A simple Agent request can invoke one real capability without Planner.
+    # A simple Agent request can invoke one real capability directly.
     agent_action: str | None = Field(default=None, pattern="^(gen_image)$")
-    # react = synchronous integration runtime with SSE trace events.
-    agent_runtime: str = Field(default="react", pattern="^(react|planner)$")
-    # agent = planner-directed canvas; pipeline/free are legacy compatibility modes
+    # The public Agent entrypoint has one runtime: ReAct with SSE trace events.
+    # Keeping the discriminator accepts existing clients while rejecting the
+    # removed Planner runtime explicitly.
+    agent_runtime: str = Field(default="react", pattern="^react$")
+    # agent = Agent-assisted canvas; pipeline/free are compatibility modes
     work_mode: str = Field(default="agent", pattern="^(agent|pipeline|free)$")
 
 

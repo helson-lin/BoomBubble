@@ -470,8 +470,8 @@ async def create_video_job(
     job_id = job.id
     version = job.current_version
     work_mode = (body.work_mode or "agent").strip().lower()
-    if work_mode == "free" or body.agent_action or body.agent_runtime == "react":
-        # Free canvas and direct Agent capability calls do not start Planner.
+    if work_mode != "pipeline":
+        # Canvas projects run through Agent SSE turns or direct node execution.
         return CreateVideoJobResponse(
             project_id=str(job.project_id), job_id=str(job_id), status=JobStatus.READY
         )
@@ -480,34 +480,8 @@ async def create_video_job(
     return CreateVideoJobResponse(
         project_id=str(job.project_id),
         job_id=str(job_id),
-        status=JobStatus.PLANNING if work_mode == "agent" else JobStatus.VALIDATING,
+        status=JobStatus.VALIDATING,
     )
-
-
-@router.post("/{job_id}/agent-messages", response_model=JobStatusResponse)
-async def send_agent_message(
-    job_id: str,
-    body: AgentMessageRequest,
-    session: Annotated[AsyncSession, Depends(session_dep)],
-    user: Annotated[UserOut, Depends(current_user)],
-) -> JobStatusResponse:
-    """Continue a general Agent conversation and ask the Planner for a new turn."""
-
-    orch = OrchestratorService(session)
-    jid = _parse_job_id(job_id)
-    existing = await get_authorized_job(session, jid, user, write=True, with_details=False)
-    if (existing.meta or {}).get("work_mode") != "agent":
-        raise HTTPException(status_code=400, detail="job is not an agent project")
-    try:
-        job, version = await orch.append_agent_message(jid, body.message)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    starters = await orch.enqueue_start(jid)
-    await _enqueue_pipeline(session, jid, [task.value for task in starters], version)
-    refreshed = await orch.get_job(jid)
-    assert refreshed is not None
-    return _job_status_response(refreshed)
-
 
 @router.get(
     "/{job_id}/agent-sessions",

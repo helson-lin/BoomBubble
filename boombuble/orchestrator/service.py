@@ -15,7 +15,6 @@ from boombuble.db.models import (
     Conversation,
     JobTask,
     JobTaskAttempt,
-    Message,
     Project,
     ProjectMember,
     ProjectRun,
@@ -130,12 +129,13 @@ class OrchestratorService:
         tts_enabled = (
             req.tts_enabled if req.tts_enabled is not None else settings.tts_enabled
         )
-        # Agent jobs begin with planning; legacy free canvas remains an idle
-        # workspace and fixed pipeline jobs retain the old behavior.
+        # Canvas projects start idle and are advanced by the ReAct SSE turn or
+        # direct manual node runs. Only the fixed compatibility pipeline needs
+        # an orchestrator start step.
         initial_status = (
-            JobStatus.READY.value
-            if work_mode == "free" or req.agent_action or req.agent_runtime == "react"
-            else JobStatus.CREATED.value
+            JobStatus.CREATED.value
+            if work_mode == "pipeline"
+            else JobStatus.READY.value
         )
         job_platform = product.platform or "general"
         project: Project | None = None
@@ -281,22 +281,6 @@ class OrchestratorService:
                         output_json={},
                     )
                 )
-        elif (
-            work_mode == "agent"
-            and not req.agent_action
-            and req.agent_runtime == "planner"
-        ):
-            self.session.add(
-                JobTask(
-                    job_id=job_id,
-                    task_name=TaskName.PLAN_WORKFLOW.value,
-                    agent_name=agent_for_task(TaskName.PLAN_WORKFLOW),
-                    status=TaskStatus.PENDING.value,
-                    version=1,
-                    input_json={},
-                    output_json={},
-                )
-            )
         await self.session.commit()
         reloaded = await self.get_job(job_id, with_details=False)
         assert reloaded is not None
@@ -308,86 +292,6 @@ class OrchestratorService:
             work_mode=work_mode,
         )
         return reloaded
-
-    async def append_agent_message(
-        self, job_id: uuid.UUID, message: str
-    ) -> tuple[VideoJob, int]:
-        """Start a new Planner turn while preserving the conversation history."""
-
-        job = await self.get_job(job_id, with_details=False)
-        if job is None:
-            raise ValueError(f"job not found: {job_id}")
-        content = message.strip()
-        if not content:
-            raise ValueError("agent message cannot be empty")
-
-        meta = dict(job.meta or {})
-        history = list(meta.get("agent_messages") or [])
-        history.append({"role": "user", "content": content})
-        history = history[-20:]
-        conversation = await self.session.scalar(
-            select(Conversation).where(Conversation.project_id == job.project_id).limit(1)
-        )
-        if conversation is None:
-            conversation = Conversation(project_id=job.project_id)
-            self.session.add(conversation)
-            await self.session.flush()
-        sequence = int(
-            await self.session.scalar(
-                select(func.coalesce(func.max(Message.sequence), -1)).where(
-                    Message.conversation_id == conversation.id
-                )
-            )
-            or -1
-        ) + 1
-        self.session.add(
-            Message(
-                conversation_id=conversation.id,
-                role="user",
-                content=content,
-                sequence=sequence,
-                status="completed",
-                completed_at=_utcnow(),
-            )
-        )
-        combined = "\n".join(
-            str(item.get("content") or "")
-            for item in history
-            if isinstance(item, dict) and item.get("content")
-        )
-        brief = dict(job.product_brief or {})
-        extra = dict(brief.get("extra") or {})
-        extra["agent_message"] = combined
-        extra["agent_messages"] = history
-        job.product_brief = {**brief, "extra": extra}
-        job.current_version += 1
-        version = job.current_version
-        job.status = JobStatus.CREATED.value
-        job.error_message = None
-        job.meta = {
-            **meta,
-            "agent_message": combined,
-            "agent_messages": history,
-            "workflow_plan": None,
-            "agent_questions": [],
-            "agent_question_options": [],
-            "agent_goal": "",
-        }
-        self.session.add(
-            JobTask(
-                job_id=job.id,
-                task_name=TaskName.PLAN_WORKFLOW.value,
-                agent_name=agent_for_task(TaskName.PLAN_WORKFLOW),
-                status=TaskStatus.PENDING.value,
-                version=version,
-                input_json={},
-                output_json={},
-            )
-        )
-        await self.session.commit()
-        reloaded = await self.get_job(job_id, with_details=False)
-        assert reloaded is not None
-        return reloaded, version
 
     async def get_job(self, job_id: uuid.UUID, *, with_details: bool = True) -> VideoJob | None:
         stmt = select(VideoJob).where(VideoJob.id == job_id)
@@ -422,17 +326,16 @@ class OrchestratorService:
         return int(result.scalar_one() or 0)
 
     async def enqueue_start(self, job_id: uuid.UUID) -> list[TaskName]:
-        """Move job out of CREATED and return first runnable tasks."""
+        """Start the fixed compatibility pipeline and return runnable tasks."""
         job = await self.get_job(job_id)
         if job is None:
             raise ValueError(f"job not found: {job_id}")
         if job.status != JobStatus.CREATED.value:
             return []
+        if (job.meta or {}).get("work_mode") != "pipeline":
+            return []
 
-        if (job.meta or {}).get("work_mode") == "agent":
-            starters = [TaskName.PLAN_WORKFLOW]
-        else:
-            starters = first_tasks()
+        starters = first_tasks()
         job.status = TASK_TO_STATUS[starters[0]].value
         job.updated_at = _utcnow()
         await self.session.commit()

@@ -101,9 +101,9 @@ export interface CreateJobPayload {
   tts_enabled?: boolean
   /** Natural-language intake submitted to the creative Agent. */
   agent_message?: string
-  /** Simple requests invoke one real capability and skip Planner. */
+  /** Simple requests may invoke one real capability directly. */
   agent_action?: "gen_image"
-  agent_runtime?: "react" | "planner"
+  agent_runtime?: "react"
   /** agent = goal-directed smart canvas; legacy modes remain API-compatible */
   work_mode?: "agent" | "pipeline" | "free"
 }
@@ -513,16 +513,6 @@ export function createVideoJob(body: CreateJobPayload) {
     method: "POST",
     body: JSON.stringify(body),
   })
-}
-
-export function sendAgentMessage(jobId: string, message: string) {
-  return request<JobStatusResponse>(
-    `/api/v1/video-jobs/${jobId}/agent-messages`,
-    {
-      method: "POST",
-      body: JSON.stringify({ message }),
-    },
-  )
 }
 
 export function listAgentSessions(jobId: string) {

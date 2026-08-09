@@ -23,7 +23,7 @@ Agent 是持续行动的通用创作主体，核心循环是：
    ├─ 追问真正缺失的信息
    ├─ 调用单项图片 / 视频 / 文本 / 音频能力
    ├─ 检查结果并修改、重试或生成变体
-   └─ 任务复杂时生成可观测计划并协调多个能力
+   └─ 任务复杂时连续调用多个画布能力并检查结果
                 ↓
 获得新结果，继续循环，直到交付或需要用户决策
 ```
@@ -32,7 +32,7 @@ Agent 是持续行动的通用创作主体，核心循环是：
 
 `POST /api/v1/video-jobs/{job_id}/agent-stream` 使用 SSE 输出：`trace`（观察/决策摘要）、`tool.call`、`tool.result`、`message.delta`、`message.done`、`question` 和 `done`。前端以左右消息气泡展示对话，并将结构化调用链折叠在 Agent 消息流中。调试轨迹只展示可解释摘要、工具参数和结果，不保存或暴露模型私有逐字推理。
 
-因此，Agent 不等于 Planner，也不等于节点编排器：
+因此，Agent 不等于一份预先生成后就结束职责的节点计划：
 
 - 简单任务应直接执行，例如根据一张参考图生成图片，或将一张图转成短视频。
 - 需要补充信息时，Agent 只追问影响结果的关键问题。
@@ -42,22 +42,21 @@ Agent 是持续行动的通用创作主体，核心循环是：
 - 需要多步创作时，Agent 可以创建节点和依赖，便于观察、局部修改和重跑。
 - 用户手动创建的节点同样属于 Agent 可读取和继续操作的项目上下文。
 - 用户手动创建的节点可以独立执行，不需要先发送 Agent 目标；任何“先发送目标”的提示都不能作为画布操作的有效前置条件。
-- Agent 应根据执行结果继续判断，而不是生成 WorkflowPlan 后立即结束职责。
+- Agent 应根据执行结果继续判断，直到交付、追问或触发安全限制。
 - “设计 / 优化提示词”属于提示词交付任务。Agent 应保持最初目标，把后续回答作为约束逐步收集，最后综合输出可直接使用的提示词；除非用户另行要求执行，否则不得把某条回答直接当作生图提示词运行。
 
-当前单次生图已经使用直接能力链路：Agent 识别明确的图片生成指令后，创建一个真实生图节点并调用图片模型，不创建 `PLAN_WORKFLOW` 任务，也不生成“理解 / 创作 / 评审 / 交付”等概念步骤。生成状态、失败原因和图片结果都回写到同一个生图节点；复杂任务才进入 Planner。
+图片、视频、文本和 TTS 都使用同一条 ReAct 能力链路：Agent 识别请求后创建或更新真实画布节点，再调用对应服务。生成状态、失败原因和结果都回写到原节点；复杂任务通过多轮工具调用完成，不创建独立规划任务，也不生成“理解 / 创作 / 评审 / 交付”等概念占位节点。
 
-## Agent、Capability、Node 与 Plan
+## Agent、Capability 与 Node
 
 | 概念 | 定义 |
 |---|---|
 | Agent | 理解目标并持续选择行动的主体 |
 | Capability | 可调用的原子能力，如视觉分析、生图、生视频、TTS、评审 |
 | Node | 画布上的能力实例或产物容器，可由 Agent 或用户创建 |
-| WorkflowPlan | 复杂任务需要时使用的多步执行计划 |
 | Artifact | 输入、中间或最终的文本、图片、音频、视频产物 |
 
-关键边界：Node 是交互与执行单元，不是 Agent 的定义；WorkflowPlan 是可选工具，不是所有任务的固定返回格式。
+关键边界：Node 是交互与执行单元，不是 Agent 的定义。多步任务由 ReAct 循环依据真实 observation 继续调用工具，不通过第二套规划运行时分流。
 
 Agent 画布不自动补“任务输入 / 任务结果 / 整体交付”等首尾占位节点。文本回复直接留在对话中，生成结果由真实图片、视频或音频节点承载；只有对应真实能力或必要执行步骤时才显示节点。
 
@@ -72,7 +71,7 @@ Agent 判断
    ├─ 信息充分、单能力可完成 → 直接调用能力并返回产物
    ├─ 信息不足 → 追问 1–3 个关键问题
    ├─ 用户希望手动控制 → 创建或更新自由节点
-   └─ 多步骤且需要依赖 → 生成 WorkflowPlan 并在画布展示
+   └─ 多步骤且需要依赖 → 创建真实节点与连线并按结果继续执行
 ```
 
 固定商品字段、固定营销模板和固定 DAG 不得成为所有请求的前置条件。
@@ -86,47 +85,31 @@ Agent 判断
 - 用户手动运行自由画布节点时，不做 Agent 专用的画风硬校验，允许没有 `styleLock`。
 
 
-## 可选 Planner 契约
+## 单一运行链路
 
-当任务确实需要多步骤计划时，Agent 可以调用 Planner 生成 `WorkflowPlan`：
+对外只有一个 Agent 运行时：
 
-```json
-{
-  "version": 1,
-  "interaction_mode": "plan",
-  "intent_type": "visual_creation",
-  "goal_summary": "根据角色参考图制作一段 10 秒横屏镜头",
-  "needs_input": false,
-  "clarifying_questions": [],
-  "response_text": "",
-  "rationale": "先确认角色与构图，再生成关键帧和视频",
-  "nodes": [
-    {"task_name": "analyze_references", "depends_on": [], "reason": "提取角色和风格约束"},
-    {"task_name": "generate_image", "depends_on": ["analyze_references"], "reason": "生成可控关键帧"},
-    {"task_name": "generate_video", "depends_on": ["generate_image"], "reason": "根据关键帧生成视频"},
-    {"task_name": "review", "depends_on": ["generate_video"], "reason": "检查主体一致性与画面质量"}
-  ]
-}
+```text
+POST /api/v1/video-jobs/{job_id}/agent-stream
+        ↓
+读取会话与画布上下文
+        ↓
+ReAct：respond / ask / tool
+        ↓
+画布 CRUD 或真实节点执行
+        ↓
+observation 回到下一步，SSE 持续输出事件
 ```
 
-关键字段：
-
-- `interaction_mode`：`direct` 直接调用最小能力、`clarify` 追问、`respond` 直接回复、`plan` 复杂任务计划。
-- `intent_type`：任务类型，例如 `image_generation`、`video_generation`、`visual_editing`、`story_creation`、`product_video`。
-- `goal_summary`：Agent 对创作目标的简短复述。
-- `needs_input`：缺少关键上下文时暂停执行并返回问题。
-- `response_text`：`respond` 模式下直接展示给用户的回答；其他模式保持为空。
-- `nodes`：已注册能力或保留在画布中的概念步骤。
-
-服务端校验能力名称、参数、依赖和循环。未知能力不能伪装成已执行 Worker；可以作为概念步骤显示，等待用户调整或后续接入。
+`CreateVideoJobRequest.agent_runtime` 仅接受 `react`，用于兼容仍显式提交该字段的客户端。新项目不会创建规划任务；固定 `pipeline` 模式只保留为独立的兼容执行路径，不是 Agent 对话的回退路径。
 
 ## 对话、画布与持久化
 
 - 创建请求可以只包含 `agent_message`，素材和领域字段按需补充。
-- 连续输入通过 `POST /api/v1/video-jobs/{job_id}/agent-messages` 进入同一创作会话。
+- 连续输入通过 `POST /api/v1/video-jobs/{job_id}/agent-stream` 进入同一创作会话；`session_id` 用于选择已有会话。
 - 对话、自由节点、Agent 创建的节点、连线、参考素材和 artifacts 共同构成项目上下文。
 - 新一轮对话可以修改目标或继续迭代现有产物，不应默认清空画布。
-- `PLANNING` 仅表示当前正在形成多步计划，不代表所有 Agent 行动都必须经过该状态。
+- `PLANNING` 表示当前 Agent turn 正在分析或执行，不代表存在单独的规划任务。
 - `READY` 表示当前执行已完成；用户仍可以继续对话、修改节点或生成新版本。
 
 ## 当前能力范围
@@ -138,7 +121,7 @@ Agent 判断
 - Seedance 视频生成、上游关键帧和额外参考图；
 - TTS、基础音频和媒体合成；
 - 节点连接、局部运行、产物预览与重跑；
-- 复杂任务的 Planner、Orchestrator 和状态追踪。
+- 复杂任务的连续工具调用、状态追踪和可恢复失败。
 
 商品营销视频保留为一个专用能力域，包含商品校验、脚本、合规、分镜、素材、配音、合成和质检。只有相关任务才加载这些知识和步骤。
 
@@ -149,7 +132,7 @@ Agent 判断
 1. 定义 3–5 个真正需要的 capability；
 2. 明确每项能力的输入、输出、限制和失败状态；
 3. 让 Agent 在相关上下文中自主选择调用；
-4. 只有多步骤任务失去连贯性时才增加 Planner；
+4. 用真实节点、连线和工具 observation 表达多步骤依赖；
 5. 只有子任务会污染主上下文时才增加专用子 Agent 或 Skill。
 
 平台扩展的目标是增加 Agent 能做的事情，而不是增加用户必须理解的模式和流程。

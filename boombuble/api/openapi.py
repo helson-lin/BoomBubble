@@ -42,11 +42,6 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
         "summary": "创建图片或视频项目",
         "description": "创建 Agent、自由画布或传统 Pipeline 项目。",
     },
-    ("POST", "/api/v1/video-jobs/{job_id}/agent-messages"): {
-        "operation_id": "sendAgentMessage",
-        "summary": "发送 Agent 消息",
-        "description": "向 Planner 运行时发送下一轮消息并返回更新后的项目状态。",
-    },
     ("POST", "/api/v1/video-jobs/{job_id}/agent-stream"): {
         "operation_id": "streamAgentMessage",
         "summary": "流式运行 Agent",

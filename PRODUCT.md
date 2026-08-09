@@ -109,7 +109,7 @@ Agent 是可选的通用创作辅助，不是用户使用产品的前置入口�
 
 | Asset | Path / note |
 |-------|-------------|
-| Agent 与智能画布 | `docs/agent-planner.md` |
+| Agent 与智能画布 | `docs/agent-runtime.md` |
 | 商品视频能力域 | `docs/product-video-agent-design.md` |
 | 技术选型 | `docs/mvp-tech-stack.md` |
 | Dashboard | `apps/dashboard/` |

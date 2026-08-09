@@ -1,7 +1,7 @@
 # 通用图片与视频制作平台技术选型
 
 > 平台定位以 `PRODUCT.md` 为准：BoomBuble 是通用视频与图片制作平台。
-> 技术实现优先跑通“用户目标与素材 → Agent 分析与能力调用 → 图片/视频产物 → 持续修改”的最小闭环。商品视频是已有领域实现，不是平台边界；Planner 只在复杂任务中按需启用。
+> 技术实现优先跑通“用户目标与素材 → Agent 分析与能力调用 → 图片/视频产物 → 持续修改”的最小闭环。商品视频是已有领域实现，不是平台边界；Agent 统一使用 ReAct 工具循环。
 
 本文只做选型与边界，不展开完整实现细节。后续实现以本文冻结的栈为准；若需替换，应先更新本文再改代码。
 
@@ -38,7 +38,7 @@
 | 业务库 | PostgreSQL 16 | — | JSONB + 事务 + 任务审计 |
 | ORM | SQLAlchemy 2.x (async) + Alembic | — | 成熟迁移与类型友好 |
 | 缓存 / 队列 | Redis 7 | — | 队列、限流、幂等键、会话缓存一体 |
-| 任务编排 | **自研轻量 Orchestrator + Arq** | Temporal / Celery | Planner 输出受约束 WorkflowPlan；Arq 与 FastAPI async 同栈 |
+| 任务编排 | **ReAct Agent + 轻量 Orchestrator + Arq** | Temporal / Celery | Agent 操作真实画布节点；固定 Pipeline 由 Arq 与状态机执行 |
 | 对象存储 | MinIO（本地）/ S3 API | 云 OSS | 路径统一 `s3://`，上云零改业务 |
 | LLM | **火山方舟 / 豆包（默认）** | OpenAI-compatible 热切 | 国内默认；OpenAI 兼容协议统一接入 |
 | TTS | **腾讯云精品音色（默认）** | 火山 / 阿里云 / edge 降级 | 精品音色套餐，TextToVoice 稳定 |
@@ -75,7 +75,7 @@
 
 ### 3.2 工作流 / 队列
 
-设计文档候选：Temporal、Celery、Arq。当前采用 Arq，并在其上增加 Planner Agent 与动态依赖调度。
+设计文档候选：Temporal、Celery、Arq。当前采用 Arq 执行持久化媒体任务，ReAct Agent 通过画布工具创建、连接和运行节点。
 
 | 候选 | 适合场景 | MVP 适配度 |
 |---|---|---|
@@ -87,16 +87,16 @@
 **MVP 编排策略**
 
 - **通用创作 Agent**：持续理解目标、追问、调用能力、检查结果和迭代交付；不是单独的节点编排器。
-- **可选 Planner**：仅在多步骤任务需要依赖、进度和可观测性时输出 `WorkflowPlan`；只允许选择已注册能力或标记为概念步骤。
-- **Orchestrator**（进程内状态机）：校验并持久化计划，按依赖动态推进任务；固定 DAG 只作为 legacy fallback。
+- **单一 ReAct Agent**：每一步基于真实工具 observation 继续、追问或交付，多步骤依赖写入画布节点与连线。
+- **Orchestrator**（进程内状态机）：持久化任务状态并推进固定 Pipeline 兼容链路。
 - **Arq workers**：执行具体能力 Agent（`script` / `storyboard` / `voice` / `asset` / `render` / `qa`）。
-- 可并行步骤：由计划决定；默认计划会让 `process_assets` 与 `synthesize_voice` 在 storyboard 完成后 fan-out。
+- 可并行步骤：固定商品 Pipeline 会让 `process_assets` 与 `synthesize_voice` 在 storyboard 完成后 fan-out；画布任务按真实连线决定依赖。
 - 幂等键：`job_id + task_name + version`（与设计文档一致）。
 
 商品视频领域执行器当前使用的状态机（不是通用 Agent 的固定对话流程）：
 
 ```text
-CREATED → PLANNING → VALIDATING → SCRIPTING → STORYBOARDING
+CREATED → VALIDATING → SCRIPTING → STORYBOARDING
   → ASSET_PROCESSING / VOICE_SYNTHESIS（并行）
   → VIDEO_RENDERING → QA_CHECKING → EXPERIMENTING → READY
 ```
@@ -267,8 +267,8 @@ BoomBuble/
 ├── apps/
 │   └── api/                 # FastAPI 入口
 ├── services/
-│   ├── orchestrator/        # 状态机 + 动态计划推进
-│   ├── planner_agent.py     # WorkflowPlan 规划 Agent
+│   ├── orchestrator/        # 状态机 + Pipeline 兼容调度
+│   ├── react_agent.py       # 单一 ReAct Agent 运行时
 │   ├── script_agent/
 │   ├── storyboard_agent/
 │   ├── asset_agent/
@@ -302,7 +302,6 @@ MVP **暂不实现**：`avatar-agent`、正式 `dashboard`、k8s/terraform。
 |---|---|---|
 | Orchestrator | 是 | 状态机、调度、重试、version |
 | 通用创作 Agent | 是 | 理解目标、选择能力、检查结果并持续迭代 |
-| Planner | 条件启用 | 复杂任务 → 受约束 `WorkflowPlan`；简单任务不调用 |
 | Product Validator | 是 | 字段完整、图片可读、数量 3–10 |
 | Script Agent | 是 | LLM → `ScriptPackage` JSON |
 | Compliance Agent | 是（轻量） | 敏感词规则 + LLM risk_level |
@@ -422,9 +421,9 @@ ruff
 
 | 设计文档要求 | MVP 落地方式 |
 |---|---|
-| Agent 行动 + 可选计划 | Agent 可直接调用能力；复杂任务由 Planner 输出 WorkflowPlan，worker 按校验后的依赖执行 |
+| Agent 行动 | ReAct Agent 创建、连接和运行真实画布节点；工具结果驱动下一步 |
 | 统一 ProductBrief 等 | `packages/schemas` Pydantic |
-| 状态机 + 动态 DAG | orchestrator + job_tasks 表；固定 DAG 仅作为 legacy fallback |
+| 状态机 + 画布依赖 | CanvasService 管理节点图；orchestrator + job_tasks 执行固定 Pipeline |
 | FastAPI 或 Fiber | FastAPI |
 | Temporal/Celery/Arq | Arq + 自研编排 |
 | FFmpeg 合成 | render_agent + ffmpeg_templates |

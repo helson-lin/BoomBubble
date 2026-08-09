@@ -2,7 +2,7 @@
 
 通用 AI 视频与图片制作平台 — 用户可在空白画布直接添加、配置、连接、运行和重跑图片、视频、文本与 TTS 节点；Agent 是按需启用的创作助手，可分析目标、调用能力并持续迭代。
 
-Agent 与产品架构：`docs/agent-planner.md`
+Agent 与产品架构：`docs/agent-runtime.md`
 商品视频能力域：`docs/product-video-agent-design.md`
 技术选型：`docs/mvp-tech-stack.md`
 Agent 工具清单：`docs/agent-tools.md`
@@ -11,7 +11,7 @@ Agent 工具清单：`docs/agent-tools.md`
 
 - [x] 统一 Schema（ProductBrief / Script / Storyboard / Job API）
 - [x] Postgres 表结构 + Alembic 迁移
-- [x] 通用创作 Agent + 可选 WorkflowPlan + 能力调用
+- [x] 单一 ReAct 创作 Agent + SSE 轨迹 + 画布能力调用
 - [x] Orchestrator 状态机（复杂任务执行与 legacy DAG fallback）
 - [x] FastAPI：`POST/GET video-jobs`、artifacts、rerun
 - [x] Arq Worker：执行 Agent 选择的已注册图片、视频、文本与音频能力
@@ -111,7 +111,7 @@ npm run dev
 
 - 新建项目后直接描述图片或视频创作目标
 - Agent 可直接调用单项能力，也可在信息不足时追问
-- 复杂任务可查看 Agent 计划、节点状态和中间产物
+- 复杂任务可查看 Agent 调用轨迹、节点状态和中间产物
 - 查看 artifacts / 触发 rerun
 - 通过 Vite 代理访问 `/api` → `http://127.0.0.1:8000`
 
@@ -148,11 +148,13 @@ curl -s -b /tmp/boombuble-cookie.jar \
   }'
 ```
 
-`product` 可以省略。上面的示例展示的是当前已接入的商品视频能力域；通用图片或视频任务只需提交 `agent_message`，信息不足时可继续调用：
+`product` 可以省略。上面的示例展示的是当前已接入的商品视频能力域；通用图片或视频任务只需提交 `agent_message`。后续对话统一通过 ReAct SSE 端点进入同一会话：
 
-```text
-POST /api/v1/video-jobs/{job_id}/agent-messages
-{"message": "输出给产品和研发各一版"}
+```bash
+curl -N -s -b /tmp/boombuble-cookie.jar \
+  -X POST http://localhost:8000/api/v1/video-jobs/{job_id}/agent-stream \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"输出给产品和研发各一版"}'
 ```
 
 OpenAPI：http://localhost:8000/docs
@@ -162,8 +164,8 @@ OpenAPI：http://localhost:8000/docs
 ```text
 boombuble/
   api/              # FastAPI
-  orchestrator/     # 状态机 + 动态计划推进
-  agents/           # 通用创作 Agent、可选 Planner 与能力实现
+  orchestrator/     # 状态机 + 固定 Pipeline 兼容调度
+  agents/           # ReAct 创作 Agent 与能力实现
   schemas/          # Pydantic 契约
   db/               # SQLAlchemy 模型
   storage/          # local / S3
@@ -204,7 +206,7 @@ VOLC_MAX_VIDEO_CLIPS=1
 ```
 
 > 视频模型需在 [火山方舟控制台](https://console.volcengine.com/ark) **开通 Seedance**。  
-> 未开通时 Planner / 执行器会保留可恢复的失败状态，并按配置提供降级提示，不把整单变成不可恢复的黑盒失败。
+> 未开通时 Agent / 执行器会保留可恢复的失败状态，并按配置提供降级提示，不把整单变成不可恢复的黑盒失败。
 
 ### 腾讯云 TTS 配置示例
 
