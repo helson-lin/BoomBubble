@@ -212,3 +212,38 @@ class CreativeSkillValidationResponse(_StrictModel):
     reference_asset_count: int
     will_execute: Literal[False] = False
     media_tasks_created: Literal[0] = 0
+
+
+class CreativeSkillBindRequest(_StrictModel):
+    """Select the Skill's current published version for one Agent session."""
+
+    skill_id: uuid.UUID
+
+
+class CreativeSkillBindingSummary(_StrictModel):
+    skill_id: uuid.UUID | None = None
+    version: int | None = None
+    name: str | None = None
+    content_hash: str | None = None
+    availability: Literal[
+        "active",
+        "disabled",
+        "deleted",
+        "invalid_assets",
+        "invalid_configuration",
+        "private",
+    ]
+    bound_at: datetime
+    updated_at: datetime
+
+
+class CreativeSkillBindingResponse(_StrictModel):
+    binding: CreativeSkillBindingSummary | None = None
+
+
+class CreativeSkillRunSnapshotSummary(_StrictModel):
+    skill_id: uuid.UUID | None = None
+    version: int | None = None
+    name: str | None = None
+    content_hash: str | None = None
+    private: bool = False

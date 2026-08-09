@@ -120,6 +120,16 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
         "summary": "读取 Agent 会话",
         "description": "返回一个 Agent 会话及其按顺序持久化的全部消息。",
     },
+    ("PUT", "/api/v1/video-jobs/{job_id}/agent-sessions/{session_id}/skill"): {
+        "operation_id": "bindAgentSessionSkill",
+        "summary": "绑定会话 Creative Skill",
+        "description": "把当前用户私有 Skill 的当前发布版本固定绑定到指定 Agent 会话。",
+    },
+    ("DELETE", "/api/v1/video-jobs/{job_id}/agent-sessions/{session_id}/skill"): {
+        "operation_id": "unbindAgentSessionSkill",
+        "summary": "移除会话 Creative Skill",
+        "description": "移除下一轮使用的 Skill，不修改任何历史 AgentRun 快照。",
+    },
     ("POST", "/api/v1/video-jobs/{job_id}/free-nodes/run"): {
         "operation_id": "runCanvasNode",
         "summary": "执行自由画布节点",

@@ -91,6 +91,8 @@ async def resume_agent_run_from_checkpoint(
         assistant_message_id = run.assistant_message_id
         actor_user_id = run.created_by_user_id
         execution_mode = run.execution_mode
+        claimed_skill_version = run.skill_version
+        claimed_skill_snapshot = dict(run.skill_snapshot or {})
         run.status = "running"
         run.resume_requested_at = None
         run.last_event_at = datetime.now(UTC)
@@ -106,6 +108,11 @@ async def resume_agent_run_from_checkpoint(
                 raise RuntimeError("Agent 恢复上下文不存在")
             if run.status != "running" or int(run.resume_generation or 0) != int(generation):
                 return {"ok": True, "skipped": True}
+            if (
+                run.skill_version != claimed_skill_version
+                or dict(run.skill_snapshot or {}) != claimed_skill_snapshot
+            ):
+                raise RuntimeError("Agent 恢复时 Creative Skill 快照已发生变化")
             prior_input_tokens = int(run.input_tokens or 0)
             prior_output_tokens = int(run.output_tokens or 0)
             prior_media_cost = float(run.media_cost_cny or 0.0)

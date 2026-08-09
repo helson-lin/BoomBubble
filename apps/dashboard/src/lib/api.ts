@@ -239,6 +239,7 @@ export interface AgentSessionListResponse {
 
 export interface AgentSessionDetailResponse {
   session: AgentSessionSummary
+  active_skill?: CreativeSkillBindingSummary | null
   messages: AgentSessionMessage[]
   runs: AgentRunHistory[]
   events_truncated?: boolean
@@ -274,7 +275,36 @@ export interface AgentRunHistory {
   llm_estimated_cost_cny?: number | null
   llm_cost_unknown: boolean
   unknown_cost_sources: string[]
+  skill?: CreativeSkillRunSnapshotSummary | null
   events: AgentEventSummary[]
+}
+
+export interface CreativeSkillBindingSummary {
+  skill_id?: string | null
+  version?: number | null
+  name?: string | null
+  content_hash?: string | null
+  availability:
+    | "active"
+    | "disabled"
+    | "deleted"
+    | "invalid_assets"
+    | "invalid_configuration"
+    | "private"
+  bound_at: string
+  updated_at: string
+}
+
+export interface CreativeSkillRunSnapshotSummary {
+  skill_id?: string | null
+  version?: number | null
+  name?: string | null
+  content_hash?: string | null
+  private: boolean
+}
+
+export interface CreativeSkillBindingResponse {
+  binding: CreativeSkillBindingSummary | null
 }
 
 export interface TemplateItem {
@@ -646,6 +676,23 @@ export function createAgentSession(jobId: string) {
 export function getAgentSession(jobId: string, sessionId: string) {
   return request<AgentSessionDetailResponse>(
     `/api/v1/video-jobs/${jobId}/agent-sessions/${sessionId}`,
+  )
+}
+
+export function bindAgentSessionSkill(jobId: string, sessionId: string, skillId: string) {
+  return request<CreativeSkillBindingResponse>(
+    `/api/v1/video-jobs/${jobId}/agent-sessions/${sessionId}/skill`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ skill_id: skillId }),
+    },
+  )
+}
+
+export function unbindAgentSessionSkill(jobId: string, sessionId: string) {
+  return request<CreativeSkillBindingResponse>(
+    `/api/v1/video-jobs/${jobId}/agent-sessions/${sessionId}/skill`,
+    { method: "DELETE" },
   )
 }
 

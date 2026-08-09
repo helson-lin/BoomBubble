@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
@@ -13,6 +14,7 @@ from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,10 +26,16 @@ from boombuble.agents.run_lifecycle import (
     schedule_agent_resumes_for_task,
 )
 from boombuble.api.auth import UserOut, current_user
-from boombuble.api.authorization import audit, ensure_uris_access, get_authorized_job
+from boombuble.api.authorization import (
+    audit,
+    authorized_assets_by_id,
+    ensure_uris_access,
+    get_authorized_job,
+)
 from boombuble.api.deps import session_dep
 from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
+from boombuble.creative_skills import canonical_manifest_json, validate_creative_skill
 from boombuble.db.models import (
     AgentApproval,
     AgentEvent,
@@ -35,6 +43,9 @@ from boombuble.db.models import (
     AgentRunTask,
     Asset,
     Conversation,
+    ConversationSkillBinding,
+    CreativeSkill,
+    CreativeSkillVersion,
     JobTask,
     Message,
     Project,
@@ -96,12 +107,202 @@ from boombuble.schemas.api import (
     RerunJobRequest,
     TaskSummary,
 )
+from boombuble.schemas.creative_skills import (
+    CreativeSkillBindingResponse,
+    CreativeSkillBindingSummary,
+    CreativeSkillBindRequest,
+    CreativeSkillManifestV1,
+    CreativeSkillRunSnapshotSummary,
+)
 from boombuble.schemas.enums import ArtifactType, JobStatus, TaskName, TaskStatus
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/video-jobs", tags=["video-jobs"])
 LEGACY_RUN_WAIT_SECONDS = 900
 AGENT_STREAM_DELTA_INTERVAL_SECONDS = 0.035
+
+
+@dataclass(frozen=True)
+class _ResolvedConversationSkill:
+    binding: ConversationSkillBinding
+    skill: CreativeSkill
+    version: CreativeSkillVersion
+    manifest: CreativeSkillManifestV1 | None
+    availability: str
+    visible: bool
+
+
+async def _resolve_conversation_skill(
+    session: AsyncSession,
+    *,
+    conversation_id: uuid.UUID,
+    user: UserOut,
+    for_update: bool = False,
+) -> _ResolvedConversationSkill | None:
+    statement = (
+        select(ConversationSkillBinding, CreativeSkill, CreativeSkillVersion)
+        .join(CreativeSkill, CreativeSkill.id == ConversationSkillBinding.skill_id)
+        .join(
+            CreativeSkillVersion,
+            (CreativeSkillVersion.skill_id == ConversationSkillBinding.skill_id)
+            & (CreativeSkillVersion.version == ConversationSkillBinding.skill_version),
+        )
+        .where(ConversationSkillBinding.conversation_id == conversation_id)
+    )
+    if for_update:
+        statement = statement.with_for_update(
+            of=(ConversationSkillBinding, CreativeSkill, CreativeSkillVersion)
+        )
+    row = (await session.execute(statement)).one_or_none()
+    if row is None:
+        return None
+    binding, skill, version = row
+    actor_id = uuid.UUID(user.id)
+    visible = bool(
+        skill.owner_user_id == actor_id and binding.bound_by_user_id == actor_id
+    )
+    if not visible:
+        return _ResolvedConversationSkill(
+            binding=binding,
+            skill=skill,
+            version=version,
+            manifest=None,
+            availability="private",
+            visible=False,
+        )
+    try:
+        manifest = CreativeSkillManifestV1.model_validate(
+            dict(version.manifest_json or {})
+        )
+    except ValidationError:
+        return _ResolvedConversationSkill(
+            binding=binding,
+            skill=skill,
+            version=version,
+            manifest=None,
+            availability="invalid_configuration",
+            visible=True,
+        )
+    if skill.deleted_at is not None or skill.status == "deleted":
+        availability = "deleted"
+    elif skill.status != "active":
+        availability = "disabled"
+    else:
+        authorized = await authorized_assets_by_id(
+            session,
+            list(manifest.reference_asset_ids),
+            user,
+            for_update=for_update,
+        )
+        validation = validate_creative_skill(
+            manifest,
+            authorized_asset_ids=set(authorized),
+        )
+        error_codes = {
+            issue.code for issue in validation.issues if issue.level == "error"
+        }
+        if "asset_unavailable" in error_codes:
+            availability = "invalid_assets"
+        elif error_codes:
+            availability = "invalid_configuration"
+        else:
+            availability = "active"
+    return _ResolvedConversationSkill(
+        binding=binding,
+        skill=skill,
+        version=version,
+        manifest=manifest,
+        availability=availability,
+        visible=True,
+    )
+
+
+def _skill_binding_summary(
+    resolved: _ResolvedConversationSkill | None,
+) -> CreativeSkillBindingSummary | None:
+    if resolved is None:
+        return None
+    binding = resolved.binding
+    if not resolved.visible:
+        return CreativeSkillBindingSummary(
+            availability="private",
+            bound_at=binding.bound_at,
+            updated_at=binding.updated_at,
+        )
+    if resolved.manifest is None:
+        return CreativeSkillBindingSummary(
+            skill_id=resolved.skill.id,
+            version=resolved.version.version,
+            name=resolved.skill.name,
+            content_hash=resolved.version.content_hash,
+            availability="invalid_configuration",
+            bound_at=binding.bound_at,
+            updated_at=binding.updated_at,
+        )
+    return CreativeSkillBindingSummary(
+        skill_id=resolved.skill.id,
+        version=resolved.version.version,
+        name=resolved.manifest.name,
+        content_hash=resolved.version.content_hash,
+        availability=resolved.availability,
+        bound_at=binding.bound_at,
+        updated_at=binding.updated_at,
+    )
+
+
+def _skill_run_summary(
+    run: AgentRun,
+    *,
+    user: UserOut,
+) -> CreativeSkillRunSnapshotSummary | None:
+    snapshot = dict(getattr(run, "skill_snapshot", None) or {})
+    if not snapshot:
+        return None
+    if getattr(run, "created_by_user_id", None) != uuid.UUID(user.id):
+        return CreativeSkillRunSnapshotSummary(private=True)
+    manifest = snapshot.get("manifest")
+    return CreativeSkillRunSnapshotSummary(
+        skill_id=snapshot.get("skill_id"),
+        version=snapshot.get("version"),
+        name=manifest.get("name") if isinstance(manifest, dict) else None,
+        content_hash=snapshot.get("content_hash"),
+    )
+
+
+def _skill_snapshot(resolved: _ResolvedConversationSkill | None) -> dict[str, Any]:
+    if resolved is None:
+        return {}
+    if resolved.availability != "active" or resolved.manifest is None:
+        raise ValueError(resolved.availability)
+    return {
+        "snapshot_format": 1,
+        "skill_id": str(resolved.skill.id),
+        "version": resolved.version.version,
+        "content_hash": resolved.version.content_hash,
+        "manifest": canonical_manifest_json(resolved.manifest),
+    }
+
+
+async def _supersede_waiting_agent_runs(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    now: datetime,
+) -> None:
+    """Fence old background continuations after the new turn is validated."""
+
+    await session.execute(
+        update(AgentRun)
+        .where(
+            AgentRun.project_id == project_id,
+            AgentRun.status.in_(["waiting_task", "resume_pending"]),
+        )
+        .values(
+            status="superseded",
+            finished_at=now,
+            error_message="已被新的用户指令取代",
+        )
+    )
 
 
 def _agent_event_output(event: dict[str, Any]) -> dict[str, Any]:
@@ -136,6 +337,7 @@ async def _acquire_agent_run_slot(
     *,
     lease_seconds: int,
     idle_seconds: int | None = None,
+    supersede_waiting: bool = True,
 ) -> bool:
     """Return false when another live Agent turn owns the project slot.
 
@@ -154,21 +356,8 @@ async def _acquire_agent_run_slot(
     # that a crashed tab does not block the project for a full hour.
     idle_window = max(120, int(idle_seconds if idle_seconds is not None else 600))
     idle_before = now - timedelta(seconds=idle_window)
-    # A new user turn supersedes an older background continuation. Its media
-    # task may still finish, but a later worker wake must not mutate the canvas
-    # from an obsolete instruction.
-    await session.execute(
-        update(AgentRun)
-        .where(
-            AgentRun.project_id == project_id,
-            AgentRun.status.in_(["waiting_task", "resume_pending"]),
-        )
-        .values(
-            status="superseded",
-            finished_at=now,
-            error_message="已被新的用户指令取代",
-        )
-    )
+    if supersede_waiting:
+        await _supersede_waiting_agent_runs(session, project_id, now=now)
     running_runs = list(
         (
             await session.scalars(
@@ -443,6 +632,36 @@ async def _project_conversation(
     )
 
 
+async def _locked_project_conversation(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    session_id: str,
+) -> Conversation:
+    conversation = await session.scalar(
+        select(Conversation)
+        .where(
+            Conversation.id == _parse_session_id(session_id),
+            Conversation.project_id == project_id,
+        )
+        .with_for_update()
+    )
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Agent session not found")
+    return conversation
+
+
+def _raise_skill_validation(issues: list[Any]) -> None:
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "code": "skill_binding_invalid",
+            "message": "Creative Skill 当前无法绑定",
+            "issues": [issue.model_dump(mode="json") for issue in issues],
+        },
+    )
+
+
 def _redis_settings() -> RedisSettings:
     settings = get_settings()
     return RedisSettings.from_dsn(settings.redis_url)
@@ -704,6 +923,183 @@ async def create_agent_session(
     )
 
 
+@router.put(
+    "/{job_id}/agent-sessions/{session_id}/skill",
+    response_model=CreativeSkillBindingResponse,
+)
+async def bind_agent_session_skill(
+    job_id: str,
+    session_id: str,
+    body: CreativeSkillBindRequest,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> CreativeSkillBindingResponse:
+    """Bind the Skill's current published version to one writable session."""
+
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(
+        session, jid, user, write=True, with_details=False
+    )
+    conversation = await _locked_project_conversation(
+        session,
+        project_id=job.project_id,
+        session_id=session_id,
+    )
+    actor_id = uuid.UUID(user.id)
+    skill = await session.scalar(
+        select(CreativeSkill)
+        .where(
+            CreativeSkill.id == body.skill_id,
+            CreativeSkill.owner_user_id == actor_id,
+        )
+        .with_for_update()
+    )
+    if skill is None or skill.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    if skill.status != "active" or skill.current_version < 1:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "skill_not_active",
+                "message": "只能绑定已发布且启用的 Creative Skill",
+            },
+        )
+    version = await session.scalar(
+        select(CreativeSkillVersion)
+        .where(
+            CreativeSkillVersion.skill_id == skill.id,
+            CreativeSkillVersion.version == skill.current_version,
+        )
+        .with_for_update()
+    )
+    if version is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "skill_version_missing"},
+        )
+    await refresh_provider_overrides(session)
+    try:
+        manifest = CreativeSkillManifestV1.model_validate(
+            dict(version.manifest_json or {})
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "skill_binding_invalid",
+                "message": "Creative Skill 已发布版本配置无效",
+            },
+        ) from exc
+    authorized = await authorized_assets_by_id(
+        session,
+        list(manifest.reference_asset_ids),
+        user,
+        for_update=True,
+    )
+    validation = validate_creative_skill(
+        manifest,
+        authorized_asset_ids=set(authorized),
+    )
+    errors = [issue for issue in validation.issues if issue.level == "error"]
+    if errors:
+        _raise_skill_validation(errors)
+
+    now = datetime.now(UTC)
+    binding = await session.get(ConversationSkillBinding, conversation.id)
+    if binding is None:
+        binding = ConversationSkillBinding(
+            conversation_id=conversation.id,
+            skill_id=skill.id,
+            skill_version=version.version,
+            bound_by_user_id=actor_id,
+            bound_at=now,
+            updated_at=now,
+        )
+        session.add(binding)
+    else:
+        binding.skill_id = skill.id
+        binding.skill_version = version.version
+        binding.bound_by_user_id = actor_id
+        binding.bound_at = now
+        binding.updated_at = now
+    conversation.updated_at = now
+    await session.flush()
+    await audit(
+        session,
+        action="conversation_skill.bind",
+        user=user,
+        resource_type="conversation",
+        resource_id=conversation.id,
+        detail={
+            "skill_id": str(skill.id),
+            "skill_version": version.version,
+            "content_hash": version.content_hash,
+        },
+    )
+    response = CreativeSkillBindingResponse(
+        binding=CreativeSkillBindingSummary(
+            skill_id=skill.id,
+            version=version.version,
+            name=manifest.name,
+            content_hash=version.content_hash,
+            availability="active",
+            bound_at=binding.bound_at,
+            updated_at=binding.updated_at,
+        )
+    )
+    await session.commit()
+    return response
+
+
+@router.delete(
+    "/{job_id}/agent-sessions/{session_id}/skill",
+    response_model=CreativeSkillBindingResponse,
+)
+async def unbind_agent_session_skill(
+    job_id: str,
+    session_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> CreativeSkillBindingResponse:
+    """Remove the next-turn Skill selection without touching run snapshots."""
+
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(
+        session, jid, user, write=True, with_details=False
+    )
+    conversation = await _locked_project_conversation(
+        session,
+        project_id=job.project_id,
+        session_id=session_id,
+    )
+    binding = await session.scalar(
+        select(ConversationSkillBinding)
+        .where(ConversationSkillBinding.conversation_id == conversation.id)
+        .with_for_update()
+    )
+    previous = (
+        {
+            "skill_id": str(binding.skill_id),
+            "skill_version": binding.skill_version,
+        }
+        if binding is not None
+        else {}
+    )
+    if binding is not None:
+        await session.delete(binding)
+    conversation.updated_at = datetime.now(UTC)
+    await audit(
+        session,
+        action="conversation_skill.unbind",
+        user=user,
+        resource_type="conversation",
+        resource_id=conversation.id,
+        detail=previous,
+    )
+    await session.commit()
+    return CreativeSkillBindingResponse(binding=None)
+
+
 @router.get(
     "/{job_id}/agent-sessions/{session_id}",
     response_model=AgentSessionDetailResponse,
@@ -724,6 +1120,14 @@ async def get_agent_session(
         session_id=session_id,
     )
     assert conversation is not None
+    await refresh_provider_overrides(session)
+    active_skill = _skill_binding_summary(
+        await _resolve_conversation_skill(
+            session,
+            conversation_id=conversation.id,
+            user=user,
+        )
+    )
     messages = list(
         (
             await session.scalars(
@@ -764,6 +1168,7 @@ async def get_agent_session(
         events_by_run.setdefault(event.agent_run_id, []).append(event)
     return AgentSessionDetailResponse(
         session=_agent_session_summary(conversation, messages),
+        active_skill=active_skill,
         events_truncated=events_truncated,
         messages=[
             AgentSessionMessage(
@@ -786,7 +1191,7 @@ async def get_agent_session(
                 question_options=[
                     str(option)
                     for option in (
-                        item.meta.get("question_options")
+                        item.meta.get("question_options") or []
                         if isinstance(item.meta, dict)
                         else []
                     )
@@ -843,6 +1248,7 @@ async def get_agent_session(
                 unknown_cost_sources=[
                     str(source) for source in (run.unknown_cost_sources or [])
                 ],
+                skill=_skill_run_summary(run, user=user),
                 events=[
                     AgentEventSummary(
                         sequence=event.sequence,
@@ -1167,6 +1573,9 @@ async def stream_agent_message(
             ),
             # Disconnects often leave status=running with no further events.
             idle_seconds=max(180, int(settings.react_step_timeout_sec * 3)),
+            # Validate the selected Skill before superseding an older
+            # background continuation.
+            supersede_waiting=False,
         ):
             await session.commit()
             error_event = {
@@ -1192,6 +1601,32 @@ async def stream_agent_message(
             error_event = {"type": "error", "message": "Agent session not found"}
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
             return
+        resolved_skill = await _resolve_conversation_skill(
+            session,
+            conversation_id=conversation.id,
+            user=user,
+            for_update=True,
+        )
+        if resolved_skill is not None and resolved_skill.availability != "active":
+            availability = resolved_skill.availability
+            await session.rollback()
+            error_event = {
+                "type": "error",
+                "code": "skill_binding_unavailable",
+                "availability": availability,
+                "message": (
+                    "当前会话绑定的 Creative Skill 已不可用。"
+                    "请移除或重新选择后再发送。"
+                ),
+            }
+            yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+            return
+        run_skill_snapshot = _skill_snapshot(resolved_skill)
+        await _supersede_waiting_agent_runs(
+            session,
+            project_id,
+            now=datetime.now(UTC),
+        )
         stored_messages = list(
             (
                 await session.scalars(
@@ -1279,6 +1714,11 @@ async def stream_agent_message(
             message_id=user_message.id,
             execution_mode=body.execution_mode,
             client_request_id=body.client_request_id,
+            skill_id=(resolved_skill.skill.id if resolved_skill is not None else None),
+            skill_version=(
+                resolved_skill.version.version if resolved_skill is not None else None
+            ),
+            skill_snapshot=run_skill_snapshot,
             status="running",
             checkpoint_json={},
             last_event_at=now,

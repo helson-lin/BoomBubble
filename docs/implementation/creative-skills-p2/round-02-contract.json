@@ -1,0 +1,49 @@
+{
+  "round": 2,
+  "goal": "Bind one immutable published Creative Skill version to an Agent conversation and snapshot that exact version into each new AgentRun without changing ReAct behavior.",
+  "ownedTasks": [
+    "P2-09",
+    "P2-10",
+    "P2-11"
+  ],
+  "deliverables": [
+    "Alembic 017 and ORM model for one fixed-version binding per conversation.",
+    "Authenticated bind and unbind APIs plus additive session/run summaries.",
+    "Turn-start reauthorization and an immutable exact-version AgentRun snapshot.",
+    "Resume fencing, invalid-binding safety, privacy and concurrency regression coverage."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "A binding stores one explicit published version and never follows a later publish automatically.",
+      "howToCheck": "Real PostgreSQL tests bind v1, publish v2, and assert the original session remains on v1; concurrent bind and publish linearize to an existing immutable version.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Every new turn reauthorizes the selected Skill, assets and configuration before creating messages, superseding an older background run or writing AgentRun.",
+      "howToCheck": "Tests make a referenced asset unavailable or disable the Skill and assert a structured SSE error, unchanged run count and no supersede call.",
+      "hardFail": true
+    },
+    {
+      "criterion": "AgentRun preserves the exact selected version for history and resume.",
+      "howToCheck": "Tests assert skill_id, skill_version, content hash and manifest are copied to AgentRun; resume compares the stored snapshot and never queries the current binding.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Private Skill metadata does not leak to another project collaborator.",
+      "howToCheck": "Cross-user binding returns 404 and session history exposes only an opaque private summary to a non-owner collaborator.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Existing Agent, canvas and Dashboard behavior remains green and Alembic head advances from 016 to 017.",
+      "howToCheck": "Run focused and full pytest, real PostgreSQL tests, Dashboard test/build/lint, Ruff, OpenAPI and migration checks.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "Injecting Skill instructions into ReAct.",
+    "Filtering tools or node kinds with Skill policy.",
+    "Applying Skill defaults, style locks or cost policy.",
+    "Building a Dashboard Skill selector or management page.",
+    "Adding a Skill canvas node or gating the manual canvas."
+  ]
+}

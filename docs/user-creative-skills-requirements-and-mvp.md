@@ -286,7 +286,8 @@ Skill 的模型与参数仅是默认建议。用户本轮明确要求优先于 S
 | `POST` | `/api/v1/skills/{skill_id}/validate` | 校验及无媒体预览 |
 | `POST` | `/api/v1/skills/{skill_id}/disable` | 禁止新绑定 |
 | `DELETE` | `/api/v1/skills/{skill_id}` | 软删除 |
-| `PUT` | `/api/v1/video-jobs/{job_id}/agent-sessions/{session_id}/skill` | 绑定或取消当前 Skill |
+| `PUT` | `/api/v1/video-jobs/{job_id}/agent-sessions/{session_id}/skill` | 绑定当前 Skill 的已发布固定版本 |
+| `DELETE` | `/api/v1/video-jobs/{job_id}/agent-sessions/{session_id}/skill` | 取消当前 Skill 绑定；保留历史运行快照 |
 
 所有接口必须使用当前登录用户、CSRF/Origin 规则、项目与资产授权；不能只凭 Skill ID 或 URI 读取他人数据。
 
@@ -416,16 +417,20 @@ MVP 验收必须覆盖：LLM token 聚合、LLM 与媒体费率均已知、部�
 - 所有权、软删除和版本测试；
 - OpenAPI 文档。
 
-### 切片 2：ReAct 接入
+### 切片 2：绑定与运行快照
 
 - 会话绑定端点；
 - `AgentRun` Skill 快照；
+- 固定版本、跨用户隐私、失效素材与后台 resume 测试。
+
+### 切片 3：ReAct 接入
+
 - `active_skill` 上下文与长度治理；
 - 工具集合求交、默认参数和 `styleLock` 编译；
 - 费用策略取更严格值；
 - 审计与回归测试。
 
-### 切片 3：Dashboard
+### 切片 4：Dashboard
 
 - 输入框 Skill 选择器和标签；
 - “我的 Skill”列表；

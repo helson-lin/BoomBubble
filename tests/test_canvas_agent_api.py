@@ -282,7 +282,7 @@ async def test_agent_session_replays_scoped_approval_runs_costs_and_safe_events(
         created_at=datetime.now(UTC),
         completed_at=datetime.now(UTC),
         meta={
-            "question_options": ["批准", "拒绝"],
+            "question_options": None,
             "pending_approval": {
                 "id": "approval_history",
                 "operation": "media_cost",
@@ -348,12 +348,17 @@ async def test_agent_session_replays_scoped_approval_runs_costs_and_safe_events(
         "_project_conversation",
         AsyncMock(return_value=conversation),
     )
+    monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(
+        routes_jobs, "_resolve_conversation_skill", AsyncMock(return_value=None)
+    )
 
     detail = await routes_jobs.get_agent_session(
         str(uuid.uuid4()), str(conversation.id), session, _user()
     )
 
     assert detail.messages[0].pending_approval.id == "approval_history"
+    assert detail.messages[0].question_options == []
     assert detail.runs[0].media_estimated_cost_cny == 3.2
     assert detail.runs[0].llm_cost_unknown is True
     safe_event = detail.runs[0].events[0]
@@ -436,6 +441,9 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
         routes_jobs,
         "_project_conversation",
         AsyncMock(return_value=conversation),
+    )
+    monkeypatch.setattr(
+        routes_jobs, "_resolve_conversation_skill", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(
         routes_jobs,
@@ -555,6 +563,9 @@ async def test_structured_reject_finishes_without_model_or_canvas_tools(monkeypa
     monkeypatch.setattr(
         routes_jobs, "_project_conversation", AsyncMock(return_value=conversation)
     )
+    monkeypatch.setattr(
+        routes_jobs, "_resolve_conversation_skill", AsyncMock(return_value=None)
+    )
     monkeypatch.setattr(routes_jobs, "CanvasService", FakeCanvasService)
     monkeypatch.setattr("boombuble.agents.react_agent.chat_structured", decide)
     monkeypatch.setattr(
@@ -602,6 +613,9 @@ async def test_agent_stream_authorizes_attachments_without_persisting_turn_scope
         routes_jobs,
         "_project_conversation",
         AsyncMock(return_value=conversation),
+    )
+    monkeypatch.setattr(
+        routes_jobs, "_resolve_conversation_skill", AsyncMock(return_value=None)
     )
 
     response = await routes_jobs.stream_agent_message(

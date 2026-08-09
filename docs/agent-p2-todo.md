@@ -15,7 +15,7 @@
 - 禁用后的 Skill 只能通过重新发布一个新版本恢复为 active，不提供绕过校验的直接启用接口。
 - Skill 与 Agent 都保持可选；空项目和手动画布不依赖 Skill、Agent 消息或 `styleLock`。
 
-## P2-A：私有 Skill 数据与 API（当前轮）
+## P2-A：私有 Skill 数据与 API
 
 - [x] **P2-01 严格 Manifest v1**
   - Pydantic `extra=forbid`，稳定 `schema_version=1`。
@@ -53,13 +53,24 @@
 
 ## P2-B：会话绑定与运行快照
 
-- [ ] **P2-09 会话 Skill 绑定**
+- [x] **P2-09 会话 Skill 绑定**
   - 增加绑定/取消接口；每个会话最多一个固定版本。
-- [ ] **P2-10 AgentRun 不可变快照**
+- [x] **P2-10 AgentRun 不可变快照**
   - turn 启动事务内重新鉴权并复制 exact version snapshot。
   - 后台 resume 只读取 AgentRun snapshot，不追随当前草稿或新版本。
-- [ ] **P2-11 禁用、删除与素材失效语义**
+- [x] **P2-11 禁用、删除与素材失效语义**
   - 禁止新绑定；历史快照仍可解释但不能重新激活失效素材。
+
+### P2-B 验收记录（2026-08-09）
+
+- 会话绑定选择 Skill 的当前已发布版本并保存明确版本号；后续发布不会自动升级，重新绑定才会切换。
+- Agent turn 在创建消息与 `AgentRun` 前锁定并复核绑定、版本、素材与配置，随后复制不可变快照；失效绑定不会覆盖旧后台轮次或创建空运行。
+- 后台 resume 只校验并读取原 `AgentRun` 快照，不查询当前会话绑定；解绑不删除历史快照。
+- 跨用户 Skill 绑定返回 404；共享项目中的其他成员只能看到 `private` 摘要，不能读取 Skill ID、名称、hash 或 instructions。
+- 后端全量：482 passed，5 skipped；P2-A/P2-B 真实 PostgreSQL：2 passed；Dashboard：91 passed，build 与 lint 通过。
+- Ruff、OpenAPI、迁移静态契约和 `git diff --check` 通过；本地数据库位于 Alembic `017 (head)`。
+- 全库 `alembic check` 仍只报告 P2 前已存在的索引/约束 metadata drift；017 新表与字段没有新增 drift。
+- P2-B 不向 ReAct 注入 Skill，也不改变工具或节点权限；这些边界留在 P2-C。Dashboard 管理和选择入口留在 P2-E。
 
 ## P2-C：ReAct 安全接入
 

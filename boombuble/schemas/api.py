@@ -5,6 +5,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from boombuble.schemas.creative_skills import (
+    CreativeSkillBindingSummary,
+    CreativeSkillRunSnapshotSummary,
+)
 from boombuble.schemas.enums import ArtifactType, JobStatus, TaskStatus
 from boombuble.schemas.product import ProductAttachment, ProductBrief
 
@@ -140,11 +144,13 @@ class AgentRunHistory(BaseModel):
     llm_estimated_cost_cny: float | None = None
     llm_cost_unknown: bool = False
     unknown_cost_sources: list[str] = Field(default_factory=list)
+    skill: CreativeSkillRunSnapshotSummary | None = None
     events: list[AgentEventSummary] = Field(default_factory=list)
 
 
 class AgentSessionDetailResponse(BaseModel):
     session: AgentSessionSummary
+    active_skill: CreativeSkillBindingSummary | None = None
     messages: list[AgentSessionMessage]
     runs: list[AgentRunHistory] = Field(default_factory=list)
     events_truncated: bool = False

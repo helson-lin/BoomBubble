@@ -201,6 +201,8 @@ async def authorized_assets_by_id(
     session: AsyncSession,
     asset_ids: list[uuid.UUID],
     user: Any,
+    *,
+    for_update: bool = False,
 ) -> dict[uuid.UUID, Asset]:
     """Resolve a bounded Asset-ID set without accepting client-provided URIs.
 
@@ -231,6 +233,8 @@ async def authorized_assets_by_id(
             ),
         )
     )
+    if for_update:
+        stmt = stmt.with_for_update(of=Asset)
     rows = list((await session.execute(stmt)).unique().scalars().all())
     return {row.id: row for row in rows}
 

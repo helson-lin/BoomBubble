@@ -1,3 +1,4 @@
+import inspect
 import uuid
 from types import SimpleNamespace
 
@@ -36,3 +37,12 @@ async def test_resume_worker_skips_superseded_generation(monkeypatch):
     result = await run_resume.resume_agent_run_from_checkpoint(uuid.uuid4(), 3)
 
     assert result == {"ok": True, "skipped": True}
+
+
+def test_resume_uses_agent_run_snapshot_without_following_current_binding():
+    source = inspect.getsource(run_resume.resume_agent_run_from_checkpoint)
+
+    assert "claimed_skill_snapshot" in source
+    assert "run.skill_snapshot" in source
+    assert "ConversationSkillBinding" not in source
+    assert "CreativeSkillVersion" not in source

@@ -13,6 +13,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -582,6 +583,54 @@ class Conversation(Base):
     runs: Mapped[list[AgentRun]] = relationship(
         back_populates="conversation", cascade="all, delete-orphan"
     )
+    skill_binding: Mapped[ConversationSkillBinding | None] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
+
+
+class ConversationSkillBinding(Base):
+    """One fixed published Creative Skill version selected for a conversation."""
+
+    __tablename__ = "conversation_skill_bindings"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["skill_id", "skill_version"],
+            ["creative_skill_versions.skill_id", "creative_skill_versions.version"],
+            ondelete="CASCADE",
+            name="fk_conversation_skill_binding_version",
+        ),
+        CheckConstraint(
+            "skill_version >= 1", name="ck_conversation_skill_bindings_version"
+        ),
+        Index("ix_conversation_skill_bindings_skill_id", "skill_id"),
+    )
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    skill_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    skill_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    bound_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    bound_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    conversation: Mapped[Conversation] = relationship(back_populates="skill_binding")
 
 
 class Message(Base):
@@ -615,6 +664,10 @@ class AgentRun(Base):
             "project_id",
             "client_request_id",
             name="uq_agent_runs_project_client_request",
+        ),
+        CheckConstraint(
+            "skill_version IS NULL OR skill_version >= 1",
+            name="ck_agent_runs_skill_version",
         ),
     )
 
@@ -662,6 +715,15 @@ class AgentRun(Base):
     )
     execution_mode: Mapped[str] = mapped_column(Text, nullable=False, default="analyze")
     client_request_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Informational audit pointer; no FK so physical Skill deletion does not
+    # erase the source ID from historical runs.
+    skill_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, index=True
+    )
+    skill_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    skill_snapshot: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
     status: Mapped[str] = mapped_column(Text, nullable=False, default="running", index=True)
     wait_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     checkpoint_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)

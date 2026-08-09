@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   apiErrorMessageFromText,
+  bindAgentSessionSkill,
   buildAgentMessagePayload,
   streamAgentMessage,
+  unbindAgentSessionSkill,
 } from "@/lib/api"
 
 afterEach(() => {
@@ -110,5 +112,34 @@ describe("streamAgentMessage", () => {
     streamController.close()
     await streamPromise
     expect(settled).toBe(true)
+  })
+})
+
+describe("Agent session Skill binding", () => {
+  it("serializes a fixed-version binding selection and unbind request", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response('{"binding":null}', {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    await bindAgentSessionSkill("job-1", "session-1", "skill-1")
+    await unbindAgentSessionSkill("job-1", "session-1")
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/video-jobs/job-1/agent-sessions/session-1/skill",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ skill_id: "skill-1" }),
+      }),
+    )
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/video-jobs/job-1/agent-sessions/session-1/skill",
+      expect.objectContaining({ method: "DELETE" }),
+    )
   })
 })
