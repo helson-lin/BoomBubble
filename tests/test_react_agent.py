@@ -88,6 +88,66 @@ def test_react_decision_normalizes_excess_clarifying_options():
     ]
 
 
+def test_react_decision_enforces_per_tool_input_contracts():
+    valid = ReactDecision(
+        action="tool",
+        tool_name="canvas_connect",
+        tool_input={"from": "image", "to": "video"},
+    )
+    assert valid.tool_input == {"from": "image", "to": "video"}
+
+    with pytest.raises(ValueError, match="kind"):
+        ReactDecision(
+            action="tool",
+            tool_name="canvas_add_node",
+            tool_input={"prompt": "missing kind"},
+        )
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+        ReactDecision(
+            action="tool",
+            tool_name="canvas_query",
+            tool_input={"invented": True},
+        )
+    with pytest.raises(ValueError, match="edge_id or both from and to"):
+        ReactDecision(
+            action="tool",
+            tool_name="canvas_disconnect",
+            tool_input={"from": "image"},
+        )
+
+
+def test_large_canvas_context_stays_structured_and_bounded():
+    nodes = [
+        {
+            "id": f"node-{index}",
+            "kind": "gen_image",
+            "title": f"镜头 {index}",
+            "status": "failed" if index == 199 else "success",
+            "prompt": "长提示词" * 300,
+            "outputUri": f"file:///jobs/{index}.png",
+        }
+        for index in range(200)
+    ]
+    edges = [
+        {"id": f"edge-{index}", "from": f"node-{index}", "to": f"node-{index + 1}"}
+        for index in range(199)
+    ]
+
+    context = react_agent._canvas_context(
+        {"nodes": nodes, "edges": edges, "revision": 12}, char_budget=8000
+    )
+
+    assert context["revision"] == 12
+    assert context["node_count"] == 200
+    assert context["edge_count"] == 199
+    assert context["nodes"][0]["id"] == "node-199"
+    assert all(isinstance(item, dict) for item in context["nodes"])
+    assert context["truncated"]["nodes"] > 0
+    assert context["node_index"]
+    assert "summary" not in context
+    assert len(json.dumps(context, ensure_ascii=False)) < 10000
+
+
 async def test_agent_rejects_single_video_node_longer_than_model_limit():
     job = _canvas_job([])
     session = _FakeSession(job)
@@ -178,6 +238,8 @@ async def test_explicit_attachment_creation_goal_reaches_agent(monkeypatch):
 
     assert events[-1] == {"type": "done", "status": "complete"}
     assert payloads[0]["current_attachment_intent"] == "creation"
+    assert payloads[0]["tool_contracts"]["canvas_add_node"]["required"] == ["kind"]
+    assert payloads[0]["tool_contracts"]["canvas_query"]["additional_properties"] is False
 
 
 async def test_script_image_request_confirms_relevant_visual_scope(monkeypatch):
@@ -796,7 +858,7 @@ async def test_react_runtime_stops_repeated_mutations_without_progress(monkeypat
         action="tool",
         summary="重复添加",
         tool_name="canvas_add_node",
-        tool_input={},
+        tool_input={"kind": "text", "content": "重复内容"},
     )
 
     async def fake_chat(**_kwargs):

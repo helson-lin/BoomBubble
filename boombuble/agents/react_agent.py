@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 
 from boombuble.db.models import ProviderConfig
@@ -106,10 +106,147 @@ _ATTACHMENT_VISUAL_SCOPE_MARKERS = (
 )
 
 
+CanvasNodeKind = Literal[
+    "gen_image",
+    "gen_video",
+    "tts",
+    "text",
+    "subtitle",
+    "bgm",
+    "timeline",
+    "remove_background",
+    "outpaint",
+    "upscale",
+    "inpaint",
+]
+ToolName = Literal[
+    "canvas_init",
+    "canvas_add_node",
+    "canvas_update_node",
+    "canvas_connect",
+    "canvas_delete_node",
+    "canvas_disconnect",
+    "canvas_restore_version",
+    "canvas_run_node",
+    "canvas_query",
+    "canvas_inspect_media",
+]
+
+
+class _StrictToolInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class _NodeFields(_StrictToolInput):
+    prompt: str | None = Field(default=None, max_length=8000)
+    content: str | None = Field(default=None, max_length=50000)
+    title: str | None = Field(default=None, max_length=240)
+    model: str | None = Field(default=None, max_length=240)
+    model_provider: Literal["volcengine", "tencent", "minimax", "newapi", "apimart"] | None = None
+    aspect_ratio: str | None = Field(default=None, max_length=32)
+    image_size: str | None = Field(default=None, max_length=32)
+    video_resolution: str | None = Field(default=None, max_length=32)
+    video_mode: str | None = Field(default=None, max_length=64)
+    duration_sec: int | None = Field(default=None, ge=1, le=3600)
+    variant_count: int | None = Field(default=None, ge=1, le=8)
+    provider: str | None = Field(default=None, max_length=120)
+    voice: str | None = Field(default=None, max_length=240)
+    reference_uris: list[str] | None = Field(default=None, max_length=16)
+    reference_role: Literal["character", "style", "product", "scene"] | None = None
+    style_lock: str | None = Field(default=None, max_length=1000)
+    camera_control: dict[str, Any] | None = None
+    operation_config: dict[str, Any] | None = None
+    x: float | None = None
+    y: float | None = None
+    locked: bool | None = None
+
+
+class CanvasInitNodeInput(_NodeFields):
+    id: str | None = Field(default=None, max_length=240)
+    kind: CanvasNodeKind
+
+
+class CanvasAddNodeInput(_NodeFields):
+    id: str | None = Field(default=None, max_length=240)
+    kind: CanvasNodeKind
+
+
+class CanvasUpdateNodeInput(_NodeFields):
+    node_id: str = Field(min_length=1, max_length=240)
+    kind: CanvasNodeKind | None = None
+
+    @model_validator(mode="after")
+    def require_patch(self) -> CanvasUpdateNodeInput:
+        if not self.model_fields_set.difference({"node_id"}):
+            raise ValueError("canvas_update_node requires at least one field to update")
+        return self
+
+
+class CanvasEdgeInput(_StrictToolInput):
+    id: str | None = Field(default=None, max_length=240)
+    from_: str = Field(alias="from", min_length=1, max_length=240)
+    to: str = Field(min_length=1, max_length=240)
+    from_port: str | None = Field(default=None, max_length=120)
+    to_port: str | None = Field(default=None, max_length=120)
+
+
+class CanvasInitInput(_StrictToolInput):
+    nodes: list[CanvasInitNodeInput] = Field(default_factory=list, max_length=500)
+    edges: list[CanvasEdgeInput] = Field(default_factory=list, max_length=1000)
+
+
+class CanvasConnectInput(_StrictToolInput):
+    from_: str = Field(alias="from", min_length=1, max_length=240)
+    to: str = Field(min_length=1, max_length=240)
+
+
+class CanvasNodeTargetInput(_StrictToolInput):
+    node_id: str = Field(min_length=1, max_length=240)
+
+
+class CanvasDisconnectInput(_StrictToolInput):
+    edge_id: str | None = Field(default=None, min_length=1, max_length=240)
+    from_: str | None = Field(default=None, alias="from", min_length=1, max_length=240)
+    to: str | None = Field(default=None, min_length=1, max_length=240)
+
+    @model_validator(mode="after")
+    def require_edge_selector(self) -> CanvasDisconnectInput:
+        if not self.edge_id and not (self.from_ and self.to):
+            raise ValueError("canvas_disconnect requires edge_id or both from and to")
+        return self
+
+
+class CanvasRestoreVersionInput(_StrictToolInput):
+    version: int = Field(ge=1)
+
+
+class CanvasRunNodeInput(CanvasNodeTargetInput):
+    force: bool = False
+
+
+class CanvasQueryInput(_StrictToolInput):
+    node_id: str | None = Field(default=None, min_length=1, max_length=240)
+    include_versions: bool = False
+
+
+_TOOL_INPUT_MODELS: dict[str, type[_StrictToolInput]] = {
+    "canvas_init": CanvasInitInput,
+    "canvas_add_node": CanvasAddNodeInput,
+    "canvas_update_node": CanvasUpdateNodeInput,
+    "canvas_connect": CanvasConnectInput,
+    "canvas_delete_node": CanvasNodeTargetInput,
+    "canvas_disconnect": CanvasDisconnectInput,
+    "canvas_restore_version": CanvasRestoreVersionInput,
+    "canvas_run_node": CanvasRunNodeInput,
+    "canvas_query": CanvasQueryInput,
+    "canvas_inspect_media": CanvasNodeTargetInput,
+}
+
+
 class ReactDecision(BaseModel):
     action: Literal["tool", "ask", "respond"]
     summary: str = ""
-    tool_name: str = ""
+    tool_name: ToolName | Literal[""] = ""
     tool_input: dict[str, Any] = Field(default_factory=dict)
     message: str = ""
     options: list[str] = Field(default_factory=list, max_length=4)
@@ -132,6 +269,21 @@ class ReactDecision(BaseModel):
             return unique
         fallback = next((item for item in reversed(unique) if item.startswith("其他")), None)
         return [*unique[:3], fallback] if fallback else unique[:4]
+
+    @model_validator(mode="after")
+    def validate_tool_contract(self) -> ReactDecision:
+        if self.action != "tool":
+            if self.tool_name or self.tool_input:
+                raise ValueError("ask/respond decisions cannot include a tool call")
+            return self
+        if not self.tool_name:
+            raise ValueError("tool decisions require tool_name")
+        schema = _TOOL_INPUT_MODELS[self.tool_name]
+        parsed = schema.model_validate(self.tool_input)
+        self.tool_input = parsed.model_dump(
+            mode="python", by_alias=True, exclude_none=True, exclude_defaults=True
+        )
+        return self
 
 
 TOOL_LABELS: dict[str, str] = {
@@ -211,6 +363,123 @@ def _slim(value: Any, limit: int = 5000) -> Any:
     if len(text) <= limit:
         return value
     return {"summary": text[:limit] + "…"}
+
+
+def _compact_text(value: Any, limit: int = 180) -> str:
+    text = str(value or "").strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _canvas_context(graph: dict[str, Any], *, char_budget: int = 16000) -> dict[str, Any]:
+    """Build a bounded canvas snapshot without destroying its JSON structure."""
+
+    raw_nodes = [item for item in graph.get("nodes") or [] if isinstance(item, dict)]
+    raw_edges = [item for item in graph.get("edges") or [] if isinstance(item, dict)]
+    status_priority = {"failed": 0, "running": 1, "pending": 2, "idle": 3, "success": 4}
+    raw_nodes.sort(
+        key=lambda node: (
+            status_priority.get(str(node.get("status") or "idle").lower(), 3),
+            str(node.get("id") or ""),
+        )
+    )
+    context: dict[str, Any] = {
+        "revision": graph.get("revision"),
+        "style_lock": graph.get("styleLock"),
+        "node_count": len(raw_nodes),
+        "edge_count": len(raw_edges),
+        "nodes": [],
+        "edges": [],
+        "node_index": [],
+        "truncated": {"nodes": 0, "edges": 0, "node_index": 0},
+    }
+    node_budget = max(2000, int(char_budget * 0.62))
+    edge_budget = max(1000, int(char_budget * 0.25))
+    index_budget = max(800, char_budget - node_budget - edge_budget)
+
+    node_chars = 0
+    omitted_nodes: list[dict[str, Any]] = []
+    for node in raw_nodes:
+        summary = {
+            "id": str(node.get("id") or ""),
+            "kind": str(node.get("kind") or ""),
+            "title": _compact_text(node.get("title"), 80),
+            "status": str(node.get("status") or "idle"),
+            "locked": bool(node.get("locked")),
+            "prompt": _compact_text(node.get("prompt")),
+            "content": _compact_text(node.get("content")),
+            "model": _compact_text(node.get("model"), 100),
+            "provider": _compact_text(
+                node.get("modelProvider") or node.get("provider"), 60
+            ),
+            "has_output": bool(
+                node.get("outputUri")
+                or node.get("remoteUrl")
+                or node.get("artifactIds")
+            ),
+            "output_uri": _compact_text(
+                node.get("outputUri") or node.get("remoteUrl"), 180
+            ),
+        }
+        encoded_len = len(json.dumps(summary, ensure_ascii=False, default=str))
+        if node_chars + encoded_len <= node_budget:
+            context["nodes"].append(summary)
+            node_chars += encoded_len
+        else:
+            omitted_nodes.append(node)
+
+    index_chars = 0
+    for node in omitted_nodes:
+        entry = {
+            "id": str(node.get("id") or ""),
+            "kind": str(node.get("kind") or ""),
+            "status": str(node.get("status") or "idle"),
+            "title": _compact_text(node.get("title"), 60),
+        }
+        encoded_len = len(json.dumps(entry, ensure_ascii=False, default=str))
+        if index_chars + encoded_len > index_budget:
+            context["truncated"]["node_index"] += 1
+            continue
+        context["node_index"].append(entry)
+        index_chars += encoded_len
+    context["truncated"]["nodes"] = len(omitted_nodes)
+
+    edge_chars = 0
+    for edge in raw_edges:
+        summary = {
+            "id": str(edge.get("id") or ""),
+            "from": str(edge.get("from") or ""),
+            "to": str(edge.get("to") or ""),
+            **({"from_port": edge.get("fromPort")} if edge.get("fromPort") else {}),
+            **({"to_port": edge.get("toPort")} if edge.get("toPort") else {}),
+        }
+        encoded_len = len(json.dumps(summary, ensure_ascii=False, default=str))
+        if edge_chars + encoded_len <= edge_budget:
+            context["edges"].append(summary)
+            edge_chars += encoded_len
+        else:
+            context["truncated"]["edges"] += 1
+    return context
+
+
+def _tool_contracts() -> dict[str, dict[str, Any]]:
+    """Expose compact, machine-readable contracts without embedding full JSON Schema."""
+
+    contracts: dict[str, dict[str, Any]] = {}
+    for name, schema in _TOOL_INPUT_MODELS.items():
+        raw = schema.model_json_schema(by_alias=True)
+        properties = raw.get("properties") or {}
+        contracts[name] = {
+            "required": list(raw.get("required") or []),
+            "fields": list(properties),
+            "additional_properties": False,
+            **(
+                {"kind_values": list(properties["kind"].get("enum") or [])}
+                if isinstance(properties.get("kind"), dict)
+                and properties["kind"].get("enum")
+                else {}
+            ),
+        }
+    return contracts
 
 
 class ReactAgentRuntime:
@@ -296,7 +565,10 @@ class ReactAgentRuntime:
                         {
                             "conversation": self.conversation[-20:],
                             "project": self.product_brief,
-                            "current_canvas": _slim(self.job_meta.get("free_graph") or {}),
+                            "current_canvas": _canvas_context(
+                                self.job_meta.get("free_graph") or {}
+                            ),
+                            "tool_contracts": _tool_contracts(),
                             "visual_inputs": self._visual_inputs(),
                             "media_budget": {
                                 "max_runs_this_turn": self.max_media_runs,
