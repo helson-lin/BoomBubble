@@ -4268,8 +4268,8 @@ function DashboardShell() {
               const node = freeNodes.find((n) => n.id === selectedFreeNode);
               if (!node) return null;
               if (isMediaAssetNode(node.kind)) return null;
-              const panelW =
-                node.kind === "text" ? 420 : node.kind === "timeline" ? 720 : 520;
+              const preferredPanelW =
+                node.kind === "text" ? 420 : node.kind === "timeline" ? 680 : 520;
               const attachedReferences = new Set(node.referenceUris || []);
               const projectReferences: FreeNodeReference[] =
                 node.kind === "gen_image" || node.kind === "gen_video"
@@ -4334,6 +4334,13 @@ function DashboardShell() {
               const margin = 12 / zoom;
               const visibleLeft = -pan.x / zoom + margin;
               const visibleRight = (viewportWidth - pan.x) / zoom - margin;
+              const panelW =
+                node.kind === "timeline"
+                  ? Math.min(
+                      preferredPanelW,
+                      Math.max(1, visibleRight - visibleLeft),
+                    )
+                  : preferredPanelW;
               const timelineVisibleRight =
                 node.kind === "timeline"
                   ? Math.max(visibleLeft + panelW, visibleRight - 460 / zoom)

@@ -1,6 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  mediaDuration,
+  reorderTimelineClips,
+  timelinePixelDeltaToSeconds,
+  timelinePixelsPerSecond,
+  timelinePixelsToTime,
+  timelineTimeToPixels,
+} from "@/lib/timelineEditorModel";
+
 import { CanvasTimelineEditor } from "./CanvasTimelineEditor";
 
 describe("CanvasTimelineEditor", () => {
@@ -41,6 +50,48 @@ describe("CanvasTimelineEditor", () => {
     expect(html).not.toContain("1.9s");
     expect(html).toContain('aria-label="保存剪辑"');
     expect(html).toContain('aria-label="保存剪辑并合成"');
+    expect(html).not.toContain("播放当前片段");
+  });
+
+  it("ignores a cleared media event target instead of reading duration from null", () => {
+    expect(mediaDuration(null)).toBeNull();
+    expect(mediaDuration({ duration: Number.NaN })).toBeNull();
+    expect(mediaDuration({ duration: 5.25 })).toBe(5.25);
+  });
+
+  it("moves a dragged clip in either direction instead of reinserting it in place", () => {
+    expect(reorderTimelineClips(["a", "b", "c"], "b", "c", "after")).toEqual([
+      "a",
+      "c",
+      "b",
+    ]);
+    expect(reorderTimelineClips(["a", "b", "c"], "c", "a", "before")).toEqual([
+      "c",
+      "a",
+      "b",
+    ]);
+    expect(reorderTimelineClips(["a", "b", "c"], "a", "c", "before")).toEqual([
+      "b",
+      "a",
+      "c",
+    ]);
+  });
+
+  it("uses one output-time scale for every clip and round-trips the playhead", () => {
+    const pixelsPerSecond = timelinePixelsPerSecond(15);
+    expect(timelineTimeToPixels(10, pixelsPerSecond)).toBe(
+      timelineTimeToPixels(1, pixelsPerSecond) * 10,
+    );
+    expect(
+      timelinePixelsToTime(
+        timelineTimeToPixels(7.25, pixelsPerSecond),
+        pixelsPerSecond,
+        15,
+      ),
+    ).toBeCloseTo(7.25);
+    expect(timelinePixelDeltaToSeconds(10, pixelsPerSecond)).toBeCloseTo(
+      10 / pixelsPerSecond,
+    );
   });
 
   it("explains how to start when no video is connected", () => {
