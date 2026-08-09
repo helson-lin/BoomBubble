@@ -91,14 +91,29 @@ AGENT_STREAM_DELTA_INTERVAL_SECONDS = 0.035
 
 
 async def _acquire_agent_run_slot(
-    session: AsyncSession, project_id: uuid.UUID, *, lease_seconds: int
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    lease_seconds: int,
+    idle_seconds: int | None = None,
 ) -> bool:
-    """Return false when another live Agent turn owns the project slot."""
+    """Return false when another live Agent turn owns the project slot.
+
+    A run is treated as dead (and released) when either:
+    - it exceeded the hard lease from ``started_at``, or
+    - it has had no AgentEvent activity for ``idle_seconds`` (covers
+      disconnected SSE streams that never hit CancelledError cleanup).
+    """
 
     await session.execute(
         select(Project.id).where(Project.id == project_id).with_for_update()
     )
-    stale_before = datetime.now(UTC) - timedelta(seconds=lease_seconds)
+    now = datetime.now(UTC)
+    stale_before = now - timedelta(seconds=lease_seconds)
+    # Default idle window: generous enough for long media tools, short enough
+    # that a crashed tab does not block the project for a full hour.
+    idle_window = max(120, int(idle_seconds if idle_seconds is not None else 600))
+    idle_before = now - timedelta(seconds=idle_window)
     running_runs = list(
         (
             await session.scalars(
@@ -114,13 +129,98 @@ async def _acquire_agent_run_slot(
     active = False
     for running in running_runs:
         started_at = running.started_at
-        if started_at is not None and started_at >= stale_before:
+        last_event_at = await session.scalar(
+            select(func.max(AgentEvent.created_at)).where(
+                AgentEvent.agent_run_id == running.id
+            )
+        )
+        # Prefer last tool/message event; fall back to start time.
+        activity_at = last_event_at or started_at
+        still_fresh = (
+            started_at is not None
+            and started_at >= stale_before
+            and activity_at is not None
+            and activity_at >= idle_before
+        )
+        if still_fresh:
             active = True
             continue
         running.status = "failed"
-        running.error_message = "Agent 运行租约已过期"
-        running.finished_at = datetime.now(UTC)
+        if activity_at is not None and activity_at < idle_before:
+            running.error_message = "Agent 运行已中断（长时间无活动，已自动释放）"
+        else:
+            running.error_message = "Agent 运行租约已过期"
+        running.finished_at = now
+        log.warning(
+            "agent_run_slot_expired",
+            project_id=str(project_id),
+            run_id=str(running.id),
+            reason=running.error_message,
+            started_at=str(started_at),
+            last_event_at=str(last_event_at),
+        )
     return not active
+
+
+async def _finalize_orphaned_agent_run(
+    session: AsyncSession,
+    *,
+    agent_run_id: uuid.UUID,
+    assistant_message_id: uuid.UUID | None,
+    conversation_id: uuid.UUID | None,
+    error_message: str = "Agent 连接已中断",
+) -> None:
+    """Best-effort close a run left ``running`` after the SSE stream dies."""
+
+    try:
+        await session.rollback()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        finished_at = datetime.now(UTC)
+        result = await session.execute(
+            update(AgentRun)
+            .where(
+                AgentRun.id == agent_run_id,
+                AgentRun.status == "running",
+            )
+            .values(
+                status="failed",
+                error_message=error_message,
+                finished_at=finished_at,
+            )
+        )
+        if assistant_message_id is not None:
+            await session.execute(
+                update(Message)
+                .where(
+                    Message.id == assistant_message_id,
+                    Message.status.in_(["streaming", "pending"]),
+                )
+                .values(
+                    status="failed",
+                    completed_at=finished_at,
+                    content=error_message,
+                )
+            )
+        if conversation_id is not None:
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id)
+                .values(updated_at=finished_at)
+            )
+        await session.commit()
+        if result.rowcount:
+            log.warning(
+                "agent_run_orphaned_finalized",
+                run_id=str(agent_run_id),
+                message=error_message,
+            )
+    except Exception:  # noqa: BLE001
+        log.exception(
+            "agent_run_orphan_finalize_failed",
+            run_id=str(agent_run_id),
+        )
 
 
 def _canvas_base_revision(raw: Any) -> int:
@@ -690,12 +790,18 @@ async def stream_agent_message(
                 settings.react_run_lease_sec,
                 int(settings.react_max_steps * settings.react_step_timeout_sec) + 60,
             ),
+            # Disconnects often leave status=running with no further events.
+            idle_seconds=max(180, int(settings.react_step_timeout_sec * 3)),
         ):
             await session.commit()
             error_event = {
                 "type": "error",
                 "code": "agent_run_conflict",
-                "message": "当前项目已有 Agent 在运行，请等待完成或先停止该轮次。",
+                "message": (
+                    "当前项目仍有未结束的 Agent 轮次占用中。"
+                    "请点击「停止 Agent」后重试；"
+                    "若界面没有进行中的对话，稍等片刻会自动释放卡住的轮次。"
+                ),
             }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
             return
@@ -787,6 +893,8 @@ async def stream_agent_message(
         assistant_message_id = assistant_message.id
         agent_run_id = agent_run.id
         await session.commit()
+        # Ensures disconnect/crash cannot leave the project slot blocked.
+        slot_closed = False
 
         def begin_turn(current: dict[str, Any]) -> dict[str, Any]:
             previous_question_options = [
@@ -954,6 +1062,7 @@ async def stream_agent_message(
                 finish_turn,
                 status=JobStatus.READY.value,
             )
+            slot_closed = True
         except asyncio.CancelledError:
             # Browser-side Stop closes the SSE request. Finalize the persisted
             # turn so it does not remain "streaming"/"running" in history.
@@ -994,6 +1103,7 @@ async def stream_agent_message(
                 cancel_turn,
                 status=JobStatus.READY.value,
             )
+            slot_closed = True
             raise
         except Exception as exc:  # noqa: BLE001
             safe_error = sanitize_run_message(str(exc))
@@ -1028,8 +1138,18 @@ async def stream_agent_message(
                 )
             )
             await session.commit()
+            slot_closed = True
             error_event = {"type": "error", "message": safe_error}
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+        finally:
+            if not slot_closed:
+                await _finalize_orphaned_agent_run(
+                    session,
+                    agent_run_id=agent_run_id,
+                    assistant_message_id=assistant_message_id,
+                    conversation_id=conversation_id,
+                    error_message="Agent 连接已中断，占用已自动释放",
+                )
 
     async def event_stream():
         try:

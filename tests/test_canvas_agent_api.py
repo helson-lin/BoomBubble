@@ -35,6 +35,7 @@ def test_agent_session_summary_uses_first_user_and_latest_message():
 
 async def test_agent_run_slot_blocks_live_turn_and_expires_stale_turn():
     active = SimpleNamespace(
+        id=uuid.uuid4(),
         started_at=datetime.now(UTC),
         status="running",
         error_message=None,
@@ -43,16 +44,19 @@ async def test_agent_run_slot_blocks_live_turn_and_expires_stale_turn():
     active_session = SimpleNamespace(
         execute=AsyncMock(),
         scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [active])),
+        # Recent activity → still live
+        scalar=AsyncMock(return_value=datetime.now(UTC)),
     )
 
     acquired = await routes_jobs._acquire_agent_run_slot(
-        active_session, uuid.uuid4(), lease_seconds=1800
+        active_session, uuid.uuid4(), lease_seconds=1800, idle_seconds=600
     )
 
     assert acquired is False
     assert active.status == "running"
 
     stale = SimpleNamespace(
+        id=uuid.uuid4(),
         started_at=datetime.now(UTC) - timedelta(hours=2),
         status="running",
         error_message=None,
@@ -61,16 +65,42 @@ async def test_agent_run_slot_blocks_live_turn_and_expires_stale_turn():
     stale_session = SimpleNamespace(
         execute=AsyncMock(),
         scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [stale])),
+        scalar=AsyncMock(return_value=None),
     )
 
     acquired = await routes_jobs._acquire_agent_run_slot(
-        stale_session, uuid.uuid4(), lease_seconds=1800
+        stale_session, uuid.uuid4(), lease_seconds=1800, idle_seconds=600
     )
 
     assert acquired is True
     assert stale.status == "failed"
-    assert stale.error_message == "Agent 运行租约已过期"
+    assert "过期" in str(stale.error_message) or "中断" in str(stale.error_message)
     assert stale.finished_at is not None
+
+
+async def test_agent_run_slot_expires_idle_disconnected_turn():
+    """SSE disconnect leaves status=running; idle window must free the slot."""
+    idle = SimpleNamespace(
+        id=uuid.uuid4(),
+        started_at=datetime.now(UTC) - timedelta(minutes=3),
+        status="running",
+        error_message=None,
+        finished_at=None,
+    )
+    session = SimpleNamespace(
+        execute=AsyncMock(),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [idle])),
+        # Last event long ago (or never) → idle
+        scalar=AsyncMock(return_value=datetime.now(UTC) - timedelta(minutes=5)),
+    )
+
+    acquired = await routes_jobs._acquire_agent_run_slot(
+        session, uuid.uuid4(), lease_seconds=3600, idle_seconds=120
+    )
+
+    assert acquired is True
+    assert idle.status == "failed"
+    assert "无活动" in str(idle.error_message)
 
 
 async def test_agent_session_cannot_cross_project_boundary():
