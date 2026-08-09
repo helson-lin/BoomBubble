@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -170,38 +171,65 @@ async def chat_structured[T: BaseModel](
 
         meta["model"] = resp.model
         meta["usage"] = resp.usage
+        content = resp.content or ""
         meta["attempts"].append(
             {
                 "phase": "parse",
-                "content_preview": (resp.content or "")[:300],
+                "content_preview": content[:300],
+                "content_len": len(content),
             }
         )
+        if not content.strip():
+            last_error = ValueError("empty model content")
+            log.warning(
+                "llm_schema_retry",
+                attempt=attempt,
+                error="empty model content",
+                schema=schema.__name__,
+            )
+            if attempt < retries:
+                await asyncio.sleep(min(8.0, 1.5 * (attempt + 1)))
+            continue
         try:
-            data = extract_json_object(resp.content)
-            model = schema.model_validate(data)
-            meta["raw_content"] = resp.content
-            return model, meta
-        except (ValueError, ValidationError, TypeError) as exc:
+            data = extract_json_object(content)
+            parsed = schema.model_validate(data)
+            meta["raw_content"] = content
+            return parsed, meta
+        except (ValueError, ValidationError, TypeError, json.JSONDecodeError) as exc:
             last_error = exc
             log.warning(
                 "llm_schema_retry",
                 attempt=attempt,
-                error=str(exc),
+                error=str(exc)[:300],
                 schema=schema.__name__,
+                content_preview=content[:200],
             )
-            # Repair turn — keep payload small
+            # Repair turn — keep payload small; show a short failed sample.
+            sample = content.strip()[:500]
             messages = [
                 ChatMessage(role="system", content=structured_system),
                 ChatMessage(role="user", content=user_content),
-                ChatMessage(role="assistant", content=(resp.content or "")[:2000]),
+                ChatMessage(role="assistant", content=content[:2000]),
                 ChatMessage(
                     role="user",
                     content=(
                         "上一次输出无法通过当前 schema 校验。请重新生成，"
-                        "只输出一个合法 JSON 对象，不要 markdown，不要沿用其他任务的字段。"
-                        f"\n当前契约: {contract}\n错误: {exc}"
+                        "只输出一个合法 JSON 对象，不要 markdown 代码块，不要思考过程，"
+                        "不要沿用其他任务的字段。第一个字符必须是 { 。"
+                        f"\n当前契约: {contract}\n错误: {exc}\n"
+                        f"失败样例(截断): {sample}"
                     ),
                 ),
             ]
 
-    raise RuntimeError(f"LLM structured output failed after retries: {last_error}")
+    preview = ""
+    attempts = meta.get("attempts") or []
+    if attempts:
+        last_attempt = attempts[-1]
+        if isinstance(last_attempt, dict):
+            preview = str(last_attempt.get("content_preview") or "")[:200]
+    raise RuntimeError(
+        "LLM structured output failed after retries: "
+        f"{last_error}"
+        + (f" | content_preview={preview!r}" if preview else "")
+    )
