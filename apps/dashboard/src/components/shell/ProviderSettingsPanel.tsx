@@ -59,11 +59,6 @@ const CAPABILITY_ICONS: Record<ProviderConfigItem["capability"], LucideIcon> = {
 
 const RUNNINGHUB_WORKFLOWS = [
   {
-    kind: "remove_background",
-    label: "AI 抠图",
-    fields: [["endpoint", "调用 Endpoint", "/run/workflow/2004…"]],
-  },
-  {
     kind: "outpaint",
     label: "生成式扩图",
     fields: [["endpoint", "调用 Endpoint", "/run/workflow/2004…"]],
@@ -590,7 +585,7 @@ export function ProviderSettingsPanel({
                                   <div>
                                     <p className="text-[11px] font-medium text-foreground">RunningHub 已发布 API</p>
                                     <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
-                                      每项只需复制 API 详情页顶部的 /run/workflow/... 接口。服务端会读取工作流 JSON 并自动识别图片、遮罩、提示词和可选参数节点。
+                                      为 RunningHub 已提供的功能复制 API 详情页顶部的 /run/workflow/... 接口。服务端会自动识别工作流输入；抠图继续使用本地处理，不需要配置 Endpoint。
                                     </p>
                                   </div>
                                   <div className="grid gap-3 lg:grid-cols-2">

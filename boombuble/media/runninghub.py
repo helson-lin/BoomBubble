@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-PROCESSING_KINDS = ("remove_background", "outpaint", "upscale", "inpaint")
+RUNNINGHUB_PROCESSING_KINDS = ("outpaint", "upscale", "inpaint")
 _PUBLISHED_ENDPOINT = re.compile(r"/run/workflow/([0-9]+)")
 
 
@@ -178,21 +178,38 @@ def validate_processing_config(config: dict[str, Any]) -> None:
     workflows = config.get("workflows")
     if not isinstance(workflows, dict):
         raise ValueError("RunningHub 缺少 workflows 配置")
-    for kind in PROCESSING_KINDS:
+    configured_count = 0
+    for kind in RUNNINGHUB_PROCESSING_KINDS:
         workflow = workflows.get(kind)
+        if workflow is None:
+            continue
         if not isinstance(workflow, dict):
-            raise ValueError(f"RunningHub 缺少 {kind} 工作流")
+            raise ValueError(f"RunningHub {kind} 配置必须是对象")
         endpoint = workflow.get("endpoint")
         legacy_workflow_id = str(workflow.get("workflow_id") or "").strip()
+        if not endpoint and not legacy_workflow_id:
+            continue
+        configured_count += 1
         if endpoint:
             _published_endpoint_path(endpoint)
-        elif not legacy_workflow_id:
-            raise ValueError(f"RunningHub {kind} 缺少 endpoint")
         parameters = workflow.get("parameters") or {}
         if not isinstance(parameters, dict):
             raise ValueError(f"RunningHub {kind}.parameters 必须是对象")
         for key, value in parameters.items():
             _binding(value, label=f"{kind}.parameters.{key}")
+    if configured_count == 0:
+        raise ValueError("RunningHub 至少需要配置一个素材处理 Endpoint")
+
+
+def has_processing_workflow(config: dict[str, Any], kind: str) -> bool:
+    if kind not in RUNNINGHUB_PROCESSING_KINDS:
+        return False
+    workflows = config.get("workflows")
+    workflow = workflows.get(kind) if isinstance(workflows, dict) else None
+    return bool(
+        isinstance(workflow, dict)
+        and (workflow.get("endpoint") or workflow.get("workflow_id"))
+    )
 
 
 class RunningHubClient:
@@ -324,7 +341,9 @@ class RunningHubClient:
 
     async def validate_processing_workflows(self, config: dict[str, Any]) -> None:
         validate_processing_config(config)
-        for kind in PROCESSING_KINDS:
+        for kind in RUNNINGHUB_PROCESSING_KINDS:
+            if not has_processing_workflow(config, kind):
+                continue
             await self.resolve_processing_workflow(
                 kind=kind,
                 workflow=dict(config["workflows"][kind]),

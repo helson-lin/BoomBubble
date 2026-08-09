@@ -52,6 +52,50 @@ def test_local_image_processors_create_real_png_outputs():
     assert repaired.size == (12, 8)
 
 
+async def test_runninghub_provider_falls_back_locally_when_kind_has_no_endpoint(
+    monkeypatch,
+):
+    from boombuble.agents import free_node
+
+    storage = SimpleNamespace(put_bytes=AsyncMock(return_value="file:///stored/cutout.png"))
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+    monkeypatch.setattr(free_node, "_media_bytes", AsyncMock(return_value=_png()))
+    monkeypatch.setattr(
+        free_node,
+        "effective_config",
+        lambda *_: {
+            "api_key": "rh-secret",
+            "config": {
+                "workflows": {
+                    "outpaint": {"endpoint": "/run/workflow/2002"},
+                }
+            },
+        },
+    )
+
+    result = await free_node.run_canvas_media_operation(
+        job_id="job",
+        version=1,
+        node_id="cutout",
+        kind="remove_background",
+        prompt="",
+        parent_uris=["file:///source.png"],
+        input_media=[{"uri": "file:///source.png", "port": "image"}],
+        operation_config={},
+        provider="runninghub",
+        provider_config_snapshot={
+            "config": {
+                "workflows": {
+                    "outpaint": {"endpoint": "/run/workflow/2002"},
+                }
+            }
+        },
+    )
+
+    assert result["image"]["method"] == "边缘背景估计抠图"
+    assert result["image"]["local_uri"] == "file:///stored/cutout.png"
+
+
 def test_subtitle_and_timeline_documents_are_durable_and_ordered():
     srt = subtitle_text_to_srt("第一句\n第二句", duration_sec=6)
     assert "00:00:00,000 --> 00:00:03,000" in srt

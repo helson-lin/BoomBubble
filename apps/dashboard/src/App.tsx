@@ -4923,7 +4923,7 @@ function DashboardShell() {
                   <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-lg border border-white/12 p-1 shadow-xl">
                   {(
                     [
-                      ["remove_background", "抠图", "RunningHub AI · 本地备用"],
+                      ["remove_background", "抠图", "本地背景移除"],
                       ["outpaint", "扩图", "RunningHub 生成式扩图 · 本地备用"],
                       ["upscale", "超分", "RunningHub AI 超分 · 本地备用"],
                       ["inpaint", "局部重绘", "RunningHub 生成式重绘 · 本地备用"],

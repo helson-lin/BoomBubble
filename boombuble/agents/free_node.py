@@ -857,15 +857,22 @@ async def run_canvas_media_operation(
         if mask is None and kind == "inpaint" and len(inputs) > 1:
             mask = inputs[1]
         if selected_provider == "runninghub":
-            from boombuble.media.runninghub import RunningHubClient
+            from boombuble.media.runninghub import (
+                RunningHubClient,
+                has_processing_workflow,
+            )
 
-            ensure_enabled("runninghub", "processing")
             provider_config = effective_config("runninghub", "processing")
-            api_key = str(provider_config.get("api_key") or "")
             snapshot = dict(provider_config_snapshot or {})
             workflows = dict(
                 snapshot.get("config") or provider_config.get("config") or {}
             )
+            if not has_processing_workflow(workflows, kind):
+                selected_provider = "local"
+            else:
+                ensure_enabled("runninghub", "processing")
+        if selected_provider == "runninghub":
+            api_key = str(provider_config.get("api_key") or "")
             if not api_key:
                 raise RuntimeError("RunningHub API Key 未配置")
             client = RunningHubClient(

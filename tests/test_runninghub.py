@@ -9,6 +9,7 @@ from boombuble.media.runninghub import (
     RunningHubClient,
     _published_endpoint_path,
     discover_processing_bindings,
+    has_processing_workflow,
     validate_processing_config,
 )
 
@@ -16,9 +17,6 @@ from boombuble.media.runninghub import (
 def _config() -> dict:
     return {
         "workflows": {
-            "remove_background": {
-                "endpoint": "/run/workflow/2001",
-            },
             "outpaint": {
                 "endpoint": "/run/workflow/2002",
             },
@@ -64,12 +62,12 @@ def _workflow_json() -> dict:
     }
 
 
-def test_runninghub_processing_config_only_requires_all_endpoints():
+def test_runninghub_processing_config_allows_per_feature_endpoints():
     validate_processing_config(_config())
-    broken = _config()
-    del broken["workflows"]["inpaint"]["endpoint"]
-    with pytest.raises(ValueError, match="inpaint 缺少 endpoint"):
-        validate_processing_config(broken)
+    assert has_processing_workflow(_config(), "remove_background") is False
+    assert has_processing_workflow(_config(), "outpaint") is True
+    with pytest.raises(ValueError, match="至少需要配置一个"):
+        validate_processing_config({"workflows": {}})
 
 
 def test_runninghub_discovers_processing_bindings_from_workflow_json():
@@ -98,7 +96,7 @@ async def test_runninghub_connection_validation_discovers_every_endpoint():
         transport=httpx.MockTransport(handler),
     )
     await client.validate_processing_workflows(_config())
-    assert workflow_ids == ["2001", "2002", "2003", "2004148282525949953"]
+    assert workflow_ids == ["2002", "2003", "2004148282525949953"]
 
 
 def test_runninghub_published_endpoint_accepts_path_id_or_run_url_only():

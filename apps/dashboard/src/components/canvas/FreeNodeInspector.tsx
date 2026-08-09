@@ -973,7 +973,9 @@ export function FreeNodeInspector({
                   ? "连接一个音频节点，将其标记为背景音乐后接入时间线。"
                   : node.kind === "inpaint"
                     ? "依次连接原图与黑白遮罩图；白色区域会执行局部重绘。配置 RunningHub 后使用生成式工作流，未配置时使用本地修复。"
-                    : "连接上游图片后执行素材处理。配置 RunningHub 后使用对应 AI 工作流，未配置时使用本地处理。"}
+                    : node.kind === "remove_background"
+                      ? "连接一张上游图片后执行本地背景移除，不依赖 RunningHub。"
+                      : "连接上游图片后执行素材处理。配置 RunningHub 后使用对应 AI 工作流，未配置时使用本地处理。"}
             </div>
           )}
           {atPickerOpen && (
