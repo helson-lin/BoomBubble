@@ -122,16 +122,46 @@ def _ordered_timeline_clips(
     by_id = {str(item.get("node_id") or ""): item for item in clips}
     raw_order = operation_config.get("clip_order")
     order = [str(item) for item in raw_order] if isinstance(raw_order, list) else []
+    raw_excluded = operation_config.get("excluded_clip_ids")
+    excluded = (
+        {str(item) for item in raw_excluded} if isinstance(raw_excluded, list) else set()
+    )
     ordered: list[dict[str, Any]] = []
     ordered_ids: set[str] = set()
     for node_id in order:
-        if node_id in by_id and node_id not in ordered_ids:
+        if node_id in by_id and node_id not in ordered_ids and node_id not in excluded:
             ordered.append(by_id[node_id])
             ordered_ids.add(node_id)
     ordered.extend(
-        item for item in clips if str(item.get("node_id") or "") not in ordered_ids
+        item
+        for item in clips
+        if str(item.get("node_id") or "") not in ordered_ids
+        and str(item.get("node_id") or "") not in excluded
     )
-    return [dict(item) for item in ordered]
+    if not ordered:
+        raise RuntimeError("时间线至少需要保留一个视频片段")
+    raw_edits = operation_config.get("clip_edits")
+    edits = raw_edits if isinstance(raw_edits, dict) else {}
+    result: list[dict[str, Any]] = []
+    for item in ordered:
+        rendered = dict(item)
+        node_id = str(item.get("node_id") or "")
+        raw_edit = edits.get(node_id)
+        if isinstance(raw_edit, dict):
+            try:
+                start = max(0.0, float(raw_edit.get("trim_start_sec") or 0))
+                raw_end = raw_edit.get("trim_end_sec")
+                end = float(raw_end) if raw_end is not None else None
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("时间线片段裁剪参数无效，请重新设置入点和出点") from exc
+            if end is not None and end - start < 0.2:
+                raise RuntimeError("每个时间线片段至少保留 0.2 秒")
+            rendered["timeline_clip_edit"] = {
+                "trim_start_sec": start,
+                "trim_end_sec": end,
+            }
+        result.append(rendered)
+    return result
 
 
 def _resolve_image_size(
@@ -825,7 +855,7 @@ async def run_canvas_media_operation(
         timeline_document,
         upscale_image,
     )
-    from boombuble.media.compose import compose_timeline
+    from boombuble.media.compose import compose_timeline, probe_duration_sec, trim_video_clip
 
     storage = get_storage()
     run_token = _uuid.uuid4().hex[:12]
@@ -1020,7 +1050,42 @@ async def run_canvas_media_operation(
                     f"clip_source_{index}",
                     ".mp4",
                 )
-        clip_paths = [materialized[str(item["uri"])] for item in render_clips]
+        clip_paths: list[Path] = []
+        for index, item in enumerate(render_clips):
+            source_path = materialized[str(item["uri"])]
+            edit = item.get("timeline_clip_edit")
+            if not isinstance(edit, dict):
+                clip_paths.append(source_path)
+                continue
+            source_duration = await probe_duration_sec(source_path)
+            if not source_duration:
+                raise RuntimeError(f"无法读取第 {index + 1} 个视频片段的时长")
+            start = min(
+                max(0.0, float(edit.get("trim_start_sec") or 0)),
+                max(0.0, source_duration - 0.2),
+            )
+            requested_end = edit.get("trim_end_sec")
+            end = min(
+                source_duration,
+                float(requested_end) if requested_end is not None else source_duration,
+            )
+            if end - start < 0.2:
+                raise RuntimeError(f"第 {index + 1} 个视频片段裁剪后不足 0.2 秒")
+            item["timeline_clip_edit"] = {
+                "trim_start_sec": start,
+                "trim_end_sec": end,
+            }
+            if start <= 0.01 and end >= source_duration - 0.01:
+                clip_paths.append(source_path)
+                continue
+            edited_path = directory / f"clip_{index}_trimmed.mp4"
+            await trim_video_clip(
+                source_path,
+                edited_path,
+                start_sec=start,
+                end_sec=end,
+            )
+            clip_paths.append(edited_path)
         voice_path = (
             await _materialize_media(str(voice["uri"]), directory, "voice", ".mp3")
             if voice

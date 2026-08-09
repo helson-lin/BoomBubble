@@ -15,7 +15,9 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   await editor.fill(content)
   await page.getByRole("button", { name: "发送生成请求" }).click()
 
-  await expect(page.getByRole("status")).toContainText("已提交 1 个画布任务")
+  await expect(
+    page.getByRole("status").filter({ hasText: "已提交 1 个画布任务" }),
+  ).toBeVisible()
   await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
 
   await page.getByRole("button", { name: /运行队列/ }).click()
@@ -43,6 +45,74 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   expect(state.enqueuePayloads).toHaveLength(1)
   expect(state.enqueuePayloads[0]).toMatchObject({ scope: "selected", force: true })
   expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content, status: "success" })
+})
+
+test("timeline node exposes an inline trim track and persists edits", async ({ page, request }) => {
+  const resetResponse = await request.post("http://127.0.0.1:18100/__e2e/reset")
+  expect(resetResponse.ok()).toBe(true)
+
+  await page.goto("/projects/new")
+  await page.getByRole("button", { name: "添加生视频节点" }).click()
+  const videoNode = page.getByRole("group", {
+    name: "生视频节点，按 Enter 打开配置",
+  })
+  await videoNode.press("Enter")
+  await page
+    .getByRole("toolbar", { name: "生视频快捷工具" })
+    .getByRole("button", { name: "剪辑成片" })
+    .click()
+
+  const editor = page.getByRole("region", { name: "画布视频剪辑台" })
+  await expect(editor).toBeVisible()
+  const trimStart = editor.getByRole("slider", { name: "调整片段入点" })
+  await expect(trimStart).toHaveAttribute("aria-valuenow", "0")
+  await trimStart.press("ArrowRight")
+  await expect(trimStart).toHaveAttribute("aria-valuenow", "0.1")
+  await editor.getByRole("button", { name: "保存剪辑并合成" }).click()
+  await expect(
+    page.getByRole("status").filter({ hasText: "已提交 1 个画布任务" }),
+  ).toBeVisible()
+
+  const firstStateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  const firstState = await firstStateResponse.json()
+  const firstTimeline = firstState.enqueueGraphSnapshots[0].nodes.find(
+    (node: { kind: string }) => node.kind === "timeline",
+  )
+  expect(firstTimeline.operationConfig.clip_edits).toMatchObject({
+    [firstTimeline.operationConfig.clip_order[0]]: { trim_start_sec: 0.1 },
+  })
+
+  const timelineNode = page.getByRole("group", {
+    name: "时间线成片节点，按 Enter 打开配置",
+  })
+  await timelineNode.press("Enter")
+  const existingEditor = page.getByRole("region", { name: "画布视频剪辑台" })
+  const existingTrimStart = existingEditor.getByRole("slider", {
+    name: "调整片段入点",
+  })
+  await expect(existingTrimStart).toHaveAttribute("aria-valuenow", "0.1")
+  await existingTrimStart.press("ArrowRight")
+  await expect(existingTrimStart).toHaveAttribute("aria-valuenow", "0.2")
+  await existingEditor.getByRole("button", { name: "保存剪辑并合成" }).click()
+  await expect.poll(async () => {
+    const response = await request.get("http://127.0.0.1:18100/__e2e/state")
+    const state = await response.json()
+    return state.enqueueGraphSnapshots.length
+  }).toBe(2)
+  const secondStateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  const secondState = await secondStateResponse.json()
+  const secondTimeline = secondState.enqueueGraphSnapshots[1].nodes.find(
+    (node: { kind: string }) => node.kind === "timeline",
+  )
+  expect(secondTimeline.operationConfig.clip_edits).toMatchObject({
+    [secondTimeline.operationConfig.clip_order[0]]: { trim_start_sec: 0.2 },
+  })
+
+  await page.keyboard.press("Escape")
+  await timelineNode.press("Enter")
+  await expect(
+    page.getByRole("slider", { name: "调整片段入点" }),
+  ).toHaveAttribute("aria-valuenow", "0.2")
 })
 
 test("Agent conversation stays on the populated manual canvas", async ({ page, request }) => {
@@ -294,9 +364,11 @@ test("professional editing and media-processing nodes are available on an empty 
   await page.getByRole("button", { name: "打开剪辑节点菜单" }).click()
   await page.getByRole("button", { name: /时间线成片/ }).click()
   await expect(page.locator("[data-free-node]").filter({ hasText: "时间线成片" })).toBeVisible()
-  await page.locator("[data-free-node]").filter({ hasText: "时间线成片" }).click()
-  await expect(page.getByText("时间线轨道", { exact: true })).toBeVisible()
-  await expect(page.getByText("连接视频节点后，可在这里调整片段顺序。")).toBeVisible()
+  await page
+    .getByRole("group", { name: "时间线成片节点，按 Enter 打开配置" })
+    .press("Enter")
+  await expect(page.getByRole("dialog", { name: "时间线成片 配置" })).toBeVisible()
+  await expect(page.getByText("连接一个或多个视频节点后，可直接在这里裁剪。")).toBeVisible()
 
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-free-inspector]")).toHaveCount(0)

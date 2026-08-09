@@ -114,6 +114,62 @@ async def probe_duration_sec(path: Path | str) -> float | None:
     return h * 3600 + mi * 60 + sec
 
 
+async def trim_video_clip(
+    input_path: Path,
+    output_path: Path,
+    *,
+    start_sec: float,
+    end_sec: float,
+) -> Path:
+    """Precisely trim one timeline clip and normalize it for concatenation."""
+
+    start = max(0.0, float(start_sec))
+    end = float(end_sec)
+    if end - start < 0.2:
+        raise ValueError("timeline clip must retain at least 0.2 seconds")
+    source = Path(input_path)
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = find_ffmpeg()
+    code, _, err = await _run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(source),
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{end - start:.3f}",
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-avoid_negative_ts",
+            "make_zero",
+            "-movflags",
+            "+faststart",
+            str(target),
+        ],
+        label="timeline-trim",
+    )
+    if code != 0 or not target.is_file() or target.stat().st_size == 0:
+        raise RuntimeError(f"ffmpeg timeline trim failed: {(err or '')[-600:]}")
+    return target
+
+
 @dataclass
 class ComposeResult:
     output_path: Path

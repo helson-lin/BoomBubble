@@ -36,6 +36,11 @@ export type CameraControl = {
   preset?: string
 }
 
+export type TimelineClipEdit = {
+  trim_start_sec?: number
+  trim_end_sec?: number
+}
+
 export type FreeNodeOperationConfig = {
   bgm_volume?: number
   burn_subtitles?: boolean
@@ -46,6 +51,8 @@ export type FreeNodeOperationConfig = {
   background_threshold?: number
   repair_radius?: number
   clip_order?: string[]
+  clip_edits?: Record<string, TimelineClipEdit>
+  excluded_clip_ids?: string[]
 }
 
 export const DEFAULT_CAMERA_CONTROL: CameraControl = {

@@ -1718,33 +1718,31 @@ function DashboardShell() {
       rememberCanvasEdit(options.historyKey || `node:${id}`, 700);
       userEditedCanvasRef.current = true;
     }
-    setFreeNodes((prev) => {
-      const updated = prev.map((node) => {
-        if (node.id !== id) return node;
-        const next = { ...node, ...patch };
-        if (patch.selectedVariantId && next.variants?.length) {
-          const selected = next.variants.find(
-            (variant) => variant.id === patch.selectedVariantId,
-          );
-          if (selected) {
-            next.previewUrl =
-              selected.previewUrl ||
-              selected.remoteUrl ||
-              selected.outputUri ||
-              null;
-            next.previewKind = selected.previewKind || next.previewKind;
-            next.outputUri = selected.outputUri || null;
-            next.remoteUrl = selected.remoteUrl || null;
-            next.artifactIds = selected.artifactId
-              ? [selected.artifactId]
-              : next.artifactIds;
-          }
+    const updated = freeNodesRef.current.map((node) => {
+      if (node.id !== id) return node;
+      const next = { ...node, ...patch };
+      if (patch.selectedVariantId && next.variants?.length) {
+        const selected = next.variants.find(
+          (variant) => variant.id === patch.selectedVariantId,
+        );
+        if (selected) {
+          next.previewUrl =
+            selected.previewUrl ||
+            selected.remoteUrl ||
+            selected.outputUri ||
+            null;
+          next.previewKind = selected.previewKind || next.previewKind;
+          next.outputUri = selected.outputUri || null;
+          next.remoteUrl = selected.remoteUrl || null;
+          next.artifactIds = selected.artifactId
+            ? [selected.artifactId]
+            : next.artifactIds;
         }
-        return next;
-      });
-      freeNodesRef.current = updated;
-      return updated;
+      }
+      return next;
     });
+    freeNodesRef.current = updated;
+    setFreeNodes(updated);
   }
 
   function deleteFreeNode(id: string) {
@@ -1903,9 +1901,9 @@ function DashboardShell() {
       });
       const targetJobId = created.job_id;
       const graph = {
-        nodes: freeNodes,
-        edges: freeEdges,
-        styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
+        nodes: freeNodesRef.current,
+        edges: freeEdgesRef.current,
+        styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
       };
       const saved = await saveFreeGraph(targetJobId, graph);
       setCanvasRevision(saved.revision);
@@ -1992,6 +1990,23 @@ function DashboardShell() {
     }
     try {
       const targetJobId = await ensureCanvasJob();
+      const graph = {
+        nodes: freeNodesRef.current,
+        edges: freeEdgesRef.current,
+        styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
+      };
+      const persistence = canvasPersistence.getSnapshot();
+      if (persistence.projectId === targetJobId) {
+        canvasPersistence.setGraph(graph);
+        await canvasPersistence.retry();
+        const latest = canvasPersistence.getSnapshot();
+        if (latest.status === "conflict") {
+          throw new Error("画布存在版本冲突，请先处理后再运行节点");
+        }
+        if (latest.status !== "saved") {
+          throw new Error(`画布尚未保存，节点未入队：${latest.error || "请稍后重试"}`);
+        }
+      }
       const response = await enqueueCanvasTasks(targetJobId, {
         node_ids: [...new Set(nodeIds)],
         scope,
@@ -4253,7 +4268,8 @@ function DashboardShell() {
               const node = freeNodes.find((n) => n.id === selectedFreeNode);
               if (!node) return null;
               if (isMediaAssetNode(node.kind)) return null;
-              const panelW = node.kind === "text" ? 420 : 520;
+              const panelW =
+                node.kind === "text" ? 420 : node.kind === "timeline" ? 720 : 520;
               const attachedReferences = new Set(node.referenceUris || []);
               const projectReferences: FreeNodeReference[] =
                 node.kind === "gen_image" || node.kind === "gen_video"
@@ -4313,13 +4329,20 @@ function DashboardShell() {
                   selectedVariantId: item.selectedVariantId,
                 }));
               const nodeCenterX = node.x + FREE_NODE_W / 2;
-              const desiredPx = nodeCenterX - panelW / 2;
               const viewportWidth =
                 viewportRef.current?.clientWidth ?? window.innerWidth;
               const margin = 12 / zoom;
               const visibleLeft = -pan.x / zoom + margin;
               const visibleRight = (viewportWidth - pan.x) / zoom - margin;
-              const maxPx = visibleRight - panelW;
+              const timelineVisibleRight =
+                node.kind === "timeline"
+                  ? Math.max(visibleLeft + panelW, visibleRight - 460 / zoom)
+                  : visibleRight;
+              const desiredPx =
+                node.kind === "timeline"
+                  ? visibleLeft + (timelineVisibleRight - visibleLeft - panelW) / 2
+                  : nodeCenterX - panelW / 2;
+              const maxPx = timelineVisibleRight - panelW;
               const px =
                 maxPx >= visibleLeft
                   ? Math.min(maxPx, Math.max(visibleLeft, desiredPx))
@@ -4328,7 +4351,11 @@ function DashboardShell() {
                 panelW - 16,
                 Math.max(16, nodeCenterX - px),
               );
-              const py = node.y + (nodeHeights[node.id] ?? FREE_NODE_H) + 12;
+              const visibleTop = -pan.y / zoom + 56 / zoom;
+              const py =
+                node.kind === "timeline"
+                  ? visibleTop
+                  : node.y + (nodeHeights[node.id] ?? FREE_NODE_H) + 12;
               return (
                 <FreeNodeInspector
                   node={node}
@@ -4390,7 +4417,10 @@ function DashboardShell() {
                       );
                     }
                   }}
-                  onRun={(id) => void enqueueCanvasRun([id], true, "selected")}
+                  onRun={(id, patch) => {
+                    if (patch) updateFreeNode(id, patch);
+                    void enqueueCanvasRun([id], true, "selected");
+                  }}
                   onClose={() => setSelectedFreeNode(null)}
                 />
               );

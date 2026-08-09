@@ -133,10 +133,11 @@ def timeline_document(
                 "uri": uri,
                 "order": index,
                 "node_id": node_id or None,
+                "edit": dict(source.get("timeline_clip_edit") or {}),
             }
         )
     return {
-        "version": 4,
+        "version": 5,
         "clips": clip_documents,
         "voice": {"uri": voice} if voice else None,
         "bgm": {"uri": bgm, "volume": float(options.get("bgm_volume", 0.2))} if bgm else None,
@@ -144,6 +145,7 @@ def timeline_document(
         if subtitle
         else None,
         "target_duration_sec": options.get("target_duration_sec"),
+        "excluded_clip_ids": [str(item) for item in options.get("excluded_clip_ids") or []],
         "render": {
             "requested_engine": "ffmpeg",
             "actual_engine": "ffmpeg",

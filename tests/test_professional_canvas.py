@@ -14,7 +14,13 @@ from boombuble.media.canvas_processing import (
     timeline_document,
     upscale_image,
 )
-from boombuble.media.compose import _run, compose_timeline, find_ffmpeg
+from boombuble.media.compose import (
+    _run,
+    compose_timeline,
+    find_ffmpeg,
+    probe_duration_sec,
+    trim_video_clip,
+)
 from boombuble.orchestrator.canvas_ports import validate_and_normalize_graph
 from boombuble.orchestrator.canvas_tasks import CanvasTaskService
 from boombuble.orchestrator.node_execution import (
@@ -101,6 +107,16 @@ def test_subtitle_and_timeline_documents_are_durable_and_ordered():
     assert "00:00:03,000 --> 00:00:06,000" in srt
     timeline = timeline_document(
         clips=["clip-1.mp4", "clip-2.mp4"],
+        clip_sources=[
+            {
+                "node_id": "clip-1",
+                "timeline_clip_edit": {
+                    "trim_start_sec": 0.5,
+                    "trim_end_sec": 2.5,
+                },
+            },
+            {"node_id": "clip-2"},
+        ],
         voice="voice.mp3",
         bgm="music.mp3",
         subtitle="copy.srt",
@@ -112,7 +128,11 @@ def test_subtitle_and_timeline_documents_are_durable_and_ordered():
     assert [item["uri"] for item in timeline["clips"]] == ["clip-1.mp4", "clip-2.mp4"]
     assert timeline["bgm"]["volume"] == 0.18
     assert timeline["subtitle"]["burned_in"] is True
-    assert timeline["version"] == 4
+    assert timeline["version"] == 5
+    assert timeline["clips"][0]["edit"] == {
+        "trim_start_sec": 0.5,
+        "trim_end_sec": 2.5,
+    }
     assert timeline["render"]["actual_engine"] == "ffmpeg"
 
 
@@ -123,11 +143,55 @@ def test_timeline_clip_order_is_applied_without_mutating_inputs():
     ]
     rendered = _ordered_timeline_clips(
         clips,
-        {"clip_order": ["missing", "source-b", "source-b", "source-a"]},
+        {
+            "clip_order": ["missing", "source-b", "source-b", "source-a"],
+            "clip_edits": {
+                "source-b": {"trim_start_sec": 0.4, "trim_end_sec": 1.6}
+            },
+            "excluded_clip_ids": ["source-a"],
+        },
     )
 
-    assert [item["node_id"] for item in rendered] == ["source-b", "source-a"]
+    assert [item["node_id"] for item in rendered] == ["source-b"]
+    assert rendered[0]["timeline_clip_edit"] == {
+        "trim_start_sec": 0.4,
+        "trim_end_sec": 1.6,
+    }
     assert [item["node_id"] for item in clips] == ["source-a", "source-b"]
+
+
+async def test_ffmpeg_timeline_clip_trim_is_precise(tmp_path):
+    ffmpeg = find_ffmpeg()
+    source = tmp_path / "source.mp4"
+    output = tmp_path / "trimmed.mp4"
+    code, _, error = await _run(
+        [
+            ffmpeg,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x180:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=3",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(source),
+        ],
+        label="test-trim-source",
+    )
+    assert code == 0, error[-300:]
+
+    await trim_video_clip(source, output, start_sec=0.6, end_sec=2.1)
+
+    duration = await probe_duration_sec(output)
+    assert duration is not None
+    assert duration == pytest.approx(1.5, abs=0.12)
 
 
 async def test_ffmpeg_timeline_renders_voice_bgm_and_subtitles(tmp_path):

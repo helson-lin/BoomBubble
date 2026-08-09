@@ -14,6 +14,10 @@ import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader";
 import { AutoTextarea } from "@/components/ui/auto-textarea";
 import { Button } from "@/components/ui/button";
 import {
+  CanvasTimelineEditor,
+  type TimelineEditorClip,
+} from "@/components/canvas/CanvasTimelineEditor";
+import {
   ReferenceStack,
   type ReferenceStackItem,
 } from "@/components/ui/reference-stack";
@@ -194,7 +198,7 @@ export function FreeNodeInspector({
   onAddReferences?: (files: File[]) => Promise<string[]>;
   onPreview?: (reference: ReferenceStackItem) => void;
   onRemoveReference?: (reference: ReferenceStackItem) => void;
-  onRun: (id: string) => void;
+  onRun: (id: string, patch?: Partial<FreeNode>) => void;
   onClose: () => void;
 }) {
   const referenceInputRef = useRef<HTMLInputElement>(null);
@@ -423,17 +427,27 @@ export function FreeNodeInspector({
       (item) => !(node.operationConfig?.clip_order || []).includes(item.id),
     ),
   ];
-
-  function moveTimelineClip(nodeId: string, delta: number) {
-    const order = orderedTimelineVideos.map((item) => item.id);
-    const index = order.indexOf(nodeId);
-    const nextIndex = index + delta;
-    if (index < 0 || nextIndex < 0 || nextIndex >= order.length) return;
-    [order[index], order[nextIndex]] = [order[nextIndex], order[index]];
-    onChange({
-      operationConfig: { ...node.operationConfig, clip_order: order },
-    });
-  }
+  const timelineEditorClips: TimelineEditorClip[] = orderedTimelineVideos.map(
+    (item) => {
+      const selectedVariant = item.variants?.find(
+        (variant) => variant.id === item.selectedVariantId,
+      );
+      return {
+        id: item.id,
+        title: item.title,
+        durationSec: item.durationSec,
+        url:
+          selectedVariant?.previewUrl ||
+          selectedVariant?.remoteUrl ||
+          (selectedVariant?.outputUri
+            ? mediaUriUrl(selectedVariant.outputUri)
+            : null) ||
+          item.previewUrl ||
+          item.remoteUrl ||
+          (item.outputUri ? mediaUriUrl(item.outputUri) : null),
+      };
+    },
+  );
 
   const imageResolutionOptions: SelectOption[] = [];
   {
@@ -773,13 +787,18 @@ export function FreeNodeInspector({
       onClick={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
       style={{ left: x, top: y, width }}
-      className="glass-deep absolute z-40 rounded-lg border border-white/12 shadow-2xl shadow-black/40"
+      className={cn(
+        "glass-deep absolute rounded-lg border border-white/12 shadow-2xl shadow-black/40",
+        node.kind === "timeline" ? "z-[80]" : "z-40",
+      )}
     >
-      <div
-        style={{ left: anchorX ?? width / 2 }}
-        className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
-        aria-hidden
-      />
+      {node.kind !== "timeline" && (
+        <div
+          style={{ left: anchorX ?? width / 2 }}
+          className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
+          aria-hidden
+        />
+      )}
 
       <fieldset
         disabled={node.locked}
@@ -839,77 +858,15 @@ export function FreeNodeInspector({
           </div>
         )}
         {node.kind === "timeline" && (
-          <div className="border-b border-white/6 px-3 py-2">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-[9px] font-medium text-foreground/75">
-                时间线轨道
-              </span>
-              <span className="text-[9px] text-muted-foreground">
-                {timelineVideos.length} 个视频片段
-              </span>
-            </div>
-            {orderedTimelineVideos.length ? (
-              <div className="space-y-1">
-                {orderedTimelineVideos.map((item, index) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center gap-2 rounded-md border border-white/8 bg-black/20 px-2 py-1.5"
-                  >
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary/12 text-[9px] tabular-nums text-primary">
-                      {index + 1}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[10px] text-foreground/85">
-                      {item.title}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={index === 0}
-                      onClick={() => moveTimelineClip(item.id, -1)}
-                      className="size-5 text-[11px] text-muted-foreground disabled:opacity-25"
-                      aria-label={`上移 ${item.title}`}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      disabled={index === orderedTimelineVideos.length - 1}
-                      onClick={() => moveTimelineClip(item.id, 1)}
-                      className="size-5 text-[11px] text-muted-foreground disabled:opacity-25"
-                      aria-label={`下移 ${item.title}`}
-                    >
-                      ↓
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="rounded-md border border-dashed border-white/10 px-2 py-2 text-[9px] text-muted-foreground">
-                连接视频节点后，可在这里调整片段顺序。
-              </p>
-            )}
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              {upstreamNodes
-                .filter(
-                  (item) =>
-                    !["video_asset", "gen_video", "timeline"].includes(
-                      item.kind,
-                    ),
-                )
-                .map((item) => (
-                  <span
-                    key={item.id}
-                    className="rounded-full bg-white/6 px-1.5 py-0.5 text-[8px] text-muted-foreground"
-                  >
-                    {item.kind === "subtitle"
-                      ? "字幕"
-                      : item.kind === "bgm"
-                        ? "BGM"
-                        : item.kind === "tts"
-                          ? "配音"
-                          : item.title}
-                  </span>
-                ))}
-            </div>
+          <div className="border-b border-white/6 p-3">
+            <CanvasTimelineEditor
+              clips={timelineEditorClips}
+              operationConfig={node.operationConfig}
+              onApply={(operationConfig) => onChange({ operationConfig })}
+              onApplyAndRun={(operationConfig) =>
+                onRun(node.id, { operationConfig })
+              }
+            />
           </div>
         )}
         {supportsReferences && (
@@ -1011,11 +968,9 @@ export function FreeNodeInspector({
               maxRows={7}
               className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
             />
-          ) : !isProcessingNode ? (
+          ) : !isProcessingNode && node.kind !== "timeline" ? (
             <div className="min-h-24 px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
-              {node.kind === "timeline"
-                ? "连接一个或多个视频，可继续连接配音、BGM 和字幕。运行后生成 MP4 成片与可追溯时间线工程。"
-                : node.kind === "bgm"
+              {node.kind === "bgm"
                   ? "连接一个音频节点，将其标记为背景音乐后接入时间线。"
                   : "连接上游素材后运行此节点。"}
             </div>
@@ -1084,7 +1039,7 @@ export function FreeNodeInspector({
         )}
       </div>
 
-      {node.kind !== "task" && (
+      {node.kind !== "task" && node.kind !== "timeline" && (
         <footer className="relative flex min-h-12 items-center gap-1.5 border-t border-white/6 px-2 py-1.5">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {(node.kind === "gen_image" || node.kind === "gen_video") && (
@@ -1309,7 +1264,7 @@ export function FreeNodeInspector({
               />
             )}
 
-            {(node.kind === "timeline" || node.kind === "bgm") && (
+            {node.kind === "bgm" && (
               <Select
                 value={String(node.operationConfig?.bgm_volume ?? 0.2)}
                 onChange={(value) =>

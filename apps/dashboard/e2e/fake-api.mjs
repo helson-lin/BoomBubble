@@ -13,6 +13,7 @@ const state = {
   tasks: [],
   createPayloads: [],
   enqueuePayloads: [],
+  enqueueGraphSnapshots: [],
   keyframePayloads: [],
   agentMessages: [],
   agentGraphSnapshots: [],
@@ -31,6 +32,7 @@ function resetState() {
   state.tasks = []
   state.createPayloads = []
   state.enqueuePayloads = []
+  state.enqueueGraphSnapshots = []
   state.keyframePayloads = []
   state.agentMessages = []
   state.agentGraphSnapshots = []
@@ -475,6 +477,7 @@ const server = http.createServer(async (request, response) => {
     if (path === `/api/v1/video-jobs/${jobId}/canvas-tasks` && request.method === "POST") {
       const body = await readJson(request)
       state.enqueuePayloads.push(body)
+      state.enqueueGraphSnapshots.push(JSON.parse(JSON.stringify(state.graph)))
       const task = {
         id: "00000000-0000-4000-8000-000000000003",
         source: "manual",
