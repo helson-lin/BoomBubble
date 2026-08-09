@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react"
 import {
   ArrowRight,
+  Bot,
   CircleAlert,
+  Clapperboard,
   Eye,
   EyeOff,
+  Layers3,
   Loader2,
   Lock,
   Sparkles,
@@ -14,9 +17,21 @@ import { getCurrentUser, login } from "@/lib/api"
 import { message } from "@/lib/message"
 
 const STUDIO_POINTS = [
-  { label: "自由画布", detail: "节点直接创建与运行" },
-  { label: "图片 · 视频", detail: "统一工作区交付" },
-  { label: "Agent 可选", detail: "需要时再协作" },
+  {
+    Icon: Layers3,
+    label: "自由画布",
+    detail: "空白项目即可添加、连接并运行节点",
+  },
+  {
+    Icon: Clapperboard,
+    label: "图片与视频",
+    detail: "参考、生成、预览在同一工作室完成",
+  },
+  {
+    Icon: Bot,
+    label: "Agent 可选",
+    detail: "需要时协作编排；从不阻断手动创作",
+  },
 ] as const
 
 export function LoginPage() {
@@ -58,30 +73,35 @@ export function LoginPage() {
       <div className="auth-shell glass-deep">
         <section className="auth-intro" aria-labelledby="auth-intro-title">
           <div className="auth-intro-glow" aria-hidden />
+
           <div className="auth-brand" aria-label="BoomBuble">
             <span className="auth-mark" aria-hidden>
-              <Sparkles size={17} strokeWidth={2.1} />
+              <Sparkles size={16} strokeWidth={2.1} />
             </span>
-            <span className="auth-brand-name">BoomBuble</span>
+            <div className="auth-brand-text">
+              <span className="auth-brand-name">BoomBuble</span>
+              <span className="auth-brand-tag">AI 创作工作室</span>
+            </div>
           </div>
 
           <div className="auth-intro-copy">
-            <h2 id="auth-intro-title">
-              关灯
-              <br />
-              继续创作。
-            </h2>
+            <h2 id="auth-intro-title">关灯，继续创作</h2>
             <p>
-              图片、视频与节点在同一工作室。需要时再让 Agent
-              协助——从不以对话为门槛。
+              画布、节点与资产在同一工作区。Agent
+              是可选助手，不是进入创作的前置条件。
             </p>
           </div>
 
           <ul className="auth-points" aria-label="产品能力">
-            {STUDIO_POINTS.map((item) => (
-              <li key={item.label}>
-                <span className="auth-point-label">{item.label}</span>
-                <span className="auth-point-detail">{item.detail}</span>
+            {STUDIO_POINTS.map(({ Icon, label, detail }) => (
+              <li key={label}>
+                <span className="auth-point-icon" aria-hidden>
+                  <Icon size={15} strokeWidth={1.9} />
+                </span>
+                <span className="auth-point-body">
+                  <span className="auth-point-label">{label}</span>
+                  <span className="auth-point-detail">{detail}</span>
+                </span>
               </li>
             ))}
           </ul>
@@ -89,8 +109,8 @@ export function LoginPage() {
 
         <section className="auth-panel" aria-labelledby="auth-title">
           <div className="auth-heading">
-            <h1 id="auth-title">登录工作区</h1>
-            <p>使用账号进入项目、资产与画布。</p>
+            <h1 id="auth-title">登录</h1>
+            <p>进入项目、资产与画布工作区。</p>
           </div>
 
           <form onSubmit={submit} className="auth-form" noValidate>
@@ -167,7 +187,11 @@ export function LoginPage() {
               ) : (
                 <>
                   <span>进入工作区</span>
-                  <ArrowRight className="auth-submit-arrow" size={16} aria-hidden />
+                  <ArrowRight
+                    className="auth-submit-arrow"
+                    size={16}
+                    aria-hidden
+                  />
                 </>
               )}
             </button>
@@ -177,7 +201,7 @@ export function LoginPage() {
             <span className="auth-footnote-icon" aria-hidden>
               <Lock size={12} strokeWidth={2.2} />
             </span>
-            <p>会话以安全 Cookie 保存在本机，关闭浏览器后需重新登录。</p>
+            <p>会话以安全 Cookie 保存在本机。</p>
           </div>
         </section>
       </div>
