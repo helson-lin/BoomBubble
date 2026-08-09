@@ -22,6 +22,7 @@ def test_catalog_has_defaults():
         "volcengine",
         "tencent",
         "newapi",
+        "apimart",
         "minimax",
         "deepseek",
         "openai_compatible",
@@ -108,6 +109,55 @@ def test_llm_catalog_exposes_and_validates_managed_model_choices(monkeypatch):
         validate_llm_selection("newapi", "not-configured")
     with pytest.raises(ValueError, match="必须同时选择"):
         validate_llm_selection("newapi", None)
+
+
+def test_apimart_channels_publish_configured_text_image_and_video_models(monkeypatch):
+    for capability, default_model, models in (
+        ("llm", "gpt-5", ["gpt-5", "claude-sonnet-4-6"]),
+        ("image", "gpt-image-2", ["gpt-image-2"]),
+        (
+            "video",
+            "doubao-seedance-2.0",
+            ["doubao-seedance-2.0", "MiniMax-Hailuo-2.3-Fast"],
+        ),
+    ):
+        monkeypatch.setitem(
+            provider_config._OVERRIDES,
+            ("apimart", capability),
+            {
+                "provider": "apimart",
+                "capability": capability,
+                "enabled": True,
+                "is_default": False,
+                "version": 1,
+                "api_key": "apimart-key",
+                "base_url": "https://api.apimart.ai/v1",
+                "default_model": default_model,
+                "models": models,
+                "config": {},
+                "last_test_status": "success",
+            },
+        )
+
+    assert next(item for item in list_llm_channels() if item["id"] == "apimart")[
+        "models"
+    ] == ["gpt-5", "claude-sonnet-4-6"]
+    assert any(
+        item["provider"] == "apimart" and item["id"] == "gpt-image-2"
+        for item in list_image_models()
+    )
+    video = next(
+        item
+        for item in list_video_models()
+        if item["provider"] == "apimart"
+        and item["id"] == "MiniMax-Hailuo-2.3-Fast"
+    )
+    assert video["resolution_duration_options"] == {
+        "768p": [6, 10],
+        "1080p": [6],
+    }
+    assert any(item["id"] == "apimart" for item in list_image_channels())
+    assert any(item["id"] == "apimart" for item in list_video_channels())
 
 
 def test_resolve_image_model_from_brief():

@@ -58,6 +58,12 @@ MEDIA_CHANNELS: dict[str, dict[str, dict[str, Any]]] = {
             "protocol": "openai_compatible",
             "capabilities": ["text_to_image", "reference_images"],
         },
+        "apimart": {
+            "id": "apimart",
+            "label": "APIMart",
+            "protocol": "apimart_async",
+            "capabilities": ["text_to_image", "image_to_image", "reference_images"],
+        },
     },
     "video": {
         "volcengine": {
@@ -71,6 +77,12 @@ MEDIA_CHANNELS: dict[str, dict[str, dict[str, Any]]] = {
             "label": "MiniMax",
             "protocol": "minimax_native",
             "capabilities": ["image_to_video", "first_frame"],
+        },
+        "apimart": {
+            "id": "apimart",
+            "label": "APIMart",
+            "protocol": "apimart_async",
+            "capabilities": ["text_to_video", "image_to_video", "reference_images"],
         },
         "tencent": {
             "id": "tencent",
@@ -107,6 +119,13 @@ LLM_CHANNELS: list[dict[str, Any]] = [
         "protocol": "openai_compatible",
         "capabilities": ["text", "vision"],
         "model_env": "NEWAPI_LLM_MODEL",
+    },
+    {
+        "id": "apimart",
+        "label": "APIMart",
+        "protocol": "openai_compatible",
+        "capabilities": ["text", "vision"],
+        "model_env": "APIMART_LLM_MODEL",
     },
     {
         "id": "minimax",
@@ -412,6 +431,90 @@ MINIMAX_VIDEO_MODELS: list[dict[str, Any]] = [
 ]
 
 
+APIMART_VIDEO_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "doubao-seedance-2.0",
+        "label": "APIMart Seedance 2.0",
+        "family": "seedance",
+        "tier": "quality",
+        "best_for": "APIMart 多模态参考与有声视频",
+        "provider": "apimart",
+        "duration_min": 5,
+        "duration_max": 15,
+        "duration_options": list(range(5, 16)),
+        "default_duration": 5,
+        "resolutions": ["480p", "720p", "1080p", "4k"],
+        "default_resolution": "720p",
+        "resolution_duration_options": _duration_map(
+            ["480p", "720p", "1080p", "4k"], list(range(5, 16))
+        ),
+        "aspect_ratios": [*COMMON_VIDEO_ASPECT_RATIOS, "adaptive"],
+        "modes": ["first_frame", "last_frame", "reference"],
+        "supports_reference_images": True,
+        "max_reference_images": 9,
+    },
+    {
+        "id": "doubao-seedance-2.0-fast",
+        "label": "APIMart Seedance 2.0 Fast",
+        "family": "seedance",
+        "tier": "fast",
+        "best_for": "APIMart 快速有声视频",
+        "provider": "apimart",
+        "duration_min": 5,
+        "duration_max": 15,
+        "duration_options": list(range(5, 16)),
+        "default_duration": 5,
+        "resolutions": ["480p", "720p"],
+        "default_resolution": "720p",
+        "resolution_duration_options": _duration_map(
+            ["480p", "720p"], list(range(5, 16))
+        ),
+        "aspect_ratios": [*COMMON_VIDEO_ASPECT_RATIOS, "adaptive"],
+        "modes": ["first_frame", "last_frame", "reference"],
+        "supports_reference_images": True,
+        "max_reference_images": 9,
+    },
+    {
+        "id": "MiniMax-Hailuo-2.3",
+        "label": "APIMart MiniMax Hailuo 2.3",
+        "family": "hailuo",
+        "tier": "quality",
+        "best_for": "APIMart 高质量图生视频",
+        "provider": "apimart",
+        "duration_min": 6,
+        "duration_max": 10,
+        "duration_options": [6, 10],
+        "default_duration": 6,
+        "resolutions": ["768p", "1080p"],
+        "default_resolution": "768p",
+        "resolution_duration_options": {"768p": [6, 10], "1080p": [6]},
+        "aspect_ratios": [],
+        "modes": ["first_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
+    },
+    {
+        "id": "MiniMax-Hailuo-2.3-Fast",
+        "label": "APIMart MiniMax Hailuo 2.3 Fast",
+        "family": "hailuo",
+        "tier": "fast",
+        "best_for": "APIMart 快速图生视频",
+        "provider": "apimart",
+        "duration_min": 6,
+        "duration_max": 10,
+        "duration_options": [6, 10],
+        "default_duration": 6,
+        "resolutions": ["768p", "1080p"],
+        "default_resolution": "768p",
+        "resolution_duration_options": {"768p": [6, 10], "1080p": [6]},
+        "aspect_ratios": [],
+        "modes": ["first_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
+    },
+]
+
+
 def get_video_model_spec(
     model_id: str | None, provider: str | None = None
 ) -> dict[str, Any] | None:
@@ -419,7 +522,12 @@ def get_video_model_spec(
 
     model = str(model_id or "").strip()
     selected_provider = str(provider or "").strip().lower()
-    catalogs = [*VIDEO_MODELS, *TENCENT_VIDEO_MODELS, *MINIMAX_VIDEO_MODELS]
+    catalogs = [
+        *VIDEO_MODELS,
+        *TENCENT_VIDEO_MODELS,
+        *MINIMAX_VIDEO_MODELS,
+        *APIMART_VIDEO_MODELS,
+    ]
     return next(
         (
             dict(item)
@@ -539,6 +647,12 @@ def list_image_models() -> list[dict[str, Any]]:
         ),
         ("minimax", s.minimax_image_model, "MiniMax Image", "MiniMax 原生生图"),
         ("newapi", s.newapi_image_model, s.newapi_image_model, "NewAPI 图片生成兼容端点"),
+        (
+            "apimart",
+            s.apimart_image_model,
+            "APIMart Image",
+            "APIMart 异步图片生成",
+        ),
     ):
         model = effective_config(provider, "image").get("default_model") or fallback_model
         if (
@@ -564,9 +678,11 @@ def list_image_models() -> list[dict[str, Any]]:
                     "is_default": provider == default_provider and model == default,
                     "supports_reference_images": spec.get(
                         "supports_reference_images",
-                        provider in {"volcengine", "tencent", "newapi"},
+                        provider in {"volcengine", "tencent", "newapi", "apimart"},
                     ),
-                    "max_reference_images": spec.get("max_reference_images", 1),
+                    "max_reference_images": spec.get(
+                        "max_reference_images", 9 if provider == "apimart" else 1
+                    ),
                 }
             )
         configured = effective_config(provider, "image")
@@ -598,9 +714,11 @@ def list_image_models() -> list[dict[str, Any]]:
                         ),
                         "supports_reference_images": spec.get(
                             "supports_reference_images",
-                            provider in {"volcengine", "tencent", "newapi"},
+                            provider in {"volcengine", "tencent", "newapi", "apimart"},
                         ),
-                        "max_reference_images": spec.get("max_reference_images", 1),
+                        "max_reference_images": spec.get(
+                            "max_reference_images", 9 if provider == "apimart" else 1
+                        ),
                     }
                 )
     volc_config = effective_config("volcengine", "image")
@@ -790,6 +908,35 @@ def list_video_models() -> list[dict[str, Any]]:
                     "modes": spec.get("modes", ["first_frame"]),
                     "supports_reference_images": True,
                     "max_reference_images": spec.get("max_reference_images", 1),
+                }
+            )
+    apimart_config = effective_config("apimart", "video")
+    if _channel_configured("apimart", kind="video"):
+        apimart_models = list(apimart_config.get("models") or [])
+        if (
+            apimart_config.get("default_model")
+            and apimart_config["default_model"] not in apimart_models
+        ):
+            apimart_models.insert(0, apimart_config["default_model"])
+        for model in apimart_models:
+            spec = next(
+                (item for item in APIMART_VIDEO_MODELS if item["id"] == model),
+                {},
+            )
+            out.append(
+                {
+                    **spec,
+                    "id": model,
+                    "label": spec.get("label") or model,
+                    "family": spec.get("family") or "custom",
+                    "tier": spec.get("tier") or "channel",
+                    "best_for": spec.get("best_for") or "APIMart 管理员配置",
+                    "provider": "apimart",
+                    "is_default": default_provider == "apimart" and model == default,
+                    "supports_reference_images": spec.get(
+                        "supports_reference_images", True
+                    ),
+                    "max_reference_images": spec.get("max_reference_images", 9),
                 }
             )
     volc_config = effective_config("volcengine", "video")

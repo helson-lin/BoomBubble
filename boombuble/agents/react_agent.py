@@ -148,7 +148,7 @@ canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video
 - video_model_capabilities 是当前可执行视频模型的官方参数约束。创建/更新 gen_video 时，model、video_resolution、duration_sec、aspect_ratio、video_mode 必须使用所选模型允许的组合；不要猜测或沿用其他模型的默认值。
 - 一个 gen_video 节点只生成一个模型允许时长的视频片段。用户要求的总时长超过所选模型单段上限时，必须拆成多个 gen_video 节点并连接到 timeline 节点合成；例如 60 秒目标应按分镜拆成多个合法片段，绝不能把 duration_sec=60 写进单个生视频节点。
 - 画风一致性是 Agent 生成图片/视频时的可选增强：用户明确指定画风时，保存为 styleLock 并让后续媒体节点沿用；用户未指定时只提示“可选设置画风”，继续执行，不得等待确认或阻断生成。用户手动运行的自由节点不经过这个提示。
-- 模型渠道是可选的执行配置：火山方舟、腾讯混元、NewAPI、MiniMax、DeepSeek 都可作为 LLM 多模态渠道；未指定时使用服务端默认渠道。不要把腾讯云 TTS 的 provider 当成混元模型渠道。
+- 模型渠道是可选的执行配置：火山方舟、腾讯混元、NewAPI、APIMart、MiniMax、DeepSeek 都可作为 LLM 多模态渠道；未指定时使用服务端默认渠道。不要把腾讯云 TTS 的 provider 当成混元模型渠道。
 - 按依赖顺序执行：文本（可选）→ 生图 → 生视频/配音；每步执行后查询结果，失败则修正节点配置后重试。
 - 若 query_guard.repeated >= 2，禁止再次调用完全相同的 canvas_query；应根据当前画布和用户目标选择下一个未完成节点、修正失败节点，或仅在确实满足用户目标后回复。重复查询被抑制时不能把任务判定为完成。
 - 生成类结果必须通过 canvas_run_node 写回被执行的同一个节点。

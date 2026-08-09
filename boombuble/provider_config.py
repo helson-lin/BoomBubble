@@ -25,15 +25,18 @@ PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"provider": "volcengine", "label": "火山方舟", "capability": "llm"},
     {"provider": "tencent", "label": "腾讯混元", "capability": "llm"},
     {"provider": "newapi", "label": "NewAPI", "capability": "llm"},
+    {"provider": "apimart", "label": "APIMart", "capability": "llm"},
     {"provider": "minimax", "label": "MiniMax", "capability": "llm"},
     {"provider": "deepseek", "label": "DeepSeek", "capability": "llm"},
     {"provider": "volcengine", "label": "火山方舟", "capability": "image"},
     {"provider": "tencent", "label": "腾讯混元", "capability": "image"},
     {"provider": "minimax", "label": "MiniMax", "capability": "image"},
     {"provider": "newapi", "label": "NewAPI", "capability": "image"},
+    {"provider": "apimart", "label": "APIMart", "capability": "image"},
     {"provider": "volcengine", "label": "火山方舟", "capability": "video"},
     {"provider": "tencent", "label": "腾讯云", "capability": "video"},
     {"provider": "minimax", "label": "MiniMax", "capability": "video"},
+    {"provider": "apimart", "label": "APIMart", "capability": "video"},
     {"provider": "tencent", "label": "腾讯云", "capability": "tts"},
     {"provider": "runninghub", "label": "RunningHub", "capability": "processing"},
 )
@@ -101,6 +104,7 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             ),
             "minimax": (s.minimax_llm_base_url, s.minimax_llm_api_key, s.minimax_image_model),
             "newapi": (s.newapi_llm_base_url, s.newapi_llm_api_key, s.newapi_image_model),
+            "apimart": (s.apimart_base_url, s.apimart_api_key, s.apimart_image_model),
         }
         base, key, model = values.get(provider, ("", "", ""))
         if provider == "tencent":
@@ -144,6 +148,7 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             ),
             "minimax": (s.minimax_llm_base_url, s.minimax_llm_api_key, s.minimax_video_model),
             "tencent": (s.tencent_video_base_url, "", s.tencent_video_model),
+            "apimart": (s.apimart_base_url, s.apimart_api_key, s.apimart_video_model),
         }
         base, key, model = values.get(provider, ("", "", ""))
         if provider == "tencent":

@@ -202,7 +202,7 @@ class VolcAssetAgent(BaseAgent):
     async def run(self, ctx: AgentContext) -> AgentResult:
         settings = get_settings()
         image_provider = get_default_provider("image", settings.image_provider)
-        if image_provider not in {"volcengine", "minimax", "newapi"}:
+        if image_provider not in {"volcengine", "minimax", "newapi", "apimart"}:
             return AgentResult(
                 success=False,
                 error=f"image_provider={image_provider} not supported in asset pipeline",

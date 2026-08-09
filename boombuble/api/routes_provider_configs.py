@@ -320,6 +320,9 @@ def _model_matches_capability(model_id: str, capability: str) -> bool:
         "flux",
         "ideogram",
         "stable-diffusion",
+        "nano-banana",
+        "midjourney",
+        "grok-imagine",
         "t2i",
         "i2i",
     )
@@ -337,7 +340,9 @@ def _model_matches_capability(model_id: str, capability: str) -> bool:
         "flf2v",
     )
     if capability == "image":
-        return any(marker in normalized for marker in image_markers)
+        return any(marker in normalized for marker in image_markers) and not any(
+            marker in normalized for marker in video_markers
+        )
     if capability == "video":
         return any(marker in normalized for marker in video_markers)
     if capability == "llm":

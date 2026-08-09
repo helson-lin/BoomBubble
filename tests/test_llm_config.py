@@ -87,6 +87,27 @@ def test_newapi_custom_endpoint_and_client(monkeypatch):
     get_llm_client.cache_clear()
 
 
+def test_apimart_shared_endpoint_and_llm_client(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "apimart")
+    monkeypatch.setenv("APIMART_API_KEY", "apimart-key")
+    monkeypatch.setenv("APIMART_BASE_URL", "https://api.apimart.ai/v1/")
+    monkeypatch.setenv("APIMART_LLM_MODEL", "gpt-5")
+
+    get_settings.cache_clear()
+    get_llm_client.cache_clear()
+    settings = Settings(_env_file=None)
+    assert settings.resolved_llm() == (
+        "https://api.apimart.ai/v1",
+        "apimart-key",
+        "gpt-5",
+    )
+    client = get_llm_client()
+    assert client.provider == "apimart"
+    assert client.base_url == "https://api.apimart.ai/v1"
+    get_llm_client.cache_clear()
+    get_settings.cache_clear()
+
+
 def test_openai_compatible_client_keeps_multimodal_message_shape():
     from boombuble.llm.openai_compatible import OpenAICompatibleClient
 
@@ -105,3 +126,17 @@ def test_openai_compatible_client_keeps_multimodal_message_shape():
     )
     assert message.content[1]["type"] == "image_url"
     assert client.provider == "tencent"
+
+
+def test_apimart_completion_envelope_is_unwrapped():
+    from boombuble.llm.openai_compatible import _normalize_completion_payload
+
+    completion = {
+        "choices": [
+            {"message": {"role": "assistant", "content": "连接成功"}}
+        ],
+        "model": "gpt-5",
+    }
+    assert _normalize_completion_payload(
+        {"code": 200, "data": completion}, ""
+    ) == completion

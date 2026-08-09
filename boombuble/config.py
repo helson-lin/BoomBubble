@@ -94,6 +94,7 @@ class Settings(BaseSettings):
         "volcengine",
         "tencent",
         "newapi",
+        "apimart",
         "minimax",
         "deepseek",
         "openai_compatible",
@@ -150,6 +151,14 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("NEWAPI_LLM_MODEL", "NEWAPI_MODEL"),
     )
+
+    # APIMart exposes OpenAI-compatible chat plus unified asynchronous image
+    # and video generation endpoints under the same API key.
+    apimart_api_key: str = ""
+    apimart_base_url: str = "https://api.apimart.ai/v1"
+    apimart_llm_model: str = "gpt-5"
+    apimart_image_model: str = "gpt-image-2"
+    apimart_video_model: str = "doubao-seedance-2.0"
 
     # MiniMax OpenAI-compatible 多模态 Chat Completions endpoint。
     minimax_llm_api_key: str = Field(
@@ -212,8 +221,12 @@ class Settings(BaseSettings):
     # API Key 默认复用 VOLC_LLM_API_KEY / VOLC_ARK_API_KEY
     volc_ark_api_key: str = ""
     volc_ark_base_url: str = DEFAULT_VOLC_LLM_BASE_URL
-    image_provider: Literal["volcengine", "tencent", "newapi", "minimax", "demo"] = "volcengine"
-    video_provider: Literal["volcengine", "tencent", "minimax", "demo"] = "volcengine"
+    image_provider: Literal[
+        "volcengine", "tencent", "newapi", "apimart", "minimax", "demo"
+    ] = "volcengine"
+    video_provider: Literal[
+        "volcengine", "tencent", "apimart", "minimax", "demo"
+    ] = "volcengine"
     # Seedream 5.0 lite 控制台显示名 Doubao-Seedream-5.0-lite
     volc_image_model: str = "doubao-seedream-5-0-lite-260128"
     # 控制台显示名 Doubao-Seedance-2.0-mini
@@ -321,6 +334,10 @@ class Settings(BaseSettings):
             base_url = self.newapi_llm_base_url or self.llm_base_url
             api_key = self.newapi_llm_api_key or self.llm_api_key
             model = self.newapi_llm_model or self.llm_model
+        elif selected == "apimart":
+            base_url = self.apimart_base_url
+            api_key = self.apimart_api_key
+            model = self.apimart_llm_model
         elif selected == "minimax":
             base_url = self.minimax_llm_base_url or self.llm_base_url
             api_key = self.minimax_llm_api_key or self.llm_api_key

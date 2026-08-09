@@ -76,6 +76,12 @@ def _normalize_completion_payload(data: Any, raw_text: str) -> dict[str, Any]:
     """Accept standard JSON completion or SSE stream body."""
     if isinstance(data, dict) and data.get("choices") is not None:
         return data
+    # APIMart keeps the OpenAI completion object inside a success envelope.
+    # Unwrap only when the nested value is itself completion-shaped so other
+    # OpenAI-compatible gateways keep their existing behavior.
+    nested = data.get("data") if isinstance(data, dict) else None
+    if isinstance(nested, dict) and nested.get("choices") is not None:
+        return nested
 
     text = ""
     if isinstance(data, dict) and "raw_text" in data:

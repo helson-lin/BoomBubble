@@ -28,7 +28,7 @@ class CreateVideoJobRequest(BaseModel):
     # Optional per-project LLM channel/model override for Agent turns.
     llm_provider: str | None = Field(
         default=None,
-        pattern="^(volcengine|tencent|newapi|minimax|deepseek|openai_compatible)$",
+        pattern="^(volcengine|tencent|newapi|apimart|minimax|deepseek|openai_compatible)$",
     )
     llm_model: str | None = None
     variant_count: int = Field(default=3, ge=1, le=5)
@@ -52,7 +52,7 @@ class AgentMessageRequest(BaseModel):
     session_id: str | None = None
     llm_provider: str | None = Field(
         default=None,
-        pattern="^(volcengine|tencent|newapi|minimax|deepseek|openai_compatible)$",
+        pattern="^(volcengine|tencent|newapi|apimart|minimax|deepseek|openai_compatible)$",
     )
     llm_model: str | None = Field(default=None, min_length=1, max_length=240)
     reference_images: list[str] = Field(default_factory=list, max_length=9)
@@ -124,7 +124,7 @@ class FreeNodeRunRequest(BaseModel):
     # material-processing nodes.
     model_provider: str | None = Field(
         default=None,
-        pattern="^(volcengine|tencent|minimax|newapi)$",
+        pattern="^(volcengine|tencent|minimax|newapi|apimart)$",
     )
     duration_sec: int | None = Field(default=None, ge=4, le=15)
     # e.g. "9:16" | "16:9" | "1:1" — maps to image size / video ratio
@@ -218,7 +218,7 @@ class FreeGraphNodeIn(BaseModel):
     model: str | None = None
     model_provider: str | None = Field(
         default=None,
-        pattern="^(volcengine|tencent|minimax|newapi)$",
+        pattern="^(volcengine|tencent|minimax|newapi|apimart)$",
     )
     aspect_ratio: str | None = None
     image_size: str | None = None

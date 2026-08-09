@@ -33,13 +33,14 @@ def get_llm_client(provider: str | None = None) -> LLMClient:
         has_key=bool(api_key),
     )
 
-    # 火山方舟、腾讯混元、NewAPI、MiniMax、DeepSeek currently all expose
+    # 火山方舟、腾讯混元、NewAPI、APIMart、MiniMax、DeepSeek currently all expose
     # the same Chat Completions contract. The client also preserves structured
     # multimodal content parts for vision-capable models.
     if selected_provider in (
         "volcengine",
         "tencent",
         "newapi",
+        "apimart",
         "minimax",
         "deepseek",
         "openai_compatible",

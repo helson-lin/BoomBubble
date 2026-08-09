@@ -270,7 +270,7 @@ class VolcRenderAgent(BaseAgent):
     async def run(self, ctx: AgentContext) -> AgentResult:
         settings = get_settings()
         video_provider = get_default_provider("video", settings.video_provider)
-        if video_provider not in {"volcengine", "minimax"}:
+        if video_provider not in {"volcengine", "minimax", "apimart"}:
             return AgentResult(
                 success=False,
                 error=f"video_provider={video_provider} not supported",

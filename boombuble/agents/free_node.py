@@ -268,6 +268,8 @@ async def run_gen_image(
         model = settings.minimax_image_model
     elif provider == "newapi" and not image_model:
         model = settings.newapi_image_model
+    elif provider == "apimart" and not image_model:
+        model = settings.apimart_image_model
     elif provider == "tencent" and not image_model:
         model = settings.tencent_image_model
     else:
@@ -287,7 +289,8 @@ async def run_gen_image(
     if parents:
         # Use data URI of first parent(s)
         refs: list[str] = []
-        for data, public in parents[:4]:
+        reference_limit = 9 if provider == "apimart" else 4
+        for data, public in parents[:reference_limit]:
             if public:
                 refs.append(public)
             else:
@@ -432,6 +435,8 @@ async def run_gen_video(
     provider = (video_provider or "").strip().lower() or None
     if provider == "minimax" and not video_model:
         model = settings.minimax_video_model
+    elif provider == "apimart" and not video_model:
+        model = settings.apimart_video_model
     elif provider == "tencent" and not video_model:
         model = settings.tencent_video_model
     else:

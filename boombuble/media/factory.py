@@ -6,6 +6,7 @@ from functools import lru_cache
 
 from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
+from boombuble.media.apimart import APIMartClient
 from boombuble.media.minimax import MiniMaxClient
 from boombuble.media.tencent_image import (
     TencentAiartImageClient,
@@ -133,6 +134,23 @@ def get_image_client(provider: str | None = None, model: str | None = None):
             model=configured.get("default_model") or s.newapi_image_model,
             timeout_sec=s.volc_image_timeout_sec,
         )
+    if selected == "apimart":
+        selected_model = model or configured.get("default_model") or s.apimart_image_model
+        log.info(
+            "image_client_init",
+            provider=selected,
+            model=selected_model,
+            has_key=bool(configured.get("api_key") or s.apimart_api_key),
+        )
+        return APIMartClient(
+            api_key=configured.get("api_key") or s.apimart_api_key,
+            base_url=configured.get("base_url") or s.apimart_base_url,
+            image_model=selected_model,
+            video_model=s.apimart_video_model,
+            timeout_sec=s.volc_image_timeout_sec,
+            poll_interval_sec=s.volc_video_poll_interval_sec,
+            poll_timeout_sec=s.volc_video_poll_timeout_sec,
+        )
     if selected not in ("volcengine", "demo"):
         raise ValueError(f"unsupported image provider: {selected}")
     key, base = _ark_key_and_base("image")
@@ -186,6 +204,23 @@ def get_video_client(provider: str | None = None):
             base_url=configured.get("base_url") or s.minimax_llm_base_url,
             image_model=s.minimax_image_model,
             video_model=configured.get("default_model") or s.minimax_video_model,
+            timeout_sec=s.volc_video_timeout_sec,
+            poll_interval_sec=s.volc_video_poll_interval_sec,
+            poll_timeout_sec=s.volc_video_poll_timeout_sec,
+        )
+    if selected == "apimart":
+        selected_model = configured.get("default_model") or s.apimart_video_model
+        log.info(
+            "video_client_init",
+            provider=selected,
+            model=selected_model,
+            has_key=bool(configured.get("api_key") or s.apimart_api_key),
+        )
+        return APIMartClient(
+            api_key=configured.get("api_key") or s.apimart_api_key,
+            base_url=configured.get("base_url") or s.apimart_base_url,
+            image_model=s.apimart_image_model,
+            video_model=selected_model,
             timeout_sec=s.volc_video_timeout_sec,
             poll_interval_sec=s.volc_video_poll_interval_sec,
             poll_timeout_sec=s.volc_video_poll_timeout_sec,
