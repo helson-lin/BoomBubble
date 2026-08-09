@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
+  Check,
   ExternalLink,
   Film,
   FolderOpen,
@@ -468,7 +469,8 @@ function AssetCard({
       className={cn(
         "group flex flex-col overflow-hidden rounded-lg transition",
         "glass-soft hover:border-primary/40",
-        selected && "border-primary/70 ring-2 ring-primary/40",
+        selected &&
+          "border-primary ring-2 ring-primary ring-offset-2 ring-offset-background shadow-[0_10px_28px_oklch(0_0_0/0.45)]",
       )}
     >
       <div className="relative aspect-square overflow-hidden bg-black/50">
@@ -513,6 +515,13 @@ function AssetCard({
           />
         )}
 
+        {selected && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[5] rounded-[7px] border-2 border-primary bg-primary/10 shadow-[inset_0_0_0_1px_oklch(0_0_0/0.35)]"
+          />
+        )}
+
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/75 to-transparent" />
 
         <div className="absolute left-1.5 top-1.5">
@@ -531,8 +540,17 @@ function AssetCard({
           </Badge>
         </div>
 
-        <span className="absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-full bg-black/50 text-white opacity-0 backdrop-blur transition group-hover:opacity-100">
-          {isVideo ? (
+        <span
+          className={cn(
+            "absolute right-1.5 top-1.5 z-10 flex size-6 items-center justify-center rounded-full backdrop-blur transition",
+            selected
+              ? "bg-primary text-primary-foreground shadow-[0_2px_8px_oklch(0_0_0/0.45)]"
+              : "bg-black/50 text-white opacity-0 group-hover:opacity-100",
+          )}
+        >
+          {selected ? (
+            <Check className="size-3.5" strokeWidth={3} />
+          ) : isVideo ? (
             <Maximize className="size-3" />
           ) : (
             <ZoomIn className="size-3" />
