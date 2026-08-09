@@ -770,21 +770,6 @@ export function FreeNodeInspector({
         className={cn(node.locked && "opacity-65")}
       >
 
-      {/* Custom node name — distinguish nodes by role / card label */}
-      <div className="border-b border-white/6 px-3 py-2">
-        <label className="mb-1 block text-[9px] text-muted-foreground">
-          节点名称
-        </label>
-        <input
-          type="text"
-          value={node.title}
-          onChange={(event) => onChange({ title: event.target.value })}
-          placeholder="自定义名称（如角色名、镜头描述）"
-          aria-label="节点名称"
-          className="w-full rounded-md border border-white/10 bg-black/25 px-2 py-1 text-[11px] text-foreground outline-none transition placeholder:text-muted-foreground/60 focus:border-primary/50 focus:bg-black/40"
-        />
-      </div>
-
       <div className="min-h-0">
         {(node.kind === "gen_image" || node.kind === "gen_video") && (
           <div className="border-b border-white/6 px-3 py-2">

@@ -47,6 +47,14 @@ function renderInspector(node: Partial<CanvasP0Node>) {
 }
 
 describe("FreeNodeInspector processing providers", () => {
+  it("keeps node title editing on the canvas card only", () => {
+    const html = renderInspector({ title: "商品主图" })
+
+    expect(html).toContain("商品主图 配置")
+    expect(html).not.toContain("节点名称")
+    expect(html).not.toContain("自定义名称")
+  })
+
   it("shows local-only outpaint fill parameters for local processing", () => {
     const html = renderInspector({
       provider: "local",
