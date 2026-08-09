@@ -82,6 +82,7 @@ export function AssetsPanel({
   onRefresh,
   onOpenProject,
   onDelete,
+  onDeleteMany,
 }: {
   assets: AssetItem[]
   total: number
@@ -91,10 +92,12 @@ export function AssetsPanel({
   onRefresh: () => void
   onOpenProject?: (jobId: string) => void
   onDelete: (assetId: string) => Promise<void>
+  onDeleteMany: (assetIds: string[]) => Promise<void>
 }) {
   const [filter, setFilter] = useState<Filter>("all")
   const [preview, setPreview] = useState<AssetItem | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<AssetItem | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [deleteTargets, setDeleteTargets] = useState<AssetItem[]>([])
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [cols, setCols] = useState<(typeof COL_OPTIONS)[number]>(() => {
@@ -124,14 +127,55 @@ export function AssetsPanel({
   }, [assets, filter])
 
   const assetTotal = Math.max(total, assets.length)
+  const selectableFiltered = filtered.filter((asset) => Boolean(asset.id))
+  const allFilteredSelected =
+    selectableFiltered.length > 0 &&
+    selectableFiltered.every((asset) => selectedIds.has(asset.id!))
+
+  useEffect(() => {
+    const availableIds = new Set(
+      assets.flatMap((asset) => (asset.id ? [asset.id] : [])),
+    )
+    setSelectedIds((current) => {
+      const next = new Set([...current].filter((id) => availableIds.has(id)))
+      return next.size === current.size ? current : next
+    })
+  }, [assets])
+
+  function toggleSelected(assetId: string) {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(assetId)) next.delete(assetId)
+      else next.add(assetId)
+      return next
+    })
+  }
+
+  function toggleAllFiltered() {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      selectableFiltered.forEach((asset) => {
+        if (allFilteredSelected) next.delete(asset.id!)
+        else next.add(asset.id!)
+      })
+      return next
+    })
+  }
 
   async function confirmDelete() {
-    if (!deleteTarget?.id || deleting) return
+    const ids = deleteTargets.flatMap((asset) => (asset.id ? [asset.id] : []))
+    if (ids.length === 0 || deleting) return
     setDeleting(true)
     setDeleteError(null)
     try {
-      await onDelete(deleteTarget.id)
-      setDeleteTarget(null)
+      if (ids.length === 1) await onDelete(ids[0])
+      else await onDeleteMany(ids)
+      setSelectedIds((current) => {
+        const next = new Set(current)
+        ids.forEach((id) => next.delete(id))
+        return next
+      })
+      setDeleteTargets([])
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -149,7 +193,9 @@ export function AssetsPanel({
             {videoCount > 0 || imageCount > 0
               ? ` · 视频 ${videoCount} · 图 ${imageCount}`
               : ""}
-            <span className="text-muted-foreground/70"> · 点击预览</span>
+            <span className="text-muted-foreground/70">
+              {" "}· 点击预览 · ⌘/Ctrl 点击多选
+            </span>
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -176,6 +222,43 @@ export function AssetsPanel({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={toggleAllFiltered}
+            disabled={selectableFiltered.length === 0 || deleting}
+            className="glass-soft rounded-md px-2.5 py-2 text-[11px] font-medium text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+          >
+            {allFilteredSelected ? "取消全选" : "全选当前"}
+          </button>
+          {selectedIds.size > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                disabled={deleting}
+                className="rounded-md px-2 py-2 text-[11px] font-medium text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
+              >
+                清空选择
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteError(null)
+                  setDeleteTargets(
+                    assets.filter(
+                      (asset) => asset.id && selectedIds.has(asset.id),
+                    ),
+                  )
+                }}
+                disabled={deleting}
+                className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-destructive/90 disabled:opacity-50"
+              >
+                <Trash2 className="size-3.5" />
+                删除已选（{selectedIds.size}）
+              </button>
+            </>
+          )}
 
           {/* Layout columns control */}
           <div
@@ -249,13 +332,15 @@ export function AssetsPanel({
               <AssetCard
                 key={a.id || a.uri}
                 asset={a}
+                selected={Boolean(a.id && selectedIds.has(a.id))}
+                onToggleSelected={a.id ? () => toggleSelected(a.id!) : undefined}
                 onPreview={() => setPreview(a)}
                 onOpenProject={onOpenProject}
                 onRequestDelete={
                   a.id
                     ? () => {
                         setDeleteError(null)
-                        setDeleteTarget(a)
+                        setDeleteTargets([a])
                       }
                     : undefined
                 }
@@ -274,7 +359,7 @@ export function AssetsPanel({
               ? () => {
                   setPreview(null)
                   setDeleteError(null)
-                  setDeleteTarget(preview)
+                  setDeleteTargets([preview])
                 }
               : undefined
           }
@@ -290,13 +375,13 @@ export function AssetsPanel({
         />
       )}
 
-      {deleteTarget && (
+      {deleteTargets.length > 0 && (
         <div
           className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label="删除资产"
-          onClick={() => !deleting && setDeleteTarget(null)}
+          onClick={() => !deleting && setDeleteTargets([])}
         >
           <div
             className="glass-deep w-full max-w-sm overflow-hidden rounded-lg border border-white/12 shadow-2xl shadow-black/50"
@@ -305,14 +390,14 @@ export function AssetsPanel({
             <div className="flex items-center justify-between border-b border-white/8 px-4 py-3">
               <span className="flex items-center gap-2 text-sm font-semibold">
                 <Trash2 className="size-4 text-destructive" />
-                删除资产
+                {deleteTargets.length > 1 ? "批量删除资产" : "删除资产"}
               </span>
               <button
                 type="button"
                 title="关闭"
                 aria-label="关闭"
                 disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
+                onClick={() => setDeleteTargets([])}
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
               >
                 <X className="size-4" />
@@ -320,7 +405,9 @@ export function AssetsPanel({
             </div>
             <div className="px-4 py-4">
               <p className="text-sm leading-relaxed text-foreground">
-                确定删除「{deleteTarget.name}」吗？
+                {deleteTargets.length > 1
+                  ? `确定删除已选的 ${deleteTargets.length} 个资产吗？`
+                  : `确定删除「${deleteTargets[0].name}」吗？`}
               </p>
               <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
                 资产会从资产库隐藏，原始文件不会被物理删除。
@@ -335,7 +422,7 @@ export function AssetsPanel({
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
+                onClick={() => setDeleteTargets([])}
                 className="rounded-md px-3 py-1.5 text-xs text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
               >
                 取消
@@ -359,11 +446,15 @@ export function AssetsPanel({
 
 function AssetCard({
   asset: a,
+  selected,
+  onToggleSelected,
   onPreview,
   onOpenProject,
   onRequestDelete,
 }: {
   asset: AssetItem
+  selected: boolean
+  onToggleSelected?: () => void
   onPreview: () => void
   onOpenProject?: (jobId: string) => void
   onRequestDelete?: () => void
@@ -377,14 +468,23 @@ function AssetCard({
       className={cn(
         "group flex flex-col overflow-hidden rounded-lg transition",
         "glass-soft hover:border-primary/40",
+        selected && "border-primary/70 ring-2 ring-primary/40",
       )}
     >
-      <button
-        type="button"
-        onClick={onPreview}
-        title={isVideo ? "全屏预览播放" : "放大查看"}
-        className="relative aspect-square cursor-zoom-in overflow-hidden bg-black/50 text-left"
-      >
+      <div className="relative aspect-square overflow-hidden bg-black/50">
+        <button
+          type="button"
+          onClick={(event) => {
+            if ((event.metaKey || event.ctrlKey) && onToggleSelected) {
+              onToggleSelected()
+              return
+            }
+            onPreview()
+          }}
+          aria-pressed={selected}
+          title={`${isVideo ? "全屏预览播放" : "放大查看"}；⌘/Ctrl 点击多选`}
+          className="absolute inset-0 size-full cursor-zoom-in text-left"
+        >
         {mediaFailed ? (
           <MediaPlaceholder />
         ) : isVideo ? (
@@ -444,7 +544,8 @@ function AssetCard({
             {a.name}
           </p>
         </div>
-      </button>
+        </button>
+      </div>
 
       <div className="flex h-7 shrink-0 items-center border-t border-white/8 px-1.5">
         {hasProject && a.job_id ? (

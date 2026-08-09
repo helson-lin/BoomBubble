@@ -3114,6 +3114,20 @@ function DashboardShell() {
     }
   }
 
+  async function handleDeleteAssets(assetIds: string[]) {
+    setError(null);
+    const results = await Promise.allSettled(
+      assetIds.map((assetId) => deleteAsset(assetId)),
+    );
+    await refreshAssets();
+    const failed = results.filter((result) => result.status === "rejected");
+    if (failed.length > 0) {
+      const message = `${failed.length} 个资产删除失败，请重试`;
+      setError(message);
+      throw new Error(message);
+    }
+  }
+
   async function onUpload(files: FileList) {
     setUploading(true);
     setError(null);
@@ -3846,6 +3860,7 @@ function DashboardShell() {
               onRefresh={() => void refreshAssets()}
               onOpenProject={(id) => void openProject(id)}
               onDelete={handleDeleteAsset}
+              onDeleteMany={handleDeleteAssets}
             />
           </div>
         </div>
