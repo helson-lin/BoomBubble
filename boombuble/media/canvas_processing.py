@@ -120,32 +120,23 @@ def timeline_document(
     bgm: str | None,
     subtitle: str | None,
     options: dict[str, Any],
-    actual_engine: str | None = None,
 ) -> dict[str, Any]:
     """Return the durable edit-decision document saved beside a final render."""
 
-    edits = options.get("clip_edits") if isinstance(options.get("clip_edits"), dict) else {}
     sources = clip_sources or []
     clip_documents: list[dict[str, Any]] = []
     for index, uri in enumerate(clips):
         source = sources[index] if index < len(sources) else {}
         node_id = str(source.get("node_id") or "")
-        segment = source.get("timeline_segment")
         clip_documents.append(
             {
                 "uri": uri,
                 "order": index,
                 "node_id": node_id or None,
-                "segment_id": source.get("segment_id"),
-                "edit": dict(segment)
-                if isinstance(segment, dict)
-                else dict(edits.get(node_id) or {})
-                if node_id
-                else {},
             }
         )
     return {
-        "version": 3,
+        "version": 4,
         "clips": clip_documents,
         "voice": {"uri": voice} if voice else None,
         "bgm": {"uri": bgm, "volume": float(options.get("bgm_volume", 0.2))} if bgm else None,
@@ -154,11 +145,8 @@ def timeline_document(
         else None,
         "target_duration_sec": options.get("target_duration_sec"),
         "render": {
-            "requested_engine": options.get("render_engine", "ffmpeg"),
-            "actual_engine": actual_engine or options.get("render_engine", "ffmpeg"),
-            "fps": options.get("fps", 30),
-            "quality": options.get("quality", "standard"),
-            "transition_seconds": options.get("transition_seconds", 0),
+            "requested_engine": "ffmpeg",
+            "actual_engine": "ffmpeg",
         },
     }
 

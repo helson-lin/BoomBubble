@@ -158,7 +158,6 @@ export function FreeNodeInspector({
   onAddReferences,
   onPreview,
   onRemoveReference,
-  onOpenProfessionalEditor,
   onRun,
   onClose,
 }: {
@@ -195,7 +194,6 @@ export function FreeNodeInspector({
   onAddReferences?: (files: File[]) => Promise<string[]>;
   onPreview?: (reference: ReferenceStackItem) => void;
   onRemoveReference?: (reference: ReferenceStackItem) => void;
-  onOpenProfessionalEditor?: () => void;
   onRun: (id: string) => void;
   onClose: () => void;
 }) {
@@ -912,15 +910,6 @@ export function FreeNodeInspector({
                   </span>
                 ))}
             </div>
-            <button
-              type="button"
-              disabled={!orderedTimelineVideos.length}
-              onClick={onOpenProfessionalEditor}
-              className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-primary/22 bg-primary/8 text-[10px] font-medium text-primary transition hover:bg-primary/14 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <Sparkles className="size-3" />
-              打开 HyperFrames 专业剪辑
-            </button>
           </div>
         )}
         {supportsReferences && (

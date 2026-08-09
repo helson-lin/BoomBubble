@@ -920,7 +920,6 @@ export function healthz() {
   return request<{
     status: string
     version: string
-    capabilities?: { hyperframes?: boolean }
   }>("/healthz")
 }
 

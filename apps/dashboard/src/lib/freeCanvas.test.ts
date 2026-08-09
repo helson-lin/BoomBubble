@@ -59,17 +59,14 @@ describe("createContextNode", () => {
 })
 
 describe("timeline defaults", () => {
-  it("creates a deployable HyperFrames edit configuration", () => {
+  it("creates a deployable FFmpeg timeline configuration", () => {
     const node = createFreeNode("timeline", { x: 0, y: 0 })
 
     expect(node.operationConfig).toMatchObject({
-      render_engine: "hyperframes",
-      fps: 30,
-      quality: "standard",
-      transition_seconds: 0.35,
       bgm_volume: 0.2,
       burn_subtitles: true,
     })
+    expect(node.operationConfig).not.toHaveProperty("render_engine")
   })
 })
 

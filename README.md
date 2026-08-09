@@ -20,7 +20,7 @@ Agent 工具清单：`docs/agent-tools.md`
 - [x] Script / Compliance / Storyboard 真实 LLM（OpenAI-compatible / 火山方舟）
 - [x] 腾讯云 TTS（精品音色）
 - [x] 火山 Seedream 生图 + Seedance 图生视频
-- [x] FFmpeg 混流成片 + 可选 HyperFrames 专业时间线
+- [x] FFmpeg 混流成片与画布时间线
 - [x] 基于真实运行元数据的确定性 QA 与可追溯变体清单
 
 ## 后续计划
@@ -29,9 +29,7 @@ Agent 工具清单：`docs/agent-tools.md`
 
 ## 快速开始
 
-专业时间线剪辑可选用独立 HyperFrames 渲染 Worker，启用方式见
-[HyperFrames 部署说明](docs/hyperframes-deployment.md)。未启用时继续使用
-现有 FFmpeg 成片链路。
+画布时间线统一使用 FFmpeg 完成片段拼接、配音、BGM 和字幕烧录。
 
 ### 1. 依赖服务
 
@@ -190,7 +188,7 @@ docs/               # 设计与选型
 - 生图：`process_assets`（火山方舟 **Seedream**）
 - 视频：`compose_video`（火山方舟 **Seedance** 图生视频）
 
-FFmpeg 已用于本地混流成片；启用 HyperFrames 时可使用独立渲染服务，并可在失败时回退到 FFmpeg。QA 根据真实合成元数据输出可行动报告；领域多变体阶段输出关联源成片的可追溯清单，不会把清单伪装成新生成的视频。
+FFmpeg 已用于本地混流成片。QA 根据真实合成元数据输出可行动报告；领域多变体阶段输出关联源成片的可追溯清单，不会把清单伪装成新生成的视频。
 
 ### 火山生图 / 视频
 

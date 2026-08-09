@@ -9,8 +9,8 @@ build/
 .venv/
 venv/
 .env
-.env.local
-.env.hyperframes
+.env.*
+!.env.example
 *.egg
 
 # Tooling

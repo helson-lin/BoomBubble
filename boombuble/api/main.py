@@ -112,11 +112,9 @@ app.include_router(auth_router)
     responses={200: {"description": "服务正常"}},
 )
 async def healthz() -> dict[str, object]:
-    settings = get_settings()
     return {
         "status": "ok",
         "version": __version__,
-        "capabilities": {"hyperframes": settings.hyperframes_enabled},
     }
 
 

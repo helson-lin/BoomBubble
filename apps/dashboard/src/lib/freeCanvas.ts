@@ -36,22 +36,6 @@ export type CameraControl = {
   preset?: string
 }
 
-export type TimelineClipEdit = {
-  trim_start_sec?: number
-  trim_end_sec?: number
-  volume?: number
-  transition?: "none" | "crossfade"
-}
-
-export type TimelineSegment = {
-  id: string
-  source_node_id: string
-  trim_start_sec: number
-  trim_end_sec: number
-  volume: number
-  transition: "none" | "crossfade"
-}
-
 export type FreeNodeOperationConfig = {
   bgm_volume?: number
   burn_subtitles?: boolean
@@ -62,12 +46,6 @@ export type FreeNodeOperationConfig = {
   background_threshold?: number
   repair_radius?: number
   clip_order?: string[]
-  render_engine?: "ffmpeg" | "hyperframes"
-  fps?: 24 | 30 | 60
-  quality?: "draft" | "standard" | "high"
-  transition_seconds?: number
-  clip_edits?: Record<string, TimelineClipEdit>
-  timeline_segments?: TimelineSegment[]
 }
 
 export const DEFAULT_CAMERA_CONTROL: CameraControl = {
@@ -302,10 +280,6 @@ export function createFreeNode(
         ? {
             bgm_volume: 0.2,
             burn_subtitles: true,
-            render_engine: "hyperframes",
-            fps: 30,
-            quality: "standard",
-            transition_seconds: 0.35,
           }
         : kind === "remove_background"
           ? { background_threshold: 36 }
