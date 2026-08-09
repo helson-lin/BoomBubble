@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from boombuble.config import get_settings
 from boombuble.db.models import ProviderConfig
+from boombuble.media.apimart_catalog import apimart_documented_models
 
 CAPABILITIES = ("llm", "image", "video", "tts", "processing")
 PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
@@ -79,10 +80,14 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
     s = get_settings()
     if capability == "llm":
         base, key, model = s.resolved_llm(provider)
+        models = (
+            apimart_documented_models("llm") if provider == "apimart" else [model] if model else []
+        )
         return {
             "base_url": base,
             "api_key": key,
             "default_model": model,
+            "models": models,
             "configured": bool(base and key and model),
             "is_default": provider == s.llm_provider,
             "config": {},
@@ -126,7 +131,9 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             "is_default": provider == s.image_provider,
             "config": config,
             "models": (
-                [
+                apimart_documented_models("image")
+                if provider == "apimart"
+                else [
                     *(["hunyuan-image"] if tencent_legacy else []),
                     "hy-image-lite",
                     "hy-image-v3.0",
@@ -180,6 +187,13 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             "base_url": base,
             "api_key": key,
             "default_model": model,
+            "models": (
+                apimart_documented_models("video")
+                if provider == "apimart"
+                else [model]
+                if model
+                else []
+            ),
             "configured": bool(base and key and model),
             "is_default": provider == s.video_provider,
             "config": {},
@@ -300,11 +314,21 @@ def effective_config(provider: str, capability: str) -> dict[str, Any]:
         and not override.get("base_url")
     ):
         merged["base_url"] = get_settings().tencent_tokenhub_base_url
+    if provider == "apimart":
+        merged["models"] = list(
+            dict.fromkeys(
+                [
+                    *(override.get("models") or []),
+                    *(env.get("models") or []),
+                    *([merged["default_model"]] if merged.get("default_model") else []),
+                ]
+            )
+        )
     merged["config"] = {**env.get("config", {}), **override.get("config", {})}
-    merged["configured"] = bool(
-        merged.get("api_key") or (merged.get("secret_id") and merged.get("secret_key"))
-    ) and bool(merged.get("default_model") or capability in {"tts", "processing"}) and bool(
-        merged.get("enabled", True)
+    merged["configured"] = (
+        bool(merged.get("api_key") or (merged.get("secret_id") and merged.get("secret_key")))
+        and bool(merged.get("default_model") or capability in {"tts", "processing"})
+        and bool(merged.get("enabled", True))
     )
     return merged
 
@@ -343,7 +367,8 @@ def ensure_enabled(provider: str, capability: str) -> None:
 
 def definition(provider: str, capability: str) -> dict[str, Any]:
     return next(
-        item for item in PROVIDER_DEFINITIONS
+        item
+        for item in PROVIDER_DEFINITIONS
         if item["provider"] == provider and item["capability"] == capability
     )
 

@@ -18,6 +18,7 @@ from boombuble.api.deps import session_dep
 from boombuble.db.models import ProviderConfig
 from boombuble.llm.base import ChatMessage
 from boombuble.llm.openai_compatible import OpenAICompatibleClient
+from boombuble.media.apimart_catalog import apimart_documented_models
 from boombuble.provider_config import (
     PROVIDER_DEFINITIONS,
     clear_provider_overrides,
@@ -79,6 +80,14 @@ def _validate_public_config(config: dict[str, Any]) -> None:
 def _public_row(provider: str, capability: str, row: ProviderConfig | None) -> dict[str, Any]:
     env = effective_config(provider, capability)
     stored = row is not None
+    stored_models = list(row.models_json or []) if row else []
+    models = (
+        list(dict.fromkeys([*stored_models, *(env.get("models") or [])]))
+        if provider == "apimart"
+        else stored_models
+        or list(env.get("models") or [])
+        or ([env["default_model"]] if env.get("default_model") else [])
+    )
     return {
         **definition(provider, capability),
         "enabled": row.enabled if row else env.get("configured", False),
@@ -91,12 +100,7 @@ def _public_row(provider: str, capability: str, row: ProviderConfig | None) -> d
         "default_model": (
             row.default_model if row and row.default_model else env.get("default_model", "")
         ),
-        "models": (
-            list(row.models_json or [])
-            if row and row.models_json
-            else list(env.get("models") or [])
-            or ([env["default_model"]] if env.get("default_model") else [])
-        ),
+        "models": models,
         "api_key_masked": masked_secret(env.get("api_key", "")),
         "secret_id_masked": masked_secret(env.get("secret_id", "")),
         "secret_key_masked": masked_secret(env.get("secret_key", "")),
@@ -124,12 +128,14 @@ async def list_provider_configs(
 ) -> dict[str, Any]:
     await refresh_provider_overrides(session)
     rows = (
-        await session.execute(
-            select(ProviderConfig).order_by(
-                ProviderConfig.capability, ProviderConfig.provider
+        (
+            await session.execute(
+                select(ProviderConfig).order_by(ProviderConfig.capability, ProviderConfig.provider)
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     by_key = {(row.provider, row.capability): row for row in rows}
     return {
         "configs": [
@@ -298,8 +304,7 @@ def _candidate_config(
     candidate = {
         **current,
         "base_url": body.base_url.strip() or current.get("base_url", ""),
-        "default_model": body.default_model.strip()
-        or current.get("default_model", ""),
+        "default_model": body.default_model.strip() or current.get("default_model", ""),
         "config": {**current.get("config", {}), **dict(body.config or {})},
     }
     for key in ("api_key", "secret_id", "secret_key"):
@@ -351,9 +356,7 @@ def _model_matches_capability(model_id: str, capability: str) -> bool:
     return True
 
 
-async def _fetch_remote_models(
-    config: dict[str, Any], capability: str = "llm"
-) -> list[str]:
+async def _fetch_remote_models(config: dict[str, Any], capability: str = "llm") -> list[str]:
     base_url = str(config.get("base_url") or "").rstrip("/")
     api_key = str(config.get("api_key") or "")
     if not base_url or not api_key:
@@ -379,11 +382,7 @@ async def _fetch_remote_models(
     model_ids: list[str] = []
     for item in raw_models:
         value = (
-            item
-            if isinstance(item, str)
-            else item.get("id")
-            if isinstance(item, dict)
-            else None
+            item if isinstance(item, str) else item.get("id") if isinstance(item, dict) else None
         )
         model_id = str(value or "").strip()
         if (
@@ -415,6 +414,11 @@ async def list_provider_models(
     _validate_key(provider, capability)
     _validate_public_config(body.config)
     await refresh_provider_overrides(session)
+    if provider == "apimart":
+        return {
+            "models": apimart_documented_models(capability),
+            "source": "documentation",
+        }
     if provider == "tencent" and capability in {"video", "tts"}:
         raise HTTPException(
             status_code=422,
@@ -461,9 +465,7 @@ async def test_provider_config(
                 timeout_sec=30,
             )
             account = await client.account_status()
-            await client.validate_processing_workflows(
-                dict(config.get("config") or {})
-            )
+            await client.validate_processing_workflows(dict(config.get("config") or {}))
             message = (
                 "RunningHub 连接成功"
                 f"（余额 {account.get('remainCoins') or account.get('remainMoney') or '可用'}）"
@@ -485,8 +487,7 @@ async def test_provider_config(
                     or config.get("default_model")
                     or settings.tencent_tts_voice_type
                 ),
-                region=config.get("config", {}).get("region")
-                or settings.tencent_tts_region,
+                region=config.get("config", {}).get("region") or settings.tencent_tts_region,
                 timeout_sec=30,
             )
             result = await client.synthesize("连接测试")
@@ -524,8 +525,7 @@ async def test_provider_config(
                 client = TencentHunyuanImageClient(
                     secret_id=config["secret_id"],
                     secret_key=config["secret_key"],
-                    base_url=config.get("base_url")
-                    or "https://hunyuan.tencentcloudapi.com",
+                    base_url=config.get("base_url") or "https://hunyuan.tencentcloudapi.com",
                     region=config.get("config", {}).get("region") or "ap-guangzhou",
                     version=config.get("config", {}).get("version") or "2023-09-01",
                     timeout_sec=20,

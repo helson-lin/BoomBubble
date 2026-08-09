@@ -10,6 +10,7 @@ from boombuble.media.model_catalog import (
     list_processing_channels,
     list_video_channels,
     list_video_models,
+    validate_image_parameters,
     validate_llm_selection,
     validate_video_parameters,
 )
@@ -70,9 +71,7 @@ def test_processing_catalog_exposes_runninghub_operations_without_secrets(monkey
         },
     )
 
-    runninghub = next(
-        item for item in list_processing_channels() if item["id"] == "runninghub"
-    )
+    runninghub = next(item for item in list_processing_channels() if item["id"] == "runninghub")
 
     assert runninghub["available"] is True
     assert runninghub["capabilities"] == ["outpaint", "upscale"]
@@ -139,9 +138,11 @@ def test_apimart_channels_publish_configured_text_image_and_video_models(monkeyp
             },
         )
 
-    assert next(item for item in list_llm_channels() if item["id"] == "apimart")[
-        "models"
-    ] == ["gpt-5", "claude-sonnet-4-6"]
+    assert next(item for item in list_llm_channels() if item["id"] == "apimart")["models"] == [
+        "gpt-5",
+        "claude-sonnet-4-6",
+        "gpt-4o",
+    ]
     assert any(
         item["provider"] == "apimart" and item["id"] == "gpt-image-2"
         for item in list_image_models()
@@ -149,8 +150,7 @@ def test_apimart_channels_publish_configured_text_image_and_video_models(monkeyp
     video = next(
         item
         for item in list_video_models()
-        if item["provider"] == "apimart"
-        and item["id"] == "MiniMax-Hailuo-2.3-Fast"
+        if item["provider"] == "apimart" and item["id"] == "MiniMax-Hailuo-2.3-Fast"
     )
     assert video["resolution_duration_options"] == {
         "768p": [6, 10],
@@ -160,10 +160,51 @@ def test_apimart_channels_publish_configured_text_image_and_video_models(monkeyp
     assert any(item["id"] == "apimart" for item in list_video_channels())
 
 
-def test_resolve_image_model_from_brief():
-    mid = resolve_image_model(
-        product_brief={"image_model": "doubao-seedream-5-0-260128"}
+def test_apimart_image_catalog_exposes_documented_parameters(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("apimart", "image"),
+        {
+            "provider": "apimart",
+            "capability": "image",
+            "enabled": True,
+            "is_default": True,
+            "version": 2,
+            "api_key": "apimart-key",
+            "base_url": "https://api.apimart.ai/v1",
+            "default_model": "gpt-image-2",
+            "models": ["gpt-image-2", "gemini-3.1-flash-image-preview"],
+            "config": {},
+            "last_test_status": "success",
+        },
     )
+
+    models = {item["id"]: item for item in list_image_models() if item.get("provider") == "apimart"}
+    assert models["gpt-image-2"]["resolutions"] == ["1k", "2k", "4k"]
+    assert models["gpt-image-2"]["max_reference_images"] == 16
+    assert "9:21" in models["gpt-image-2"]["aspect_ratios"]
+    assert models["gemini-3.1-flash-image-preview"]["resolutions"] == [
+        "0.5K",
+        "1K",
+        "2K",
+        "4K",
+    ]
+    assert "1:8" in models["gemini-3.1-flash-image-preview"]["aspect_ratios"]
+
+    invalid = validate_image_parameters(
+        model_id="gpt-image-2",
+        provider="apimart",
+        resolution="8k",
+        aspect_ratio="1:8",
+        reference_count=17,
+    )
+    assert invalid is not None
+    assert "分辨率仅支持 1k, 2k, 4k" in invalid["message"]
+    assert "参考图最多支持 16 张" in invalid["message"]
+
+
+def test_resolve_image_model_from_brief():
+    mid = resolve_image_model(product_brief={"image_model": "doubao-seedream-5-0-260128"})
     assert mid == "doubao-seedream-5-0-260128"
 
 
@@ -234,12 +275,10 @@ def test_media_channels_only_include_configured_providers(monkeypatch):
         "minimax",
     }
     assert any(
-        item["provider"] == "minimax" and item["id"] == "image-01"
-        for item in list_image_models()
+        item["provider"] == "minimax" and item["id"] == "image-01" for item in list_image_models()
     )
     assert any(
-        item["provider"] == "minimax"
-        and item["id"] == "MiniMax-Hailuo-2.3-Fast"
+        item["provider"] == "minimax" and item["id"] == "MiniMax-Hailuo-2.3-Fast"
         for item in list_video_models()
     )
     get_settings.cache_clear()
@@ -291,14 +330,10 @@ def test_managed_volcengine_catalog_matches_admin_model_list(monkeypatch):
 
     catalog = catalog_payload()
     volc_images = [
-        item["id"]
-        for item in catalog["image_models"]
-        if item["provider"] == "volcengine"
+        item["id"] for item in catalog["image_models"] if item["provider"] == "volcengine"
     ]
     volc_videos = [
-        item["id"]
-        for item in catalog["video_models"]
-        if item["provider"] == "volcengine"
+        item["id"] for item in catalog["video_models"] if item["provider"] == "volcengine"
     ]
     assert volc_images == configured_images
     assert volc_videos == configured_videos

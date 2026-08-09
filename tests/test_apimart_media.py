@@ -104,6 +104,7 @@ async def test_apimart_image_submit_poll_and_result(monkeypatch):
         "古风角色设定图",
         size="1440x2560",
         image=["https://cdn.example/reference.png"],
+        extra={"resolution": "2k"},
     )
 
     assert result.urls == ["https://cdn.example/result.png"]
@@ -116,6 +117,7 @@ async def test_apimart_image_submit_poll_and_result(monkeypatch):
             "n": 1,
             "size": "9:16",
             "image_urls": ["https://cdn.example/reference.png"],
+            "resolution": "2k",
         },
     )
     assert calls[1][1].endswith("/tasks/image-task?language=zh")

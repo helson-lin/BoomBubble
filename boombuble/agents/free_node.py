@@ -274,6 +274,20 @@ async def run_gen_image(
         model = settings.tencent_image_model
     else:
         model = image_model or resolve_image_model(product_brief=product_brief)
+    from boombuble.media.model_catalog import (
+        get_image_model_spec,
+        validate_image_parameters,
+    )
+
+    model_spec = get_image_model_spec(model, provider)
+    documented_resolutions = [str(item) for item in (model_spec or {}).get("resolutions") or []]
+    image_resolution = (
+        str(image_size)
+        if provider == "apimart" and str(image_size or "") in documented_resolutions
+        else str((model_spec or {}).get("default_resolution") or "")
+        if provider == "apimart"
+        else ""
+    )
     parents = await _load_parent_image_bytes(parent_uris)
     client = get_image_client(provider, model)
     storage = get_storage()
@@ -282,6 +296,11 @@ async def run_gen_image(
         aspect_ratio=aspect_ratio,
         default=settings.volc_image_size,
     )
+    api_size = (
+        str(aspect_ratio).strip().replace("：", ":")
+        if provider == "apimart" and aspect_ratio
+        else size
+    )
     size_w, size_h = parse_size(size)
 
     # Build ref for i2i
@@ -289,7 +308,9 @@ async def run_gen_image(
     if parents:
         # Use data URI of first parent(s)
         refs: list[str] = []
-        reference_limit = 9 if provider == "apimart" else 4
+        reference_limit = int(
+            (model_spec or {}).get("max_reference_images") or (9 if provider == "apimart" else 4)
+        )
         for data, public in parents[:reference_limit]:
             if public:
                 refs.append(public)
@@ -305,6 +326,22 @@ async def run_gen_image(
         # HY-Image-Lite is text-to-image only. Project-level references must
         # not silently change its prompt semantics or leak into another API.
         image_arg = None
+
+    if provider == "apimart":
+        reference_count = len(parents)
+    elif isinstance(image_arg, list):
+        reference_count = len(image_arg)
+    else:
+        reference_count = 1 if image_arg else 0
+    constraint = validate_image_parameters(
+        model_id=model,
+        provider=provider,
+        resolution=image_resolution or None,
+        aspect_ratio=aspect_ratio,
+        reference_count=reference_count,
+    )
+    if constraint:
+        raise RuntimeError(str(constraint["message"]))
 
     text = (prompt or "").strip() or "电商商品竖屏展示，9:16，主体清晰，无水印"
     text = apply_style_lock(text, effective_style_lock)
@@ -329,6 +366,17 @@ async def run_gen_image(
                 n=batch_count,
                 image=tencent_image_arg,
                 model=model,
+            )
+        if provider == "apimart":
+            return await client.generate(
+                text,
+                size=api_size,
+                n=batch_count,
+                watermark=False,
+                response_format="url",
+                image=image_arg,
+                model=model,
+                extra={"resolution": image_resolution} if image_resolution else None,
             )
         return await client.generate(
             text,
@@ -504,9 +552,7 @@ async def run_gen_video(
         aspect_ratio=ratio,
     )
     if constraint:
-        raise ValueError(
-            f"video_model_constraint: {constraint['message']}"
-        )
+        raise ValueError(f"video_model_constraint: {constraint['message']}")
 
     artifacts: list[dict[str, Any]] = []
     clips: list[dict[str, Any]] = []
@@ -888,9 +934,7 @@ async def run_canvas_media_operation(
 
             provider_config = effective_config("runninghub", "processing")
             snapshot = dict(provider_config_snapshot or {})
-            workflows = dict(
-                snapshot.get("config") or provider_config.get("config") or {}
-            )
+            workflows = dict(snapshot.get("config") or provider_config.get("config") or {})
             if not has_processing_workflow(workflows, kind):
                 label = {
                     "remove_background": "抠图",
@@ -918,9 +962,7 @@ async def run_canvas_media_operation(
                 kind=kind,
                 config=workflows,
                 source_bytes=source_bytes,
-                mask_bytes=(
-                    await _media_bytes(str(mask["uri"])) if mask is not None else None
-                ),
+                mask_bytes=(await _media_bytes(str(mask["uri"])) if mask is not None else None),
                 prompt=prompt,
                 operation_config=operation_config,
                 access_password=str(provider_config.get("secret_key") or "") or None,
@@ -1261,9 +1303,7 @@ async def cancel_generation(
     client = RunningHubClient(
         api_key=str(config.get("api_key") or ""),
         base_url=str(
-            snapshot.get("base_url")
-            or config.get("base_url")
-            or "https://www.runninghub.cn"
+            snapshot.get("base_url") or config.get("base_url") or "https://www.runninghub.cn"
         ),
         timeout_sec=30,
     )

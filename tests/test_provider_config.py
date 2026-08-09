@@ -6,9 +6,12 @@ from boombuble.api.routes_provider_configs import (
     _candidate_config,
     _fetch_remote_models,
     _validate_public_config,
+    list_provider_models,
 )
+from boombuble.media.apimart_catalog import apimart_documented_models
 from boombuble.provider_config import (
     decrypt_secret,
+    effective_config,
     encrypt_secret,
     ensure_enabled,
     get_default_provider,
@@ -140,6 +143,28 @@ async def test_remote_model_discovery_uses_server_side_bearer_key(monkeypatch):
     }
 
 
+async def test_apimart_model_discovery_uses_documentation_catalog(monkeypatch):
+    async def no_refresh(_session):
+        return None
+
+    monkeypatch.setattr(
+        "boombuble.api.routes_provider_configs.refresh_provider_overrides",
+        no_refresh,
+    )
+    result = await list_provider_models(
+        capability="image",
+        provider="apimart",
+        body=ProviderConfigPatch(),
+        session=object(),
+        _=object(),
+    )
+
+    assert result == {
+        "models": apimart_documented_models("image"),
+        "source": "documentation",
+    }
+
+
 def test_model_discovery_draft_preserves_existing_secret(monkeypatch):
     monkeypatch.setattr(
         "boombuble.api.routes_provider_configs.effective_config",
@@ -167,6 +192,28 @@ def test_model_discovery_draft_preserves_existing_secret(monkeypatch):
 def test_provider_patch_accepts_large_remote_catalog():
     patch = ProviderConfigPatch(models=[f"model-{index}" for index in range(129)])
     assert len(patch.models) == 129
+
+
+def test_apimart_effective_config_keeps_documented_models(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("apimart", "image"),
+        {
+            "provider": "apimart",
+            "capability": "image",
+            "enabled": True,
+            "api_key": "apimart-key",
+            "base_url": "https://api.apimart.ai/v1",
+            "default_model": "custom-image-model",
+            "models": ["custom-image-model"],
+            "config": {},
+        },
+    )
+
+    models = effective_config("apimart", "image")["models"]
+    assert models[0] == "custom-image-model"
+    assert "gpt-image-2" in models
+    assert "gemini-2.5-flash-image-preview" in models
 
 
 def test_runninghub_processing_provider_requires_default_and_successful_test(monkeypatch):

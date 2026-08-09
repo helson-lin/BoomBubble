@@ -277,7 +277,11 @@ export function ProviderSettingsPanel({
         models,
         default_model: getDraft(item).default_model || models[0] || "",
       })
-      message.success(`已从 ${item.label} 获取 ${models.length} 个模型`)
+      message.success(
+        item.provider === "apimart"
+          ? `已从 APIMart 官方文档同步 ${models.length} 个模型`
+          : `已从 ${item.label} 获取 ${models.length} 个模型`,
+      )
     } catch (error) {
       message.error(error instanceof Error ? error.message : "获取模型失败")
     } finally {
@@ -369,10 +373,12 @@ export function ProviderSettingsPanel({
                     const expanded = expandedKey === key
                     const providerIcon = PROVIDER_ICONS[item.provider]
                     const providerIconIsMask = item.provider === "apimart"
-                    const supportsRemoteCatalog = !(
+                    const usesDocumentationCatalog = item.provider === "apimart"
+                    const supportsRemoteCatalog = !usesDocumentationCatalog && !(
                       item.capability === "processing" ||
                       (item.provider === "tencent" && ["video", "tts"].includes(item.capability))
                     )
+                    const supportsModelCatalog = usesDocumentationCatalog || supportsRemoteCatalog
                     const availableModels = Array.from(
                       new Set([...(modelOptions[key] || []), ...draft.models, draft.default_model].filter(Boolean)),
                     )
@@ -390,7 +396,7 @@ export function ProviderSettingsPanel({
                           aria-controls={`provider-config-${item.capability}-${item.provider}`}
                           onClick={() => {
                             setExpandedKey(expanded ? null : key)
-                            if (!expanded && item.configured && !modelOptions[key] && supportsRemoteCatalog) {
+                            if (!expanded && (item.configured || usesDocumentationCatalog) && !modelOptions[key] && supportsModelCatalog) {
                               void loadModels(item)
                             }
                           }}
@@ -535,12 +541,24 @@ export function ProviderSettingsPanel({
                                   <button
                                     type="button"
                                     onClick={() => void loadModels(item)}
-                                    disabled={modelLoadingKey !== null || !supportsRemoteCatalog}
-                                    title={supportsRemoteCatalog ? "使用当前配置从渠道接口获取模型" : "该能力没有远程模型目录接口"}
+                                    disabled={modelLoadingKey !== null || !supportsModelCatalog}
+                                    title={
+                                      usesDocumentationCatalog
+                                        ? "从 APIMart 官方文档同步内置模型"
+                                        : supportsRemoteCatalog
+                                          ? "使用当前配置从渠道接口获取模型"
+                                          : "该能力没有远程模型目录接口"
+                                    }
                                     className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 text-[10px] text-primary transition hover:bg-primary/10 disabled:opacity-45"
                                   >
                                     <RefreshCw className={cn("size-3", modelLoadingKey === key && "animate-spin")} />
-                                    {modelLoadingKey === key ? "获取中" : supportsRemoteCatalog ? "从渠道获取模型" : "平台无目录接口"}
+                                    {modelLoadingKey === key
+                                      ? "获取中"
+                                      : usesDocumentationCatalog
+                                        ? "同步文档模型"
+                                        : supportsRemoteCatalog
+                                          ? "从渠道获取模型"
+                                          : "平台无目录接口"}
                                   </button>
                                 </span>
                                 <Select
@@ -548,7 +566,7 @@ export function ProviderSettingsPanel({
                                   value={draft.default_model}
                                   onChange={(default_model) => updateDraft(item, { default_model })}
                                   options={availableModels.map((model) => ({ value: model, label: model }))}
-                                  placeholder="请先从渠道获取模型"
+                                  placeholder={usesDocumentationCatalog ? "选择文档模型" : "请先从渠道获取模型"}
                                   disabled={availableModels.length === 0 || modelLoadingKey === key}
                                   variant="form"
                                 />

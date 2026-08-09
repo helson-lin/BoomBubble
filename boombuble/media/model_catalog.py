@@ -27,10 +27,24 @@ COMMON_VIDEO_ASPECT_RATIOS = [
     "3:4",
     "21:9",
 ]
+COMMON_APIMART_IMAGE_RATIOS = [
+    "auto",
+    "1:1",
+    "3:2",
+    "2:3",
+    "4:3",
+    "3:4",
+    "5:4",
+    "4:5",
+    "16:9",
+    "9:16",
+    "21:9",
+]
 
 
 def _duration_map(resolutions: list[str], durations: list[int]) -> dict[str, list[int]]:
     return {resolution: list(durations) for resolution in resolutions}
+
 
 MEDIA_CHANNELS: dict[str, dict[str, dict[str, Any]]] = {
     "image": {
@@ -221,9 +235,7 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "default_duration": 5,
         "resolutions": ["480p", "720p"],
         "default_resolution": "720p",
-        "resolution_duration_options": _duration_map(
-            ["480p", "720p"], list(range(4, 16))
-        ),
+        "resolution_duration_options": _duration_map(["480p", "720p"], list(range(4, 16))),
         "aspect_ratios": COMMON_VIDEO_ASPECT_RATIOS,
         "modes": ["first_frame", "last_frame", "reference"],
         "supports_reference_images": True,
@@ -241,9 +253,7 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "default_duration": 5,
         "resolutions": ["480p", "720p", "1080p"],
         "default_resolution": "720p",
-        "resolution_duration_options": _duration_map(
-            ["480p", "720p", "1080p"], list(range(2, 13))
-        ),
+        "resolution_duration_options": _duration_map(["480p", "720p", "1080p"], list(range(2, 13))),
         "aspect_ratios": [*COMMON_VIDEO_ASPECT_RATIOS, "adaptive"],
         "modes": ["first_frame", "last_frame"],
         "supports_reference_images": True,
@@ -261,9 +271,7 @@ VIDEO_MODELS: list[dict[str, Any]] = [
         "default_duration": 5,
         "resolutions": ["480p", "720p", "1080p"],
         "default_resolution": "720p",
-        "resolution_duration_options": _duration_map(
-            ["480p", "720p", "1080p"], list(range(2, 13))
-        ),
+        "resolution_duration_options": _duration_map(["480p", "720p", "1080p"], list(range(2, 13))),
         "aspect_ratios": COMMON_VIDEO_ASPECT_RATIOS,
         "modes": ["first_frame", "last_frame"],
         "supports_reference_images": True,
@@ -299,6 +307,140 @@ TENCENT_IMAGE_MODELS: list[dict[str, Any]] = [
     },
 ]
 
+APIMART_IMAGE_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "gpt-image-2",
+        "label": "GPT-Image-2",
+        "family": "gpt-image",
+        "tier": "quality",
+        "best_for": "高质量文生图、图生图与多图融合",
+        "provider": "apimart",
+        "aspect_ratios": [
+            "auto",
+            "1:1",
+            "3:2",
+            "2:3",
+            "4:3",
+            "3:4",
+            "5:4",
+            "4:5",
+            "16:9",
+            "9:16",
+            "2:1",
+            "1:2",
+            "3:1",
+            "1:3",
+            "21:9",
+            "9:21",
+        ],
+        "resolutions": ["1k", "2k", "4k"],
+        "default_resolution": "1k",
+        "supports_reference_images": True,
+        "max_reference_images": 16,
+    },
+    {
+        "id": "gemini-3.1-flash-image-preview",
+        "label": "Nano Banana 2",
+        "family": "gemini-image",
+        "tier": "fast",
+        "best_for": "快速多参考图生成与极端比例",
+        "provider": "apimart",
+        "aspect_ratios": [
+            *COMMON_APIMART_IMAGE_RATIOS,
+            "1:4",
+            "4:1",
+            "1:8",
+            "8:1",
+        ],
+        "resolutions": ["0.5K", "1K", "2K", "4K"],
+        "default_resolution": "1K",
+        "supports_reference_images": True,
+        "max_reference_images": 14,
+    },
+    {
+        "id": "gemini-3.1-flash-image-preview-official",
+        "label": "Nano Banana 2 官方",
+        "family": "gemini-image",
+        "tier": "official",
+        "best_for": "Google 官方渠道的多参考图生成",
+        "provider": "apimart",
+        "aspect_ratios": [
+            *COMMON_APIMART_IMAGE_RATIOS,
+            "1:4",
+            "4:1",
+            "1:8",
+            "8:1",
+        ],
+        "resolutions": ["0.5K", "1K", "2K", "4K"],
+        "default_resolution": "1K",
+        "supports_reference_images": True,
+        "max_reference_images": 14,
+    },
+    {
+        "id": "gemini-3-pro-image-preview",
+        "label": "Nano Banana Pro",
+        "family": "gemini-image",
+        "tier": "quality",
+        "best_for": "高质量专业图像与多参考图生成",
+        "provider": "apimart",
+        "aspect_ratios": COMMON_APIMART_IMAGE_RATIOS,
+        "resolutions": ["1K", "2K", "4K"],
+        "default_resolution": "1K",
+        "supports_reference_images": True,
+        "max_reference_images": 14,
+    },
+    {
+        "id": "gemini-3-pro-image-preview-official",
+        "label": "Nano Banana Pro 官方",
+        "family": "gemini-image",
+        "tier": "official",
+        "best_for": "Google 官方渠道的专业图像生成",
+        "provider": "apimart",
+        "aspect_ratios": COMMON_APIMART_IMAGE_RATIOS,
+        "resolutions": ["1K", "2K", "4K"],
+        "default_resolution": "1K",
+        "supports_reference_images": True,
+        "max_reference_images": 14,
+    },
+    {
+        "id": "gemini-2.5-flash-image-preview",
+        "label": "Nano Banana",
+        "family": "gemini-image",
+        "tier": "legacy",
+        "best_for": "快速 1K 图像生成",
+        "provider": "apimart",
+        "aspect_ratios": COMMON_APIMART_IMAGE_RATIOS,
+        "resolutions": ["1K"],
+        "default_resolution": "1K",
+        "supports_reference_images": True,
+        "max_reference_images": 14,
+    },
+    {
+        "id": "gemini-2.5-flash-image-preview-official",
+        "label": "Nano Banana 官方",
+        "family": "gemini-image",
+        "tier": "official",
+        "best_for": "Google 官方渠道的快速 1K 图像生成",
+        "provider": "apimart",
+        "aspect_ratios": COMMON_APIMART_IMAGE_RATIOS,
+        "resolutions": ["1K"],
+        "default_resolution": "1K",
+        "supports_reference_images": True,
+        "max_reference_images": 14,
+    },
+    {
+        "id": "gpt-4o-image",
+        "label": "GPT-4o Image",
+        "family": "gpt-image",
+        "tier": "legacy",
+        "best_for": "APIMart 快速开始兼容模型",
+        "provider": "apimart",
+        "aspect_ratios": ["1:1", "16:9", "9:16"],
+        "supports_reference_images": False,
+        "max_reference_images": 0,
+    },
+]
+
 TENCENT_VIDEO_MODELS: list[dict[str, Any]] = [
     {
         "id": "kling-video-v3",
@@ -313,9 +455,7 @@ TENCENT_VIDEO_MODELS: list[dict[str, Any]] = [
         "default_duration": 5,
         "resolutions": ["720P", "1080P", "4K"],
         "default_resolution": "720P",
-        "resolution_duration_options": _duration_map(
-            ["720P", "1080P", "4K"], list(range(3, 16))
-        ),
+        "resolution_duration_options": _duration_map(["720P", "1080P", "4K"], list(range(3, 16))),
         # Tencent's AspectRatio field is text-to-video only for Kling. This
         # application currently executes Kling with a first/last frame.
         "aspect_ratios": [],
@@ -355,9 +495,7 @@ TENCENT_VIDEO_MODELS: list[dict[str, Any]] = [
         "default_duration": 5,
         "resolutions": ["720P", "1080P"],
         "default_resolution": "720P",
-        "resolution_duration_options": _duration_map(
-            ["720P", "1080P"], list(range(1, 11))
-        ),
+        "resolution_duration_options": _duration_map(["720P", "1080P"], list(range(1, 11))),
         "aspect_ratios": ["16:9", "9:16", "1:1"],
         "modes": ["reference"],
         "supports_reference_images": True,
@@ -466,9 +604,7 @@ APIMART_VIDEO_MODELS: list[dict[str, Any]] = [
         "default_duration": 5,
         "resolutions": ["480p", "720p"],
         "default_resolution": "720p",
-        "resolution_duration_options": _duration_map(
-            ["480p", "720p"], list(range(5, 16))
-        ),
+        "resolution_duration_options": _duration_map(["480p", "720p"], list(range(5, 16))),
         "aspect_ratios": [*COMMON_VIDEO_ASPECT_RATIOS, "adaptive"],
         "modes": ["first_frame", "last_frame", "reference"],
         "supports_reference_images": True,
@@ -513,6 +649,63 @@ APIMART_VIDEO_MODELS: list[dict[str, Any]] = [
         "max_reference_images": 1,
     },
 ]
+
+
+def get_image_model_spec(
+    model_id: str | None, provider: str | None = None
+) -> dict[str, Any] | None:
+    """Return the documented capability row for a known image model."""
+
+    model = str(model_id or "").strip()
+    selected_provider = str(provider or "").strip().lower()
+    catalogs = [*IMAGE_MODELS, *TENCENT_IMAGE_MODELS, *APIMART_IMAGE_MODELS]
+    return next(
+        (
+            dict(item)
+            for item in catalogs
+            if item["id"].lower() == model.lower()
+            and (
+                not selected_provider
+                or str(item.get("provider") or "volcengine") == selected_provider
+            )
+        ),
+        None,
+    )
+
+
+def validate_image_parameters(
+    *,
+    model_id: str | None,
+    provider: str | None = None,
+    resolution: str | None = None,
+    aspect_ratio: str | None = None,
+    reference_count: int = 0,
+) -> dict[str, Any] | None:
+    """Validate image parameters for documented models."""
+
+    spec = get_image_model_spec(model_id, provider)
+    if spec is None:
+        return None
+    resolutions = [str(item) for item in spec.get("resolutions") or []]
+    ratio_options = [str(item) for item in spec.get("aspect_ratios") or []]
+    selected_resolution = str(resolution or "").strip()
+    selected_ratio = str(aspect_ratio or "").strip().replace("：", ":")
+    max_references = int(spec.get("max_reference_images") or 0)
+    problems: list[str] = []
+    if selected_resolution and resolutions and selected_resolution not in resolutions:
+        problems.append(f"分辨率仅支持 {', '.join(resolutions)}")
+    if selected_ratio and ratio_options and selected_ratio not in ratio_options:
+        problems.append(f"比例仅支持 {', '.join(ratio_options)}")
+    if reference_count > max_references:
+        problems.append(f"参考图最多支持 {max_references} 张")
+    if not problems:
+        return None
+    return {
+        "error": "image_model_constraint",
+        "message": f"{spec.get('label') or spec['id']} 参数不符合模型要求：{'；'.join(problems)}",
+        "model": spec["id"],
+        "capabilities": spec,
+    }
 
 
 def get_video_model_spec(
@@ -615,16 +808,10 @@ def list_image_models() -> list[dict[str, Any]]:
         if managed_volc_models is not None and m["id"] not in managed_volc_models:
             continue
         row = dict(m)
-        row["is_default"] = (
-            default_provider == "volcengine" and row["id"] == default
-        )
+        row["is_default"] = default_provider == "volcengine" and row["id"] == default
         out.append(row)
     # Ensure env default appears even if not in curated list
-    if (
-        default_provider == "volcengine"
-        and default
-        and not any(r["id"] == default for r in out)
-    ):
+    if default_provider == "volcengine" and default and not any(r["id"] == default for r in out):
         out.insert(
             0,
             {
@@ -658,14 +845,9 @@ def list_image_models() -> list[dict[str, Any]]:
         if (
             model
             and _channel_configured(provider, kind="image")
-            and not any(
-                row["id"] == model and row.get("provider") == provider for row in out
-            )
+            and not any(row["id"] == model and row.get("provider") == provider for row in out)
         ):
-            spec = next(
-                (item for item in TENCENT_IMAGE_MODELS if item["id"] == model),
-                {},
-            )
+            spec = get_image_model_spec(model, provider) or {}
             out.append(
                 {
                     **spec,
@@ -688,17 +870,9 @@ def list_image_models() -> list[dict[str, Any]]:
         configured = effective_config(provider, "image")
         for custom_model in configured.get("models") or []:
             if not any(
-                row["id"] == custom_model and row.get("provider") == provider
-                for row in out
+                row["id"] == custom_model and row.get("provider") == provider for row in out
             ):
-                spec = next(
-                    (
-                        item
-                        for item in TENCENT_IMAGE_MODELS
-                        if item["id"] == custom_model
-                    ),
-                    {},
-                )
+                spec = get_image_model_spec(custom_model, provider) or {}
                 out.append(
                     {
                         **spec,
@@ -706,12 +880,9 @@ def list_image_models() -> list[dict[str, Any]]:
                         "label": spec.get("label") or custom_model,
                         "family": spec.get("family") or "custom",
                         "tier": spec.get("tier") or "channel",
-                        "best_for": spec.get("best_for")
-                        or f"{label or provider} 管理员配置",
+                        "best_for": spec.get("best_for") or f"{label or provider} 管理员配置",
                         "provider": provider,
-                        "is_default": (
-                            provider == default_provider and custom_model == default
-                        ),
+                        "is_default": (provider == default_provider and custom_model == default),
                         "supports_reference_images": spec.get(
                             "supports_reference_images",
                             provider in {"volcengine", "tencent", "newapi", "apimart"},
@@ -735,9 +906,7 @@ def list_image_models() -> list[dict[str, Any]]:
                     "tier": "channel",
                     "best_for": "火山方舟管理员配置",
                     "provider": "volcengine",
-                    "is_default": (
-                        default_provider == "volcengine" and custom_model == default
-                    ),
+                    "is_default": (default_provider == "volcengine" and custom_model == default),
                     "supports_reference_images": True,
                     "max_reference_images": 4,
                 }
@@ -770,15 +939,9 @@ def list_video_models() -> list[dict[str, Any]]:
         if managed_volc_models is not None and m["id"] not in managed_volc_models:
             continue
         row = dict(m)
-        row["is_default"] = (
-            default_provider == "volcengine" and row["id"] == default
-        )
+        row["is_default"] = default_provider == "volcengine" and row["id"] == default
         out.append(row)
-    if (
-        default_provider == "volcengine"
-        and default
-        and not any(r["id"] == default for r in out)
-    ):
+    if default_provider == "volcengine" and default and not any(r["id"] == default for r in out):
         out.insert(
             0,
             {
@@ -797,8 +960,7 @@ def list_video_models() -> list[dict[str, Any]]:
         )
     s = get_settings()
     minimax_model = (
-        effective_config("minimax", "video").get("default_model")
-        or s.minimax_video_model
+        effective_config("minimax", "video").get("default_model") or s.minimax_video_model
     )
     if _channel_configured("minimax", kind="video"):
         minimax_spec = next(
@@ -814,9 +976,7 @@ def list_video_models() -> list[dict[str, Any]]:
                 "tier": minimax_spec.get("tier") or "channel",
                 "best_for": minimax_spec.get("best_for") or "MiniMax 图生视频",
                 "provider": "minimax",
-                "is_default": (
-                    default_provider == "minimax" and minimax_model == default
-                ),
+                "is_default": (default_provider == "minimax" and minimax_model == default),
                 "duration_min": minimax_spec.get("duration_min", 6),
                 "duration_max": minimax_spec.get("duration_max", 10),
                 "duration_options": minimax_spec.get("duration_options", [6, 10]),
@@ -827,24 +987,17 @@ def list_video_models() -> list[dict[str, Any]]:
                 ),
                 "aspect_ratios": minimax_spec.get("aspect_ratios", []),
                 "modes": minimax_spec.get("modes", ["first_frame"]),
-                "supports_reference_images": minimax_spec.get(
-                    "supports_reference_images", True
-                ),
+                "supports_reference_images": minimax_spec.get("supports_reference_images", True),
                 "max_reference_images": minimax_spec.get("max_reference_images", 1),
             }
         )
         minimax_config = effective_config("minimax", "video")
         for custom_model in minimax_config.get("models") or []:
             if not any(
-                row["id"] == custom_model and row.get("provider") == "minimax"
-                for row in out
+                row["id"] == custom_model and row.get("provider") == "minimax" for row in out
             ):
                 spec = next(
-                    (
-                        item
-                        for item in MINIMAX_VIDEO_MODELS
-                        if item["id"] == custom_model
-                    ),
+                    (item for item in MINIMAX_VIDEO_MODELS if item["id"] == custom_model),
                     {},
                 )
                 out.append(
@@ -856,27 +1009,19 @@ def list_video_models() -> list[dict[str, Any]]:
                         "tier": spec.get("tier") or "channel",
                         "best_for": spec.get("best_for") or "MiniMax 管理员配置",
                         "provider": "minimax",
-                        "is_default": (
-                            default_provider == "minimax" and custom_model == default
-                        ),
+                        "is_default": (default_provider == "minimax" and custom_model == default),
                         "duration_min": spec.get("duration_min", 6),
                         "duration_max": spec.get("duration_max", 10),
                         "duration_options": spec.get("duration_options", [6, 10]),
-                        "resolutions": spec.get(
-                            "resolutions", ["768P", "1080P"]
-                        ),
+                        "resolutions": spec.get("resolutions", ["768P", "1080P"]),
                         "resolution_duration_options": spec.get(
                             "resolution_duration_options",
                             {"768P": [6, 10], "1080P": [6]},
                         ),
                         "aspect_ratios": spec.get("aspect_ratios", []),
                         "modes": spec.get("modes", ["first_frame"]),
-                        "supports_reference_images": spec.get(
-                            "supports_reference_images", True
-                        ),
-                        "max_reference_images": spec.get(
-                            "max_reference_images", 1
-                        ),
+                        "supports_reference_images": spec.get("supports_reference_images", True),
+                        "max_reference_images": spec.get("max_reference_images", 1),
                     }
                 )
     tencent_config = effective_config("tencent", "video")
@@ -933,9 +1078,7 @@ def list_video_models() -> list[dict[str, Any]]:
                     "best_for": spec.get("best_for") or "APIMart 管理员配置",
                     "provider": "apimart",
                     "is_default": default_provider == "apimart" and model == default,
-                    "supports_reference_images": spec.get(
-                        "supports_reference_images", True
-                    ),
+                    "supports_reference_images": spec.get("supports_reference_images", True),
                     "max_reference_images": spec.get("max_reference_images", 9),
                 }
             )
@@ -953,9 +1096,7 @@ def list_video_models() -> list[dict[str, Any]]:
                     "tier": "channel",
                     "best_for": "火山方舟管理员配置",
                     "provider": "volcengine",
-                    "is_default": (
-                        default_provider == "volcengine" and custom_model == default
-                    ),
+                    "is_default": (default_provider == "volcengine" and custom_model == default),
                     "duration_min": 4,
                     "duration_max": 15,
                     "resolutions": ["720p", "1080p"],
@@ -1026,9 +1167,7 @@ def catalog_payload() -> dict[str, Any]:
         llm_channels[0] if llm_channels else None,
     )
     default_llm_provider = str(default_channel["id"]) if default_channel else ""
-    default_llm_model = (
-        str(default_channel.get("model") or "") if default_channel else ""
-    )
+    default_llm_model = str(default_channel.get("model") or "") if default_channel else ""
     image_models = [
         item
         for item in list_image_models()
@@ -1095,9 +1234,7 @@ def list_processing_channels() -> list[dict[str, Any]]:
     runninghub = effective_config("runninghub", "processing")
     workflow_config = dict(runninghub.get("config") or {})
     capabilities = [
-        kind
-        for kind in PROCESSING_KINDS
-        if has_processing_workflow(workflow_config, kind)
+        kind for kind in PROCESSING_KINDS if has_processing_workflow(workflow_config, kind)
     ]
     runninghub_available = provider_available("runninghub", "processing")
     return [

@@ -117,7 +117,7 @@ class FreeNodeRunRequest(BaseModel):
     parent_uris: list[str] = Field(default_factory=list)
     parent_artifact_ids: list[str] = Field(default_factory=list)
     # Extra image references uploaded from the node inspector.
-    reference_uris: list[str] = Field(default_factory=list, max_length=9)
+    reference_uris: list[str] = Field(default_factory=list, max_length=16)
     image_model: str | None = None
     video_model: str | None = None
     # Model channel for generated media. `provider` is used by TTS and
@@ -231,7 +231,7 @@ class FreeGraphNodeIn(BaseModel):
     duration_sec: int | None = Field(default=None, ge=4, le=15)
     provider: str | None = None
     voice: str | None = None
-    reference_uris: list[str] = Field(default_factory=list, max_length=9)
+    reference_uris: list[str] = Field(default_factory=list, max_length=16)
     style_lock: str | None = Field(default=None, max_length=1000)
     reference_role: str | None = Field(default=None, max_length=40)
     operation_config: dict[str, Any] | None = None

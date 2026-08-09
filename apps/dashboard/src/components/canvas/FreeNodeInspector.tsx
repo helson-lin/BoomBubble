@@ -26,7 +26,6 @@ import { mediaUriUrl } from "@/lib/api";
 import type { CanvasP0Node } from "@/lib/canvasP0";
 import { message } from "@/lib/message";
 import {
-  ASPECT_OPTIONS,
   CAMERA_PRESETS,
   cameraSummary,
   DEFAULT_CAMERA_CONTROL,
@@ -35,6 +34,10 @@ import {
   type FreeNodeVariant,
 } from "@/lib/freeCanvas";
 import type { MediaModelItem, TemplateItem } from "@/lib/api";
+import {
+  imageAspectRatios,
+  preferredImageParameters,
+} from "@/lib/imageModelCapabilities";
 import { cn } from "@/lib/utils";
 import {
   aspectRatioLabel,
@@ -325,6 +328,8 @@ export function FreeNodeInspector({
     channelModels[0] ??
     undefined;
   const resolutions = currentModel?.resolutions ?? [];
+  const configurableImageRatios =
+    node.kind === "gen_image" ? imageAspectRatios(currentModel) : [];
   const configurableVideoRatios =
     node.kind === "gen_video" ? videoAspectRatios(currentModel) : [];
   const availableVideoDurations =
@@ -462,7 +467,7 @@ export function FreeNodeInspector({
         ].join(" · ") + ` · ${cameraSummary(node.cameraControl)}`
       : node.kind === "gen_image"
         ? [
-            node.aspectRatio || "9:16",
+            node.aspectRatio || configurableImageRatios[0] || "9:16",
             node.imageSize ? imgResLabel(node.imageSize) : "分辨率",
           ].join(" · ") + ` · ${cameraSummary(node.cameraControl)}`
         : "";
@@ -541,7 +546,7 @@ export function FreeNodeInspector({
                   node.aspectRatio ||
                   (node.kind === "gen_video"
                     ? configurableVideoRatios[0]
-                    : "9:16")
+                    : configurableImageRatios[0] || "9:16")
                 }
                 onChange={(value) => onChange({ aspectRatio: value })}
                 options={
@@ -550,9 +555,9 @@ export function FreeNodeInspector({
                         value: ratio,
                         label: aspectRatioLabel(ratio),
                       }))
-                    : ASPECT_OPTIONS.map((item) => ({
-                        value: item.id,
-                        label: item.label,
+                    : configurableImageRatios.map((ratio) => ({
+                        value: ratio,
+                        label: aspectRatioLabel(ratio),
                       }))
                 }
                 ariaLabel="画面比例"
@@ -1106,7 +1111,7 @@ export function FreeNodeInspector({
                     model: nextModel?.id || node.model,
                     ...(node.kind === "gen_video"
                       ? preferredVideoParameters(nextModel, node)
-                      : {}),
+                      : preferredImageParameters(nextModel, node)),
                   });
                 }}
                 options={channels.map((channel) => ({
@@ -1132,7 +1137,7 @@ export function FreeNodeInspector({
                       : {}),
                     ...(node.kind === "gen_video"
                       ? preferredVideoParameters(selected, node)
-                      : {}),
+                      : preferredImageParameters(selected, node)),
                   });
                 }}
                 options={modelOptions.map((model) => ({
