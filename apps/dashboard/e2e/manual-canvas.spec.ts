@@ -378,14 +378,16 @@ test("professional editing and media-processing nodes are available on an empty 
   await request.post("http://127.0.0.1:18100/__e2e/reset")
   await page.goto("/projects/new")
 
-  await page.getByRole("button", { name: "打开剪辑节点菜单" }).click()
-  await page.getByRole("button", { name: /时间线成片/ }).click()
-  await expect(page.locator("[data-free-node]").filter({ hasText: "时间线成片" })).toBeVisible()
-  await page
-    .getByRole("group", { name: "时间线成片节点，按 Enter 打开配置" })
-    .press("Enter")
-  await expect(page.getByRole("dialog", { name: "时间线成片 配置" })).toBeVisible()
-  await expect(page.getByText("连接一个或多个视频节点后，可直接在这里裁剪。")).toBeVisible()
+  await page.getByRole("button", { name: "添加时间线成片节点" }).click()
+  await expect(
+    page.locator("[data-free-node]").filter({ hasText: "时间线成片" }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole("group", { name: "时间线成片节点，可直接裁剪" }),
+  ).toBeVisible()
+  await expect(
+    page.getByText("连接一个或多个视频节点后，可直接在这里裁剪。"),
+  ).toBeVisible()
 
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-free-inspector]")).toHaveCount(0)

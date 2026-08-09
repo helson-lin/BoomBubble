@@ -33,9 +33,11 @@ describe("NodeContextToolbar", () => {
 
   it("shows editing tools above video nodes", () => {
     const html = renderToolbar("video_asset")
-    for (const label of ["提取关键帧", "字幕", "BGM", "剪辑成片"]) {
+    for (const label of ["提取关键帧", "剪辑成片"]) {
       expect(html).toContain(`aria-label="${label}"`)
     }
+    expect(html).not.toContain('aria-label="字幕"')
+    expect(html).not.toContain('aria-label="BGM"')
   })
 
   it("does not add manual tools to Agent task nodes", () => {

@@ -776,9 +776,9 @@ function DashboardShell() {
     sy: number;
     from: string;
   } | null>(null);
-  const [nodePaletteMenu, setNodePaletteMenu] = useState<
-    "editing" | "processing" | null
-  >(null);
+  const [nodePaletteMenu, setNodePaletteMenu] = useState<"processing" | null>(
+    null,
+  );
   // Global delete-confirmation dialog target.
   const [deleteTarget, setDeleteTarget] = useState<{
     title: string;
@@ -4760,49 +4760,16 @@ function DashboardShell() {
                 <FileText className="size-3.5 text-primary" />
                 <span className="hidden sm:inline">文本</span>
               </button>
-              <div
-                className="relative"
-                onPointerDown={(event) => event.stopPropagation()}
+              <button
+                type="button"
+                onClick={() => addFreeNode("timeline")}
+                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                title="添加时间线成片节点"
+                aria-label="添加时间线成片节点"
               >
-                <button
-                  type="button"
-                  aria-label="打开剪辑节点菜单"
-                  aria-expanded={nodePaletteMenu === "editing"}
-                  onClick={() =>
-                    setNodePaletteMenu((current) =>
-                      current === "editing" ? null : "editing",
-                    )
-                  }
-                  className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
-                >
-                  <Scissors className="size-3.5 text-primary" />
-                  <span className="hidden sm:inline">剪辑</span>
-                </button>
-                {nodePaletteMenu === "editing" && (
-                  <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-44 -translate-x-1/2 rounded-lg border border-white/12 p-1 shadow-xl">
-                  {(
-                    [
-                      ["subtitle", "字幕", "文本生成 SRT 字幕"],
-                      ["bgm", "BGM", "接入并设置背景音乐"],
-                      ["timeline", "时间线成片", "合并视频、配音、BGM 与字幕"],
-                    ] as const
-                  ).map(([kind, label, hint]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => {
-                        addFreeNode(kind);
-                        setNodePaletteMenu(null);
-                      }}
-                      className="block w-full rounded-md px-2.5 py-2 text-left transition hover:bg-white/10"
-                    >
-                      <span className="block text-[11px] text-foreground">{label}</span>
-                      <span className="block text-[9px] text-muted-foreground">{hint}</span>
-                    </button>
-                  ))}
-                  </div>
-                )}
-              </div>
+                <Scissors className="size-3.5 text-primary" />
+                <span className="hidden sm:inline">时间线</span>
+              </button>
               <div
                 className="relative"
                 onPointerDown={(event) => event.stopPropagation()}
@@ -4942,18 +4909,6 @@ function DashboardShell() {
               disabled: !canSpawn("text"),
             },
             {
-              kind: "subtitle",
-              label: "字幕",
-              hint: "生成 SRT 字幕",
-              disabled: !canSpawn("subtitle"),
-            },
-            {
-              kind: "bgm",
-              label: "BGM",
-              hint: "设置背景音乐",
-              disabled: !canSpawn("bgm"),
-            },
-            {
               kind: "timeline",
               label: "时间线成片",
               hint: "剪辑为最终视频",
@@ -5019,9 +4974,9 @@ function DashboardShell() {
                       <ImageIcon className="size-3" />
                     ) : item.kind === "gen_video" ? (
                       <Film className="size-3" />
-                    ) : item.kind === "text" || item.kind === "subtitle" ? (
+                    ) : item.kind === "text" ? (
                       <FileText className="size-3" />
-                    ) : item.kind === "tts" || item.kind === "bgm" ? (
+                    ) : item.kind === "tts" ? (
                       <AudioLines className="size-3" />
                     ) : item.kind === "timeline" ? (
                       <Scissors className="size-3" />

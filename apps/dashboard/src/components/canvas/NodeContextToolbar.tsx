@@ -1,8 +1,6 @@
 import {
-  AudioLines,
   Brush,
   Clapperboard,
-  FileText,
   Images,
   LoaderCircle,
   Maximize2,
@@ -27,8 +25,6 @@ const IMAGE_ACTIONS = [
 
 const VIDEO_ACTIONS = [
   { action: "extract_keyframes", label: "提取关键帧", Icon: Images },
-  { action: "subtitle", label: "字幕", Icon: FileText },
-  { action: "bgm", label: "BGM", Icon: AudioLines },
   { action: "timeline", label: "剪辑成片", Icon: Clapperboard },
 ] as const
 
@@ -51,20 +47,11 @@ function actionsForNode(kind: FreeNodeKind) {
     return VIDEO_ACTIONS
   }
   if (kind === "text") {
-    return [
-      { action: "subtitle", label: "字幕", Icon: FileText },
-      { action: "tts", label: "转语音", Icon: Volume2 },
-    ] as const
+    return [{ action: "tts", label: "转语音", Icon: Volume2 }] as const
   }
   if (kind === "tts") {
     return [
-      { action: "bgm", label: "BGM", Icon: AudioLines },
       { action: "timeline", label: "剪辑成片", Icon: Clapperboard },
-    ] as const
-  }
-  if (kind === "subtitle" || kind === "bgm") {
-    return [
-      { action: "timeline", label: "加入成片", Icon: Clapperboard },
     ] as const
   }
   return []
