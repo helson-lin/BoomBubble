@@ -62,7 +62,7 @@ const RUNNINGHUB_WORKFLOWS = [
     kind: "remove_background",
     label: "AI 抠图",
     fields: [
-      ["workflow_id", "工作流 ID", "1980…"],
+      ["endpoint", "调用 Endpoint", "/run/workflow/2004…"],
       ["input", "输入图映射", "10.image"],
       ["parameters.background_threshold", "阈值映射（可选）", "12.threshold"],
     ],
@@ -71,7 +71,7 @@ const RUNNINGHUB_WORKFLOWS = [
     kind: "outpaint",
     label: "生成式扩图",
     fields: [
-      ["workflow_id", "工作流 ID", "1980…"],
+      ["endpoint", "调用 Endpoint", "/run/workflow/2004…"],
       ["input", "输入图映射", "10.image"],
       ["prompt", "提示词映射（可选）", "11.text"],
       ["parameters.expand_pixels", "扩展像素映射（可选）", "12.pixels"],
@@ -82,7 +82,7 @@ const RUNNINGHUB_WORKFLOWS = [
     kind: "upscale",
     label: "AI 超分",
     fields: [
-      ["workflow_id", "工作流 ID", "1980…"],
+      ["endpoint", "调用 Endpoint", "/run/workflow/2004…"],
       ["input", "输入图映射", "10.image"],
       ["parameters.scale_factor", "倍率映射（可选）", "12.scale_by"],
     ],
@@ -91,7 +91,7 @@ const RUNNINGHUB_WORKFLOWS = [
     kind: "inpaint",
     label: "生成式局部重绘",
     fields: [
-      ["workflow_id", "工作流 ID", "1980…"],
+      ["endpoint", "调用 Endpoint", "/run/workflow/2004…"],
       ["input", "原图映射", "10.image"],
       ["mask", "遮罩映射", "11.image"],
       ["prompt", "提示词映射", "12.text"],
@@ -607,23 +607,10 @@ export function ProviderSettingsPanel({
                               )}
                               {item.provider === "runninghub" && item.capability === "processing" && (
                                 <div className="grid gap-3 sm:col-span-2">
-                                  <label className="grid gap-1.5">
-                                    <span className="text-[11px] font-medium text-muted-foreground">
-                                      工作流访问密码（可选）
-                                    </span>
-                                    <Input
-                                      type={secretVisible ? "text" : "password"}
-                                      value={draft.secret_key}
-                                      onChange={(event) =>
-                                        updateDraft(item, { secret_key: event.target.value })
-                                      }
-                                      placeholder="留空则保持当前访问密码"
-                                    />
-                                  </label>
                                   <div>
-                                    <p className="text-[11px] font-medium text-foreground">RunningHub 工作流映射</p>
+                                    <p className="text-[11px] font-medium text-foreground">RunningHub 已发布 API 映射</p>
                                     <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
-                                      从 RunningHub 导出 Workflow API 后，将节点字段写成 nodeId.fieldName。启用、设为默认并通过连接测试后，画布素材处理节点会自动使用 RunningHub。
+                                      复制 API 详情页顶部的 /run/workflow/... 接口，不需要填写 workflowId。节点字段写成 nodeId.fieldName；提交后返回 taskId，用于查询结果。
                                     </p>
                                   </div>
                                   <div className="grid gap-3 lg:grid-cols-2">

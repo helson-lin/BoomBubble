@@ -5,18 +5,22 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from boombuble.media.runninghub import RunningHubClient, validate_processing_config
+from boombuble.media.runninghub import (
+    RunningHubClient,
+    _published_endpoint_path,
+    validate_processing_config,
+)
 
 
 def _config() -> dict:
     return {
         "workflows": {
             "remove_background": {
-                "workflow_id": "wf-cutout",
+                "endpoint": "/run/workflow/2001",
                 "input": "10.image",
             },
             "outpaint": {
-                "workflow_id": "wf-outpaint",
+                "endpoint": "/run/workflow/2002",
                 "input": "10.image",
                 "prompt": "11.text",
                 "parameters": {
@@ -25,12 +29,12 @@ def _config() -> dict:
                 },
             },
             "upscale": {
-                "workflow_id": "wf-upscale",
+                "endpoint": "/run/workflow/2003",
                 "input": "10.image",
                 "parameters": {"scale_factor": "12.scale_by"},
             },
             "inpaint": {
-                "workflow_id": "wf-inpaint",
+                "endpoint": "/run/workflow/2004148282525949953",
                 "input": "10.image",
                 "mask": "11.image",
                 "prompt": "12.text",
@@ -51,6 +55,22 @@ def test_runninghub_processing_config_requires_all_workflows_and_bindings():
         validate_processing_config(broken)
 
 
+def test_runninghub_published_endpoint_accepts_path_id_or_run_url_only():
+    expected = "/run/workflow/2004148282525949953"
+    assert _published_endpoint_path("2004148282525949953") == expected
+    assert _published_endpoint_path(expected) == expected
+    assert (
+        _published_endpoint_path(
+            "https://www.runninghub.cn/run/workflow/2004148282525949953"
+        )
+        == expected
+    )
+    with pytest.raises(ValueError, match="/run/workflow"):
+        _published_endpoint_path(
+            "https://www.runninghub.cn/call-api/api-detail/2004375142916210689"
+        )
+
+
 async def test_runninghub_uploads_inputs_submits_workflow_and_queries_v2_result():
     requests: list[httpx.Request] = []
     upload_count = 0
@@ -69,10 +89,11 @@ async def test_runninghub_uploads_inputs_submits_workflow_and_queries_v2_result(
                     "data": {"fileName": f"openapi/input-{upload_count}.png"},
                 },
             )
-        if request.url.path == "/task/openapi/create":
+        if request.url.path == "/run/workflow/2004148282525949953":
             body = json.loads(request.content)
-            assert body["workflowId"] == "wf-inpaint"
-            assert body["accessPassword"] == "workflow-pass"
+            assert "workflowId" not in body
+            assert "apiKey" not in body
+            assert "accessPassword" not in body
             assert body["nodeInfoList"] == [
                 {"nodeId": "10", "fieldName": "image", "fieldValue": "openapi/input-1.png"},
                 {"nodeId": "11", "fieldName": "image", "fieldValue": "openapi/input-2.png"},
@@ -80,7 +101,14 @@ async def test_runninghub_uploads_inputs_submits_workflow_and_queries_v2_result(
                 {"nodeId": "13", "fieldName": "radius", "fieldValue": 32},
                 {"nodeId": "14", "fieldName": "steps", "fieldValue": 24},
             ]
-            return httpx.Response(200, json={"code": 0, "data": {"taskId": "task-1"}})
+            return httpx.Response(
+                200,
+                json={
+                    "taskId": "task-1",
+                    "status": "RUNNING",
+                    "results": None,
+                },
+            )
         if request.url.path == "/openapi/v2/query":
             return httpx.Response(
                 200,
@@ -113,9 +141,33 @@ async def test_runninghub_uploads_inputs_submits_workflow_and_queries_v2_result(
     assert [request.url.path for request in requests] == [
         "/openapi/v2/media/upload/binary",
         "/openapi/v2/media/upload/binary",
-        "/task/openapi/create",
+        "/run/workflow/2004148282525949953",
         "/openapi/v2/query",
     ]
+
+
+async def test_runninghub_keeps_legacy_workflow_id_submission_compatible():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/task/openapi/create"
+        body = json.loads(request.content)
+        assert body == {
+            "apiKey": "rh-secret",
+            "workflowId": "1904136902449209346",
+            "nodeInfoList": [],
+            "accessPassword": "workflow-pass",
+        }
+        return httpx.Response(200, json={"code": 0, "data": {"taskId": "legacy-1"}})
+
+    client = RunningHubClient(
+        api_key="rh-secret",
+        transport=httpx.MockTransport(handler),
+    )
+    task_id = await client.create_workflow_task(
+        workflow_id="1904136902449209346",
+        node_info_list=[],
+        access_password="workflow-pass",
+    )
+    assert task_id == "legacy-1"
 
 
 async def test_runninghub_account_probe_and_cancel_use_documented_endpoints():

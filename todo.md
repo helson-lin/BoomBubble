@@ -321,7 +321,7 @@
 
 ## 后续平台化需求
 
-- [x] AI 素材处理 Provider 接入和能力测试（RunningHub workflowId + nodeInfoList）
+- [x] AI 素材处理 Provider 接入和能力测试（RunningHub 已发布 Endpoint + nodeInfoList）
 - [ ] 工作流模板、子流程和模板市场
 - [ ] 多人实时协作、评论和审批
 - [ ] 工作流发布为应用或外部 API

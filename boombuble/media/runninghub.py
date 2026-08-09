@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 PROCESSING_KINDS = ("remove_background", "outpaint", "upscale", "inpaint")
+_PUBLISHED_ENDPOINT = re.compile(r"/run/workflow/([0-9]+)")
 
 
 @dataclass
@@ -38,6 +41,26 @@ def _node_override(binding: Any, value: Any, *, label: str) -> dict[str, Any]:
     return {"nodeId": node_id, "fieldName": field_name, "fieldValue": value}
 
 
+def _published_endpoint_path(value: Any) -> str:
+    raw = str(value or "").strip()
+    if raw.isdigit():
+        return f"/run/workflow/{raw}"
+    parsed = urlparse(raw)
+    if parsed.scheme or parsed.netloc:
+        if parsed.scheme != "https" or parsed.netloc not in {
+            "runninghub.cn",
+            "www.runninghub.cn",
+        }:
+            raise ValueError("RunningHub Endpoint 必须属于 runninghub.cn")
+        path = parsed.path
+    else:
+        path = raw
+    match = _PUBLISHED_ENDPOINT.fullmatch(path.rstrip("/"))
+    if not match:
+        raise ValueError("RunningHub Endpoint 应为 /run/workflow/<数字 ID>")
+    return f"/run/workflow/{match.group(1)}"
+
+
 def validate_processing_config(config: dict[str, Any]) -> None:
     workflows = config.get("workflows")
     if not isinstance(workflows, dict):
@@ -46,8 +69,12 @@ def validate_processing_config(config: dict[str, Any]) -> None:
         workflow = workflows.get(kind)
         if not isinstance(workflow, dict):
             raise ValueError(f"RunningHub 缺少 {kind} 工作流")
-        if not str(workflow.get("workflow_id") or "").strip():
-            raise ValueError(f"RunningHub {kind} 缺少 workflow_id")
+        endpoint = workflow.get("endpoint")
+        legacy_workflow_id = str(workflow.get("workflow_id") or "").strip()
+        if endpoint:
+            _published_endpoint_path(endpoint)
+        elif not legacy_workflow_id:
+            raise ValueError(f"RunningHub {kind} 缺少 endpoint")
         _binding(workflow.get("input"), label=f"{kind}.input")
         if kind == "inpaint":
             _binding(workflow.get("mask"), label="inpaint.mask")
@@ -170,6 +197,45 @@ class RunningHubClient:
             raise RuntimeError("RunningHub 提交成功但未返回 taskId")
         return str(task_id)
 
+    async def create_published_workflow_task(
+        self,
+        *,
+        endpoint: str,
+        node_info_list: list[dict[str, Any]],
+        options: dict[str, Any] | None = None,
+    ) -> str:
+        """Submit a catalog-published workflow API.
+
+        Published API pages expose ``/run/workflow/<id>``. The workflow is
+        encoded in that endpoint, so neither ``workflowId`` nor ``apiKey`` is
+        sent in the JSON body; authentication remains in the bearer header.
+        """
+
+        body: dict[str, Any] = {"nodeInfoList": node_info_list}
+        allowed_options = {
+            "addMetadata": "add_metadata",
+            "instanceType": "instance_type",
+            "usePersonalQueue": "use_personal_queue",
+            "retainSeconds": "retain_seconds",
+            "webhookUrl": "webhook_url",
+        }
+        configured = dict(options or {})
+        for api_name, config_name in allowed_options.items():
+            if configured.get(config_name) is not None:
+                body[api_name] = configured[config_name]
+        if body.get("retainSeconds") is not None:
+            body["retainSeconds"] = max(10, min(180, int(body["retainSeconds"])))
+        payload = await self._request(
+            "POST",
+            _published_endpoint_path(endpoint),
+            json_body=body,
+        )
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        task_id = data.get("taskId") or data.get("task_id")
+        if not task_id:
+            raise RuntimeError("RunningHub 提交成功但未返回 taskId")
+        return str(task_id)
+
     async def query_task(self, task_id: str) -> RunningHubTaskResult:
         payload = await self._request(
             "POST", "/openapi/v2/query", json_body={"taskId": task_id}
@@ -246,14 +312,23 @@ class RunningHubClient:
         for item in workflow.get("static_node_info") or []:
             if isinstance(item, dict):
                 node_info.append(dict(item))
-        task_id = await self.create_workflow_task(
-            workflow_id=str(workflow["workflow_id"]),
-            node_info_list=node_info,
-            access_password=access_password,
-            retain_seconds=(
-                int(workflow.get("retain_seconds"))
-                if workflow.get("retain_seconds") is not None
-                else None
-            ),
-        )
+        if workflow.get("endpoint"):
+            task_id = await self.create_published_workflow_task(
+                endpoint=str(workflow["endpoint"]),
+                node_info_list=node_info,
+                options=workflow,
+            )
+        else:
+            # Compatibility for configs saved by the first integration and
+            # private workflows that still use /task/openapi/create.
+            task_id = await self.create_workflow_task(
+                workflow_id=str(workflow["workflow_id"]),
+                node_info_list=node_info,
+                access_password=access_password,
+                retain_seconds=(
+                    int(workflow.get("retain_seconds"))
+                    if workflow.get("retain_seconds") is not None
+                    else None
+                ),
+            )
         return await self.wait_task(task_id)

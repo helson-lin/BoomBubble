@@ -82,7 +82,11 @@ def test_processing_snapshot_uses_runninghub_capability(monkeypatch):
         lambda *_: {
             "default_model": "workflow",
             "base_url": "https://www.runninghub.cn",
-            "config": {"workflows": {"upscale": {"workflow_id": "wf-1"}}},
+            "config": {
+                "workflows": {
+                    "upscale": {"endpoint": "/run/workflow/2004148282525949953"}
+                }
+            },
         },
     )
 
