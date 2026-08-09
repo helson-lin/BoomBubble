@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock
 
@@ -28,6 +28,46 @@ def test_agent_session_summary_uses_first_user_and_latest_message():
     assert summary.title == "帮我分析当前项目"
     assert summary.preview == "已经完成分析"
     assert summary.message_count == 2
+
+
+async def test_agent_run_slot_blocks_live_turn_and_expires_stale_turn():
+    active = SimpleNamespace(
+        started_at=datetime.now(UTC),
+        status="running",
+        error_message=None,
+        finished_at=None,
+    )
+    active_session = SimpleNamespace(
+        execute=AsyncMock(),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [active])),
+    )
+
+    acquired = await routes_jobs._acquire_agent_run_slot(
+        active_session, uuid.uuid4(), lease_seconds=1800
+    )
+
+    assert acquired is False
+    assert active.status == "running"
+
+    stale = SimpleNamespace(
+        started_at=datetime.now(UTC) - timedelta(hours=2),
+        status="running",
+        error_message=None,
+        finished_at=None,
+    )
+    stale_session = SimpleNamespace(
+        execute=AsyncMock(),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [stale])),
+    )
+
+    acquired = await routes_jobs._acquire_agent_run_slot(
+        stale_session, uuid.uuid4(), lease_seconds=1800
+    )
+
+    assert acquired is True
+    assert stale.status == "failed"
+    assert stale.error_message == "Agent 运行租约已过期"
+    assert stale.finished_at is not None
 
 
 async def test_agent_session_cannot_cross_project_boundary():
@@ -97,8 +137,10 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
         scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
         add=MagicMock(),
         add_all=MagicMock(),
+        execute=AsyncMock(),
         flush=AsyncMock(),
         commit=AsyncMock(),
+        rollback=AsyncMock(),
     )
     merged: dict[str, object] = {}
 

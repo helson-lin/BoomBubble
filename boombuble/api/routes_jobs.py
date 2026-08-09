@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from arq import create_pool
@@ -27,6 +27,7 @@ from boombuble.db.models import (
     Asset,
     Conversation,
     Message,
+    Project,
     ProjectMember,
     ProviderConfig,
     VideoJob,
@@ -87,6 +88,39 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/video-jobs", tags=["video-jobs"])
 LEGACY_RUN_WAIT_SECONDS = 900
 AGENT_STREAM_DELTA_INTERVAL_SECONDS = 0.035
+
+
+async def _acquire_agent_run_slot(
+    session: AsyncSession, project_id: uuid.UUID, *, lease_seconds: int
+) -> bool:
+    """Return false when another live Agent turn owns the project slot."""
+
+    await session.execute(
+        select(Project.id).where(Project.id == project_id).with_for_update()
+    )
+    stale_before = datetime.now(UTC) - timedelta(seconds=lease_seconds)
+    running_runs = list(
+        (
+            await session.scalars(
+                select(AgentRun)
+                .where(
+                    AgentRun.project_id == project_id,
+                    AgentRun.status == "running",
+                )
+                .with_for_update()
+            )
+        ).all()
+    )
+    active = False
+    for running in running_runs:
+        started_at = running.started_at
+        if started_at is not None and started_at >= stale_before:
+            active = True
+            continue
+        running.status = "failed"
+        running.error_message = "Agent 运行租约已过期"
+        running.finished_at = datetime.now(UTC)
+    return not active
 
 
 def _canvas_base_revision(raw: Any) -> int:
@@ -672,6 +706,25 @@ async def stream_agent_message(
         final_message = ""
         question_options: list[str] = []
         final_status = ""
+        settings = get_settings()
+        # The project row lock closes the race between checking for a live run
+        # and inserting the next one; stale runs expire after a bounded lease.
+        if not await _acquire_agent_run_slot(
+            session,
+            project_id,
+            lease_seconds=max(
+                settings.react_run_lease_sec,
+                int(settings.react_max_steps * settings.react_step_timeout_sec) + 60,
+            ),
+        ):
+            await session.commit()
+            error_event = {
+                "type": "error",
+                "code": "agent_run_conflict",
+                "message": "当前项目已有 Agent 在运行，请等待完成或先停止该轮次。",
+            }
+            yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+            return
         conversation = await session.scalar(
             select(Conversation)
             .where(
@@ -806,7 +859,6 @@ async def stream_agent_message(
                 product_brief["attachment_context"] = await load_attachment_context(
                     attachment_files
                 )
-            settings = get_settings()
             runtime = ReactAgentRuntime(
                 job_id=jid,
                 version=version,
@@ -818,6 +870,9 @@ async def stream_agent_message(
                 session=session,
                 max_steps=settings.react_max_steps,
                 step_timeout_sec=settings.react_step_timeout_sec,
+                request_base=str(request.base_url),
+                max_media_runs=settings.react_max_media_runs,
+                cost_confirmation_cny=settings.react_cost_confirmation_cny,
                 turn_attachments=[
                     attachment.model_dump(mode="json") for attachment in body.attachments
                 ],

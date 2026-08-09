@@ -20,7 +20,9 @@ def _mock_node_execution(monkeypatch, output):
             pass
 
         async def enqueue_explicit(self, *args, **kwargs):
-            return await mock(*args, **kwargs)
+            task = await mock(*args, **kwargs)
+            task.client_request_id = kwargs.get("client_request_id")
+            return task
 
         async def list(self, _job_id):
             return []
@@ -1148,3 +1150,213 @@ async def test_multiple_character_nodes_are_connected_to_video(monkeypatch):
     ]
     assert request.required_reference_count == 2
     assert request.video_mode == "reference"
+
+
+async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
+    graph = {
+        "nodes": [{"id": "voice", "kind": "tts", "title": "配音"}],
+        "edges": [],
+        "revision": 3,
+    }
+    fake_canvas = SimpleNamespace(
+        get_graph=AsyncMock(return_value=graph),
+        delete_node=AsyncMock(
+            return_value={"nodes": [], "edges": [], "revision": 4}
+        ),
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
+    )
+
+    unconfirmed = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="delete-unconfirmed",
+        product_brief={},
+        conversation=[{"role": "user", "content": "删掉配音节点"}],
+        job_meta={"free_graph": graph},
+        session=object(),
+    )
+    rejected, _ = await unconfirmed._execute(
+        "canvas_delete_node", {"node_id": "voice"}
+    )
+
+    assert rejected["error"] == "canvas_delete_confirmation_required"
+    fake_canvas.delete_node.assert_not_awaited()
+
+    confirmed = ReactAgentRuntime(
+        job_id=unconfirmed.job_id,
+        version=1,
+        trace_id="delete-confirmed",
+        product_brief={},
+        conversation=[{"role": "user", "content": "确认删除节点"}],
+        job_meta={"free_graph": graph},
+        session=object(),
+    )
+    deleted, _ = await confirmed._execute(
+        "canvas_delete_node", {"node_id": "voice"}
+    )
+
+    assert deleted["nodes"] == []
+    fake_canvas.delete_node.assert_awaited_once_with(confirmed.job_id, "voice")
+
+
+async def test_nonempty_canvas_reset_and_version_restore_are_guarded(monkeypatch):
+    graph = {
+        "nodes": [{"id": "copy", "kind": "text", "content": "保留"}],
+        "edges": [],
+        "revision": 7,
+    }
+    fake_canvas = SimpleNamespace(
+        get_graph=AsyncMock(return_value=graph),
+        replace_graph=AsyncMock(),
+        restore_version=AsyncMock(
+            return_value={"nodes": [], "edges": [], "revision": 8}
+        ),
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
+    )
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="destructive-guard",
+        product_brief={},
+        conversation=[{"role": "user", "content": "重新整理画布"}],
+        job_meta={"free_graph": graph},
+        session=object(),
+    )
+
+    reset, _ = await runtime._execute("canvas_init", {"nodes": [], "edges": []})
+    restore, _ = await runtime._execute("canvas_restore_version", {"version": 2})
+
+    assert reset["error"] == "canvas_reset_confirmation_required"
+    assert restore["error"] == "canvas_restore_confirmation_required"
+    fake_canvas.replace_graph.assert_not_awaited()
+    fake_canvas.restore_version.assert_not_awaited()
+
+
+async def test_generated_images_return_to_the_model_as_visual_inputs(monkeypatch):
+    node = {
+        "id": "result-image",
+        "kind": "gen_image",
+        "title": "产品关键帧",
+        "status": "success",
+        "outputUri": "file:///jobs/result.png",
+        "previewKind": "image",
+    }
+    graph = {"nodes": [node], "edges": []}
+    fake_canvas = SimpleNamespace(get_graph=AsyncMock(return_value=graph))
+    monkeypatch.setattr(
+        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
+    )
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="visual-review",
+        product_brief={"assets": {"images": ["https://cdn.example/reference.png"]}},
+        conversation=[],
+        job_meta={"free_graph": graph},
+        session=object(),
+        request_base="https://app.example/",
+    )
+
+    inspected, _ = await runtime._execute(
+        "canvas_inspect_media", {"node_id": "result-image"}
+    )
+    visual_inputs = runtime._visual_inputs()
+
+    assert inspected["inspection"]["vision_available"] is True
+    assert visual_inputs[0]["source_id"] == "result-image"
+    assert visual_inputs[0]["url"].startswith("https://app.example/api/v1/media?")
+    assert "file%3A%2F%2F%2Fjobs%2Fresult.png" in visual_inputs[0]["url"]
+    assert "https://cdn.example/reference.png" in runtime._project_image_urls()
+
+
+async def test_media_budget_caps_calls_and_requires_high_cost_confirmation(monkeypatch):
+    node_id = "expensive-video"
+    node = {
+        "id": node_id,
+        "kind": "gen_video",
+        "title": "成片",
+        "prompt": "产品展示",
+        "durationSec": 10,
+    }
+    job = _canvas_job([node])
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="media-budget",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成视频"}],
+        job_meta=job.meta,
+        session=session,
+        max_media_runs=1,
+        cost_confirmation_cny=5,
+    )
+    enqueue = _mock_node_execution(monkeypatch, {})
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        return_value={
+            "known_cost_cny": 6.0,
+            "unknown_cost_nodes": 0,
+            "cost_cny": 6.0,
+        }
+    )
+
+    approval, _ = await runtime._run_canvas_node(CanvasService(session), node_id)
+
+    assert approval["error"] == "cost_approval_required"
+    enqueue.assert_not_awaited()
+
+    runtime.conversation = [{"role": "user", "content": "确认并继续生成"}]
+    started, _ = await runtime._run_canvas_node(CanvasService(session), node_id)
+    capped, _ = await runtime._run_canvas_node(CanvasService(session), node_id)
+
+    assert started["status"] == "pending"
+    assert started["media_budget"]["runs_started"] == 1
+    assert capped["error"] == "media_budget_exhausted"
+    assert enqueue.await_count == 1
+
+
+async def test_runtime_surfaces_server_approval_as_a_deterministic_question(monkeypatch):
+    decision = ReactDecision(
+        action="tool",
+        summary="准备生成视频",
+        tool_name="canvas_run_node",
+        tool_input={"node_id": "video"},
+    )
+    chat = AsyncMock(return_value=(decision, {}))
+    monkeypatch.setattr(react_agent, "chat_structured", chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="approval-question",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成视频"}],
+        job_meta={"free_graph": {"nodes": [], "edges": []}},
+    )
+    runtime._execute = AsyncMock(  # type: ignore[method-assign]
+        return_value=(
+            {
+                "ok": False,
+                "error": "cost_approval_required",
+                "message": "需要确认",
+                "confirmation_prompt": "预计费用约 ¥8.00，请确认后继续。",
+                "confirmation_options": ["确认并继续生成", "调整方案"],
+                "nodes": [],
+                "edges": [],
+            },
+            [],
+        )
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert {
+        "type": "question",
+        "message": "预计费用约 ¥8.00，请确认后继续。",
+        "options": ["确认并继续生成", "调整方案"],
+    } in events
+    assert events[-1] == {"type": "done", "status": "waiting"}
+    assert chat.await_count == 1

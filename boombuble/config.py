@@ -123,6 +123,15 @@ class Settings(BaseSettings):
     # Interactive Agent decisions must fail visibly instead of holding an SSE
     # turn open for the full provider retry budget.
     react_step_timeout_sec: float = Field(default=75.0, ge=10.0, le=300.0)
+    # Hard per-turn ceiling for provider-backed canvas calls. Reaching it asks
+    # the user to continue in a fresh turn instead of silently growing spend.
+    react_max_media_runs: int = Field(default=4, ge=1, le=20)
+    # Known estimated spend above this amount requires an explicit chat
+    # confirmation before the provider task is enqueued.
+    react_cost_confirmation_cny: float = Field(default=5.0, ge=0.0, le=10000.0)
+    # A crashed stream must not block the project forever. A newer turn may
+    # expire a run older than this lease before acquiring the project slot.
+    react_run_lease_sec: int = Field(default=3600, ge=120, le=21600)
     # HTTP-layer retries inside OpenAI-compatible client (524/502/timeout)
     llm_http_retries: int = Field(default=3, ge=1, le=6)
 

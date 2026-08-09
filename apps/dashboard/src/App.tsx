@@ -3308,7 +3308,11 @@ function DashboardShell() {
       void refreshProjects();
     } catch (e) {
       const stopped = streamController.signal.aborted;
-      setAgentStatus(stopped ? "已停止本轮 Agent" : null);
+      setAgentStatus(
+        stopped
+          ? "已停止本轮 Agent；已入队的媒体任务需在任务面板单独取消"
+          : null,
+      );
       setAgentQuestions([]);
       setAgentQuestionOptions([]);
       setAgentReply(null);

@@ -505,7 +505,7 @@ class CanvasTaskService:
         batch_id = uuid.uuid4()
         tasks: list[JobTask] = []
         now = _utcnow()
-        cached_by_fingerprint: dict[str, JobTask] = {}
+        reusable_by_fingerprint: dict[str, JobTask] = {}
         if not force:
             candidates = list(
                 (
@@ -514,16 +514,25 @@ class CanvasTaskService:
                         .where(
                             JobTask.job_id == job.id,
                             JobTask.source.in_(["manual", "agent"]),
-                            JobTask.status.in_([TaskStatus.SUCCESS.value, TaskStatus.CACHED.value]),
+                            JobTask.status.in_(
+                                [
+                                    TaskStatus.PENDING.value,
+                                    TaskStatus.RUNNING.value,
+                                    TaskStatus.SUCCESS.value,
+                                    TaskStatus.CACHED.value,
+                                ]
+                            ),
                         )
-                        .order_by(JobTask.ended_at.desc())
+                        .order_by(JobTask.queued_at.desc())
                     )
                 ).all()
             )
             for candidate in candidates:
                 fingerprint = str((candidate.input_json or {}).get("input_fingerprint") or "")
                 if fingerprint and candidate.node_id:
-                    cached_by_fingerprint[f"{candidate.node_id}:{fingerprint}"] = candidate
+                    reusable_by_fingerprint.setdefault(
+                        f"{candidate.node_id}:{fingerprint}", candidate
+                    )
         for sequence, request in enumerate(requests):
             task_id = uuid.uuid4()
             input_json = request.model_dump(mode="json")
@@ -531,9 +540,11 @@ class CanvasTaskService:
             snapshot = build_run_snapshot(request, force=force)
             input_json["snapshot"] = snapshot
             input_json["input_fingerprint"] = snapshot["input_fingerprint"]
-            cached = cached_by_fingerprint.get(f"{request.node_id}:{snapshot['input_fingerprint']}")
-            if cached is not None:
-                tasks.append(cached)
+            reusable = reusable_by_fingerprint.get(
+                f"{request.node_id}:{snapshot['input_fingerprint']}"
+            )
+            if reusable is not None:
+                tasks.append(reusable)
                 continue
             task = JobTask(
                 id=task_id,

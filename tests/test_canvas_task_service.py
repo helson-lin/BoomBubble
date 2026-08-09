@@ -675,7 +675,56 @@ async def test_same_snapshot_reuses_completed_task_without_dispatch(monkeypatch)
     assert dispatch.await_count == 1
 
 
+@pytest.mark.parametrize("active_status", [TaskStatus.PENDING.value, TaskStatus.RUNNING.value])
+async def test_same_snapshot_reuses_active_task_without_duplicate_dispatch(
+    monkeypatch, active_status
+):
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        current_version=1,
+        meta={"work_mode": "agent"},
+        product_brief={},
+    )
+    session = _Session(
+        scalar_lists=[[], lambda: [row for row in session.added if isinstance(row, JobTask)]]
+    )
+    dispatch = AsyncMock()
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
+    service = CanvasTaskService(session)
+    request = NodeExecutionRequest(
+        job_id=str(job.id), node_id="paid-node", kind="gen_image", prompt="same input"
+    )
+
+    _, first = await service.enqueue_requests(
+        job,
+        [request],
+        scope="selected",
+        force=False,
+        client_request_id="agent-first",
+        created_by_user_id=None,
+        source="agent",
+    )
+    first[0].status = active_status
+    _, replay = await service.enqueue_requests(
+        job,
+        [request],
+        scope="selected",
+        force=False,
+        client_request_id="agent-retry",
+        created_by_user_id=None,
+        source="agent",
+    )
+
+    assert replay[0].id == first[0].id
+    assert len([row for row in session.added if isinstance(row, JobTask)]) == 1
+    assert dispatch.await_count == 1
+
+
 def test_canvas_runtime_defaults():
     settings = Settings(_env_file=None)
     assert settings.canvas_project_concurrency == 2
     assert settings.canvas_task_max_attempts == 3
+    assert settings.react_max_media_runs == 4
+    assert settings.react_cost_confirmation_cny == 5.0
+    assert settings.react_run_lease_sec == 3600

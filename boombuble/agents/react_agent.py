@@ -10,14 +10,18 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
 
+from boombuble.db.models import ProviderConfig
 from boombuble.llm.factory import get_llm_client
 from boombuble.llm.service import chat_structured
+from boombuble.media.uri_resolver import consume_url
 from boombuble.media.visual_style import (
     has_explicit_style_lock,
     infer_style_lock,
     looks_like_character_reference,
 )
+from boombuble.orchestrator.canvas_estimates import estimate_nodes
 from boombuble.orchestrator.canvas_runtime import sanitize_run_message
 from boombuble.orchestrator.canvas_tasks import CanvasTaskService
 
@@ -29,8 +33,29 @@ _CANVAS_MUTATION_TOOLS = {
     "canvas_add_node",
     "canvas_update_node",
     "canvas_connect",
+    "canvas_delete_node",
+    "canvas_disconnect",
+    "canvas_restore_version",
     "canvas_run_node",
 }
+_PAID_CANVAS_KINDS = {
+    "gen_image",
+    "gen_video",
+    "tts",
+    "bgm",
+    "remove_background",
+    "outpaint",
+    "upscale",
+    "inpaint",
+}
+_CONFIRMATION_MARKERS = ("确认", "同意", "批准", "yes", "approve")
+_COST_APPROVAL_MARKERS = (
+    "确认并继续生成",
+    "确认费用",
+    "同意费用",
+    "批准生成",
+    "确认执行",
+)
 _ATTACHMENT_CREATION_MARKERS = (
     "生成",
     "制作",
@@ -114,8 +139,12 @@ TOOL_LABELS: dict[str, str] = {
     "canvas_add_node": "添加节点",
     "canvas_update_node": "更新节点",
     "canvas_connect": "连线",
+    "canvas_delete_node": "删除节点",
+    "canvas_disconnect": "删除连线",
+    "canvas_restore_version": "恢复画布版本",
     "canvas_run_node": "执行节点",
     "canvas_query": "查询画布/状态",
+    "canvas_inspect_media": "检查媒体结果",
 }
 
 
@@ -127,12 +156,16 @@ REACT_SYSTEM = """你是 BoomBuble 画布编排 Agent，使用 ReAct 循环工�
 - respond：任务已完成或只需要文本回答时回复用户。
 
 可用工具（对应画布 API）：
-canvas_init：初始化/重置项目画布（全量写入），对应 PUT /free-graph；参数 nodes（数组）、edges（数组）
+canvas_init：仅用于空画布初始化；非空画布全量重置属于危险操作，必须先向用户确认；参数 nodes（数组）、edges（数组）
 canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint)、prompt、content、title、model、model_provider、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control、operation_config
 canvas_update_node：更新节点配置，对应 PUT /free-graph/nodes/{node_id}；参数 node_id 与 canvas_add_node 同
 canvas_connect：连接节点（上游 → 下游），对应 POST /free-graph/edges；参数 from、to（均填节点 id）
+canvas_delete_node：删除单个节点及其连线；参数 node_id；必须先向用户确认删除目标
+canvas_disconnect：删除单条连线；参数 edge_id，或 from、to；必须先向用户确认
+canvas_restore_version：把历史版本复制为新的画布头版本；参数 version；必须先用 canvas_query(include_versions=true) 查询并向用户确认
 canvas_run_node：执行节点，对应 POST /free-nodes/run；参数 node_id、可选 force；支持全部画布节点；text 只确认文案就绪，不生成媒体；上游连线节点的产物会自动作为参考/输入注入。已有成功产物时禁止重复执行，只有用户明确要求重跑/重新生成才传 force=true
-canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video-jobs/{id}；参数可选 node_id。返回 has_pending_work=true 或 pending_node_ids 非空时，说明任务尚未完成；即使 nodes/edges 没有变化，也必须继续执行未完成节点或继续等待状态，不得因为重复查询而直接回复完成。重复查询保护只抑制同一个无效观察动作，不代表任务已经完成。
+canvas_query：查询画布与任务状态；参数可选 node_id、include_versions。返回 has_pending_work=true 或 pending_node_ids 非空时，说明任务尚未完成；即使 nodes/edges 没有变化，也必须继续执行未完成节点或继续等待状态，不得因为重复查询而直接回复完成。
+canvas_inspect_media：检查成功媒体节点；参数 node_id。图片和已有视频缩略图会在下一轮作为视觉输入，视频同时返回可验证的元数据；没有缩略图时不得声称看过视频画面。
 
 编排原则：
 - 复杂任务先规划画布结构：需要几张图、是否要视频、是否要配音，再把节点和连线搭好。
@@ -141,7 +174,7 @@ canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video
 - canvas_add_node 的结果会返回系统生成的 node.id；后续 canvas_connect、canvas_update_node、canvas_run_node 必须原样使用这个 id，不要重新生成或猜测节点 id。
 - canvas_add_node 的结果中会返回 `node_id`；后续操作必须使用该字段。若目标 ID 不存在，工具会返回当前可用节点列表，读取列表后改用真实 ID，不要继续猜测 ID。
 - 创建角色设定图时使用 reference_role="character"；用户明确指定画风后，同一项目的相关生图/生视频节点沿用返回结果中的 styleLock。
-- 可执行节点：gen_image、gen_video、tts、text。text 执行仅确认文案就绪（不生成媒体）；配音/生图请用对应 kind。
+- 可执行节点：gen_image、gen_video、tts、text、subtitle、bgm、timeline、remove_background、outpaint、upscale、inpaint。text 执行仅确认文案就绪（不生成媒体）。
 - 创建或更新 text 节点时，必须把实际拆解后的剧本/场景正文写入 content；prompt 只能写处理指令或留空，不能用 prompt 冒充拆解结果。
 - 禁止把 text 节点直接连接到 gen_image 或 gen_video。先分析剧本中与目标画面相关的角色、场景、动作和镜头，把筛选后的内容写进对应媒体节点的 prompt；只有图片素材节点或已生成图片才能作为视觉参考连接。整份剧本不能自动充当某张图片的提示词或参考图。
 - 生视频节点必须连接所有相关角色设定图生图节点（多人场景不可只连接一个角色），或配置足够的 reference_uris；配音节点需要文案：写在 tts 的 prompt，或连到上游 text 节点。
@@ -152,6 +185,9 @@ canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video
 - 按依赖顺序执行：文本（可选）→ 生图 → 生视频/配音；每步执行后查询结果，失败则修正节点配置后重试。
 - 若 query_guard.repeated >= 2，禁止再次调用完全相同的 canvas_query；应根据当前画布和用户目标选择下一个未完成节点、修正失败节点，或仅在确实满足用户目标后回复。重复查询被抑制时不能把任务判定为完成。
 - 生成类结果必须通过 canvas_run_node 写回被执行的同一个节点。
+- 当工具返回 cost_approval_required 或 media_budget_exhausted 时，不得继续尝试付费工具；必须把 confirmation_prompt 原样说明给用户，并提供“确认并继续生成”“调整方案”选项。
+- 删除、断开连线、恢复历史版本或重置非空画布前，必须先 ask 用户确认；不能自行在 tool_input 中伪造确认。
+- 图片节点成功后使用 canvas_inspect_media 观察实际结果再评价；视频没有缩略图时只评价工具返回的时长、模型和状态等元数据，不得假装审看了视频画面。
 - 如果 completed_nodes 中已有目标节点，且节点 status=success 并有产物，禁止再次调用 canvas_run_node；应查询下一个未完成节点或直接回复。
 - 不要输出私有逐步推理。summary 只写一条可展示的决策摘要，例如“已有角色参考图，先生成关键帧”。
 - 不要调用不存在的工具。工具失败后应读取错误，修正参数或向用户说明，不要假装成功。
@@ -192,6 +228,9 @@ class ReactAgentRuntime:
         step_timeout_sec: float = 75.0,
         heartbeat_interval_sec: float = REACT_HEARTBEAT_INTERVAL_SECONDS,
         turn_attachments: list[dict[str, Any]] | None = None,
+        request_base: str | None = None,
+        max_media_runs: int = 4,
+        cost_confirmation_cny: float = 5.0,
     ) -> None:
         self.job_id = job_id
         self.version = version
@@ -217,6 +256,12 @@ class ReactAgentRuntime:
         self.turn_attachments = [
             dict(item) for item in (turn_attachments or []) if isinstance(item, dict)
         ]
+        self.request_base = str(request_base or "").rstrip("/") or None
+        self.max_media_runs = max(1, int(max_media_runs))
+        self.cost_confirmation_cny = max(0.0, float(cost_confirmation_cny))
+        self.media_runs_started = 0
+        self.known_media_cost_cny = 0.0
+        self.inspection_node_id: str | None = None
         self.attachment_intent = self._attachment_turn_intent()
 
     async def run(self) -> AsyncIterator[dict[str, Any]]:
@@ -252,6 +297,13 @@ class ReactAgentRuntime:
                             "conversation": self.conversation[-20:],
                             "project": self.product_brief,
                             "current_canvas": _slim(self.job_meta.get("free_graph") or {}),
+                            "visual_inputs": self._visual_inputs(),
+                            "media_budget": {
+                                "max_runs_this_turn": self.max_media_runs,
+                                "runs_started": self.media_runs_started,
+                                "known_cost_cny": round(self.known_media_cost_cny, 4),
+                                "confirmation_threshold_cny": self.cost_confirmation_cny,
+                            },
                             "observations": self.observations[-8:],
                             "completed_tools": list(self.outputs),
                             "completed_nodes": completed_nodes,
@@ -432,6 +484,18 @@ class ReactAgentRuntime:
                     "output": output,
                     "_artifacts": artifacts,
                 }
+                if output.get("confirmation_prompt"):
+                    yield {
+                        "type": "question",
+                        "message": str(output["confirmation_prompt"]),
+                        "options": [
+                            str(item)
+                            for item in output.get("confirmation_options") or []
+                            if str(item).strip()
+                        ][:4],
+                    }
+                    yield {"type": "done", "status": "waiting"}
+                    return
                 if self.no_progress_streak >= 4:
                     message = "连续动作没有带来新的画布变化，已停止本轮以避免循环。"
                     yield {"type": "message.start", "message": ""}
@@ -465,15 +529,87 @@ class ReactAgentRuntime:
         yield {"type": "done", "status": "limit"}
 
     def _project_image_urls(self) -> list[str]:
-        """Return image inputs for vision-capable channel models."""
+        """Return reference and generated images for a vision-capable model."""
 
+        return [str(item["url"]) for item in self._visual_inputs()]
+
+    def _visual_inputs(self) -> list[dict[str, str]]:
+        """Map each visual input back to its project asset or canvas node.
+
+        Generated images are deliberately fed back into the next decision so
+        the Agent can inspect actual pixels instead of inferring quality from
+        a successful task status. Video is included only when the node exposes
+        an explicit image thumbnail/poster.
+        """
+
+        candidates: list[dict[str, str]] = []
         assets = self.product_brief.get("assets")
-        if not isinstance(assets, dict):
-            return []
-        images = assets.get("images")
-        if not isinstance(images, list):
-            return []
-        return [str(item).strip() for item in images if str(item).strip()][:9]
+        images = assets.get("images") if isinstance(assets, dict) else None
+        if isinstance(images, list):
+            for index, raw_uri in enumerate(images):
+                uri = str(raw_uri or "").strip()
+                if uri:
+                    candidates.append(
+                        {
+                            "source": "project_reference",
+                            "source_id": str(index),
+                            "url": consume_url(uri, request_base=self.request_base),
+                        }
+                    )
+
+        graph = self.job_meta.get("free_graph") or {}
+        for node in graph.get("nodes") or []:
+            if not isinstance(node, dict) or str(node.get("status") or "") != "success":
+                continue
+            node_id = str(node.get("id") or "")
+            kind = str(node.get("kind") or "")
+            preview_kind = str(node.get("previewKind") or "")
+            uri = ""
+            if preview_kind == "image" or kind in {
+                "gen_image",
+                "image_asset",
+                "remove_background",
+                "outpaint",
+                "upscale",
+                "inpaint",
+            }:
+                uri = str(
+                    node.get("previewUrl")
+                    or node.get("outputUri")
+                    or node.get("remoteUrl")
+                    or ""
+                ).strip()
+            elif kind in {"gen_video", "video_asset"}:
+                uri = str(
+                    node.get("thumbnailUri")
+                    or node.get("posterUri")
+                    or node.get("coverUri")
+                    or ""
+                ).strip()
+            if uri:
+                candidates.append(
+                    {
+                        "source": "generated_node",
+                        "source_id": node_id,
+                        "kind": kind,
+                        "title": str(node.get("title") or ""),
+                        "url": consume_url(uri, request_base=self.request_base),
+                    }
+                )
+
+        if self.inspection_node_id:
+            candidates.sort(
+                key=lambda item: item.get("source_id") != self.inspection_node_id
+            )
+        unique: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in candidates:
+            url = item["url"]
+            if url in seen:
+                continue
+            seen.add(url)
+            unique.append(item)
+        return unique[:9]
 
     @staticmethod
     def _completed_nodes(graph: dict[str, Any]) -> list[dict[str, Any]]:
@@ -677,6 +813,50 @@ class ReactAgentRuntime:
         )
         return any(marker in text for marker in ("重新生成", "重跑", "再生成", "换一版", "重做"))
 
+    def _latest_user_text(self) -> str:
+        return next(
+            (
+                str(item.get("content") or "").strip().lower()
+                for item in reversed(self.conversation)
+                if isinstance(item, dict) and item.get("role") == "user"
+            ),
+            "",
+        )
+
+    def _destructive_approved(self, operation: str) -> bool:
+        text = self._latest_user_text()
+        if not any(marker in text for marker in _CONFIRMATION_MARKERS):
+            return False
+        markers = {
+            "reset": ("重置", "清空", "覆盖", "替换画布"),
+            "delete_node": ("删除", "移除"),
+            "delete_edge": ("断开", "删除连线", "移除连线"),
+            "restore": ("恢复", "还原", "回退"),
+        }
+        return any(marker in text for marker in markers[operation])
+
+    def _cost_approved(self) -> bool:
+        text = self._latest_user_text()
+        return any(marker in text for marker in _COST_APPROVAL_MARKERS)
+
+    @staticmethod
+    def _approval_required(
+        graph: dict[str, Any],
+        *,
+        error: str,
+        message: str,
+        prompt: str,
+        options: list[str] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "error": error,
+            "message": message,
+            "confirmation_prompt": prompt,
+            "confirmation_options": options or ["确认并继续生成", "调整方案"],
+            **graph,
+        }
+
     async def _execute(
         self, tool_name: str, args: dict[str, Any]
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -694,18 +874,31 @@ class ReactAgentRuntime:
         if tool_name == "canvas_init":
             nodes = [item for item in (args.get("nodes") or []) if isinstance(item, dict)]
             edges = [item for item in (args.get("edges") or []) if isinstance(item, dict)]
+            current_graph = await canvas.get_graph(self.job_id)
+            if current_graph.get("nodes") and not self._destructive_approved("reset"):
+                return self._approval_required(
+                    current_graph,
+                    error="canvas_reset_confirmation_required",
+                    message="非空画布不能由 Agent 直接重置",
+                    prompt="这会替换当前画布全部节点和连线。请明确回复“确认重置画布”，或改用增量编辑。",
+                    options=["确认重置画布", "改用增量编辑"],
+                ), []
             for node in nodes:
                 constraint = self._video_node_constraint(node)
                 if constraint:
-                    graph = await canvas.get_graph(self.job_id)
-                    return self._video_constraint_rejection(graph, constraint), []
+                    return self._video_constraint_rejection(current_graph, constraint), []
             if self._contains_text_media_connection(nodes, edges):
-                graph = await canvas.get_graph(self.job_id)
-                return self._text_media_connection_rejection(graph), []
+                return self._text_media_connection_rejection(current_graph), []
             graph = await canvas.replace_graph(
                 self.job_id,
                 nodes,
                 edges,
+                base_revision=(
+                    int(current_graph["revision"])
+                    if current_graph.get("revision") is not None
+                    else None
+                ),
+                reason="agent_reset" if current_graph.get("nodes") else "agent_init",
             )
             return {"message": "画布已初始化", **graph}, []
         if tool_name == "canvas_add_node":
@@ -793,6 +986,146 @@ class ReactAgentRuntime:
                 str(args.get("to") or ""),
             )
             return {"message": "连线已建立", **graph}, []
+        if tool_name == "canvas_delete_node":
+            node_id = str(args.get("node_id") or "").strip()
+            graph = await canvas.get_graph(self.job_id)
+            node = next(
+                (item for item in graph["nodes"] if str(item.get("id") or "") == node_id),
+                None,
+            )
+            if node is None:
+                return {
+                    "ok": False,
+                    "error": "node_not_found",
+                    "message": f"节点 {node_id or '（空）'} 不存在",
+                    **graph,
+                }, []
+            if not self._destructive_approved("delete_node"):
+                title = str(node.get("title") or node_id)
+                return self._approval_required(
+                    graph,
+                    error="canvas_delete_confirmation_required",
+                    message="删除节点前需要用户确认",
+                    prompt=f"将删除节点“{title}”及与它相连的连线。请明确回复“确认删除节点”。",
+                    options=["确认删除节点", "取消"],
+                ), []
+            graph = await canvas.delete_node(self.job_id, node_id)
+            return {"message": "节点及关联连线已删除", **graph}, []
+        if tool_name == "canvas_disconnect":
+            graph = await canvas.get_graph(self.job_id)
+            edge_id = str(args.get("edge_id") or "").strip()
+            if not edge_id:
+                from_id = str(args.get("from") or "").strip()
+                to_id = str(args.get("to") or "").strip()
+                matches = [
+                    edge
+                    for edge in graph["edges"]
+                    if str(edge.get("from") or "") == from_id
+                    and str(edge.get("to") or "") == to_id
+                ]
+                edge_id = str(matches[0].get("id") or "") if len(matches) == 1 else ""
+            edge = next(
+                (item for item in graph["edges"] if str(item.get("id") or "") == edge_id),
+                None,
+            )
+            if edge is None:
+                return {
+                    "ok": False,
+                    "error": "edge_not_found",
+                    "message": "未找到唯一匹配的连线，请使用 canvas_query 获取 edge_id",
+                    **graph,
+                }, []
+            if not self._destructive_approved("delete_edge"):
+                return self._approval_required(
+                    graph,
+                    error="canvas_disconnect_confirmation_required",
+                    message="断开连线前需要用户确认",
+                    prompt=(
+                        f"将断开 {edge.get('from')} → {edge.get('to')}。"
+                        "请明确回复“确认断开连线”。"
+                    ),
+                    options=["确认断开连线", "取消"],
+                ), []
+            graph = await canvas.delete_edge(self.job_id, edge_id)
+            return {"message": "连线已断开", **graph}, []
+        if tool_name == "canvas_restore_version":
+            graph = await canvas.get_graph(self.job_id)
+            try:
+                version = int(args.get("version"))
+            except (TypeError, ValueError):
+                return {
+                    "ok": False,
+                    "error": "canvas_version_required",
+                    "message": "version 必须是历史画布版本号",
+                    **graph,
+                }, []
+            if not self._destructive_approved("restore"):
+                return self._approval_required(
+                    graph,
+                    error="canvas_restore_confirmation_required",
+                    message="恢复历史画布前需要用户确认",
+                    prompt=f"将把画布恢复到版本 {version}，并保存为一个新的头版本。请明确回复“确认恢复版本 {version}”。",
+                    options=[f"确认恢复版本 {version}", "取消"],
+                ), []
+            restored = await canvas.restore_version(
+                self.job_id,
+                version,
+                base_revision=int(graph.get("revision") or 0),
+                created_by_user_id=None,
+            )
+            return {"message": f"已恢复画布版本 {version}", **restored}, []
+        if tool_name == "canvas_inspect_media":
+            node_id = str(args.get("node_id") or "").strip()
+            graph = await canvas.get_graph(self.job_id)
+            node = next(
+                (item for item in graph["nodes"] if str(item.get("id") or "") == node_id),
+                None,
+            )
+            if node is None:
+                return {
+                    "ok": False,
+                    "error": "node_not_found",
+                    "message": f"节点 {node_id or '（空）'} 不存在",
+                    **graph,
+                }, []
+            if str(node.get("status") or "") != "success":
+                return {
+                    "ok": False,
+                    "error": "media_not_ready",
+                    "message": "媒体尚未成功生成，请先查询任务状态",
+                    "node": node,
+                    **graph,
+                }, []
+            self.inspection_node_id = node_id
+            kind = str(node.get("kind") or "")
+            visual = next(
+                (
+                    item
+                    for item in self._visual_inputs()
+                    if item.get("source_id") == node_id
+                ),
+                None,
+            )
+            return {
+                "message": (
+                    "媒体已加入下一轮视觉检查"
+                    if visual
+                    else "已读取媒体元数据；当前视频没有可用缩略图，不能声称审看画面"
+                ),
+                "node": node,
+                "inspection": {
+                    "node_id": node_id,
+                    "kind": kind,
+                    "vision_available": bool(visual),
+                    "visual_input": visual,
+                    "status": node.get("status"),
+                    "model": node.get("model"),
+                    "duration_sec": node.get("durationSec"),
+                    "resolution": node.get("videoResolution") or node.get("imageSize"),
+                    "output_uri": node.get("outputUri") or node.get("remoteUrl"),
+                },
+                **graph,
+            }, []
         if tool_name == "canvas_run_node":
             node_id = str(args.get("node_id") or "")
             graph = await canvas.get_graph(self.job_id)
@@ -840,12 +1173,18 @@ class ReactAgentRuntime:
             fingerprint = json.dumps(
                 {
                     "node_id": node_id,
+                    "include_versions": bool(args.get("include_versions")),
                     "nodes": graph.get("nodes") or [],
                     "edges": graph.get("edges") or [],
                 },
                 ensure_ascii=False,
                 sort_keys=True,
                 default=str,
+            )
+            versions = (
+                await canvas.list_versions(self.job_id)
+                if bool(args.get("include_versions"))
+                else None
             )
             if fingerprint == self.last_query_fingerprint:
                 return {
@@ -855,6 +1194,7 @@ class ReactAgentRuntime:
                     "query_fingerprint": fingerprint,
                     "pending_node_ids": pending_node_ids,
                     "has_pending_work": bool(pending_node_ids),
+                    **({"versions": versions} if versions is not None else {}),
                     **graph,
                 }, []
             self.last_query_fingerprint = fingerprint
@@ -867,6 +1207,7 @@ class ReactAgentRuntime:
             return {
                 "message": "节点状态" if node_id else "画布状态",
                 "node": node,
+                **({"versions": versions} if versions is not None else {}),
                 "pending_node_ids": pending_node_ids,
                 "has_pending_work": bool(pending_node_ids),
                 **graph,
@@ -967,6 +1308,78 @@ class ReactAgentRuntime:
             [],
         )
 
+    async def _estimate_media_node(self, node: dict[str, Any]) -> dict[str, Any]:
+        if not hasattr(self.session, "scalars"):
+            return estimate_nodes([node], {})
+        try:
+            rows = list((await self.session.scalars(select(ProviderConfig))).all())
+        except Exception:  # noqa: BLE001
+            # Pricing metadata is advisory. Execution safety still has the
+            # hard media-call ceiling when an admin rate is unavailable.
+            return estimate_nodes([node], {})
+        configs = {
+            (row.provider, row.capability): dict(row.config_json or {})
+            for row in rows
+            if row.enabled
+        }
+        return estimate_nodes([node], configs)
+
+    async def _media_budget_rejection(
+        self, graph: dict[str, Any], node: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        kind = str(node.get("kind") or "")
+        if kind not in _PAID_CANVAS_KINDS:
+            return None
+        if self.media_runs_started >= self.max_media_runs:
+            return self._approval_required(
+                graph,
+                error="media_budget_exhausted",
+                message="本轮媒体调用次数已达到安全上限",
+                prompt=(
+                    f"本轮已启动 {self.media_runs_started} 个媒体任务。"
+                    "为避免意外费用，本轮不会继续提交；请检查现有结果后再确认继续。"
+                ),
+                options=["确认并继续生成", "先检查结果"],
+            )
+
+        estimate = await self._estimate_media_node(node)
+        known_cost = float(estimate.get("known_cost_cny") or 0.0)
+        projected = self.known_media_cost_cny + known_cost
+        requires_confirmation = (
+            projected > self.cost_confirmation_cny
+            or (
+                int(estimate.get("unknown_cost_nodes") or 0) > 0
+                and self.media_runs_started >= 1
+            )
+        )
+        if requires_confirmation and not self._cost_approved():
+            cost_text = (
+                f"已知预计累计约 ¥{projected:.2f}"
+                if not estimate.get("unknown_cost_nodes")
+                else (
+                    f"已知预计累计约 ¥{projected:.2f}，且本节点费率未知"
+                    if projected
+                    else "本节点没有可用费率，实际费用未知"
+                )
+            )
+            return {
+                **self._approval_required(
+                    graph,
+                    error="cost_approval_required",
+                    message="提交付费媒体任务前需要用户确认",
+                    prompt=f"{cost_text}。请确认费用后再继续生成。",
+                ),
+                "estimate": estimate,
+                "budget": {
+                    "runs_started": self.media_runs_started,
+                    "max_runs": self.max_media_runs,
+                    "known_cost_cny": round(self.known_media_cost_cny, 4),
+                    "confirmation_threshold_cny": self.cost_confirmation_cny,
+                },
+            }
+        node["_agent_estimated_cost_cny"] = known_cost
+        return None
+
     async def _run_canvas_node(
         self, canvas: Any, node_id: str, *, force: bool = False
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -998,6 +1411,10 @@ class ReactAgentRuntime:
                 "node": node,
                 **graph,
             }, []
+
+        budget_rejection = await self._media_budget_rejection(graph, node)
+        if budget_rejection is not None:
+            return budget_rejection, []
 
         if kind == "gen_video":
             character_nodes = [
@@ -1034,20 +1451,38 @@ class ReactAgentRuntime:
             graph=graph,
             node=node,
         )
+        client_request_id = f"agent:{uuid.uuid4()}"
         task = await CanvasTaskService(self.session).enqueue_explicit(
             self.job_id,
             request,
             force=force,
-            client_request_id=f"agent:{uuid.uuid4()}",
+            client_request_id=client_request_id,
             created_by_user_id=None,
             source="agent",
         )
+        deduplicated = str(getattr(task, "client_request_id", "")) != client_request_id
+        if kind in _PAID_CANVAS_KINDS and not deduplicated:
+            self.media_runs_started += 1
+            self.known_media_cost_cny += float(node.pop("_agent_estimated_cost_cny", 0.0))
+        else:
+            node.pop("_agent_estimated_cost_cny", None)
+        task_status = str(getattr(task, "status", "pending") or "pending")
         return {
             "ok": True,
-            "message": "节点任务已进入后台队列",
+            "message": (
+                "已复用相同配置的进行中或已完成任务"
+                if deduplicated
+                else "节点任务已进入后台队列"
+            ),
             "task_id": str(task.id),
             "node_id": node_id,
-            "status": "pending",
+            "status": task_status,
+            "deduplicated": deduplicated,
+            "media_budget": {
+                "runs_started": self.media_runs_started,
+                "max_runs": self.max_media_runs,
+                "known_cost_cny": round(self.known_media_cost_cny, 4),
+            },
             **graph,
         }, []
 
