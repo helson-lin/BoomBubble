@@ -199,6 +199,7 @@ async def test_attachment_without_explicit_goal_asks_before_canvas_mutation(monk
 
     assert {
         "type": "question",
+        "question_kind": "clarification",
         "message": "我已收到《第一集剧本.md》。你希望我先怎么处理？",
         "options": ["先分析剧本", "生成角色图", "生成场景/分镜图", "制作视频"],
     } in events
@@ -239,10 +240,8 @@ async def test_explicit_attachment_creation_goal_reaches_agent(monkeypatch):
     events = [event async for event in runtime.run()]
 
     assert events[-1]["type"] == "done"
-    assert events[-1]["status"] == "limit"
-    assert any(
-        event.get("stage") == "completion_guard" for event in events
-    )
+    assert events[-1]["status"] == "complete"
+    assert not any(event.get("stage") == "completion_guard" for event in events)
     assert "usage" in events[-1]
     assert payloads[0]["current_attachment_intent"] == "creation"
     assert payloads[0]["tool_contracts"]["canvas_add_node"]["required"] == ["kind"]
@@ -268,6 +267,7 @@ async def test_script_image_request_confirms_relevant_visual_scope(monkeypatch):
 
     assert {
         "type": "question",
+        "question_kind": "clarification",
         "message": (
             "生成《第一集剧本.md》相关图片前，需要先确定图片与剧本的对应范围。"
             "你想先做哪一类？"
@@ -290,6 +290,7 @@ async def test_read_only_attachment_turn_cannot_mutate_canvas():
         conversation=[{"role": "user", "content": "帮我总结这个剧本"}],
         job_meta=job.meta,
         session=_FakeSession(job),
+        execution_mode="analyze",
         turn_attachments=[
             {"uri": "file:///script.md", "name": "第一集剧本.md", "mime_type": "text/markdown"}
         ],
@@ -301,7 +302,7 @@ async def test_read_only_attachment_turn_cannot_mutate_canvas():
     )
 
     assert output["ok"] is False
-    assert output["error"] == "attachment_read_only_turn"
+    assert output["error"] == "agent_execution_mode_forbidden"
     assert output["nodes"] == []
     assert artifacts == []
 
@@ -559,6 +560,7 @@ async def test_react_runtime_exposes_limit_and_continuation_context(monkeypatch)
     assert "usage" in limited_events[-1]
     assert {
         "type": "question",
+        "question_kind": "continuation",
         "message": "本轮行动次数已用完，是否继续执行剩余步骤？",
         "options": ["继续执行"],
     } in limited_events
@@ -1358,7 +1360,11 @@ async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
 
     assert deleted["nodes"] == []
     assert deleted["approval_consumed"] == rejected["approval"]["id"]
-    fake_canvas.delete_node.assert_awaited_once_with(confirmed.job_id, "voice")
+    fake_canvas.delete_node.assert_awaited_once_with(
+        confirmed.job_id,
+        "voice",
+        created_by_user_id=None,
+    )
 
     replayed, _ = await confirmed._execute(
         "canvas_delete_node", {"node_id": "voice"}
@@ -1417,6 +1423,13 @@ async def test_generated_images_return_to_the_model_as_visual_inputs(monkeypatch
     monkeypatch.setattr(
         "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
     )
+
+    async def resolve_visual(uri, **_kwargs):
+        if uri.startswith("file://"):
+            return "data:image/png;base64,cHJpdmF0ZQ=="
+        return uri
+
+    monkeypatch.setattr(react_agent, "provider_image_input", resolve_visual)
     runtime = ReactAgentRuntime(
         job_id=uuid.uuid4(),
         version=1,
@@ -1431,13 +1444,149 @@ async def test_generated_images_return_to_the_model_as_visual_inputs(monkeypatch
     inspected, _ = await runtime._execute(
         "canvas_inspect_media", {"node_id": "result-image"}
     )
-    visual_inputs = runtime._visual_inputs()
+    visual_inputs = await runtime._visual_inputs()
 
     assert inspected["inspection"]["vision_available"] is True
     assert visual_inputs[0]["source_id"] == "result-image"
-    assert visual_inputs[0]["url"].startswith("https://app.example/api/v1/media?")
-    assert "file%3A%2F%2F%2Fjobs%2Fresult.png" in visual_inputs[0]["url"]
-    assert "https://cdn.example/reference.png" in runtime._project_image_urls()
+    assert visual_inputs[0]["url"].startswith("data:image/png;base64,")
+    assert "https://cdn.example/reference.png" in await runtime._project_image_urls()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "不确认删除节点",
+        "我还没有确认",
+        "不同意",
+        "不批准",
+        "reject",
+        "cancel",
+    ],
+)
+async def test_negated_free_text_never_consumes_destructive_approval(monkeypatch, text):
+    graph = {
+        "nodes": [{"id": "voice", "kind": "tts", "title": "配音"}],
+        "edges": [],
+        "revision": 3,
+    }
+    fake_canvas = SimpleNamespace(
+        get_graph=AsyncMock(return_value=graph),
+        delete_node=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
+    )
+    issuer = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="approval-negation-issuer",
+        product_brief={},
+        conversation=[{"role": "user", "content": "删除配音节点"}],
+        job_meta={"free_graph": graph},
+        session=object(),
+    )
+    rejected, _ = await issuer._execute("canvas_delete_node", {"node_id": "voice"})
+    runtime = ReactAgentRuntime(
+        job_id=issuer.job_id,
+        version=1,
+        trace_id="approval-negation",
+        product_brief={},
+        conversation=[{"role": "user", "content": text}],
+        job_meta={
+            "free_graph": graph,
+            "agent_pending_approval": rejected["approval"],
+        },
+        session=object(),
+    )
+
+    output, _ = await runtime._execute("canvas_delete_node", {"node_id": "voice"})
+
+    assert output["error"] == "canvas_delete_confirmation_required"
+    fake_canvas.delete_node.assert_not_awaited()
+
+
+async def test_structured_approval_must_match_pending_id(monkeypatch):
+    graph = {
+        "nodes": [{"id": "voice", "kind": "tts", "title": "配音"}],
+        "edges": [],
+        "revision": 3,
+    }
+    fake_canvas = SimpleNamespace(
+        get_graph=AsyncMock(return_value=graph),
+        delete_node=AsyncMock(return_value={"nodes": [], "edges": [], "revision": 4}),
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
+    )
+    issuer = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="structured-approval-issuer",
+        product_brief={},
+        conversation=[{"role": "user", "content": "删除配音节点"}],
+        job_meta={"free_graph": graph},
+        session=object(),
+    )
+    requested, _ = await issuer._execute("canvas_delete_node", {"node_id": "voice"})
+    pending = requested["approval"]
+
+    wrong = ReactAgentRuntime(
+        job_id=issuer.job_id,
+        version=1,
+        trace_id="structured-approval-wrong",
+        product_brief={},
+        conversation=[{"role": "user", "content": "批准执行"}],
+        job_meta={"free_graph": graph, "agent_pending_approval": pending},
+        session=object(),
+        approval_response={"approval_id": "wrong", "decision": "approve"},
+    )
+    wrong_output, _ = await wrong._execute("canvas_delete_node", {"node_id": "voice"})
+    assert wrong_output["error"] == "canvas_delete_confirmation_required"
+
+    approved = ReactAgentRuntime(
+        job_id=issuer.job_id,
+        version=1,
+        trace_id="structured-approval-correct",
+        product_brief={},
+        conversation=[{"role": "user", "content": "批准执行"}],
+        job_meta={"free_graph": graph, "agent_pending_approval": pending},
+        session=object(),
+        approval_response={"approval_id": pending["id"], "decision": "approve"},
+    )
+    result, _ = await approved._execute("canvas_delete_node", {"node_id": "voice"})
+    assert result["approval_consumed"] == pending["id"]
+    assert fake_canvas.delete_node.await_count == 1
+
+
+@pytest.mark.parametrize("execution_mode", ["analyze", "draft"])
+async def test_execution_mode_blocks_model_selected_mutation(execution_mode):
+    job = _canvas_job([])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id=f"mode-{execution_mode}",
+        product_brief={},
+        conversation=[{"role": "user", "content": "不要生成图片，只分析"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        execution_mode=execution_mode,
+        turn_assets=[
+            {
+                "uri": "file:///reference.png",
+                "name": "reference.png",
+                "mime_type": "image/png",
+                "kind": "image",
+            }
+        ],
+    )
+
+    output, _ = await runtime._execute(
+        "canvas_add_node", {"kind": "gen_image", "prompt": "不应执行"}
+    )
+
+    assert output["error"] == "agent_execution_mode_forbidden"
+    assert runtime.turn_goal["requires_mutation"] is False
+    assert job.meta["free_graph"]["nodes"] == []
 
 
 async def test_media_budget_caps_calls_and_requires_high_cost_confirmation(monkeypatch):
@@ -1576,6 +1725,7 @@ async def test_runtime_surfaces_server_approval_as_a_deterministic_question(monk
 
     assert {
         "type": "question",
+        "question_kind": "approval",
         "message": "预计费用约 ¥8.00，请确认后继续。",
         "options": ["确认并继续生成", "调整方案"],
     } in events

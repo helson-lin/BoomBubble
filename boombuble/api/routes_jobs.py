@@ -140,6 +140,21 @@ async def _acquire_agent_run_slot(
     # that a crashed tab does not block the project for a full hour.
     idle_window = max(120, int(idle_seconds if idle_seconds is not None else 600))
     idle_before = now - timedelta(seconds=idle_window)
+    # A new user turn supersedes an older background continuation. Its media
+    # task may still finish, but a later worker wake must not mutate the canvas
+    # from an obsolete instruction.
+    await session.execute(
+        update(AgentRun)
+        .where(
+            AgentRun.project_id == project_id,
+            AgentRun.status.in_(["waiting_task", "resume_pending"]),
+        )
+        .values(
+            status="superseded",
+            finished_at=now,
+            error_message="已被新的用户指令取代",
+        )
+    )
     running_runs = list(
         (
             await session.scalars(
@@ -753,7 +768,7 @@ async def get_agent_run_status(
         select(AgentRun)
         .where(
             AgentRun.project_id == job.project_id,
-            AgentRun.status == "running",
+            AgentRun.status.in_(["running", "waiting_task", "resume_pending"]),
         )
         .order_by(AgentRun.started_at.desc())
         .limit(1)
@@ -795,7 +810,7 @@ async def release_agent_run(
                 select(AgentRun)
                 .where(
                     AgentRun.project_id == job.project_id,
-                    AgentRun.status == "running",
+                    AgentRun.status.in_(["running", "waiting_task", "resume_pending"]),
                 )
                 .with_for_update()
             )
@@ -809,11 +824,13 @@ async def release_agent_run(
         run.failure_stage = run.failure_stage or "release.manual"
         run.finished_at = finished_at
         released_ids.append(str(run.id))
-        if run.message_id is not None:
+        assistant_message_id = getattr(run, "assistant_message_id", None) or run.message_id
+        if assistant_message_id is not None:
             await session.execute(
                 update(Message)
                 .where(
-                    Message.id == run.message_id,
+                    Message.id == assistant_message_id,
+                    Message.role == "assistant",
                     Message.status.in_(["streaming", "pending"]),
                 )
                 .values(
@@ -822,17 +839,7 @@ async def release_agent_run(
                     content="已手动释放卡住的 Agent 轮次",
                 )
             )
-        # Also cancel the paired assistant streaming message if present.
         if run.conversation_id is not None:
-            await session.execute(
-                update(Message)
-                .where(
-                    Message.conversation_id == run.conversation_id,
-                    Message.role == "assistant",
-                    Message.status.in_(["streaming", "pending"]),
-                )
-                .values(status="cancelled", completed_at=finished_at)
-            )
             await session.execute(
                 update(Conversation)
                 .where(Conversation.id == run.conversation_id)
@@ -912,24 +919,22 @@ async def stream_agent_message(
         trace_id = job_trace_id
         project_id = job_project_id
         product_brief = dict(job_product_brief)
-        # Hand real URLs (CDN / API proxy) to the LLM instead of storage keys.
         assets = dict(product_brief.get("assets") or {})
         image_uris = list(assets.get("images") or [])
         for uri in body.reference_images:
             if uri not in image_uris:
                 image_uris.append(uri)
         if image_uris:
-            from boombuble.media.uri_resolver import consume_url
-
-            assets["images"] = [
-                consume_url(str(u), request_base=str(request.base_url))
-                for u in image_uris[:9]
-            ]
+            # Keep authorized storage URIs intact. The runtime resolves each
+            # visual exactly once into a provider-readable URL or data URL.
+            assets["images"] = [str(uri) for uri in image_uris[:9]]
             product_brief["assets"] = assets
         trace: list[dict] = []
         final_message = ""
         question_options: list[str] = []
         final_status = ""
+        terminal_event: dict[str, Any] | None = None
+        wait_reason: str | None = None
         run_input_tokens = 0
         run_output_tokens = 0
         run_failure_stage: str | None = None
@@ -1002,6 +1007,13 @@ async def stream_agent_message(
             if isinstance(previous_assistant_meta.get("pending_approval"), dict)
             else None
         )
+        if (
+            pending_approval
+            and body.approval is not None
+            and body.approval.decision == "reject"
+            and body.approval.approval_id == pending_approval.get("id")
+        ):
+            pending_approval = None
         history = [
             {"role": item.role, "content": item.content}
             for item in stored_messages
@@ -1048,7 +1060,14 @@ async def stream_agent_message(
             id=uuid.uuid4(),
             project_id=project_id,
             conversation_id=conversation.id,
+            job_id=jid,
+            created_by_user_id=uuid.UUID(user.id),
+            trigger_message_id=user_message.id,
+            assistant_message_id=assistant_message.id,
+            # Retain the historical meaning for compatibility readers.
             message_id=user_message.id,
+            execution_mode=body.execution_mode,
+            client_request_id=body.client_request_id,
             status="running",
             provider=str(active_llm_provider or llm_snapshot["provider"]),
             model=(
@@ -1083,6 +1102,7 @@ async def stream_agent_message(
                     else {}
                 ),
                 "agent_runtime": "react",
+                "agent_execution_mode": body.execution_mode,
                 "agent_session_id": str(conversation_id),
                 "agent_messages": history[-20:],
                 "agent_response": "",
@@ -1156,8 +1176,26 @@ async def stream_agent_message(
                 agent_run_id=agent_run_id,
                 task_wait_timeout_sec=settings.react_task_wait_timeout_sec,
                 task_poll_interval_sec=settings.react_task_poll_interval_sec,
-                turn_attachments=[
-                    attachment.model_dump(mode="json") for attachment in body.attachments
+                execution_mode=body.execution_mode,
+                approval_response=(
+                    body.approval.model_dump(mode="json")
+                    if body.approval is not None
+                    else None
+                ),
+                turn_assets=[
+                    *[
+                        {
+                            "uri": uri,
+                            "name": f"参考图 {index + 1}",
+                            "mime_type": "image/*",
+                            "kind": "image",
+                        }
+                        for index, uri in enumerate(body.reference_images)
+                    ],
+                    *[
+                        attachment.model_dump(mode="json")
+                        for attachment in body.attachments
+                    ],
                 ],
             )
             async for raw_event in runtime.run():
@@ -1258,11 +1296,18 @@ async def stream_agent_message(
                     )
                 elif event.get("type") == "done":
                     final_status = str(event.get("status") or "")
+                    wait_reason = str(event.get("wait_reason") or "") or None
+                    terminal_event = event
                 elif event.get("type") == "error":
                     if not final_message:
                         final_message = str(event.get("message") or "")
                     if event.get("failure_stage"):
                         run_failure_stage = str(event.get("failure_stage"))
+                # Runtime completion is internal until all durable state has
+                # committed. Sending it earlier lets the next client request
+                # race the still-running database row.
+                if event.get("type") == "done":
+                    continue
                 yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
                 # A zero-length yield lets ASGI drain but is still commonly
                 # coalesced into one network read. Briefly pace visible text
@@ -1304,14 +1349,22 @@ async def stream_agent_message(
             run_status = (
                 "failed"
                 if final_status == "failed"
-                else "success"
+                else "waiting_task"
+                if final_status == "waiting" and wait_reason == "task"
+                else "waiting_user"
+                if final_status == "waiting"
+                else "limit_reached"
+                if final_status == "limit"
+                else "completed"
             )
             await session.execute(
                 update(AgentRun)
                 .where(AgentRun.id == agent_run_id)
                 .values(
                     status=run_status,
-                    finished_at=datetime.now(UTC),
+                    finished_at=(
+                        None if run_status == "waiting_task" else datetime.now(UTC)
+                    ),
                     input_tokens=run_input_tokens or None,
                     output_tokens=run_output_tokens or None,
                     media_cost_cny=run_media_cost_cny or None,
@@ -1358,6 +1411,16 @@ async def stream_agent_message(
                 status=JobStatus.READY.value,
             )
             slot_closed = True
+            persisted_terminal = {
+                **(terminal_event or {"type": "done", "status": final_status}),
+                "run_id": str(agent_run_id),
+                "run_status": run_status,
+                "persisted": True,
+            }
+            yield (
+                f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}"
+                "\n\n"
+            )
         except asyncio.CancelledError:
             # Browser-side Stop closes the SSE request. Finalize the persisted
             # turn so it does not remain "streaming"/"running" in history.

@@ -1,7 +1,7 @@
 """REST API request / response models."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -47,6 +47,13 @@ class CreateVideoJobRequest(BaseModel):
     work_mode: str = Field(default="agent", pattern="^(agent|pipeline|free)$")
 
 
+class AgentApprovalResponse(BaseModel):
+    """One explicit response to a server-issued, scoped approval request."""
+
+    approval_id: str = Field(min_length=1, max_length=120)
+    decision: Literal["approve", "reject"]
+
+
 class AgentMessageRequest(BaseModel):
     """A follow-up turn in one Agent session inside the project."""
 
@@ -57,6 +64,12 @@ class AgentMessageRequest(BaseModel):
         pattern="^(volcengine|tencent|newapi|apimart|minimax|deepseek|openai_compatible)$",
     )
     llm_model: str | None = Field(default=None, min_length=1, max_length=240)
+    # Omitted legacy requests are deliberately read-only. New clients should
+    # always send the user's selected scope so natural-language heuristics are
+    # never treated as execution authorization.
+    execution_mode: Literal["analyze", "draft", "execute"] = "analyze"
+    approval: AgentApprovalResponse | None = None
+    client_request_id: str | None = Field(default=None, min_length=8, max_length=120)
     reference_images: list[str] = Field(default_factory=list, max_length=9)
     attachments: list[ProductAttachment] = Field(default_factory=list, max_length=10)
 

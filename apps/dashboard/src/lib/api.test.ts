@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { apiErrorMessageFromText } from "@/lib/api"
+import { apiErrorMessageFromText, buildAgentMessagePayload } from "@/lib/api"
 
 describe("apiErrorMessageFromText", () => {
   it("shows FastAPI detail as readable upload copy", () => {
@@ -24,6 +24,36 @@ describe("apiErrorMessageFromText", () => {
   it("keeps plain-text server messages", () => {
     expect(apiErrorMessageFromText("服务暂时不可用", "请求失败")).toBe(
       "服务暂时不可用",
+    )
+  })
+})
+
+describe("buildAgentMessagePayload", () => {
+  it("sends explicit execution scope and a structured approval", () => {
+    expect(
+      buildAgentMessagePayload("批准执行", "session-1", undefined, {
+        executionMode: "execute",
+        clientRequestId: "request-1",
+        approval: {
+          approval_id: "approval-1",
+          decision: "approve",
+        },
+      }),
+    ).toMatchObject({
+      message: "批准执行",
+      session_id: "session-1",
+      execution_mode: "execute",
+      client_request_id: "request-1",
+      approval: {
+        approval_id: "approval-1",
+        decision: "approve",
+      },
+    })
+  })
+
+  it("defaults legacy calls to analyze instead of guessing authorization", () => {
+    expect(buildAgentMessagePayload("生成图片", null).execution_mode).toBe(
+      "analyze",
     )
   })
 })

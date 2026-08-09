@@ -11,10 +11,24 @@ every consumer resolves URIs through this module:
 
 from __future__ import annotations
 
+import base64
+import binascii
+import io
 import ipaddress
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+from PIL import Image, UnidentifiedImageError
 
 from boombuble.config import get_settings
+from boombuble.storage import get_storage
+
+MAX_PROVIDER_IMAGE_BYTES = 8 * 1024 * 1024
+_PROVIDER_IMAGE_MIME = {
+    "GIF": "image/gif",
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+}
 
 
 def validate_public_https_url(uri: str) -> str:
@@ -48,7 +62,7 @@ def public_url(uri: str | None) -> str | None:
     if base and uri.startswith("s3://"):
         key = urlparse(uri).path.lstrip("/")
         if key:
-            return f"{base}/{key}"
+            return validate_public_https_url(f"{base}/{key}")
     return None
 
 
@@ -63,3 +77,79 @@ def api_proxy_url(uri: str, *, request_base: str | None = None) -> str:
 def consume_url(uri: str, *, request_base: str | None = None) -> str:
     """Best URL to hand to an LLM / Agent / external API for this URI."""
     return public_url(uri) or api_proxy_url(uri, request_base=request_base)
+
+
+def _proxied_storage_uri(uri: str, *, request_base: str | None = None) -> str | None:
+    """Recover the authorized storage URI from our own dashboard media proxy."""
+
+    parsed = urlparse(str(uri).strip())
+    if parsed.path != "/api/v1/media":
+        return None
+    if parsed.scheme or parsed.netloc:
+        if not request_base:
+            return None
+        expected = urlparse(request_base)
+        if (parsed.scheme.lower(), parsed.netloc.lower()) != (
+            expected.scheme.lower(),
+            expected.netloc.lower(),
+        ):
+            return None
+    values = parse_qs(parsed.query).get("uri") or []
+    return unquote(values[0]).strip() if values else None
+
+
+def _validate_image_bytes(data: bytes) -> str:
+    if not data:
+        raise ValueError("visual input is empty")
+    if len(data) > MAX_PROVIDER_IMAGE_BYTES:
+        raise ValueError("visual input exceeds the 8 MiB provider limit")
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.verify()
+            image_format = str(image.format or "").upper()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise ValueError("visual input is not a supported image") from exc
+    mime_type = _PROVIDER_IMAGE_MIME.get(image_format)
+    if mime_type is None:
+        raise ValueError("visual input must be PNG, JPEG, WEBP or GIF")
+    return mime_type
+
+
+async def provider_image_input(uri: str, *, request_base: str | None = None) -> str:
+    """Return a provider-readable visual input without exposing auth-only URLs.
+
+    Public HTTPS inputs remain URLs. Authorized private storage is read by the
+    server and converted to a bounded image data URL. The API route is
+    responsible for authorizing the original URI before calling this helper.
+    """
+
+    value = str(uri or "").strip()
+    if not value:
+        raise ValueError("visual input URI is empty")
+    if value.startswith("data:"):
+        header, separator, encoded = value.partition(",")
+        if not separator or ";base64" not in header.lower():
+            raise ValueError("visual data URL must use base64 encoding")
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("visual data URL is invalid") from exc
+        mime_type = _validate_image_bytes(data)
+        return f"data:{mime_type};base64,{base64.b64encode(data).decode('ascii')}"
+
+    proxied = _proxied_storage_uri(value, request_base=request_base)
+    if proxied:
+        value = proxied
+
+    if value.startswith(("http://", "https://")):
+        return validate_public_https_url(value)
+
+    public = public_url(value)
+    if public:
+        return public
+    try:
+        data = await get_storage().get_bytes(value)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("visual input could not be read from authorized storage") from exc
+    mime_type = _validate_image_bytes(data)
+    return f"data:{mime_type};base64,{base64.b64encode(data).decode('ascii')}"

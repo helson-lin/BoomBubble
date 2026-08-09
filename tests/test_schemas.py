@@ -1,3 +1,7 @@
+import pytest
+from pydantic import ValidationError
+
+from boombuble.schemas.api import AgentMessageRequest
 from boombuble.schemas.product import ProductBrief
 from boombuble.schemas.script import ScriptPackage, ScriptSegment
 from boombuble.schemas.storyboard import StoryboardShot, StoryboardTimeline
@@ -58,3 +62,26 @@ def test_storyboard_timeline():
         ],
     )
     assert tl.shots[0].shot_id == "s1"
+
+
+def test_agent_message_request_preserves_explicit_execution_and_approval():
+    request = AgentMessageRequest.model_validate(
+        {
+            "message": "批准执行",
+            "execution_mode": "execute",
+            "approval": {
+                "approval_id": "approval_123",
+                "decision": "approve",
+            },
+            "client_request_id": "request-123",
+        }
+    )
+
+    assert request.execution_mode == "execute"
+    assert request.approval is not None
+    assert request.approval.approval_id == "approval_123"
+    assert request.approval.decision == "approve"
+    assert AgentMessageRequest(message="legacy").execution_mode == "analyze"
+
+    with pytest.raises(ValidationError):
+        AgentMessageRequest(message="bad", execution_mode="mutate")

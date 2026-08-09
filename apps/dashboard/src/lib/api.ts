@@ -113,6 +113,22 @@ export type AgentStreamUsage = {
   output_tokens?: number
 }
 
+export type AgentExecutionMode = "analyze" | "draft" | "execute"
+
+export type AgentApprovalResponse = {
+  approval_id: string
+  decision: "approve" | "reject"
+}
+
+export type AgentApprovalRequest = {
+  id: string
+  operation: string
+  target: string
+  revision: number
+  expires_at: number
+  max_cost_cny?: number | null
+}
+
 export type AgentStreamEvent = {
   type:
     | "session"
@@ -135,6 +151,8 @@ export type AgentStreamEvent = {
   message?: string
   delta?: string
   options?: string[]
+  question_kind?: "clarification" | "approval" | "continuation"
+  approval?: AgentApprovalRequest
   arguments?: Record<string, unknown>
   output?: Record<string, unknown>
   artifact_ids?: string[]
@@ -142,6 +160,14 @@ export type AgentStreamEvent = {
   code?: string
   failure_stage?: string
   usage?: AgentStreamUsage
+  media_budget?: {
+    runs_started?: number
+    outputs_started?: number
+    task_count?: number
+    known_cost_cny?: number
+    has_unknown_cost?: boolean
+  }
+  persisted?: boolean
 }
 
 export type AgentRunStatus = {
@@ -154,6 +180,9 @@ export type AgentRunStatus = {
   model?: string | null
   input_tokens?: number | null
   output_tokens?: number | null
+  media_cost_cny?: number | null
+  media_cost_unknown?: boolean
+  media_task_count?: number
   failure_stage?: string | null
   error_message?: string | null
 }
@@ -322,6 +351,9 @@ export interface AgentStreamOptions {
   idleTimeoutMs?: number
   referenceImages?: string[]
   attachments?: AgentAttachment[]
+  executionMode?: AgentExecutionMode
+  approval?: AgentApprovalResponse
+  clientRequestId?: string
 }
 
 export interface MediaChannelItem {
@@ -607,28 +639,14 @@ export async function streamAgentMessage(
         "Content-Type": "application/json",
         Accept: "text/event-stream",
       },
-      body: JSON.stringify({
-        message,
-        ...(sessionId ? { session_id: sessionId } : {}),
-        ...(llmSelection
-          ? {
-              llm_provider: llmSelection.provider,
-              llm_model: llmSelection.model,
-            }
-          : {}),
-        ...(options?.referenceImages?.length
-          ? { reference_images: options.referenceImages }
-          : {}),
-        ...(options?.attachments?.length
-          ? {
-              attachments: options.attachments.map(({ uri, name, mime_type }) => ({
-                uri,
-                name,
-                mime_type,
-              })),
-            }
-          : {}),
-      }),
+      body: JSON.stringify(
+        buildAgentMessagePayload(
+          message,
+          sessionId,
+          llmSelection,
+          options,
+        ),
+      ),
       credentials: "include",
       signal: requestController.signal,
     })
@@ -675,6 +693,41 @@ export async function streamAgentMessage(
     if (watchdog !== null) window.clearTimeout(watchdog)
     options?.signal?.removeEventListener("abort", abortFromCaller)
     if (requestController.signal.aborted) await reader?.cancel().catch(() => undefined)
+  }
+}
+
+export function buildAgentMessagePayload(
+  message: string,
+  sessionId: string | null,
+  llmSelection?: AgentLlmSelection,
+  options?: AgentStreamOptions,
+) {
+  return {
+    message,
+    execution_mode: options?.executionMode ?? "analyze",
+    ...(options?.approval ? { approval: options.approval } : {}),
+    ...(options?.clientRequestId
+      ? { client_request_id: options.clientRequestId }
+      : {}),
+    ...(sessionId ? { session_id: sessionId } : {}),
+    ...(llmSelection
+      ? {
+          llm_provider: llmSelection.provider,
+          llm_model: llmSelection.model,
+        }
+      : {}),
+    ...(options?.referenceImages?.length
+      ? { reference_images: options.referenceImages }
+      : {}),
+    ...(options?.attachments?.length
+      ? {
+          attachments: options.attachments.map(({ uri, name, mime_type }) => ({
+            uri,
+            name,
+            mime_type,
+          })),
+        }
+      : {}),
   }
 }
 

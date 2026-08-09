@@ -122,6 +122,54 @@ async def test_agent_run_slot_expires_idle_disconnected_turn():
     assert "无活动" in str(idle.error_message)
 
 
+async def test_release_targets_only_the_run_assistant_message(monkeypatch):
+    project_id = uuid.uuid4()
+    assistant_message_id = uuid.uuid4()
+    trigger_message_id = uuid.uuid4()
+    run = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=project_id,
+        conversation_id=uuid.uuid4(),
+        assistant_message_id=assistant_message_id,
+        message_id=trigger_message_id,
+        status="running",
+        error_message=None,
+        failure_stage=None,
+        finished_at=None,
+    )
+    job = SimpleNamespace(
+        project_id=project_id,
+        status=JobStatus.PLANNING.value,
+        error_message=None,
+    )
+    session = SimpleNamespace(
+        execute=AsyncMock(),
+        scalars=AsyncMock(
+            return_value=SimpleNamespace(all=lambda: [run])
+        ),
+        commit=AsyncMock(),
+    )
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
+
+    result = await routes_jobs.release_agent_run(
+        str(uuid.uuid4()), session, _user()
+    )
+
+    assert result.released == 1
+    assert run.status == "cancelled"
+    updates = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if call.args and call.args[0].__class__.__name__ == "Update"
+    ]
+    message_updates = [statement for statement in updates if "messages" in str(statement)]
+    assert len(message_updates) == 1
+    compiled = message_updates[0].compile().params
+    assert assistant_message_id in compiled.values()
+    assert trigger_message_id not in compiled.values()
+    assert "messages.role" in str(message_updates[0])
+
+
 def test_agent_run_status_payload_includes_usage_and_stage():
     run = SimpleNamespace(
         id=uuid.uuid4(),

@@ -713,6 +713,7 @@ class CanvasService:
         payload: dict[str, Any],
         *,
         reason: str = "edit",
+        created_by_user_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         """Add a node, or merge-update it in place when id already exists."""
         job = await self._load_job(job_id, for_update=True)
@@ -762,10 +763,16 @@ class CanvasService:
                 else None
             ),
             reason=reason,
+            created_by_user_id=created_by_user_id,
         )
 
     async def set_style_lock(
-        self, job_id: uuid.UUID, style_lock: str, *, graph: dict[str, Any] | None = None
+        self,
+        job_id: uuid.UUID,
+        style_lock: str,
+        *,
+        graph: dict[str, Any] | None = None,
+        created_by_user_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         """Persist the project visual language and propagate it to media nodes."""
 
@@ -789,7 +796,14 @@ class CanvasService:
             }
             for node in current["nodes"]
         ]
-        return await self._commit_graph(job, nodes, current["edges"], style_lock=lock)
+        return await self._commit_graph(
+            job,
+            nodes,
+            current["edges"],
+            style_lock=lock,
+            reason="set_style_lock",
+            created_by_user_id=created_by_user_id,
+        )
 
     async def record_run_summary(
         self,
@@ -854,7 +868,13 @@ class CanvasService:
         await self.session.commit()
         return updated, version
 
-    async def delete_node(self, job_id: uuid.UUID, node_id: str) -> dict[str, Any]:
+    async def delete_node(
+        self,
+        job_id: uuid.UUID,
+        node_id: str,
+        *,
+        created_by_user_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
         graph = await self._current_graph(job)
         target = next((n for n in graph["nodes"] if n.get("id") == node_id), None)
@@ -862,7 +882,13 @@ class CanvasService:
             raise ValueError("节点已锁定，请先解锁再删除")
         nodes = [n for n in graph["nodes"] if n.get("id") != node_id]
         edges = [e for e in graph["edges"] if e.get("from") != node_id and e.get("to") != node_id]
-        return await self._commit_graph(job, nodes, edges)
+        return await self._commit_graph(
+            job,
+            nodes,
+            edges,
+            reason="delete_node",
+            created_by_user_id=created_by_user_id,
+        )
 
     async def add_edge(
         self,
@@ -872,6 +898,7 @@ class CanvasService:
         edge_id: str | None = None,
         from_port: str | None = None,
         to_port: str | None = None,
+        created_by_user_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
         graph = await self._current_graph(job)
@@ -896,9 +923,21 @@ class CanvasService:
                 **({"toPort": to_port} if to_port else {}),
             },
         ]
-        return await self._commit_graph(job, graph["nodes"], edges)
+        return await self._commit_graph(
+            job,
+            graph["nodes"],
+            edges,
+            reason="add_edge",
+            created_by_user_id=created_by_user_id,
+        )
 
-    async def delete_edge(self, job_id: uuid.UUID, edge_id: str) -> dict[str, Any]:
+    async def delete_edge(
+        self,
+        job_id: uuid.UUID,
+        edge_id: str,
+        *,
+        created_by_user_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
         job = await self._load_job(job_id, for_update=True)
         graph = await self._current_graph(job)
         target = next((edge for edge in graph["edges"] if edge.get("id") == edge_id), None)
@@ -907,4 +946,10 @@ class CanvasService:
             if target.get("from") in locked_ids or target.get("to") in locked_ids:
                 raise ValueError("节点已锁定，请先解锁再修改连线")
         edges = [e for e in graph["edges"] if e.get("id") != edge_id]
-        return await self._commit_graph(job, graph["nodes"], edges)
+        return await self._commit_graph(
+            job,
+            graph["nodes"],
+            edges,
+            reason="delete_edge",
+            created_by_user_id=created_by_user_id,
+        )

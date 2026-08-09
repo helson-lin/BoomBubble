@@ -1,0 +1,59 @@
+{
+  "round": 1,
+  "goal": "Make Agent authorization, approval, message ownership and visual context safe and explicit.",
+  "ownedTasks": ["P0-01", "P0-02", "P0-03", "P0-04", "P0-05", "P0-06"],
+  "deliverables": [
+    "Structured execution_mode and approval request contract with a conservative compatibility path.",
+    "Runtime enforcement that blocks canvas mutation and execution outside execute mode.",
+    "Separate trigger and assistant message ownership on AgentRun.",
+    "Server-readable bounded visual inputs and unified turn assets.",
+    "Regression tests for every P0 behavior."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "Negated free text never consumes approval, while a matching unexpired approval_id plus approve decision consumes it once.",
+      "howToCheck": "Unit tests cover delete, restore and media-cost approvals including wrong id, rejection, expiry, revision mismatch and negated Chinese text.",
+      "hardFail": true
+    },
+    {
+      "criterion": "analyze and draft requests cannot invoke any canvas mutation or paid run even if the model selects such a tool.",
+      "howToCheck": "Runtime tests exercise Chinese and English prompts plus direct malicious/incorrect model tool decisions and assert a policy rejection with no service mutation.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Releasing a run never changes the triggering user message and cancels only the associated assistant message.",
+      "howToCheck": "API test asserts both message rows after release.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Private image storage keys and authenticated media URLs become bounded provider-readable inputs without double URL resolution.",
+      "howToCheck": "Media resolver/runtime tests cover storage bytes, allowed MIME/size, local API URLs and one invalid image among valid inputs.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Round 1 focused tests, lint and migration checks exit zero.",
+      "howToCheck": "Run focused pytest files, ruff on changed Python, dashboard type/build checks when TypeScript changes, and migration static tests.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "Creative Skill persistence.",
+    "General-purpose semantic intent classification.",
+    "Changing manual canvas execution authorization."
+  ],
+  "handoffPaths": [
+    "boombuble/schemas/api.py",
+    "boombuble/db/models.py",
+    "boombuble/api/routes_jobs.py",
+    "boombuble/agents/react_agent.py",
+    "boombuble/media/uri_resolver.py",
+    "apps/dashboard/src/lib/api.ts",
+    "apps/dashboard/src/App.tsx",
+    "tests/test_react_agent.py",
+    "tests/test_canvas_agent_api.py"
+  ],
+  "notes": [
+    "Explicit execution_mode always wins over compatibility inference.",
+    "Authorization is a server policy; the model cannot override it."
+  ]
+}

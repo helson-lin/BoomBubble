@@ -1,5 +1,6 @@
-"""Media routing helpers: public CDN URL mapping for object storage."""
+"""Media routing helpers: browser and provider-safe object consumption."""
 
+import base64
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -75,3 +76,46 @@ async def test_serve_uri_degrades_to_not_found_for_legacy_storage_uri(monkeypatc
         await routes_media._serve_uri("legacy://bucket/image.png")
 
     assert exc_info.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_provider_image_input_reads_private_storage_as_data_url(monkeypatch):
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    storage = Mock(get_bytes=AsyncMock(return_value=png))
+    monkeypatch.setattr(uri_resolver, "get_storage", lambda: storage)
+    monkeypatch.setattr(uri_resolver, "get_settings", lambda: _settings_with(""))
+
+    value = await uri_resolver.provider_image_input("file:///uploads/reference.png")
+
+    assert value.startswith("data:image/png;base64,")
+    storage.get_bytes.assert_awaited_once_with("file:///uploads/reference.png")
+
+
+@pytest.mark.asyncio
+async def test_provider_image_input_unwraps_own_http_media_proxy(monkeypatch):
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    storage = Mock(get_bytes=AsyncMock(return_value=png))
+    monkeypatch.setattr(uri_resolver, "get_storage", lambda: storage)
+    monkeypatch.setattr(uri_resolver, "get_settings", lambda: _settings_with(""))
+
+    value = await uri_resolver.provider_image_input(
+        "http://localhost/api/v1/media?uri=file%3A%2F%2F%2Fuploads%2Freference.png",
+        request_base="http://localhost/",
+    )
+
+    assert value.startswith("data:image/png;base64,")
+    storage.get_bytes.assert_awaited_once_with("file:///uploads/reference.png")
+
+
+@pytest.mark.asyncio
+async def test_provider_image_input_rejects_invalid_private_bytes(monkeypatch):
+    storage = Mock(get_bytes=AsyncMock(return_value=b"not-an-image"))
+    monkeypatch.setattr(uri_resolver, "get_storage", lambda: storage)
+    monkeypatch.setattr(uri_resolver, "get_settings", lambda: _settings_with(""))
+
+    with pytest.raises(ValueError, match="supported image"):
+        await uri_resolver.provider_image_input("file:///uploads/fake.png")

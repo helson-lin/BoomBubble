@@ -28,6 +28,9 @@ import { ReferenceStack } from "@/components/ui/reference-stack";
 import { mediaUriUrl } from "@/lib/api";
 import type {
   AgentAttachment,
+  AgentApprovalRequest,
+  AgentApprovalResponse,
+  AgentExecutionMode,
   AgentLlmSelection,
   AgentSessionMessage,
   AgentSessionSummary,
@@ -67,6 +70,11 @@ export type ChatMsg =
 export type AgentStreamEnvelope = {
   sequence: number;
   event: AgentStreamEvent;
+};
+
+export type AgentComposerSendOptions = {
+  executionMode: AgentExecutionMode;
+  approval?: AgentApprovalResponse;
 };
 
 function applyAgentStreamEvent(
@@ -263,6 +271,9 @@ export function ComposerBar({
   agentReply,
   agentQuestions = [],
   agentQuestionOptions = [],
+  pendingApproval = null,
+  executionMode = "execute",
+  onExecutionModeChange,
   sessions = [],
   activeSessionId,
   sessionsLoading = false,
@@ -281,7 +292,7 @@ export function ComposerBar({
     key: K,
     value: ComposerForm[K],
   ) => void;
-  onSend: (message: string) => void;
+  onSend: (message: string, options: AgentComposerSendOptions) => void;
   onStop?: () => void;
   /** Force-release server-side Agent occupancy when no local stream is active. */
   onReleaseStuckAgent?: () => void;
@@ -297,6 +308,9 @@ export function ComposerBar({
   agentReply?: string | null;
   agentQuestions?: string[];
   agentQuestionOptions?: string[];
+  pendingApproval?: AgentApprovalRequest | null;
+  executionMode?: AgentExecutionMode;
+  onExecutionModeChange?: (mode: AgentExecutionMode) => void;
   sessions?: AgentSessionSummary[];
   activeSessionId?: string | null;
   sessionsLoading?: boolean;
@@ -494,7 +508,20 @@ export function ComposerBar({
     if (!message || busy) return;
     setMessages((prev) => [...prev, { role: "user", text: message }]);
     setDraft("");
-    onSend(message);
+    onSend(message, { executionMode });
+  }
+
+  function submitApproval(decision: AgentApprovalResponse["decision"]) {
+    if (!pendingApproval || busy) return;
+    const message = decision === "approve" ? "批准执行" : "拒绝执行";
+    setMessages((prev) => [...prev, { role: "user", text: message }]);
+    onSend(message, {
+      executionMode: "execute",
+      approval: {
+        approval_id: pendingApproval.id,
+        decision,
+      },
+    });
   }
 
   function applyStarter(text: string) {
@@ -882,7 +909,26 @@ export function ComposerBar({
                   <p className="text-xs leading-relaxed text-foreground/90">
                     {agentQuestions[0]}
                   </p>
-                  {agentQuestionOptions.length > 0 && (
+                  {pendingApproval ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => submitApproval("approve")}
+                        disabled={busy}
+                        className="rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-left text-[11px] text-foreground transition hover:bg-primary/18 disabled:opacity-40"
+                      >
+                        批准执行
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => submitApproval("reject")}
+                        disabled={busy}
+                        className="rounded-md border border-white/10 bg-white/[0.035] px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition hover:border-destructive/35 hover:text-foreground disabled:opacity-40"
+                      >
+                        拒绝
+                      </button>
+                    </div>
+                  ) : agentQuestionOptions.length > 0 ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {agentQuestionOptions.map((option) => (
                         <button
@@ -904,9 +950,11 @@ export function ComposerBar({
                         </button>
                       ))}
                     </div>
-                  )}
+                  ) : null}
                   <p className="mt-1.5 text-[10px] text-muted-foreground/65">
-                    选择一个答案或自行输入，发送后确认
+                    {pendingApproval
+                      ? "审批绑定当前操作与画布版本，不可通过编辑文本替代"
+                      : "选择一个答案或自行输入，发送后确认"}
                   </p>
                 </div>
               )}
@@ -1050,6 +1098,22 @@ export function ComposerBar({
                   >
                     <Paperclip className="size-4 text-primary" />
                   </button>
+                  <select
+                    aria-label="选择 Agent 执行模式"
+                    title="控制本轮 Agent 可以产生的最大影响"
+                    value={executionMode}
+                    onChange={(event) =>
+                      onExecutionModeChange?.(
+                        event.target.value as AgentExecutionMode,
+                      )
+                    }
+                    disabled={busy}
+                    className="h-7 shrink-0 rounded-md border border-white/8 bg-white/[0.035] px-2 text-[11px] text-foreground/80 outline-none transition hover:border-white/15 hover:bg-white/[0.07] focus-visible:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary/25 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <option value="analyze">仅分析</option>
+                    <option value="draft">仅起草</option>
+                    <option value="execute">可执行</option>
+                  </select>
                   <select
                     aria-label="选择 Agent 模型"
                     title={

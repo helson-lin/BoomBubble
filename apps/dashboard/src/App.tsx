@@ -38,6 +38,7 @@ import { AuthGate } from "@/components/auth/AuthGate";
 import { LoginPage } from "@/components/auth/LoginPage";
 import {
   ComposerBar,
+  type AgentComposerSendOptions,
   type AgentToolCall,
   type ComposerForm,
 } from "@/components/canvas/ComposerBar";
@@ -137,6 +138,8 @@ import {
   uploadProductImages,
   uploadCanvasMedia,
   type AgentLlmSelection,
+  type AgentApprovalRequest,
+  type AgentExecutionMode,
   type AgentRunStatus,
   type AgentStreamEvent,
   type AgentSessionMessage,
@@ -454,6 +457,10 @@ function DashboardShell() {
   const [agentQuestionOptions, setAgentQuestionOptions] = useState<string[]>(
     [],
   );
+  const [agentPendingApproval, setAgentPendingApproval] =
+    useState<AgentApprovalRequest | null>(null);
+  const [agentExecutionMode, setAgentExecutionMode] =
+    useState<AgentExecutionMode>("execute");
   const [agentReply, setAgentReply] = useState<string | null>(null);
   const [agentUsage, setAgentUsage] = useState<{
     input_tokens: number;
@@ -2714,6 +2721,7 @@ function DashboardShell() {
         if (!metadataMatchesSession) {
           setAgentQuestions([]);
           setAgentQuestionOptions([]);
+          setAgentPendingApproval(null);
           setAgentReply(null);
           setAgentStatus(null);
         } else {
@@ -2806,6 +2814,7 @@ function DashboardShell() {
         setAgentSessionHistoryVersion((value) => value + 1);
         setAgentQuestions([]);
         setAgentQuestionOptions([]);
+        setAgentPendingApproval(null);
         setAgentReply(null);
         setAgentStatus(null);
       } catch (e) {
@@ -2832,6 +2841,7 @@ function DashboardShell() {
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentQuestions([]);
       setAgentQuestionOptions([]);
+      setAgentPendingApproval(null);
       setAgentReply(null);
       setAgentStatus(null);
       return;
@@ -2855,6 +2865,7 @@ function DashboardShell() {
       ]);
       setAgentQuestions([]);
       setAgentQuestionOptions([]);
+      setAgentPendingApproval(null);
       setAgentReply(null);
       setAgentStatus(null);
     } catch (e) {
@@ -3347,7 +3358,12 @@ function DashboardShell() {
     }
   }
 
-  async function onSend(agentMessage: string) {
+  async function onSend(
+    agentMessage: string,
+    turnOptions: AgentComposerSendOptions = {
+      executionMode: agentExecutionMode,
+    },
+  ) {
     const message =
       agentMessage.trim() ||
       "请根据当前项目上下文继续处理；缺少关键信息时只问一个问题。";
@@ -3358,6 +3374,7 @@ function DashboardShell() {
     setAgentStatus("Agent 正在观察项目上下文…");
     setAgentQuestions([]);
     setAgentQuestionOptions([]);
+    setAgentPendingApproval(null);
     setAgentReply(null);
     setAgentUsage(null);
     setAgentFailureStage(null);
@@ -3503,17 +3520,16 @@ function DashboardShell() {
           } else if (event.type === "question") {
             setAgentQuestions(event.message ? [event.message] : []);
             setAgentQuestionOptions(event.options || []);
-            setAgentStatus("Agent 等待你确认");
+            setAgentPendingApproval(event.approval || null);
+            setAgentStatus(
+              event.question_kind === "approval" || event.approval
+                ? "Agent 等待审批"
+                : "Agent 等待你补充信息",
+            );
           } else if (event.type === "message.done") {
             setAgentReply(event.message || "");
             setAgentStatus("Agent 已完成本轮处理");
           } else if (event.type === "done") {
-            // `done` is the Agent turn's terminal event. Do not wait for the
-            // fetch reader's final close to unlock the composer: the server may
-            // still be finishing metadata persistence after sending the last
-            // visible message.
-            setBusy(false);
-            setAutoRefresh(true);
             if (event.usage) {
               setAgentUsage({
                 input_tokens: Number(event.usage.input_tokens || 0),
@@ -3551,6 +3567,12 @@ function DashboardShell() {
         agentLlmSelection || undefined,
         {
           signal: streamController.signal,
+          executionMode: turnOptions.executionMode,
+          approval: turnOptions.approval,
+          clientRequestId:
+            typeof crypto !== "undefined" && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `agent-${Date.now()}-${Math.random().toString(16).slice(2)}`,
           referenceImages: lines(form.images),
           attachments: form.attachments,
         },
@@ -3569,6 +3591,7 @@ function DashboardShell() {
       );
       setAgentQuestions([]);
       setAgentQuestionOptions([]);
+      setAgentPendingApproval(null);
       setAgentReply(null);
       setError(stopped ? null : errText);
       if (!stopped && /已有 Agent|未结束的 Agent|agent_run_conflict/i.test(errText)) {
@@ -3599,6 +3622,7 @@ function DashboardShell() {
     setAgentStatus(null);
     setAgentQuestions([]);
     setAgentQuestionOptions([]);
+    setAgentPendingApproval(null);
     setAgentReply(null);
     setAgentUsage(null);
     setAgentFailureStage(null);
@@ -3627,6 +3651,7 @@ function DashboardShell() {
     setAgentStatus(null);
     setAgentQuestions([]);
     setAgentQuestionOptions([]);
+    setAgentPendingApproval(null);
     setAgentReply(null);
     setAgentSessions([]);
     setActiveAgentSessionId(null);
@@ -4967,7 +4992,7 @@ function DashboardShell() {
         <ComposerBar
           form={form}
           onChange={updateField}
-          onSend={(message) => void onSend(message)}
+          onSend={(message, options) => void onSend(message, options)}
           onStop={stopAgent}
           onReleaseStuckAgent={
             jobId ? () => void releaseStuckAgent() : undefined
@@ -4984,6 +5009,9 @@ function DashboardShell() {
           agentReply={agentReply}
           agentQuestions={agentQuestions}
           agentQuestionOptions={agentQuestionOptions}
+          pendingApproval={agentPendingApproval}
+          executionMode={agentExecutionMode}
+          onExecutionModeChange={setAgentExecutionMode}
           sessions={agentSessions}
           activeSessionId={activeAgentSessionId}
           sessionsLoading={agentSessionsLoading}
