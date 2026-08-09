@@ -24,6 +24,62 @@ from boombuble.orchestrator.canvas_tasks import CanvasTaskService
 _request_from_canvas_node = CanvasTaskService.request_from_node
 REACT_HEARTBEAT_INTERVAL_SECONDS = 10.0
 
+_CANVAS_MUTATION_TOOLS = {
+    "canvas_init",
+    "canvas_add_node",
+    "canvas_update_node",
+    "canvas_connect",
+    "canvas_run_node",
+}
+_ATTACHMENT_CREATION_MARKERS = (
+    "生成",
+    "制作",
+    "创建",
+    "新增",
+    "做成",
+    "转成",
+    "转换成",
+    "改成",
+    "拆解",
+    "拆分",
+    "改写",
+    "续写",
+    "添加到画布",
+    "放到画布",
+    "配音",
+    "生图",
+    "出图",
+)
+_ATTACHMENT_READ_ONLY_MARKERS = (
+    "讲了什么",
+    "讲的什么",
+    "说了什么",
+    "说的什么",
+    "什么内容",
+    "总结",
+    "概括",
+    "分析",
+    "解读",
+    "阅读",
+    "看看",
+    "看一下",
+    "审核",
+    "评价",
+    "提取",
+    "有什么问题",
+)
+_ATTACHMENT_VISUAL_SCOPE_MARKERS = (
+    "角色",
+    "场景",
+    "分镜",
+    "镜头",
+    "关键帧",
+    "封面",
+    "海报",
+    "道具",
+    "产品",
+)
+
 
 class ReactDecision(BaseModel):
     action: Literal["tool", "ask", "respond"]
@@ -80,11 +136,14 @@ canvas_query：查询画布与任务状态，对应 GET /free-graph、GET /video
 
 编排原则：
 - 复杂任务先规划画布结构：需要几张图、是否要视频、是否要配音，再把节点和连线搭好。
+- 文件和附件只提供上下文，不代表用户授权修改画布。用户只是上传、阅读、询问、分析或总结附件时，必须 respond，不得创建节点、连线或执行任务；附件已上传但交付目标不明确时，必须 ask 用户想先分析、生成角色图、生成场景/分镜图还是制作视频。
+- 除非用户明确要求把原文保存为可编辑画布内容，否则不要为附件原文创建 text 节点。用户同一条消息已明确要求具体产物时可直接执行，不要重复确认已经说清楚的目标。
 - canvas_add_node 的结果会返回系统生成的 node.id；后续 canvas_connect、canvas_update_node、canvas_run_node 必须原样使用这个 id，不要重新生成或猜测节点 id。
 - canvas_add_node 的结果中会返回 `node_id`；后续操作必须使用该字段。若目标 ID 不存在，工具会返回当前可用节点列表，读取列表后改用真实 ID，不要继续猜测 ID。
 - 创建角色设定图时使用 reference_role="character"；用户明确指定画风后，同一项目的相关生图/生视频节点沿用返回结果中的 styleLock。
 - 可执行节点：gen_image、gen_video、tts、text。text 执行仅确认文案就绪（不生成媒体）；配音/生图请用对应 kind。
 - 创建或更新 text 节点时，必须把实际拆解后的剧本/场景正文写入 content；prompt 只能写处理指令或留空，不能用 prompt 冒充拆解结果。
+- 禁止把 text 节点直接连接到 gen_image 或 gen_video。先分析剧本中与目标画面相关的角色、场景、动作和镜头，把筛选后的内容写进对应媒体节点的 prompt；只有图片素材节点或已生成图片才能作为视觉参考连接。整份剧本不能自动充当某张图片的提示词或参考图。
 - 生视频节点必须连接所有相关角色设定图生图节点（多人场景不可只连接一个角色），或配置足够的 reference_uris；配音节点需要文案：写在 tts 的 prompt，或连到上游 text 节点。
 - 画风一致性是 Agent 生成图片/视频时的可选增强：用户明确指定画风时，保存为 styleLock 并让后续媒体节点沿用；用户未指定时只提示“可选设置画风”，继续执行，不得等待确认或阻断生成。用户手动运行的自由节点不经过这个提示。
 - 模型渠道是可选的执行配置：火山方舟、腾讯混元、NewAPI、MiniMax、DeepSeek 都可作为 LLM 多模态渠道；未指定时使用服务端默认渠道。不要把腾讯云 TTS 的 provider 当成混元模型渠道。
@@ -130,6 +189,7 @@ class ReactAgentRuntime:
         max_steps: int = 32,
         step_timeout_sec: float = 75.0,
         heartbeat_interval_sec: float = REACT_HEARTBEAT_INTERVAL_SECONDS,
+        turn_attachments: list[dict[str, Any]] | None = None,
     ) -> None:
         self.job_id = job_id
         self.version = version
@@ -152,6 +212,10 @@ class ReactAgentRuntime:
         self.no_progress_streak = 0
         self.last_query_fingerprint: str | None = None
         self.repeat_query_streak = 0
+        self.turn_attachments = [
+            dict(item) for item in (turn_attachments or []) if isinstance(item, dict)
+        ]
+        self.attachment_intent = self._attachment_turn_intent()
 
     async def run(self) -> AsyncIterator[dict[str, Any]]:
         yield {
@@ -160,6 +224,22 @@ class ReactAgentRuntime:
             "status": "success",
             "summary": "已读取当前对话、项目素材和可用领域能力。",
         }
+        if self.attachment_intent in {"ambiguous", "needs_visual_scope"}:
+            first_attachment = self.turn_attachments[0] if self.turn_attachments else {}
+            name = str(first_attachment.get("name") or "附件")
+            if self.attachment_intent == "needs_visual_scope":
+                message = f"生成《{name}》相关图片前，需要先确定图片与剧本的对应范围。你想先做哪一类？"
+                options = ["角色设定图", "场景图", "逐镜头分镜图", "先分析剧本"]
+            else:
+                message = f"我已收到《{name}》。你希望我先怎么处理？"
+                options = ["先分析剧本", "生成角色图", "生成场景/分镜图", "制作视频"]
+            yield {
+                "type": "question",
+                "message": message,
+                "options": options,
+            }
+            yield {"type": "done", "status": "waiting"}
+            return
         for step in range(1, self.max_steps + 1):
             completed_nodes = self._completed_nodes(self.job_meta.get("free_graph") or {})
             decision_task = asyncio.create_task(
@@ -180,6 +260,7 @@ class ReactAgentRuntime:
                                 "repeated": self.repeat_query_streak,
                                 "same_canvas": self.repeat_query_streak > 0,
                             },
+                            "current_attachment_intent": self.attachment_intent,
                             "continuation": bool(self.job_meta.get("agent_continuation")),
                             "previous_trace": _slim(
                                 (self.job_meta.get("agent_trace") or [])[-20:]
@@ -460,6 +541,61 @@ class ReactAgentRuntime:
             default=str,
         )
 
+    def _attachment_turn_intent(self) -> str:
+        if not self.turn_attachments:
+            return "none"
+        latest_user_text = next(
+            (
+                str(item.get("content") or "").strip().lower()
+                for item in reversed(self.conversation)
+                if isinstance(item, dict) and item.get("role") == "user"
+            ),
+            "",
+        )
+        if any(marker in latest_user_text for marker in _ATTACHMENT_CREATION_MARKERS):
+            wants_unspecified_images = (
+                "生图" in latest_user_text
+                or "出图" in latest_user_text
+                or ("生成" in latest_user_text and "图" in latest_user_text)
+            )
+            has_visual_scope = any(
+                marker in latest_user_text for marker in _ATTACHMENT_VISUAL_SCOPE_MARKERS
+            )
+            if wants_unspecified_images and not has_visual_scope:
+                return "needs_visual_scope"
+            return "creation"
+        if any(marker in latest_user_text for marker in _ATTACHMENT_READ_ONLY_MARKERS):
+            return "read_only"
+        return "ambiguous"
+
+    @staticmethod
+    def _contains_text_media_connection(
+        nodes: list[dict[str, Any]], edges: list[dict[str, Any]]
+    ) -> bool:
+        kinds = {
+            str(node.get("id") or ""): str(node.get("kind") or "")
+            for node in nodes
+            if isinstance(node, dict)
+        }
+        return any(
+            kinds.get(str(edge.get("from") or "")) == "text"
+            and kinds.get(str(edge.get("to") or "")) in {"gen_image", "gen_video"}
+            for edge in edges
+            if isinstance(edge, dict)
+        )
+
+    @staticmethod
+    def _text_media_connection_rejection(graph: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "error": "agent_text_media_connection_forbidden",
+            "message": (
+                "不能把整份文本或剧本直接连接到图片/视频节点；"
+                "请先提取与目标画面相关的内容并写入媒体节点提示词"
+            ),
+            **graph,
+        }
+
     def _allows_force_rerun(self) -> bool:
         text = " ".join(
             str(item.get("content") or "")
@@ -474,11 +610,24 @@ class ReactAgentRuntime:
         from boombuble.orchestrator.canvas import CanvasService
 
         canvas = CanvasService(self.session)
+        if self.attachment_intent == "read_only" and tool_name in _CANVAS_MUTATION_TOOLS:
+            graph = await canvas.get_graph(self.job_id)
+            return {
+                "ok": False,
+                "error": "attachment_read_only_turn",
+                "message": "本轮只请求阅读或分析附件，未授权修改画布",
+                **graph,
+            }, []
         if tool_name == "canvas_init":
+            nodes = [item for item in (args.get("nodes") or []) if isinstance(item, dict)]
+            edges = [item for item in (args.get("edges") or []) if isinstance(item, dict)]
+            if self._contains_text_media_connection(nodes, edges):
+                graph = await canvas.get_graph(self.job_id)
+                return self._text_media_connection_rejection(graph), []
             graph = await canvas.replace_graph(
                 self.job_id,
-                args.get("nodes") or [],
-                args.get("edges") or [],
+                nodes,
+                edges,
             )
             return {"message": "画布已初始化", **graph}, []
         if tool_name == "canvas_add_node":
@@ -504,10 +653,43 @@ class ReactAgentRuntime:
             if str(payload.get("kind") or "") == "text":
                 payload = self._normalize_text_node_args(payload)
             payload["id"] = node_id
+            current_graph = await canvas.get_graph(self.job_id)
+            prospective_nodes = [
+                {**node, **payload} if str(node.get("id") or "") == node_id else node
+                for node in current_graph["nodes"]
+            ]
+            if self._contains_text_media_connection(
+                prospective_nodes, current_graph["edges"]
+            ):
+                return self._text_media_connection_rejection(current_graph), []
             graph = await canvas.upsert_node(self.job_id, payload)
             node = next((n for n in graph["nodes"] if n.get("id") == node_id), None)
             return {"message": "节点已更新", "node": node, **graph}, []
         if tool_name == "canvas_connect":
+            graph = await canvas.get_graph(self.job_id)
+            source = next(
+                (
+                    node
+                    for node in graph["nodes"]
+                    if str(node.get("id") or "") == str(args.get("from") or "")
+                ),
+                None,
+            )
+            target = next(
+                (
+                    node
+                    for node in graph["nodes"]
+                    if str(node.get("id") or "") == str(args.get("to") or "")
+                ),
+                None,
+            )
+            if (
+                source is not None
+                and target is not None
+                and source.get("kind") == "text"
+                and target.get("kind") in {"gen_image", "gen_video"}
+            ):
+                return self._text_media_connection_rejection(graph), []
             graph = await canvas.add_edge(
                 self.job_id,
                 str(args.get("from") or ""),

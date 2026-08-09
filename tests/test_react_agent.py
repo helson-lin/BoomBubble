@@ -88,6 +88,187 @@ def test_react_decision_normalizes_excess_clarifying_options():
     ]
 
 
+async def test_attachment_without_explicit_goal_asks_before_canvas_mutation(monkeypatch):
+    chat = AsyncMock()
+    monkeypatch.setattr(react_agent, "chat_structured", chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-attachment-intent",
+        product_brief={},
+        conversation=[{"role": "user", "content": "这是剧本"}],
+        job_meta={},
+        turn_attachments=[
+            {"uri": "file:///script.md", "name": "第一集剧本.md", "mime_type": "text/markdown"}
+        ],
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert {
+        "type": "question",
+        "message": "我已收到《第一集剧本.md》。你希望我先怎么处理？",
+        "options": ["先分析剧本", "生成角色图", "生成场景/分镜图", "制作视频"],
+    } in events
+    assert events[-1] == {"type": "done", "status": "waiting"}
+    assert not any(event.get("type") == "tool.call" for event in events)
+    chat.assert_not_awaited()
+
+
+async def test_explicit_attachment_creation_goal_reaches_agent(monkeypatch):
+    payloads: list[dict] = []
+
+    async def fake_chat(**kwargs):
+        payloads.append(json.loads(kwargs["user"]))
+        return (
+            ReactDecision(
+                action="respond",
+                summary="已确认生成目标",
+                message="我会按三个关键场景准备分镜图。",
+            ),
+            {},
+        )
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-explicit-attachment-goal",
+        product_brief={},
+        conversation=[{"role": "user", "content": "根据这个剧本生成三张分镜图"}],
+        job_meta={},
+        turn_attachments=[
+            {"uri": "file:///script.md", "name": "第一集剧本.md", "mime_type": "text/markdown"}
+        ],
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1] == {"type": "done", "status": "complete"}
+    assert payloads[0]["current_attachment_intent"] == "creation"
+
+
+async def test_script_image_request_confirms_relevant_visual_scope(monkeypatch):
+    chat = AsyncMock()
+    monkeypatch.setattr(react_agent, "chat_structured", chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-attachment-visual-scope",
+        product_brief={},
+        conversation=[{"role": "user", "content": "根据这个剧本生成图片"}],
+        job_meta={},
+        turn_attachments=[
+            {"uri": "file:///script.md", "name": "第一集剧本.md", "mime_type": "text/markdown"}
+        ],
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert {
+        "type": "question",
+        "message": "生成《第一集剧本.md》相关图片前，需要先确定图片与剧本的对应范围。你想先做哪一类？",
+        "options": ["角色设定图", "场景图", "逐镜头分镜图", "先分析剧本"],
+    } in events
+    assert events[-1] == {"type": "done", "status": "waiting"}
+    chat.assert_not_awaited()
+
+
+async def test_read_only_attachment_turn_cannot_mutate_canvas():
+    job = _canvas_job([])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-read-only-attachment",
+        product_brief={},
+        conversation=[{"role": "user", "content": "帮我总结这个剧本"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        turn_attachments=[
+            {"uri": "file:///script.md", "name": "第一集剧本.md", "mime_type": "text/markdown"}
+        ],
+    )
+
+    output, artifacts = await runtime._execute(
+        "canvas_add_node",
+        {"kind": "text", "title": "剧本", "content": "原始剧本正文"},
+    )
+
+    assert output["ok"] is False
+    assert output["error"] == "attachment_read_only_turn"
+    assert output["nodes"] == []
+    assert artifacts == []
+
+
+async def test_agent_cannot_connect_entire_script_to_media_prompt():
+    job = _canvas_job(
+        [
+            {
+                "id": "script_text",
+                "kind": "text",
+                "title": "第一集剧本",
+                "content": "场景一：雨夜码头。场景二：清晨车站。",
+            },
+            {
+                "id": "scene_image",
+                "kind": "gen_image",
+                "title": "场景图",
+                "prompt": "雨夜码头，远景",
+            },
+        ]
+    )
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-script-media-edge",
+        product_brief={},
+        conversation=[{"role": "user", "content": "根据剧本生成场景图"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    output, artifacts = await runtime._execute(
+        "canvas_connect",
+        {"from": "script_text", "to": "scene_image"},
+    )
+
+    assert output["ok"] is False
+    assert output["error"] == "agent_text_media_connection_forbidden"
+    assert output["edges"] == []
+    assert artifacts == []
+
+
+async def test_agent_cannot_initialize_canvas_with_script_media_edge():
+    job = _canvas_job([])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-script-media-init",
+        product_brief={},
+        conversation=[{"role": "user", "content": "根据剧本生成场景图"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+    nodes = [
+        {"id": "script_text", "kind": "text", "content": "第一集剧本"},
+        {"id": "scene_image", "kind": "gen_image", "prompt": "雨夜码头"},
+    ]
+
+    output, artifacts = await runtime._execute(
+        "canvas_init",
+        {
+            "nodes": nodes,
+            "edges": [{"from": "script_text", "to": "scene_image"}],
+        },
+    )
+
+    assert output["ok"] is False
+    assert output["error"] == "agent_text_media_connection_forbidden"
+    assert output["nodes"] == []
+    assert output["edges"] == []
+    assert artifacts == []
+
+
 async def test_react_runtime_observes_tool_result_before_responding(monkeypatch):
     decisions = iter(
         [

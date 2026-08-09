@@ -818,6 +818,9 @@ async def stream_agent_message(
                 session=session,
                 max_steps=settings.react_max_steps,
                 step_timeout_sec=settings.react_step_timeout_sec,
+                turn_attachments=[
+                    attachment.model_dump(mode="json") for attachment in body.attachments
+                ],
             )
             async for raw_event in runtime.run():
                 event = dict(raw_event)
