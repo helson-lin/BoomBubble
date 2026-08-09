@@ -141,16 +141,17 @@ MVP 提供不调用付费媒体模型的“校验与预览”：
   "example_requests": ["为这款香水制作 15 秒竖屏品牌片"],
   "instructions": "强调留白、材质细节和克制运镜，不虚构商品功能。",
   "allowed_capabilities": [
-    "canvas_query",
-    "canvas_add_node",
-    "canvas_update_node",
-    "canvas_connect",
-    "canvas_run_node",
-    "canvas_inspect_media"
+    "canvas.graph.inspect",
+    "canvas.node.create",
+    "canvas.node.update",
+    "canvas.edge.connect",
+    "canvas.node.execute",
+    "canvas.media.inspect"
   ],
+  "allowed_node_kinds": ["gen_image", "gen_video", "text", "tts"],
   "defaults": {
-    "image_model": null,
-    "video_model": null,
+    "image": null,
+    "video": null,
     "aspect_ratio": "9:16",
     "video_resolution": "1080p",
     "duration_sec": 5
@@ -175,6 +176,8 @@ MVP 提供不调用付费媒体模型的“校验与预览”：
 - `instructions` 最多 8,000 字符；注入 ReAct 时生成最多 3,000 字符的运行摘要；
 - `triggers` 最多 20 项，`example_requests` 最多 10 项；
 - `allowed_capabilities` 必须是服务端白名单的子集；
+- `allowed_capabilities` 只保存稳定业务 ID，不保存可替换的内部工具名；节点执行类型由 `allowed_node_kinds` 进一步收紧；
+- 模型默认值必须同时保存 `provider + model`，不能只保存可能跨渠道重名的模型字符串；
 - `reference_asset_ids` 必须逐项鉴权，不能直接信任客户端 URI；
 - `cost_policy` 只能比服务器全局规则更严格；
 - `style.mode` 为 `none | suggested | locked`；只有用户明确选择风格 Skill 或显式要求风格时允许 `locked`；
@@ -465,8 +468,8 @@ MVP 上线后优先观察：
 
 以下决策不阻塞 MVP 文档，但应在开发前冻结：
 
-1. 平台内置 Skill 是否允许用户复制后编辑，还是只允许引用；
-2. Skill 封面是否必须来自用户资产库，还是允许单独上传；
-3. 草稿是否自动保存，发布是否必须填写版本说明；
-4. 会话切换 Skill 时，是否默认继承上一 Skill 产生的 `styleLock`；建议默认不继承，除非用户明确选择保留；
-5. Skill 试运行是否调用一次 LLM 生成结构化预览；建议 MVP 可调用 LLM，但绝不调用付费媒体模型，并显示预计 LLM 费用归属。
+1. 平台内置 Skill 在 MVP 后再设计；P2 私有版不提供平台模板。
+2. Skill 封面只允许选择当前用户有权访问的 Asset，不接受外部 URL 或单独 URI。
+3. 草稿通过显式保存并带 revision 防止覆盖；发布不强制版本说明。
+4. 会话绑定固定明确版本；发布新版本不会静默升级已绑定会话，切换时默认不继承旧 Skill 的 `styleLock`。
+5. P2-A 试运行只做确定性校验，不调用 LLM 或媒体 Provider；后续若引入 LLM 预览，必须单独展示费用并仍禁止媒体调用。

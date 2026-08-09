@@ -26,6 +26,7 @@ def test_openapi_schema_exposes_all_documentation_surfaces():
         "catalog",
         "uploads",
         "media",
+        "skills",
         "system",
         "auth",
         "admin",
@@ -34,6 +35,24 @@ def test_openapi_schema_exposes_all_documentation_surfaces():
     assert "/api/v1/video-jobs/{job_id}/agent-messages" not in schema["paths"]
     assert "/api/v1/video-jobs/{job_id}/agent-sessions" in schema["paths"]
     assert "/api/v1/video-jobs/{job_id}/agent-sessions/{session_id}" in schema["paths"]
+    assert "/api/v1/skills" in schema["paths"]
+    assert "/api/v1/skills/{skill_id}/publish" in schema["paths"]
+    assert "/api/v1/skills/{skill_id}/validate" in schema["paths"]
+    assert (
+        schema["paths"]["/api/v1/skills"]["post"]["operationId"]
+        == "createCreativeSkill"
+    )
+    assert (
+        schema["paths"]["/api/v1/skills/{skill_id}/publish"]["post"][
+            "operationId"
+        ]
+        == "publishCreativeSkill"
+    )
+    assert not any(
+        marker in path
+        for path in schema["paths"]
+        for marker in ("marketplace", "install", "rating")
+    )
     stream = schema["paths"]["/api/v1/video-jobs/{job_id}/agent-stream"]["post"]
     assert stream["operationId"] == "streamAgentMessage"
     assert "text/event-stream" in stream["responses"]["200"]["content"]

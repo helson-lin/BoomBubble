@@ -13,6 +13,7 @@ from boombuble.api.openapi import configure_openapi_routes
 from boombuble.api.routes_jobs import router as jobs_router
 from boombuble.api.routes_media import router as media_router
 from boombuble.api.routes_provider_configs import router as provider_configs_router
+from boombuble.api.routes_skills import router as skills_router
 from boombuble.api.routes_templates import router as templates_router
 from boombuble.api.routes_uploads import router as uploads_router
 from boombuble.config import get_settings
@@ -43,6 +44,7 @@ BoomBuble 是一个通用 AI 图片与视频创作平台。
 - **catalog**：模型目录、模板和模板参数填充
 - **uploads**：图片上传和统一素材库
 - **media**：媒体预览和存储 URI 代理
+- **skills**：用户私有 Creative Skill 草稿、校验和不可变版本
 - **system**：健康检查
 
 所有接口的请求体和响应体都会从 Pydantic 模型自动生成 OpenAPI Schema。
@@ -67,6 +69,10 @@ BoomBuble 是一个通用 AI 图片与视频创作平台。
         {
             "name": "media",
             "description": "读取生成产物和存储媒体 URI。",
+        },
+        {
+            "name": "skills",
+            "description": "管理当前用户私有的声明式 Creative Skill。",
         },
         {
             "name": "system",
@@ -97,6 +103,7 @@ app.include_router(jobs_router, dependencies=auth_dependency)
 app.include_router(uploads_router, dependencies=auth_dependency)
 app.include_router(media_router, dependencies=auth_dependency)
 app.include_router(templates_router, dependencies=auth_dependency)
+app.include_router(skills_router, dependencies=auth_dependency)
 app.include_router(
     provider_configs_router,
     dependencies=[Depends(current_user), Depends(require_csrf_origin)],

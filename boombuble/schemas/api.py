@@ -311,7 +311,10 @@ class CanvasTaskOut(BaseModel):
 
 
 class FreeGraphNodeIn(BaseModel):
-    """Create/update one canvas node (model node or skill node)."""
+    """Create or update one real canvas capability node.
+
+    Creative Skills are declarative Agent context and are never canvas nodes.
+    """
 
     id: str | None = None
     # Optional on update (merge patch); defaults to text on create.

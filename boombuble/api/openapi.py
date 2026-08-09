@@ -37,6 +37,51 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
         "summary": "列出项目",
         "description": "分页返回项目卡片、封面、状态和更新时间。",
     },
+    ("GET", "/api/v1/skills"): {
+        "operation_id": "listCreativeSkills",
+        "summary": "列出我的 Creative Skill",
+        "description": "分页返回当前登录用户未删除的私有 Skill 草稿和发布状态。",
+    },
+    ("POST", "/api/v1/skills"): {
+        "operation_id": "createCreativeSkill",
+        "summary": "创建 Creative Skill 草稿",
+        "description": "创建经过严格声明校验的私有草稿，不产生已发布版本或执行任务。",
+    },
+    ("GET", "/api/v1/skills/{skill_id}"): {
+        "operation_id": "getCreativeSkill",
+        "summary": "读取 Creative Skill",
+        "description": "读取当前用户拥有的 Skill 草稿和不可变发布版本。",
+    },
+    ("PATCH", "/api/v1/skills/{skill_id}"): {
+        "operation_id": "updateCreativeSkillDraft",
+        "summary": "更新 Creative Skill 草稿",
+        "description": "按 draft revision 替换可编辑草稿，不修改任何已发布版本。",
+    },
+    ("POST", "/api/v1/skills/{skill_id}/validate"): {
+        "operation_id": "validateCreativeSkill",
+        "summary": "校验 Creative Skill",
+        "description": "执行零模型、零媒体任务的确定性校验并返回上下文预览。",
+    },
+    ("POST", "/api/v1/skills/{skill_id}/publish"): {
+        "operation_id": "publishCreativeSkill",
+        "summary": "发布 Creative Skill 版本",
+        "description": "锁定草稿并原子创建一个新的不可变版本。",
+    },
+    ("POST", "/api/v1/skills/{skill_id}/duplicate"): {
+        "operation_id": "duplicateCreativeSkill",
+        "summary": "复制 Creative Skill",
+        "description": "把当前用户拥有的 Skill 草稿复制为独立私有草稿并重新校验素材。",
+    },
+    ("POST", "/api/v1/skills/{skill_id}/disable"): {
+        "operation_id": "disableCreativeSkill",
+        "summary": "禁用 Creative Skill",
+        "description": "禁止 Skill 进入后续使用，同时保留草稿和历史发布版本。",
+    },
+    ("DELETE", "/api/v1/skills/{skill_id}"): {
+        "operation_id": "deleteCreativeSkill",
+        "summary": "删除 Creative Skill",
+        "description": "软删除 Skill；历史版本、画布、任务、素材和产物不受影响。",
+    },
     ("POST", "/api/v1/video-jobs"): {
         "operation_id": "createProject",
         "summary": "创建图片或视频项目",

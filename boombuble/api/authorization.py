@@ -197,6 +197,44 @@ async def ensure_uris_access(
         await ensure_uri_access(session, uri, user)
 
 
+async def authorized_assets_by_id(
+    session: AsyncSession,
+    asset_ids: list[uuid.UUID],
+    user: Any,
+) -> dict[uuid.UUID, Asset]:
+    """Resolve a bounded Asset-ID set without accepting client-provided URIs.
+
+    The caller decides whether a missing row is a validation error or a 404.
+    Returning only authorized rows keeps missing and unauthorized assets
+    indistinguishable to API clients.
+    """
+
+    requested = list(dict.fromkeys(asset_ids))
+    if not requested:
+        return {}
+    user_id = _user_uuid(user)
+    stmt = (
+        select(Asset)
+        .outerjoin(
+            ProjectMember,
+            (ProjectMember.project_id == Asset.project_id)
+            & (ProjectMember.user_id == user_id)
+            & (ProjectMember.status == "active"),
+        )
+        .where(
+            Asset.id.in_(requested),
+            Asset.deleted_at.is_(None),
+            or_(
+                getattr(user, "role", None) == "admin",
+                Asset.owner_user_id == user_id,
+                ProjectMember.user_id.is_not(None),
+            ),
+        )
+    )
+    rows = list((await session.execute(stmt)).unique().scalars().all())
+    return {row.id: row for row in rows}
+
+
 async def audit(
     session: AsyncSession,
     *,

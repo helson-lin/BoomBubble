@@ -9,9 +9,11 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     Text,
@@ -308,6 +310,97 @@ class Asset(Base):
     owner: Mapped[User | None] = relationship(back_populates="assets")
     project: Mapped[Project | None] = relationship(back_populates="assets")
     artifact: Mapped[Artifact | None] = relationship()
+
+
+class CreativeSkill(Base):
+    """One user's private editable Creative Skill draft and lifecycle state."""
+
+    __tablename__ = "creative_skills"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'active', 'disabled', 'deleted')",
+            name="ck_creative_skills_status",
+        ),
+        CheckConstraint(
+            "visibility = 'private'", name="ck_creative_skills_private_visibility"
+        ),
+        CheckConstraint("current_version >= 0", name="ck_creative_skills_current_version"),
+        CheckConstraint("draft_revision >= 1", name="ck_creative_skills_draft_revision"),
+        Index(
+            "ix_creative_skills_owner_status_updated",
+            "owner_user_id",
+            "status",
+            "updated_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    cover_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("assets.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="draft", index=True)
+    visibility: Mapped[str] = mapped_column(Text, nullable=False, default="private")
+    current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    draft_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    draft_manifest_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    owner: Mapped[User] = relationship()
+    cover_asset: Mapped[Asset | None] = relationship()
+    versions: Mapped[list[CreativeSkillVersion]] = relationship(
+        back_populates="skill",
+        cascade="all, delete-orphan",
+        order_by="CreativeSkillVersion.version",
+    )
+
+
+class CreativeSkillVersion(Base):
+    """Immutable published manifest. No public update/delete operation exists."""
+
+    __tablename__ = "creative_skill_versions"
+    __table_args__ = (
+        CheckConstraint("version >= 1", name="ck_creative_skill_versions_version"),
+        Index("ix_creative_skill_versions_content_hash", "content_hash"),
+    )
+
+    skill_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("creative_skills.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    manifest_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    skill: Mapped[CreativeSkill] = relationship(back_populates="versions")
+    created_by_user: Mapped[User | None] = relationship()
 
 
 class JobTask(Base):
