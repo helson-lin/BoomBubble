@@ -8,6 +8,7 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, Literal
 
@@ -545,6 +546,10 @@ class ReactAgentRuntime:
         turn_assets: list[dict[str, Any]] | None = None,
         execution_mode: Literal["analyze", "draft", "execute"] = "execute",
         approval_response: dict[str, Any] | None = None,
+        approval_source_message_id: uuid.UUID | None = None,
+        approval_project_id: uuid.UUID | None = None,
+        approval_conversation_id: uuid.UUID | None = None,
+        persistent_approvals: bool = False,
         request_base: str | None = None,
         max_media_runs: int = 4,
         cost_confirmation_cny: float = 5.0,
@@ -586,6 +591,10 @@ class ReactAgentRuntime:
         self.approval_response = (
             dict(approval_response) if isinstance(approval_response, dict) else None
         )
+        self.approval_source_message_id = approval_source_message_id
+        self.approval_project_id = approval_project_id
+        self.approval_conversation_id = approval_conversation_id
+        self.persistent_approvals = bool(persistent_approvals)
         self.request_base = str(request_base or "").rstrip("/") or None
         self.max_media_runs = max(1, int(max_media_runs))
         self.cost_confirmation_cny = max(0.0, float(cost_confirmation_cny))
@@ -992,7 +1001,7 @@ class ReactAgentRuntime:
                 }
                 continue
 
-            if tool_name == "canvas_run_node":
+            if tool_name == "canvas_run_node" and self.execution_mode == "execute":
                 requested_node_id = str(decision.tool_input.get("node_id") or "")
                 if await self._node_exists(requested_node_id):
                     style_question = await self._ensure_style_lock(requested_node_id)
@@ -1235,7 +1244,6 @@ class ReactAgentRuntime:
                     url = await provider_image_input(
                         uri, request_base=self.request_base
                     )
-                    self._visual_input_cache[uri] = url
             except ValueError as exc:
                 warning = {"uri": uri[:240], "error": str(exc)[:240]}
                 if warning not in self.visual_input_warnings:
@@ -1253,6 +1261,10 @@ class ReactAgentRuntime:
                         self.visual_input_warnings.append(warning)
                     continue
                 private_payload_chars += len(url)
+            # Cache only provider inputs that fit the aggregate turn budget.
+            # Rejected data URLs must be released immediately instead of
+            # accumulating up to the per-image limit for every candidate.
+            self._visual_input_cache[uri] = url
             seen.add(url)
             unique.append({**item, "url": url})
         return unique[:9]
@@ -1584,7 +1596,7 @@ class ReactAgentRuntime:
         self.pending_approval = approval
         return approval
 
-    def _consume_approval(
+    async def _consume_approval(
         self,
         graph: dict[str, Any],
         *,
@@ -1647,6 +1659,51 @@ class ReactAgentRuntime:
         elif approved_cost is None or float(max_cost_cny) > float(approved_cost):
             return None
         approval_id = str(approval.get("id") or "") or None
+        if approval_id and self.persistent_approvals:
+            if self.session is None or self.agent_run_id is None:
+                return None
+            from boombuble.db.models import AgentApproval, Message
+
+            row = await self.session.scalar(
+                select(AgentApproval)
+                .where(AgentApproval.id == approval_id)
+                .with_for_update()
+            )
+            if (
+                row is None
+                or row.status != "pending"
+                or self.approval_project_id is None
+                or row.project_id != self.approval_project_id
+                or self.approval_conversation_id is None
+                or row.conversation_id != self.approval_conversation_id
+                or row.operation != operation
+                or row.target != target
+                or int(row.canvas_revision) != int(graph.get("revision") or 0)
+                or row.fingerprint != expected
+                or row.expires_at.timestamp() < time.time()
+            ):
+                return None
+            response_id = str((response or {}).get("approval_id") or "")
+            if response is not None and response_id != approval_id:
+                return None
+            now = datetime.now(UTC)
+            row.status = "consumed"
+            row.decision = "approve"
+            row.decided_by_user_id = self.actor_user_id
+            row.consumed_by_run_id = self.agent_run_id
+            row.decided_at = now
+            row.consumed_at = now
+            if self.approval_source_message_id is not None:
+                source_message = await self.session.get(
+                    Message, self.approval_source_message_id
+                )
+                if source_message is not None:
+                    source_meta = dict(source_message.meta or {})
+                    if str(
+                        (source_meta.get("pending_approval") or {}).get("id")
+                    ) == approval_id:
+                        source_meta["pending_approval"] = None
+                        source_message.meta = source_meta
         self.pending_approval = None
         self.approval_response = None
         return approval_id
@@ -1700,7 +1757,7 @@ class ReactAgentRuntime:
             nodes = [item for item in (args.get("nodes") or []) if isinstance(item, dict)]
             edges = [item for item in (args.get("edges") or []) if isinstance(item, dict)]
             current_graph = await canvas.get_graph(self.job_id)
-            approval_id = self._consume_approval(
+            approval_id = await self._consume_approval(
                 current_graph, operation="reset", target="canvas"
             )
             if current_graph.get("nodes") and not approval_id:
@@ -1856,7 +1913,7 @@ class ReactAgentRuntime:
                     "message": f"节点 {node_id or '（空）'} 不存在",
                     **graph,
                 }, []
-            approval_id = self._consume_approval(
+            approval_id = await self._consume_approval(
                 graph, operation="delete_node", target=node_id
             )
             if not approval_id:
@@ -1904,7 +1961,7 @@ class ReactAgentRuntime:
                     "message": "未找到唯一匹配的连线，请使用 canvas_query 获取 edge_id",
                     **graph,
                 }, []
-            approval_id = self._consume_approval(
+            approval_id = await self._consume_approval(
                 graph, operation="delete_edge", target=edge_id
             )
             if not approval_id:
@@ -1941,7 +1998,7 @@ class ReactAgentRuntime:
                     "message": "version 必须是历史画布版本号",
                     **graph,
                 }, []
-            approval_id = self._consume_approval(
+            approval_id = await self._consume_approval(
                 graph, operation="restore", target=str(version)
             )
             if not approval_id:
@@ -2008,7 +2065,18 @@ class ReactAgentRuntime:
                     "node_id": node_id,
                     "kind": kind,
                     "vision_available": bool(visual),
-                    "visual_input": visual,
+                    # The provider-readable URL can be a private image data
+                    # URL. It stays in runtime memory for the next model call
+                    # and must never enter SSE, Message.meta or AgentEvent.
+                    "visual_input": (
+                        {
+                            key: value
+                            for key, value in visual.items()
+                            if key != "url"
+                        }
+                        if visual
+                        else None
+                    ),
                     "status": node.get("status"),
                     "model": node.get("model"),
                     "duration_sec": node.get("durationSec"),
@@ -2336,7 +2404,7 @@ class ReactAgentRuntime:
         has_unknown_cost = int(estimate.get("unknown_cost_nodes") or 0) > 0
         requires_confirmation = projected > self.cost_confirmation_cny or has_unknown_cost
         approval_limit = None if has_unknown_cost else projected
-        approval_id = self._consume_approval(
+        approval_id = await self._consume_approval(
             graph,
             operation="media_cost",
             target=str(node.get("id") or ""),

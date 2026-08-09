@@ -74,6 +74,15 @@ class AgentMessageRequest(BaseModel):
     attachments: list[ProductAttachment] = Field(default_factory=list, max_length=10)
 
 
+class AgentPendingApproval(BaseModel):
+    id: str
+    operation: str
+    target: str
+    revision: int
+    expires_at: int
+    max_cost_cny: float | None = None
+
+
 class AgentSessionMessage(BaseModel):
     id: str
     role: str
@@ -82,6 +91,9 @@ class AgentSessionMessage(BaseModel):
     status: str
     created_at: datetime
     completed_at: datetime | None = None
+    question_kind: Literal["clarification", "approval", "continuation"] | None = None
+    question_options: list[str] = Field(default_factory=list)
+    pending_approval: AgentPendingApproval | None = None
 
 
 class AgentSessionSummary(BaseModel):

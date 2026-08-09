@@ -346,6 +346,112 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
     await response.body_iterator.aclose()
 
 
+async def test_structured_reject_finishes_without_model_or_canvas_tools(monkeypatch):
+    project_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    previous_message_id = uuid.uuid4()
+    approval_id = "approval_reject_once"
+    pending = {
+        "id": approval_id,
+        "operation": "delete_node",
+        "target": "voice",
+        "revision": 3,
+        "max_cost_cny": None,
+        "expires_at": int((datetime.now(UTC) + timedelta(minutes=5)).timestamp()),
+        "fingerprint": "fingerprint",
+    }
+    previous = SimpleNamespace(
+        id=previous_message_id,
+        role="assistant",
+        content="是否删除配音节点？",
+        status="completed",
+        sequence=1,
+        meta={"pending_approval": pending, "question_options": ["批准", "拒绝"]},
+    )
+    conversation = SimpleNamespace(
+        id=conversation_id,
+        project_id=project_id,
+        updated_at=datetime.now(UTC),
+    )
+    approval = SimpleNamespace(
+        id=approval_id,
+        status="pending",
+        project_id=project_id,
+        conversation_id=conversation_id,
+        source_message_id=previous_message_id,
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        decision=None,
+        decided_by_user_id=None,
+        decided_at=None,
+    )
+    job = SimpleNamespace(
+        meta={"work_mode": "free"},
+        project_id=project_id,
+        trace_id=str(uuid.uuid4()),
+        product_brief={},
+        status=JobStatus.READY.value,
+    )
+    scalars = AsyncMock(
+        side_effect=[
+            SimpleNamespace(all=lambda: []),
+            SimpleNamespace(all=lambda: [previous]),
+        ]
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[conversation, 1, approval]),
+        scalars=scalars,
+        add=MagicMock(),
+        add_all=MagicMock(),
+        execute=AsyncMock(return_value=SimpleNamespace(rowcount=1)),
+        flush=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
+    )
+    merged: dict[str, object] = {}
+
+    class FakeCanvasService:
+        def __init__(self, _session):
+            pass
+
+        async def merge_job_meta(self, _job_id, updater, **_kwargs):
+            merged.update(updater(dict(job.meta)))
+            return dict(merged), 2
+
+    decide = AsyncMock()
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
+    monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(
+        routes_jobs, "_project_conversation", AsyncMock(return_value=conversation)
+    )
+    monkeypatch.setattr(routes_jobs, "CanvasService", FakeCanvasService)
+    monkeypatch.setattr("boombuble.agents.react_agent.chat_structured", decide)
+    monkeypatch.setattr(
+        routes_jobs,
+        "provider_runtime_snapshot",
+        lambda: {"llm": {"provider": "newapi", "model": "test", "config_version": 1}},
+    )
+
+    response = await routes_jobs.stream_agent_message(
+        str(uuid.uuid4()),
+        AgentMessageRequest(
+            message="拒绝执行",
+            session_id=str(conversation_id),
+            execution_mode="execute",
+            approval={"approval_id": approval_id, "decision": "reject"},
+        ),
+        SimpleNamespace(base_url="http://testserver/"),
+        session,
+        _user(),
+    )
+    frames = [frame async for frame in response.body_iterator]
+
+    assert any('"run_status": "completed"' in frame for frame in frames)
+    assert approval.status == "rejected"
+    assert previous.meta["pending_approval"] is None
+    assert merged["agent_response"] == "已取消该操作，画布和媒体任务均未执行。"
+    decide.assert_not_awaited()
+
+
 async def test_agent_stream_authorizes_attachments_without_persisting_turn_scope(monkeypatch):
     project_id = uuid.uuid4()
     conversation = SimpleNamespace(id=uuid.uuid4(), project_id=project_id)

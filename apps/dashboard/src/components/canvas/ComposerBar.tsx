@@ -272,7 +272,7 @@ export function ComposerBar({
   agentQuestions = [],
   agentQuestionOptions = [],
   pendingApproval = null,
-  executionMode = "execute",
+  executionMode = "analyze",
   onExecutionModeChange,
   sessions = [],
   activeSessionId,
@@ -516,7 +516,7 @@ export function ComposerBar({
     const message = decision === "approve" ? "批准执行" : "拒绝执行";
     setMessages((prev) => [...prev, { role: "user", text: message }]);
     onSend(message, {
-      executionMode: "execute",
+      executionMode: decision === "approve" ? "execute" : "analyze",
       approval: {
         approval_id: pendingApproval.id,
         decision,

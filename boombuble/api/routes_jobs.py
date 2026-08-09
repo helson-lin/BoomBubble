@@ -16,12 +16,14 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
 from boombuble.api.auth import UserOut, current_user
 from boombuble.api.authorization import audit, ensure_uris_access, get_authorized_job
 from boombuble.api.deps import session_dep
 from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.models import (
+    AgentApproval,
     AgentEvent,
     AgentRun,
     Asset,
@@ -97,7 +99,7 @@ def _agent_event_output(event: dict[str, Any]) -> dict[str, Any]:
 
     raw = event.get("output") or event.get("result") or {}
     if not isinstance(raw, dict):
-        return {"summary": str(raw)[:4000]}
+        return bounded_agent_payload({"summary": str(raw)[:4000]})
     nodes = raw.get("nodes") if isinstance(raw.get("nodes"), list) else None
     edges = raw.get("edges") if isinstance(raw.get("edges"), list) else None
     compact = {
@@ -112,8 +114,7 @@ def _agent_event_output(event: dict[str, Any]) -> dict[str, Any]:
             "edge_count": len(edges or []),
             "node_ids": [str(item.get("id") or "") for item in (nodes or [])[:50]],
         }
-    encoded = json.dumps(compact, ensure_ascii=False, default=str)
-    return compact if len(encoded) <= 16000 else {"summary": encoded[:16000] + "…"}
+    return bounded_agent_payload(compact)
 
 
 async def _acquire_agent_run_slot(
@@ -724,6 +725,30 @@ async def get_agent_session(
                 status=item.status,
                 created_at=item.created_at,
                 completed_at=item.completed_at,
+                question_kind=(
+                    "approval"
+                    if isinstance(item.meta, dict)
+                    and isinstance(item.meta.get("pending_approval"), dict)
+                    else "clarification"
+                    if isinstance(item.meta, dict)
+                    and item.meta.get("question_options")
+                    else None
+                ),
+                question_options=[
+                    str(option)
+                    for option in (
+                        item.meta.get("question_options")
+                        if isinstance(item.meta, dict)
+                        else []
+                    )
+                    if str(option).strip()
+                ],
+                pending_approval=(
+                    item.meta.get("pending_approval")
+                    if isinstance(item.meta, dict)
+                    and isinstance(item.meta.get("pending_approval"), dict)
+                    else None
+                ),
             )
             for item in messages
         ],
@@ -824,7 +849,39 @@ async def release_agent_run(
         run.failure_stage = run.failure_stage or "release.manual"
         run.finished_at = finished_at
         released_ids.append(str(run.id))
-        assistant_message_id = getattr(run, "assistant_message_id", None) or run.message_id
+        assistant_message_id = getattr(run, "assistant_message_id", None)
+        if (
+            assistant_message_id is None
+            and run.conversation_id is not None
+            and run.message_id is not None
+        ):
+            trigger_sequence = await session.scalar(
+                select(Message.sequence).where(Message.id == run.message_id)
+            )
+            if trigger_sequence is not None:
+                legacy_candidates = list(
+                    (
+                        await session.scalars(
+                            select(Message)
+                            .where(
+                                Message.conversation_id == run.conversation_id,
+                                Message.role == "assistant",
+                                Message.status.in_(["streaming", "pending"]),
+                                Message.sequence > int(trigger_sequence),
+                            )
+                            .order_by(Message.sequence.asc())
+                            .limit(2)
+                        )
+                    ).all()
+                )
+                if len(legacy_candidates) == 1:
+                    assistant_message_id = legacy_candidates[0].id
+                elif len(legacy_candidates) > 1:
+                    log.warning(
+                        "agent_run_release_legacy_message_ambiguous",
+                        run_id=str(run.id),
+                        candidate_count=len(legacy_candidates),
+                    )
         if assistant_message_id is not None:
             await session.execute(
                 update(Message)
@@ -994,26 +1051,24 @@ async def stream_agent_message(
             ).all()
         )
         stored_messages.reverse()
-        previous_assistant_meta = next(
+        previous_assistant_message = next(
             (
-                dict(item.meta or {})
+                item
                 for item in reversed(stored_messages)
                 if item.role == "assistant" and isinstance(item.meta, dict)
             ),
-            {},
+            None,
+        )
+        previous_assistant_meta = (
+            dict(previous_assistant_message.meta or {})
+            if previous_assistant_message is not None
+            else {}
         )
         pending_approval = (
             dict(previous_assistant_meta.get("pending_approval") or {})
             if isinstance(previous_assistant_meta.get("pending_approval"), dict)
             else None
         )
-        if (
-            pending_approval
-            and body.approval is not None
-            and body.approval.decision == "reject"
-            and body.approval.approval_id == pending_approval.get("id")
-        ):
-            pending_approval = None
         history = [
             {"role": item.role, "content": item.content}
             for item in stored_messages
@@ -1084,6 +1139,152 @@ async def stream_agent_message(
         await session.commit()
         # Ensures disconnect/crash cannot leave the project slot blocked.
         slot_closed = False
+
+        if body.approval is not None:
+            approval_id = body.approval.approval_id
+            approval_row = await session.scalar(
+                select(AgentApproval)
+                .where(AgentApproval.id == approval_id)
+                .with_for_update()
+            )
+            approval_is_current = bool(
+                approval_row is not None
+                and approval_row.status == "pending"
+                and approval_row.project_id == project_id
+                and approval_row.conversation_id == conversation_id
+                and previous_assistant_message is not None
+                and approval_row.source_message_id == previous_assistant_message.id
+                and pending_approval
+                and str(pending_approval.get("id") or "") == approval_id
+                and approval_row.expires_at >= datetime.now(UTC)
+            )
+            if not approval_is_current:
+                failed_at = datetime.now(UTC)
+                stale_message = "该审批已失效、已被处理或不属于当前会话，请重新发起操作。"
+                await session.execute(
+                    update(Message)
+                    .where(Message.id == assistant_message_id)
+                    .values(
+                        content=stale_message,
+                        status="failed",
+                        completed_at=failed_at,
+                    )
+                )
+                await session.execute(
+                    update(AgentRun)
+                    .where(AgentRun.id == agent_run_id)
+                    .values(
+                        status="failed",
+                        error_message=stale_message,
+                        failure_stage="approval.stale",
+                        finished_at=failed_at,
+                    )
+                )
+                await session.commit()
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {"type": "session", "session_id": str(conversation_id)},
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "type": "error",
+                            "code": "approval_stale",
+                            "message": stale_message,
+                            "failure_stage": "approval.stale",
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                return
+            if body.approval.decision == "reject":
+                rejected_at = datetime.now(UTC)
+                approval_row.status = "rejected"
+                approval_row.decision = "reject"
+                approval_row.decided_by_user_id = uuid.UUID(user.id)
+                approval_row.decided_at = rejected_at
+                source_meta = dict(previous_assistant_message.meta or {})
+                source_meta["pending_approval"] = None
+                previous_assistant_message.meta = source_meta
+                pending_approval = None
+                acknowledgement = "已取消该操作，画布和媒体任务均未执行。"
+                history.append({"role": "assistant", "content": acknowledgement})
+                await session.execute(
+                    update(Message)
+                    .where(Message.id == assistant_message_id)
+                    .values(
+                        content=acknowledgement,
+                        status="completed",
+                        completed_at=rejected_at,
+                        meta={"question_options": [], "pending_approval": None},
+                    )
+                )
+                await session.execute(
+                    update(Conversation)
+                    .where(Conversation.id == conversation_id)
+                    .values(updated_at=rejected_at)
+                )
+                await session.execute(
+                    update(AgentRun)
+                    .where(AgentRun.id == agent_run_id)
+                    .values(status="completed", finished_at=rejected_at)
+                )
+                await session.commit()
+
+                def reject_turn(current: dict[str, Any]) -> dict[str, Any]:
+                    return {
+                        **current,
+                        "agent_runtime": "react",
+                        "agent_session_id": str(conversation_id),
+                        "agent_interaction": "respond",
+                        "agent_response": acknowledgement,
+                        "agent_questions": [],
+                        "agent_question_options": [],
+                        "agent_messages": history[-20:],
+                        "agent_continuation": False,
+                    }
+
+                await CanvasService(session).merge_job_meta(
+                    jid,
+                    reject_turn,
+                    status=JobStatus.READY.value,
+                )
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {"type": "session", "session_id": str(conversation_id)},
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                yield "data: " + json.dumps(
+                    {"type": "message.start", "message": ""}, ensure_ascii=False
+                ) + "\n\n"
+                yield "data: " + json.dumps(
+                    {"type": "message.delta", "delta": acknowledgement},
+                    ensure_ascii=False,
+                ) + "\n\n"
+                yield "data: " + json.dumps(
+                    {"type": "message.done", "message": acknowledgement},
+                    ensure_ascii=False,
+                ) + "\n\n"
+                yield "data: " + json.dumps(
+                    {
+                        "type": "done",
+                        "status": "complete",
+                        "run_id": str(agent_run_id),
+                        "run_status": "completed",
+                        "persisted": True,
+                    },
+                    ensure_ascii=False,
+                ) + "\n\n"
+                return
 
         def begin_turn(current: dict[str, Any]) -> dict[str, Any]:
             previous_question_options = [
@@ -1182,6 +1383,14 @@ async def stream_agent_message(
                     if body.approval is not None
                     else None
                 ),
+                approval_source_message_id=(
+                    previous_assistant_message.id
+                    if previous_assistant_message is not None
+                    else None
+                ),
+                approval_project_id=project_id,
+                approval_conversation_id=conversation_id,
+                persistent_approvals=True,
                 turn_assets=[
                     *[
                         {
@@ -1251,7 +1460,10 @@ async def stream_agent_message(
                 if event.get("failure_stage"):
                     run_failure_stage = str(event.get("failure_stage"))
                 if event.get("type") in {"trace", "tool.call", "tool.result"}:
-                    trace.append(event)
+                    persisted_event = sanitize_agent_payload(event)
+                    if not isinstance(persisted_event, dict):
+                        persisted_event = {"type": str(event.get("type") or "trace")}
+                    trace.append(persisted_event)
                     session.add(
                         AgentEvent(
                             agent_run_id=agent_run_id,
@@ -1265,10 +1477,12 @@ async def stream_agent_message(
                                 )
                                 or None
                             ),
-                            input_json=event.get("input")
-                            or event.get("args")
-                            or event.get("arguments")
-                            or {},
+                            input_json=bounded_agent_payload(
+                                event.get("input")
+                                or event.get("args")
+                                or event.get("arguments")
+                                or {}
+                            ),
                             output_json=_agent_event_output(event),
                             sequence=len(trace) - 1,
                         )
@@ -1294,6 +1508,58 @@ async def stream_agent_message(
                         if isinstance(event.get("approval"), dict)
                         else None
                     )
+                    if pending_approval:
+                        approval_id = str(pending_approval.get("id") or "")
+                        if approval_id:
+                            existing_approval = await session.get(
+                                AgentApproval, approval_id
+                            )
+                            if existing_approval is None:
+                                try:
+                                    expires_at = datetime.fromtimestamp(
+                                        int(pending_approval.get("expires_at") or 0),
+                                        tz=UTC,
+                                    )
+                                except (TypeError, ValueError, OSError):
+                                    expires_at = datetime.now(UTC)
+                                session.add(
+                                    AgentApproval(
+                                        id=approval_id,
+                                        project_id=project_id,
+                                        conversation_id=conversation_id,
+                                        issued_by_run_id=agent_run_id,
+                                        source_message_id=assistant_message_id,
+                                        operation=str(
+                                            pending_approval.get("operation") or ""
+                                        ),
+                                        target=str(pending_approval.get("target") or ""),
+                                        canvas_revision=int(
+                                            pending_approval.get("revision") or 0
+                                        ),
+                                        max_cost_cny=pending_approval.get(
+                                            "max_cost_cny"
+                                        ),
+                                        fingerprint=str(
+                                            pending_approval.get("fingerprint") or ""
+                                        ),
+                                        expires_at=expires_at,
+                                    )
+                                )
+                            # The question is not visible to the client until
+                            # both its scoped authorization row and recovery
+                            # metadata are durable.
+                            await session.execute(
+                                update(Message)
+                                .where(Message.id == assistant_message_id)
+                                .values(
+                                    meta={
+                                        "question_options": question_options,
+                                        "pending_approval": pending_approval,
+                                        "trace": trace[-40:],
+                                    }
+                                )
+                            )
+                            await session.commit()
                 elif event.get("type") == "done":
                     final_status = str(event.get("status") or "")
                     wait_reason = str(event.get("wait_reason") or "") or None

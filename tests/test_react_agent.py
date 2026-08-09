@@ -1,6 +1,7 @@
 import asyncio
 import json
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -1447,9 +1448,35 @@ async def test_generated_images_return_to_the_model_as_visual_inputs(monkeypatch
     visual_inputs = await runtime._visual_inputs()
 
     assert inspected["inspection"]["vision_available"] is True
+    assert "url" not in inspected["inspection"]["visual_input"]
     assert visual_inputs[0]["source_id"] == "result-image"
     assert visual_inputs[0]["url"].startswith("data:image/png;base64,")
     assert "https://cdn.example/reference.png" in await runtime._project_image_urls()
+
+
+async def test_visual_payload_budget_does_not_cache_rejected_data_urls(monkeypatch):
+    images = [f"file:///private-{index}.png" for index in range(3)]
+
+    async def resolve_visual(uri, **_kwargs):
+        return f"data:image/png;base64,{uri[-5:]}" + ("x" * 20)
+
+    monkeypatch.setattr(react_agent, "provider_image_input", resolve_visual)
+    monkeypatch.setattr(react_agent, "MAX_PROVIDER_VISUAL_PAYLOAD_CHARS", 50)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="bounded-visual-cache",
+        product_brief={"assets": {"images": images}},
+        conversation=[],
+        job_meta={"free_graph": {"nodes": [], "edges": []}},
+        session=object(),
+    )
+
+    visual_inputs = await runtime._visual_inputs()
+
+    assert len(visual_inputs) == 1
+    assert len(runtime._visual_input_cache) == 1
+    assert len(runtime.visual_input_warnings) == 2
 
 
 @pytest.mark.parametrize(
@@ -1558,6 +1585,88 @@ async def test_structured_approval_must_match_pending_id(monkeypatch):
     assert fake_canvas.delete_node.await_count == 1
 
 
+async def test_persistent_approval_is_consumed_before_target_commit(monkeypatch):
+    project_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    source_message_id = uuid.uuid4()
+    graph = {
+        "nodes": [{"id": "voice", "kind": "tts", "title": "配音"}],
+        "edges": [],
+        "revision": 3,
+    }
+    issuer = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="persistent-approval-issuer",
+        product_brief={},
+        conversation=[{"role": "user", "content": "删除配音节点"}],
+        job_meta={"free_graph": graph},
+        session=object(),
+    )
+    pending = issuer._issue_approval(
+        graph, operation="delete_node", target="voice"
+    )
+    approval_row = SimpleNamespace(
+        id=pending["id"],
+        status="pending",
+        project_id=project_id,
+        conversation_id=conversation_id,
+        operation="delete_node",
+        target="voice",
+        canvas_revision=3,
+        fingerprint=pending["fingerprint"],
+        expires_at=datetime.fromtimestamp(pending["expires_at"], tz=UTC),
+        decision=None,
+        decided_by_user_id=None,
+        consumed_by_run_id=None,
+        decided_at=None,
+        consumed_at=None,
+    )
+    source_message = SimpleNamespace(
+        meta={"pending_approval": dict(pending)}
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=approval_row),
+        get=AsyncMock(return_value=source_message),
+    )
+
+    async def delete_node(*_args, **_kwargs):
+        assert approval_row.status == "consumed"
+        assert approval_row.consumed_by_run_id == run_id
+        return {"nodes": [], "edges": [], "revision": 4}
+
+    fake_canvas = SimpleNamespace(
+        get_graph=AsyncMock(return_value=graph),
+        delete_node=AsyncMock(side_effect=delete_node),
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
+    )
+    runtime = ReactAgentRuntime(
+        job_id=issuer.job_id,
+        version=1,
+        trace_id="persistent-approval-consumer",
+        product_brief={},
+        conversation=[{"role": "user", "content": "批准执行"}],
+        job_meta={"free_graph": graph, "agent_pending_approval": pending},
+        session=session,
+        actor_user_id=uuid.uuid4(),
+        agent_run_id=run_id,
+        execution_mode="execute",
+        approval_response={"approval_id": pending["id"], "decision": "approve"},
+        approval_source_message_id=source_message_id,
+        approval_project_id=project_id,
+        approval_conversation_id=conversation_id,
+        persistent_approvals=True,
+    )
+
+    result, _ = await runtime._execute("canvas_delete_node", {"node_id": "voice"})
+
+    assert result["approval_consumed"] == pending["id"]
+    assert source_message.meta["pending_approval"] is None
+
+
 @pytest.mark.parametrize("execution_mode", ["analyze", "draft"])
 async def test_execution_mode_blocks_model_selected_mutation(execution_mode):
     job = _canvas_job([])
@@ -1587,6 +1696,51 @@ async def test_execution_mode_blocks_model_selected_mutation(execution_mode):
     assert output["error"] == "agent_execution_mode_forbidden"
     assert runtime.turn_goal["requires_mutation"] is False
     assert job.meta["free_graph"]["nodes"] == []
+
+
+@pytest.mark.parametrize("execution_mode", ["analyze", "draft"])
+async def test_execution_mode_blocks_style_side_effect_before_run_tool(
+    monkeypatch, execution_mode
+):
+    node_id = "image-without-style"
+    job = _canvas_job([{"id": node_id, "kind": "gen_image", "prompt": "产品图"}])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id=f"style-mode-{execution_mode}",
+        product_brief={},
+        conversation=[{"role": "user", "content": "只分析这个节点"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        execution_mode=execution_mode,
+    )
+    decisions = iter(
+        [
+            ReactDecision(
+                action="tool",
+                summary="尝试运行",
+                tool_name="canvas_run_node",
+                tool_input={"node_id": node_id},
+            ),
+            ReactDecision(action="respond", summary="说明", message="仅分析完成。"),
+        ]
+    )
+
+    async def fake_chat_structured(**_kwargs):
+        return next(decisions), {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat_structured)
+    runtime._ensure_style_lock = AsyncMock()  # type: ignore[method-assign]
+
+    events = [event async for event in runtime.run()]
+
+    runtime._ensure_style_lock.assert_not_awaited()
+    assert any(
+        event.get("type") == "tool.result"
+        and event.get("output", {}).get("error") == "agent_execution_mode_forbidden"
+        for event in events
+    )
+    assert "styleLock" not in job.meta["free_graph"]["nodes"][0]
 
 
 async def test_media_budget_caps_calls_and_requires_high_cost_confirmation(monkeypatch):

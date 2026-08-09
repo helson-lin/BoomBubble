@@ -210,6 +210,9 @@ export interface AgentSessionMessage {
   status: string
   created_at: string
   completed_at: string | null
+  question_kind?: "clarification" | "approval" | "continuation" | null
+  question_options?: string[]
+  pending_approval?: AgentApprovalRequest | null
 }
 
 export interface AgentSessionListResponse {

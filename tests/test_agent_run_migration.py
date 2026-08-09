@@ -12,6 +12,7 @@ from boombuble.db.models import AgentRun
 
 ROOT = Path(__file__).resolve().parents[1]
 IDENTITY_MIGRATION = ROOT / "alembic" / "versions" / "012_agent_run_identity.py"
+APPROVAL_MIGRATION = ROOT / "alembic" / "versions" / "013_agent_approvals.py"
 
 
 class _OperationsRecorder:
@@ -97,3 +98,36 @@ def test_identity_model_and_downgrade_match_contract(monkeypatch):
         if isinstance(constraint, sa.UniqueConstraint)
     }
     assert ("project_id", "client_request_id") in unique_columns
+
+
+def test_approval_migration_creates_durable_single_use_scope(monkeypatch):
+    migration = _load(APPROVAL_MIGRATION, "agent_approval_013")
+    recorder = _OperationsRecorder()
+    monkeypatch.setattr(migration, "op", recorder)
+
+    migration.upgrade()
+
+    create = next(call for call in recorder.calls if call[0] == "create_table")
+    assert create[1][0] == "agent_approvals"
+    columns = {
+        item.name: item
+        for item in create[1][1:]
+        if isinstance(item, sa.Column)
+    }
+    assert {
+        "id",
+        "project_id",
+        "conversation_id",
+        "issued_by_run_id",
+        "source_message_id",
+        "operation",
+        "target",
+        "canvas_revision",
+        "fingerprint",
+        "status",
+        "decision",
+        "consumed_by_run_id",
+        "expires_at",
+        "consumed_at",
+    }.issubset(columns)
+    assert isinstance(columns["max_cost_cny"].type, sa.Numeric)

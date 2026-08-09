@@ -460,7 +460,7 @@ function DashboardShell() {
   const [agentPendingApproval, setAgentPendingApproval] =
     useState<AgentApprovalRequest | null>(null);
   const [agentExecutionMode, setAgentExecutionMode] =
-    useState<AgentExecutionMode>("execute");
+    useState<AgentExecutionMode>("analyze");
   const [agentReply, setAgentReply] = useState<string | null>(null);
   const [agentUsage, setAgentUsage] = useState<{
     input_tokens: number;
@@ -2812,11 +2812,26 @@ function DashboardShell() {
         setActiveAgentSessionId(detail.session.id);
         setAgentSessionMessages(detail.messages);
         setAgentSessionHistoryVersion((value) => value + 1);
-        setAgentQuestions([]);
-        setAgentQuestionOptions([]);
-        setAgentPendingApproval(null);
+        const latestAssistant = [...detail.messages]
+          .reverse()
+          .find((message) => message.role === "assistant");
+        const restoredApproval = latestAssistant?.pending_approval || null;
+        const restoredOptions = latestAssistant?.question_options || [];
+        setAgentQuestions(
+          restoredApproval || restoredOptions.length > 0
+            ? [latestAssistant?.content || ""]
+            : [],
+        );
+        setAgentQuestionOptions(restoredOptions);
+        setAgentPendingApproval(restoredApproval);
         setAgentReply(null);
-        setAgentStatus(null);
+        setAgentStatus(
+          restoredApproval
+            ? "Agent 等待审批"
+            : restoredOptions.length > 0
+              ? "Agent 等待你补充信息"
+              : null,
+        );
       } catch (e) {
         if (loadSequence !== agentSessionLoadSequence.current) return;
         setError(e instanceof Error ? e.message : String(e));
