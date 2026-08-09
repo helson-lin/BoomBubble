@@ -260,6 +260,48 @@ async def _test_llm(config: dict[str, Any]) -> str:
     return response.content[:120]
 
 
+async def _test_apimart(config: dict[str, Any]) -> str:
+    """Validate an APIMart token without invoking a billable model endpoint."""
+
+    base_url = str(config.get("base_url") or "").rstrip("/")
+    api_key = str(config.get("api_key") or "")
+    if not base_url or not api_key:
+        raise RuntimeError("缺少 Base URL 或 API Key")
+
+    api_root = base_url[:-3] if base_url.endswith("/v1") else base_url
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(
+            f"{api_root}/v1/balance",
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+
+    if response.status_code in (401, 403):
+        raise RuntimeError("APIMart 拒绝了当前 API Key")
+    if response.status_code == 402:
+        raise RuntimeError("APIMart API Key 已识别，但账户余额不足（HTTP 402）")
+    if not response.is_success:
+        raise RuntimeError(f"APIMart 连接验证失败（HTTP {response.status_code}）")
+
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("APIMart 余额端点返回了无效 JSON") from exc
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        detail = (
+            str(payload.get("message") or "API Key 无效")
+            if isinstance(payload, dict)
+            else "API Key 无效"
+        )
+        raise RuntimeError(f"APIMart 连接验证失败：{detail}")
+
+    if payload.get("unlimited_quota") is True:
+        return "APIMart 端点与凭据可访问（令牌额度：无限）"
+    remaining = payload.get("remain_balance")
+    if remaining is not None:
+        return f"APIMart 端点与凭据可访问（令牌余额：{remaining}）"
+    return "APIMart 端点与凭据可访问"
+
+
 async def _test_bearer_endpoint(provider: str, config: dict[str, Any]) -> str:
     base_url = str(config.get("base_url") or "").rstrip("/")
     api_key = str(config.get("api_key") or "")
@@ -470,6 +512,8 @@ async def test_provider_config(
                 "RunningHub 连接成功"
                 f"（余额 {account.get('remainCoins') or account.get('remainMoney') or '可用'}）"
             )
+        elif provider == "apimart":
+            message = await _test_apimart(config)
         elif capability == "llm":
             message = await _test_llm(config)
         elif capability == "tts" and provider == "tencent":

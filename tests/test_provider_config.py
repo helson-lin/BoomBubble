@@ -5,6 +5,7 @@ from boombuble.api.routes_provider_configs import (
     ProviderConfigPatch,
     _candidate_config,
     _fetch_remote_models,
+    _test_apimart,
     _validate_public_config,
     list_provider_models,
 )
@@ -163,6 +164,114 @@ async def test_apimart_model_discovery_uses_documentation_catalog(monkeypatch):
         "models": apimart_documented_models("image"),
         "source": "documentation",
     }
+
+
+async def test_apimart_connection_test_uses_token_balance_endpoint(monkeypatch):
+    captured: dict[str, object] = {}
+
+    class Response:
+        is_success = True
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {
+                "success": True,
+                "remain_balance": 12.5,
+                "used_balance": 2.5,
+                "unlimited_quota": False,
+            }
+
+    class Client:
+        def __init__(self, **_: object):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_: object):
+            return None
+
+        async def get(self, url: str, *, headers: dict[str, str]):
+            captured.update(url=url, headers=headers)
+            return Response()
+
+    monkeypatch.setattr("boombuble.api.routes_provider_configs.httpx.AsyncClient", Client)
+
+    message = await _test_apimart(
+        {"base_url": "https://api.apimart.ai/v1/", "api_key": "sk-server-only"}
+    )
+
+    assert message == "APIMart 端点与凭据可访问（令牌余额：12.5）"
+    assert captured == {
+        "url": "https://api.apimart.ai/v1/balance",
+        "headers": {"Authorization": "Bearer sk-server-only"},
+    }
+
+
+async def test_apimart_connection_test_rejects_unsuccessful_200_payload(monkeypatch):
+    class Response:
+        is_success = True
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"success": False, "message": "record not found"}
+
+    class Client:
+        def __init__(self, **_: object):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_: object):
+            return None
+
+        async def get(self, _url: str, *, headers: dict[str, str]):
+            assert headers == {"Authorization": "Bearer invalid-key"}
+            return Response()
+
+    monkeypatch.setattr("boombuble.api.routes_provider_configs.httpx.AsyncClient", Client)
+
+    try:
+        await _test_apimart(
+            {"base_url": "https://api.apimart.ai/v1", "api_key": "invalid-key"}
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "APIMart 连接验证失败：record not found"
+    else:
+        raise AssertionError("unsuccessful APIMart balance payload should fail validation")
+
+
+async def test_apimart_connection_test_explains_http_402(monkeypatch):
+    class Response:
+        is_success = False
+        status_code = 402
+
+    class Client:
+        def __init__(self, **_: object):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_: object):
+            return None
+
+        async def get(self, _url: str, *, headers: dict[str, str]):
+            return Response()
+
+    monkeypatch.setattr("boombuble.api.routes_provider_configs.httpx.AsyncClient", Client)
+
+    try:
+        await _test_apimart(
+            {"base_url": "https://api.apimart.ai/v1", "api_key": "valid-key"}
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "APIMart API Key 已识别，但账户余额不足（HTTP 402）"
+    else:
+        raise AssertionError("APIMart HTTP 402 should be reported as insufficient balance")
 
 
 def test_model_discovery_draft_preserves_existing_secret(monkeypatch):
