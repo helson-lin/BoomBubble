@@ -3,6 +3,7 @@
 通用 AI 视频与图片制作平台 — 用户可在空白画布直接添加、配置、连接、运行和重跑图片、视频、文本与 TTS 节点；Agent 是按需启用的创作助手，可分析目标、调用能力并持续迭代。
 
 Agent 与产品架构：`docs/agent-runtime.md`
+用户自定义 Skill 需求与 MVP：`docs/user-creative-skills-requirements-and-mvp.md`
 商品视频能力域：`docs/product-video-agent-design.md`
 技术选型：`docs/mvp-tech-stack.md`
 Agent 工具清单：`docs/agent-tools.md`

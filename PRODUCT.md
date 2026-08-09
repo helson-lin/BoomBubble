@@ -95,7 +95,7 @@ Agent 是可选的通用创作辅助，不是用户使用产品的前置入口�
 | Agent | 理解目标并持续采取行动的通用创作与执行主体 |
 | Capability | Agent 可以调用的原子能力，如分析、生图、生视频、TTS、评审 |
 | Node | 画布上的一个可编辑能力实例或产物，不等同于 Agent |
-| WorkflowPlan | 复杂任务需要时使用的可观测执行计划，不是所有请求的必经输出 |
+| Creative Skill | 用户显式选择、按需加载的创作知识与默认策略，不具备独立执行权 |
 | Artifact | 输入、中间或最终产物，包括文本、图片、音频和视频 |
 
 ## Brand Commitments
@@ -110,6 +110,7 @@ Agent 是可选的通用创作辅助，不是用户使用产品的前置入口�
 | Asset | Path / note |
 |-------|-------------|
 | Agent 与智能画布 | `docs/agent-runtime.md` |
+| 用户自定义 Skill 需求与 MVP | `docs/user-creative-skills-requirements-and-mvp.md` |
 | 商品视频能力域 | `docs/product-video-agent-design.md` |
 | 技术选型 | `docs/mvp-tech-stack.md` |
 | Dashboard | `apps/dashboard/` |
