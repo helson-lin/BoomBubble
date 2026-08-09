@@ -62,7 +62,7 @@ describe("CanvasTimelineEditor", () => {
     expect(html).toContain('aria-label="缩小时间轴"');
     expect(html).toContain('aria-label="切片选中片段"');
     expect(html).toContain('aria-label="删除当前片段"');
-    expect(html).toContain("Delete 删除");
+    expect(html).toContain("Delete / Backspace");
     expect(html).toContain("object-contain");
     expect(html).toContain('data-timeline-editor="true"');
     expect(html).toContain('aria-label="播放本段"');
