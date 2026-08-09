@@ -10,6 +10,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from boombuble.agents.run_lifecycle import (
+    link_agent_run_task,
+    schedule_agent_resumes_for_task,
+)
 from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.models import Artifact, JobTask, JobTaskAttempt, Project, VideoJob
@@ -107,14 +111,19 @@ class CanvasTaskService:
         self.session = session
 
     async def _locked_job(self, job_id: uuid.UUID) -> VideoJob:
+        project_id = await self.session.scalar(
+            select(VideoJob.project_id).where(VideoJob.id == job_id)
+        )
+        if project_id is None:
+            raise LookupError("job not found")
+        await self.session.execute(
+            select(Project.id).where(Project.id == project_id).with_for_update()
+        )
         job = await self.session.scalar(
             select(VideoJob).where(VideoJob.id == job_id).with_for_update()
         )
         if job is None:
             raise LookupError("job not found")
-        await self.session.execute(
-            select(Project.id).where(Project.id == job.project_id).with_for_update()
-        )
         if ((job.meta or {}).get("work_mode") or "pipeline") not in {"free", "agent"}:
             raise ValueError("job is not canvas mode")
         return job
@@ -574,6 +583,12 @@ class CanvasTaskService:
             self.session.add(task)
             await record_canvas_dispatch(self.session, task_id)
             tasks.append(task)
+        for task in {item.id: item for item in tasks}.values():
+            await link_agent_run_task(
+                self.session,
+                run_id=agent_run_id,
+                task=task,
+            )
         await self.session.commit()
         for task in tasks:
             await self.session.refresh(task)
@@ -728,8 +743,12 @@ class CanvasTaskService:
             attempt.finished_at = now
             attempt.lease_expires_at = None
         await self._skip_downstream(task, "blocked by cancelled batch task")
+        resume_task_id = task.id if task.source == "agent" else None
         await record_canvas_dispatch(self.session, task.id, control="cancel")
         await self.session.commit()
+        if resume_task_id is not None:
+            await schedule_agent_resumes_for_task(self.session, resume_task_id)
+            await self.session.commit()
         # API adapters serialize the returned row immediately. AsyncSession
         # expires attributes on commit, so refresh explicitly instead of
         # triggering an implicit async load from synchronous attribute access.
@@ -887,6 +906,7 @@ class CanvasTaskService:
             )
             if next_task is not None:
                 await record_canvas_dispatch(self.session, next_task.id, redelivery=True)
+        resume_task_id = task.id if task.source == "agent" else None
         # CanvasService commits the task, artifacts and immutable graph revision
         # together in this same session. A cancelled/stale lease returned above
         # never reaches this mutation boundary.
@@ -898,6 +918,9 @@ class CanvasTaskService:
         # An identical graph patch is deliberately deduplicated by CanvasService
         # and may not commit. Task/attempt/artifact/outbox state still must.
         await self.session.commit()
+        if resume_task_id is not None:
+            await schedule_agent_resumes_for_task(self.session, resume_task_id)
+            await self.session.commit()
         return token == lease_token
 
     async def fail(
@@ -979,7 +1002,11 @@ class CanvasTaskService:
             attempt.finished_at = now
             attempt.lease_expires_at = None
         await self._skip_downstream(task, "blocked by failed batch task")
+        resume_task_id = task.id if task.source == "agent" else None
         await self.session.commit()
+        if resume_task_id is not None:
+            await schedule_agent_resumes_for_task(self.session, resume_task_id)
+            await self.session.commit()
         return True
 
     async def recover_expired(self, task_id: uuid.UUID) -> str | None:
@@ -1006,7 +1033,11 @@ class CanvasTaskService:
             task.output_json = {**dict(task.output_json or {}), "error_code": "worker_lost"}
             task.ended_at = _utcnow()
             await self._skip_downstream(task, "blocked by worker_lost batch task")
+            resume_task_id = task.id if task.source == "agent" else None
             await self.session.commit()
+            if resume_task_id is not None:
+                await schedule_agent_resumes_for_task(self.session, resume_task_id)
+                await self.session.commit()
             return "failed"
         task.status = TaskStatus.PENDING.value
         task.stage = "queued"

@@ -30,7 +30,7 @@
 | `canvas_init` | `PUT /free-graph` | `nodes`、`edges`（数组） | 全量重置画布 |
 | `canvas_add_node` | `POST /free-graph/nodes` | `kind`、`prompt`、`content`、`title`、`model`、比例/分辨率/时长、`provider`、`voice`、`reference_uris` | 支持运行时 `CanvasNodeKind` 注册的生成、时间线和图像处理节点；text 正文写入 `content`，不传 id 时自动生成 |
 | `canvas_update_node` | `PUT /free-graph/nodes/{id}` | `node_id` + 同上字段 | 合并更新，不覆盖未涉及字段 |
-| `canvas_connect` | `POST /free-graph/edges` | `from`、`to`（节点 id） | 拒绝自环/重复/未知节点 |
+| `canvas_connect` | `POST /free-graph/edges` | `from`、`to`（节点 id）、可选 `from_port` / `to_port` | 复用手动画布 typed-port 校验，拒绝不兼容端口、自环、重复或未知节点 |
 | `canvas_run_node` | `POST /free-nodes/run` | `node_id`、可选 `force` | 只使用显式上游连线或节点 `reference_uris`；Agent 不会把项目中其他角色图自动接入。已成功节点默认跳过，明确重跑时才用 `force=true` |
 | `canvas_query` | `GET /free-graph`、`GET /{job_id}` | 可选 `node_id` | 返回画布/节点状态 |
 | `canvas_delete_node` | `DELETE /free-graph/nodes/{node_id}` | `node_id` | 需要与节点、画布版本绑定的一次性确认 |
@@ -49,9 +49,13 @@
 - 编排原则：先搭节点与连线（生图 → 生视频 → 配音），再按依赖序执行、逐步查询
 - 画风一致性是 Agent 生成媒体时的可选增强：用户明确指定画风才保存并继承 `styleLock`；未指定时只能提示，不得阻断 Agent 生成。手动自由节点不经过该提示。
 
-## 能力注册表（供画布节点执行与未来技能节点）
+## 稳定 Agent Capability Registry
 
-`boombuble/agents/registry.py` — `build_agent_registry()`：
+`boombuble/agents/capabilities.py` 为当前 ReAct 工具提供稳定业务 ID、展示标签和 `read | mutate | execute` effect。执行模式策略依赖 capability effect，不依赖自然语言关键词或可替换的内部工具名。节点类型和端口集合以 `boombuble/orchestrator/canvas_ports.py` 为准，并由契约测试校验 Agent schema 未漂移。
+
+## 兼容流水线能力注册表（不属于当前 ReAct 工具）
+
+`boombuble/agents/registry.py` — `build_agent_registry()` 供固定流水线 Worker 使用，不代表这些名称已注册为 ReAct 工具：
 
 ```
 demo 全量 + 真实替换：

@@ -14,8 +14,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from boombuble.db.models import ProviderConfig
+from boombuble.agents.capabilities import CAPABILITY_BY_TOOL, tool_allowed_in_mode
+from boombuble.db.models import AgentRun, Project, ProviderConfig, VideoJob
 from boombuble.llm.factory import get_llm_client
 from boombuble.llm.service import chat_structured
 from boombuble.media.uri_resolver import provider_image_input
@@ -24,6 +26,7 @@ from boombuble.media.visual_style import (
     infer_style_lock,
 )
 from boombuble.orchestrator.canvas_estimates import estimate_nodes
+from boombuble.orchestrator.canvas_ports import EXECUTABLE_NODE_KINDS
 from boombuble.orchestrator.canvas_runtime import sanitize_run_message
 from boombuble.orchestrator.canvas_tasks import CanvasTaskService
 
@@ -32,14 +35,9 @@ REACT_HEARTBEAT_INTERVAL_SECONDS = 10.0
 MAX_PROVIDER_VISUAL_PAYLOAD_CHARS = 12 * 1024 * 1024
 
 _CANVAS_MUTATION_TOOLS = {
-    "canvas_init",
-    "canvas_add_node",
-    "canvas_update_node",
-    "canvas_connect",
-    "canvas_delete_node",
-    "canvas_disconnect",
-    "canvas_restore_version",
-    "canvas_run_node",
+    name
+    for name, capability in CAPABILITY_BY_TOOL.items()
+    if capability.effect in {"mutate", "execute"}
 }
 _PAID_CANVAS_KINDS = {
     "gen_image",
@@ -123,6 +121,10 @@ _ATTACHMENT_VISUAL_SCOPE_MARKERS = (
     "道具",
     "产品",
 )
+
+
+class AgentRunFenceLost(RuntimeError):
+    """The persisted run was cancelled, superseded, or replaced."""
 
 
 CanvasNodeKind = Literal[
@@ -308,16 +310,7 @@ class ReactDecision(BaseModel):
 
 
 TOOL_LABELS: dict[str, str] = {
-    "canvas_init": "初始化画布",
-    "canvas_add_node": "添加节点",
-    "canvas_update_node": "更新节点",
-    "canvas_connect": "连线",
-    "canvas_delete_node": "删除节点",
-    "canvas_disconnect": "删除连线",
-    "canvas_restore_version": "恢复画布版本",
-    "canvas_run_node": "执行节点",
-    "canvas_query": "查询画布/状态",
-    "canvas_inspect_media": "检查媒体结果",
+    name: capability.label for name, capability in CAPABILITY_BY_TOOL.items()
 }
 
 
@@ -555,6 +548,7 @@ class ReactAgentRuntime:
         cost_confirmation_cny: float = 5.0,
         actor_user_id: uuid.UUID | None = None,
         agent_run_id: uuid.UUID | None = None,
+        expected_resume_generation: int | None = None,
         task_wait_timeout_sec: float = 120.0,
         task_poll_interval_sec: float = 2.0,
     ) -> None:
@@ -600,12 +594,14 @@ class ReactAgentRuntime:
         self.cost_confirmation_cny = max(0.0, float(cost_confirmation_cny))
         self.actor_user_id = actor_user_id
         self.agent_run_id = agent_run_id
+        self.expected_resume_generation = expected_resume_generation
         self.task_wait_timeout_sec = max(0.01, float(task_wait_timeout_sec))
         self.task_poll_interval_sec = max(0.01, float(task_poll_interval_sec))
         self.media_runs_started = 0
         self.media_task_count = 0
         self.known_media_cost_cny = 0.0
         self.media_cost_unknown = False
+        self.media_rate_snapshots: list[dict[str, Any]] = []
         self.task_wait_timed_out = False
         self.inspection_node_id: str | None = None
         self.visual_input_warnings: list[dict[str, str]] = []
@@ -639,6 +635,7 @@ class ReactAgentRuntime:
         self.turn_mutated_node_ids: set[str] = set()
         self.turn_run_node_ids: set[str] = set()
         self.turn_completed_node_ids: set[str] = set()
+        self.turn_terminal_node_ids: set[str] = set()
         self.turn_task_ids: set[str] = set()
         self.turn_artifact_count = 0
         prior_scope = (
@@ -710,6 +707,7 @@ class ReactAgentRuntime:
                 "task_count": self.media_task_count,
                 "known_cost_cny": round(self.known_media_cost_cny, 4),
                 "has_unknown_cost": self.media_cost_unknown,
+                "rate_snapshot": self.media_rate_snapshots[-20:],
             },
             "turn_scope": {
                 "mutated_node_ids": sorted(self.turn_mutated_node_ids),
@@ -777,7 +775,12 @@ class ReactAgentRuntime:
     def _response_blocker(self) -> str | None:
         graph = self.job_meta.get("free_graph") or {}
         pending = self._pending_node_ids(graph, target_ids=self.turn_run_node_ids)
-        pending = [item for item in pending if item not in self.turn_completed_node_ids]
+        pending = [
+            item
+            for item in pending
+            if item not in self.turn_completed_node_ids
+            and item not in self.turn_terminal_node_ids
+        ]
         if pending:
             return f"本轮目标节点仍未完成：{', '.join(pending)}"
         if self.turn_goal["requires_mutation"] and self.turn_mutation_count == 0:
@@ -1001,20 +1004,6 @@ class ReactAgentRuntime:
                 }
                 continue
 
-            if tool_name == "canvas_run_node" and self.execution_mode == "execute":
-                requested_node_id = str(decision.tool_input.get("node_id") or "")
-                if await self._node_exists(requested_node_id):
-                    style_question = await self._ensure_style_lock(requested_node_id)
-                else:
-                    style_question = None
-                if style_question is not None:
-                    yield {
-                        "type": "trace",
-                        "stage": "style",
-                        "status": "info",
-                        "summary": style_question[0],
-                    }
-
             yield {
                 "type": "tool.call",
                 "id": call_id,
@@ -1025,8 +1014,29 @@ class ReactAgentRuntime:
                 "arguments": decision.tool_input,
             }
             try:
+                if tool_name == "canvas_run_node" and self.execution_mode == "execute":
+                    requested_node_id = str(decision.tool_input.get("node_id") or "")
+                    if await self._node_exists(requested_node_id):
+                        await self._lock_run_fence()
+                        style_question = await self._ensure_style_lock(requested_node_id)
+                    else:
+                        style_question = None
+                    if style_question is not None:
+                        yield {
+                            "type": "trace",
+                            "stage": "style",
+                            "status": "info",
+                            "summary": style_question[0],
+                        }
                 before_graph = self._graph_fingerprint()
                 output, artifacts = await self._execute(tool_name, decision.tool_input)
+                if tool_name in _CANVAS_MUTATION_TOOLS and isinstance(
+                    self.session, AsyncSession
+                ):
+                    # Some idempotent CanvasService paths do not create a new
+                    # revision and therefore do not commit. Explicitly release
+                    # the Project→AgentRun fence before another LLM step.
+                    await self.session.commit()
                 self._sync_graph(output)
                 after_graph = self._graph_fingerprint()
                 # Queries are observational by design. They may legitimately
@@ -1133,6 +1143,29 @@ class ReactAgentRuntime:
                         ),
                     )
                     return
+            except AgentRunFenceLost as exc:
+                if isinstance(self.session, AsyncSession):
+                    await self.session.rollback()
+                safe_error = sanitize_run_message(str(exc))
+                yield {
+                    "type": "tool.result",
+                    "id": call_id,
+                    "name": tool_name,
+                    "label": TOOL_LABELS[tool_name],
+                    "status": "failed",
+                    "summary": safe_error,
+                    "recovered_error_stage": "run.fence",
+                }
+                yield {"type": "message.start", "message": ""}
+                for chunk in _chunks(safe_error):
+                    yield {"type": "message.delta", "delta": chunk}
+                yield {"type": "message.done", "message": safe_error}
+                yield self._done_event(
+                    "cancelled",
+                    wait_reason="superseded",
+                    failure_stage="run.fence",
+                )
+                return
             except Exception as exc:  # noqa: BLE001
                 safe_error = sanitize_run_message(str(exc))
                 recovered_error_stage = f"tool.{tool_name or 'unknown'}"
@@ -1742,7 +1775,7 @@ class ReactAgentRuntime:
         from boombuble.orchestrator.canvas import CanvasService
 
         canvas = CanvasService(self.session)
-        if self.execution_mode != "execute" and tool_name in _CANVAS_MUTATION_TOOLS:
+        if not tool_allowed_in_mode(tool_name, self.execution_mode):
             graph = await canvas.get_graph(self.job_id)
             return {
                 "ok": False,
@@ -1753,6 +1786,8 @@ class ReactAgentRuntime:
                 ),
                 **graph,
             }, []
+        if tool_name in _CANVAS_MUTATION_TOOLS:
+            await self._lock_run_fence()
         if tool_name == "canvas_init":
             nodes = [item for item in (args.get("nodes") or []) if isinstance(item, dict)]
             edges = [item for item in (args.get("edges") or []) if isinstance(item, dict)]
@@ -2128,12 +2163,44 @@ class ReactAgentRuntime:
                 if task.status in {"pending", "running"}
                 and str(task.id) in self.turn_task_ids
             ]
+            turn_tasks = [
+                task for task in durable_tasks if str(task.id) in self.turn_task_ids
+            ]
+            active_node_ids = {
+                str(task.node_id) for task in active_tasks if task.node_id
+            }
+            terminal_node_ids = {
+                str(task.node_id)
+                for task in turn_tasks
+                if task.node_id
+                and str(task.status).lower()
+                in {"success", "cached", "failed", "cancelled", "canceled", "skipped"}
+            } - active_node_ids
+            self.turn_terminal_node_ids.update(terminal_node_ids)
             pending_node_ids = list(
                 dict.fromkeys(
-                    self._pending_node_ids(graph, target_ids=self.turn_run_node_ids)
+                    [
+                        node_id
+                        for node_id in self._pending_node_ids(
+                            graph, target_ids=self.turn_run_node_ids
+                        )
+                        if node_id not in terminal_node_ids
+                    ]
                     + [str(task.node_id) for task in active_tasks if task.node_id]
                 )
             )
+            task_summaries = [
+                {
+                    "task_id": str(task.id),
+                    "node_id": str(task.node_id or ""),
+                    "status": str(task.status or ""),
+                    "error": _compact_text(getattr(task, "error_message", None), 240),
+                    "retryable": bool(
+                        (getattr(task, "output_json", {}) or {}).get("retryable", False)
+                    ),
+                }
+                for task in turn_tasks[-50:]
+            ]
             fingerprint = json.dumps(
                 {
                     "node_id": node_id,
@@ -2158,6 +2225,7 @@ class ReactAgentRuntime:
                     "query_fingerprint": fingerprint,
                     "pending_node_ids": pending_node_ids,
                     "has_pending_work": bool(pending_node_ids),
+                    "turn_tasks": task_summaries,
                     **({"versions": versions} if versions is not None else {}),
                     **graph,
                 }, []
@@ -2174,9 +2242,44 @@ class ReactAgentRuntime:
                 **({"versions": versions} if versions is not None else {}),
                 "pending_node_ids": pending_node_ids,
                 "has_pending_work": bool(pending_node_ids),
+                "turn_tasks": task_summaries,
                 **graph,
             }, []
         raise ValueError(f"工具未注册: {tool_name}")
+
+    async def _lock_run_fence(self) -> None:
+        """Serialize project mutation with run cancellation/supersession.
+
+        Project is locked before AgentRun to match API slot/release ordering.
+        CanvasService reuses the same transaction and releases both locks when
+        the tool commits its graph/task mutation.
+        """
+
+        if self.agent_run_id is None or not isinstance(self.session, AsyncSession):
+            return
+        project_id = self.approval_project_id
+        if project_id is None:
+            project_id = await self.session.scalar(
+                select(VideoJob.project_id).where(VideoJob.id == self.job_id)
+            )
+        if project_id is None:
+            raise AgentRunFenceLost("Agent 项目已不存在，本轮已停止")
+        await self.session.execute(
+            select(Project.id).where(Project.id == project_id).with_for_update()
+        )
+        fence = (
+            await self.session.execute(
+                select(AgentRun.status, AgentRun.resume_generation)
+                .where(AgentRun.id == self.agent_run_id)
+                .with_for_update()
+            )
+        ).one_or_none()
+        if fence is None or str(fence.status) != "running":
+            raise AgentRunFenceLost("Agent 本轮已被取消或新的指令取代")
+        if self.expected_resume_generation is not None and int(
+            fence.resume_generation or 0
+        ) != int(self.expected_resume_generation):
+            raise AgentRunFenceLost("Agent 后台恢复版本已失效")
 
     async def _node_exists(self, node_id: str) -> bool:
         if not node_id or self.session is None:
@@ -2211,6 +2314,7 @@ class ReactAgentRuntime:
                 self._sync_graph(graph)
                 if status in {"success", "cached"}:
                     self.turn_completed_node_ids.add(node_id)
+                self.turn_terminal_node_ids.add(node_id)
                 self.observations.append(
                     {
                         "tool": "task_wait",
@@ -2399,6 +2503,19 @@ class ReactAgentRuntime:
             }
 
         estimate = await self._estimate_media_node(node)
+        self.media_rate_snapshots.append(
+            {
+                "node_id": str(node.get("id") or ""),
+                "kind": str(node.get("kind") or ""),
+                "model": str(node.get("model") or "") or None,
+                "provider": str(
+                    node.get("modelProvider") or node.get("provider") or ""
+                )
+                or None,
+                "variant_count": max(1, int(node.get("variantCount") or 1)),
+                "estimate": estimate,
+            }
+        )
         known_cost = float(estimate.get("known_cost_cny") or 0.0)
         projected = self.known_media_cost_cny + known_cost
         has_unknown_cost = int(estimate.get("unknown_cost_nodes") or 0) > 0
@@ -2451,19 +2568,7 @@ class ReactAgentRuntime:
         if node is None:
             raise ValueError(f"node not found: {node_id}")
         kind = node.get("kind")
-        if kind not in {
-            "gen_image",
-            "gen_video",
-            "tts",
-            "text",
-            "subtitle",
-            "bgm",
-            "timeline",
-            "remove_background",
-            "outpaint",
-            "upscale",
-            "inpaint",
-        }:
+        if kind not in EXECUTABLE_NODE_KINDS:
             raise ValueError(f"节点类型不可执行: {kind}")
 
         if not force and self._node_is_complete(node):

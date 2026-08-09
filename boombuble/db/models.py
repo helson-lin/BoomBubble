@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -569,6 +570,13 @@ class AgentRun(Base):
     execution_mode: Mapped[str] = mapped_column(Text, nullable=False, default="analyze")
     client_request_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="running", index=True)
+    wait_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checkpoint_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    resume_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    resume_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provider: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(Text, nullable=True)
     config_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -577,6 +585,19 @@ class AgentRun(Base):
     media_cost_cny: Mapped[float | None] = mapped_column(Float, nullable=True)
     media_cost_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     media_task_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    media_output_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    media_estimated_cost_cny: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 6), nullable=True
+    )
+    media_settled_cost_cny: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 6), nullable=True
+    )
+    llm_estimated_cost_cny: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 6), nullable=True
+    )
+    llm_cost_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    unknown_cost_sources: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    rate_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # e.g. decide.timeout | decide.parse | decide.http | tool.canvas_run_node
     failure_stage: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -589,6 +610,28 @@ class AgentRun(Base):
     conversation: Mapped[Conversation | None] = relationship(back_populates="runs")
     events: Mapped[list[AgentEvent]] = relationship(
         back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class AgentRunTask(Base):
+    """Many-to-many dependency between Agent runs and durable canvas tasks."""
+
+    __tablename__ = "agent_run_tasks"
+
+    agent_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_runs.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("job_tasks.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    node_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 

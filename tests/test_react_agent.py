@@ -765,6 +765,122 @@ async def test_repeated_query_does_not_stop_when_nodes_are_unfinished(monkeypatc
     assert query_results[-1]["output"]["pending_node_ids"] == ["video_1"]
 
 
+async def test_canvas_query_reports_terminal_task_even_if_graph_status_is_stale(
+    monkeypatch,
+):
+    task_id = uuid.uuid4()
+
+    class TaskService:
+        def __init__(self, _session):
+            pass
+
+        async def list(self, _job_id):
+            return [
+                SimpleNamespace(
+                    id=task_id,
+                    node_id="video_1",
+                    status="failed",
+                    error_message="provider failed",
+                    output_json={"retryable": False},
+                )
+            ]
+
+    monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
+    job = _canvas_job(
+        [{"id": "video_1", "kind": "gen_video", "status": "running"}]
+    )
+    session = _FakeSession(job)
+    session.scalars = AsyncMock()
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-terminal-task",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=session,
+    )
+    runtime.turn_run_node_ids.add("video_1")
+    runtime.turn_task_ids.add(str(task_id))
+
+    output, _ = await runtime._execute("canvas_query", {})
+
+    assert output["has_pending_work"] is False
+    assert output["pending_node_ids"] == []
+    assert output["turn_tasks"] == [
+        {
+            "task_id": str(task_id),
+            "node_id": "video_1",
+            "status": "failed",
+            "error": "provider failed",
+            "retryable": False,
+        }
+    ]
+
+
+async def test_terminal_failed_task_allows_agent_to_explain_and_complete(monkeypatch):
+    task_id = uuid.uuid4()
+    decisions = iter(
+        [
+            ReactDecision(
+                action="tool",
+                summary="检查任务终态",
+                tool_name="canvas_query",
+                tool_input={},
+            ),
+            ReactDecision(action="respond", message="生成失败：provider failed"),
+        ]
+    )
+
+    async def fake_chat(**_kwargs):
+        return next(decisions), {}
+
+    class TaskService:
+        def __init__(self, _session):
+            pass
+
+        async def list(self, _job_id):
+            return [
+                SimpleNamespace(
+                    id=task_id,
+                    node_id="video_1",
+                    status="failed",
+                    error_message="provider failed",
+                    output_json={"retryable": False},
+                )
+            ]
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
+    job = _canvas_job(
+        [{"id": "video_1", "kind": "gen_video", "status": "running"}]
+    )
+    session = _FakeSession(job)
+    session.scalars = AsyncMock()
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-terminal-response",
+        product_brief={},
+        conversation=[],
+        job_meta=job.meta,
+        session=session,
+        max_steps=3,
+    )
+    runtime.turn_run_node_ids.add("video_1")
+    runtime.turn_task_ids.add(str(task_id))
+
+    events = [event async for event in runtime.run()]
+
+    assert any(
+        event.get("type") == "message.done"
+        and event.get("message") == "生成失败：provider failed"
+        for event in events
+    )
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "complete"
+
+
 async def test_runtime_waits_for_task_state_without_another_llm_decision(monkeypatch):
     task_id = uuid.uuid4()
     statuses = iter(["pending", "success"])

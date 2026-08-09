@@ -17,6 +17,43 @@ def task_dedupe_key(job_id: uuid.UUID, task_name: str, version: int) -> str:
     return f"pipeline.task:{job_id}:{task_name}:{version}"
 
 
+async def record_agent_resume_dispatch(
+    session: AsyncSession,
+    run_id: uuid.UUID,
+    generation: int,
+) -> OutboxEvent:
+    """Persist one idempotent background Agent continuation intent."""
+
+    dedupe_key = f"agent.resume:{run_id}:{generation}"
+    payload = {"run_id": str(run_id), "generation": int(generation)}
+    await session.execute(
+        pg_insert(OutboxEvent)
+        .values(
+            aggregate_type="agent_run",
+            aggregate_id=run_id,
+            event_type="agent.resume",
+            dedupe_key=dedupe_key,
+            payload=payload,
+            status="pending",
+        )
+        .on_conflict_do_nothing(index_elements=["dedupe_key"])
+    )
+    event = await session.scalar(
+        select(OutboxEvent).where(OutboxEvent.dedupe_key == dedupe_key)
+    )
+    if event is None:
+        event = OutboxEvent(
+            aggregate_type="agent_run",
+            aggregate_id=run_id,
+            event_type="agent.resume",
+            dedupe_key=dedupe_key,
+            payload=payload,
+            status="pending",
+        )
+        session.add(event)
+    return event
+
+
 async def record_canvas_dispatch(
     session: AsyncSession,
     task_id: uuid.UUID,
@@ -180,6 +217,12 @@ async def dispatch_pending_events(
                 await redis.enqueue_job("run_canvas_task", str(payload["task_id"]))
             elif event_type == "canvas.cancel":
                 await redis.enqueue_job("cancel_canvas_task", str(payload["task_id"]))
+            elif event_type == "agent.resume":
+                await redis.enqueue_job(
+                    "resume_agent_run",
+                    str(payload["run_id"]),
+                    int(payload["generation"]),
+                )
             else:
                 await redis.enqueue_job(
                     "run_pipeline_task",

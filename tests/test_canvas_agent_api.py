@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock
 
@@ -35,6 +36,23 @@ def test_agent_event_audit_payload_does_not_duplicate_full_graph():
     assert compact["graph_summary"]["node_count"] == 80
     assert compact["graph_summary"]["edge_count"] == 1
     assert len(compact["graph_summary"]["node_ids"]) == 50
+
+
+def test_agent_event_audit_payload_preserves_top_level_failure_state():
+    compact = routes_jobs._agent_event_output(
+        {
+            "type": "tool.result",
+            "status": "failed",
+            "summary": "provider failed",
+            "recovered_error_stage": "tool.canvas_run_node",
+        }
+    )
+
+    assert compact == {
+        "status": "failed",
+        "summary": "provider failed",
+        "recovered_error_stage": "tool.canvas_run_node",
+    }
 
 
 def test_agent_session_summary_uses_first_user_and_latest_message():
@@ -171,9 +189,12 @@ async def test_release_targets_only_the_run_assistant_message(monkeypatch):
 
 
 def test_agent_run_status_payload_includes_usage_and_stage():
+    conversation_id = uuid.uuid4()
     run = SimpleNamespace(
         id=uuid.uuid4(),
+        conversation_id=conversation_id,
         status="failed",
+        wait_reason=None,
         started_at=datetime.now(UTC),
         finished_at=datetime.now(UTC),
         provider="deepseek",
@@ -183,16 +204,28 @@ def test_agent_run_status_payload_includes_usage_and_stage():
         media_cost_cny=6.5,
         media_cost_unknown=True,
         media_task_count=2,
+        media_output_count=3,
+        media_estimated_cost_cny=Decimal("6.500000"),
+        media_settled_cost_cny=Decimal("6.250000"),
+        llm_estimated_cost_cny=None,
+        llm_cost_unknown=True,
+        unknown_cost_sources=["llm:deepseek/deepseek-reasoner"],
         failure_stage="decide.parse",
         error_message="LLM structured output failed",
     )
     payload = routes_jobs._agent_run_status_payload(run, active=False)
     assert payload.active is False
+    assert payload.conversation_id == str(conversation_id)
     assert payload.input_tokens == 1200
     assert payload.output_tokens == 340
     assert payload.media_cost_cny == 6.5
     assert payload.media_cost_unknown is True
     assert payload.media_task_count == 2
+    assert payload.media_output_count == 3
+    assert payload.media_estimated_cost_cny == 6.5
+    assert payload.media_settled_cost_cny == 6.25
+    assert payload.llm_cost_unknown is True
+    assert payload.unknown_cost_sources == ["llm:deepseek/deepseek-reasoner"]
     assert payload.failure_stage == "decide.parse"
     assert payload.provider == "deepseek"
 
@@ -228,6 +261,105 @@ async def test_agent_session_cannot_cross_project_boundary():
 
     assert caught.value.status_code == 404
     assert caught.value.detail == "Agent session not found"
+
+
+async def test_agent_session_replays_scoped_approval_runs_costs_and_safe_events(
+    monkeypatch,
+):
+    project_id = uuid.uuid4()
+    conversation = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=project_id,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    message = SimpleNamespace(
+        id=uuid.uuid4(),
+        role="assistant",
+        content="需要确认费用",
+        sequence=1,
+        status="completed",
+        created_at=datetime.now(UTC),
+        completed_at=datetime.now(UTC),
+        meta={
+            "question_options": ["批准", "拒绝"],
+            "pending_approval": {
+                "id": "approval_history",
+                "operation": "media_cost",
+                "target": "image",
+                "revision": 3,
+                "expires_at": 2_000_000_000,
+                "max_cost_cny": 3.2,
+            },
+        },
+    )
+    run_id = uuid.uuid4()
+    run = SimpleNamespace(
+        id=run_id,
+        trigger_message_id=uuid.uuid4(),
+        assistant_message_id=message.id,
+        execution_mode="execute",
+        status="waiting_user",
+        wait_reason="approval",
+        started_at=datetime.now(UTC),
+        finished_at=datetime.now(UTC),
+        failure_stage=None,
+        error_message=None,
+        input_tokens=120,
+        output_tokens=30,
+        media_task_count=1,
+        media_output_count=2,
+        media_estimated_cost_cny=Decimal("3.200000"),
+        media_settled_cost_cny=None,
+        media_cost_cny=3.2,
+        media_cost_unknown=True,
+        llm_estimated_cost_cny=None,
+        llm_cost_unknown=True,
+        unknown_cost_sources=["llm:test:model"],
+    )
+    event = SimpleNamespace(
+        agent_run_id=run_id,
+        sequence=0,
+        event_type="tool.result",
+        tool_name="canvas_inspect_media",
+        input_json={"authorization": "secret"},
+        output_json={
+            "url": "https://cdn.example/image.png?signature=private",
+            "preview": "data:image/png;base64,private",
+        },
+        created_at=datetime.now(UTC),
+    )
+    session = SimpleNamespace(
+        scalars=AsyncMock(
+            side_effect=[
+                SimpleNamespace(all=lambda: [message]),
+                SimpleNamespace(all=lambda: [run]),
+                SimpleNamespace(all=lambda: [event]),
+            ]
+        )
+    )
+    monkeypatch.setattr(
+        routes_jobs,
+        "get_authorized_job",
+        AsyncMock(return_value=SimpleNamespace(project_id=project_id)),
+    )
+    monkeypatch.setattr(
+        routes_jobs,
+        "_project_conversation",
+        AsyncMock(return_value=conversation),
+    )
+
+    detail = await routes_jobs.get_agent_session(
+        str(uuid.uuid4()), str(conversation.id), session, _user()
+    )
+
+    assert detail.messages[0].pending_approval.id == "approval_history"
+    assert detail.runs[0].media_estimated_cost_cny == 3.2
+    assert detail.runs[0].llm_cost_unknown is True
+    safe_event = detail.runs[0].events[0]
+    assert safe_event.input["authorization"] == "[redacted]"
+    assert safe_event.output["url"] == "https://cdn.example/image.png"
+    assert safe_event.output["preview"] == "[redacted-data-url]"
 
 
 @pytest.mark.parametrize("work_mode", ["agent", "free"])

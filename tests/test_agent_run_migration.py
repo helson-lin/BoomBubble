@@ -13,6 +13,8 @@ from boombuble.db.models import AgentRun
 ROOT = Path(__file__).resolve().parents[1]
 IDENTITY_MIGRATION = ROOT / "alembic" / "versions" / "012_agent_run_identity.py"
 APPROVAL_MIGRATION = ROOT / "alembic" / "versions" / "013_agent_approvals.py"
+LIFECYCLE_MIGRATION = ROOT / "alembic" / "versions" / "014_agent_run_lifecycle.py"
+COST_MIGRATION = ROOT / "alembic" / "versions" / "015_agent_run_costs.py"
 
 
 class _OperationsRecorder:
@@ -131,3 +133,49 @@ def test_approval_migration_creates_durable_single_use_scope(monkeypatch):
         "consumed_at",
     }.issubset(columns)
     assert isinstance(columns["max_cost_cny"].type, sa.Numeric)
+
+
+def test_lifecycle_migration_adds_checkpoint_generation_and_task_links(monkeypatch):
+    migration = _load(LIFECYCLE_MIGRATION, "agent_lifecycle_014")
+    recorder = _OperationsRecorder()
+    monkeypatch.setattr(migration, "op", recorder)
+
+    migration.upgrade()
+
+    columns = [call[1][1].name for call in recorder.calls if call[0] == "add_column"]
+    assert columns == [
+        "wait_reason",
+        "checkpoint_json",
+        "resume_generation",
+        "resume_requested_at",
+        "last_event_at",
+    ]
+    table = next(
+        call for call in recorder.calls if call[0] == "create_table"
+    )
+    assert table[1][0] == "agent_run_tasks"
+
+
+def test_cost_migration_separates_estimate_settlement_and_unknown(monkeypatch):
+    migration = _load(COST_MIGRATION, "agent_costs_015")
+    recorder = _OperationsRecorder()
+    monkeypatch.setattr(migration, "op", recorder)
+
+    migration.upgrade()
+
+    columns = {
+        call[1][1].name: call[1][1]
+        for call in recorder.calls
+        if call[0] == "add_column"
+    }
+    assert {
+        "media_output_count",
+        "media_estimated_cost_cny",
+        "media_settled_cost_cny",
+        "llm_estimated_cost_cny",
+        "llm_cost_unknown",
+        "unknown_cost_sources",
+        "rate_snapshot",
+    } == set(columns)
+    assert isinstance(columns["media_estimated_cost_cny"].type, sa.Numeric)
+    assert isinstance(columns["media_settled_cost_cny"].type, sa.Numeric)

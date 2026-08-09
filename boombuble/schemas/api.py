@@ -110,9 +110,44 @@ class AgentSessionListResponse(BaseModel):
     latest_session_id: str | None = None
 
 
+class AgentEventSummary(BaseModel):
+    sequence: int
+    event_type: str
+    tool_name: str | None = None
+    input: dict[str, Any] = Field(default_factory=dict)
+    output: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class AgentRunHistory(BaseModel):
+    id: str
+    trigger_message_id: str | None = None
+    assistant_message_id: str | None = None
+    execution_mode: str
+    status: str
+    wait_reason: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+    failure_stage: str | None = None
+    error_message: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    media_task_count: int = 0
+    media_output_count: int = 0
+    media_estimated_cost_cny: float | None = None
+    media_settled_cost_cny: float | None = None
+    media_cost_unknown: bool = False
+    llm_estimated_cost_cny: float | None = None
+    llm_cost_unknown: bool = False
+    unknown_cost_sources: list[str] = Field(default_factory=list)
+    events: list[AgentEventSummary] = Field(default_factory=list)
+
+
 class AgentSessionDetailResponse(BaseModel):
     session: AgentSessionSummary
     messages: list[AgentSessionMessage]
+    runs: list[AgentRunHistory] = Field(default_factory=list)
+    events_truncated: bool = False
 
 
 class AgentRunUsage(BaseModel):
@@ -121,6 +156,12 @@ class AgentRunUsage(BaseModel):
     media_cost_cny: float = 0.0
     media_cost_unknown: bool = False
     media_task_count: int = 0
+    media_output_count: int = 0
+    media_estimated_cost_cny: float | None = None
+    media_settled_cost_cny: float | None = None
+    llm_estimated_cost_cny: float | None = None
+    llm_cost_unknown: bool = False
+    unknown_cost_sources: list[str] = Field(default_factory=list)
 
 
 class AgentRunStatusResponse(BaseModel):
@@ -128,7 +169,9 @@ class AgentRunStatusResponse(BaseModel):
 
     active: bool
     run_id: str | None = None
+    conversation_id: str | None = None
     status: str | None = None
+    wait_reason: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
     provider: str | None = None
@@ -138,6 +181,12 @@ class AgentRunStatusResponse(BaseModel):
     media_cost_cny: float | None = None
     media_cost_unknown: bool = False
     media_task_count: int = 0
+    media_output_count: int = 0
+    media_estimated_cost_cny: float | None = None
+    media_settled_cost_cny: float | None = None
+    llm_estimated_cost_cny: float | None = None
+    llm_cost_unknown: bool = False
+    unknown_cost_sources: list[str] = Field(default_factory=list)
     failure_stage: str | None = None
     error_message: str | None = None
 
@@ -145,6 +194,7 @@ class AgentRunStatusResponse(BaseModel):
 class AgentRunReleaseResponse(BaseModel):
     released: int
     run_ids: list[str] = Field(default_factory=list)
+    preserved_task_count: int = 0
     message: str
 
 

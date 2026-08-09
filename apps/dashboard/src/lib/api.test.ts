@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { apiErrorMessageFromText, buildAgentMessagePayload } from "@/lib/api"
+import {
+  apiErrorMessageFromText,
+  buildAgentMessagePayload,
+  streamAgentMessage,
+} from "@/lib/api"
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe("apiErrorMessageFromText", () => {
   it("shows FastAPI detail as readable upload copy", () => {
@@ -55,5 +63,52 @@ describe("buildAgentMessagePayload", () => {
     expect(buildAgentMessagePayload("生成图片", null).execution_mode).toBe(
       "analyze",
     )
+  })
+})
+
+describe("streamAgentMessage", () => {
+  it("does not resolve on terminal event until the SSE body closes", async () => {
+    vi.stubGlobal("window", globalThis)
+    let streamController!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller
+      },
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(body, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+      ),
+    )
+    const events: string[] = []
+    let settled = false
+    const streamPromise = streamAgentMessage(
+      "job-1",
+      "继续",
+      "session-1",
+      (event) => events.push(event.type),
+      undefined,
+      { firstEventTimeoutMs: 1000, idleTimeoutMs: 1000 },
+    ).then(() => {
+      settled = true
+    })
+
+    streamController.enqueue(
+      new TextEncoder().encode(
+        'data: {"type":"done","status":"complete","persisted":true}\n\n',
+      ),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(events).toEqual(["done"])
+    expect(settled).toBe(false)
+
+    streamController.close()
+    await streamPromise
+    expect(settled).toBe(true)
   })
 })

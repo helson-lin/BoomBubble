@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+
+import { buildAgentHistoryMessages } from "@/lib/agentHistory";
+import type { AgentRunHistory, AgentSessionMessage } from "@/lib/api";
+
+describe("buildAgentHistoryMessages", () => {
+  it("interleaves each run with its turn and preserves failed results", () => {
+    const messages: AgentSessionMessage[] = [
+      {
+        id: "user-1",
+        role: "user",
+        content: "生成图片",
+        sequence: 0,
+        status: "completed",
+        created_at: "2026-08-09T00:00:00Z",
+        completed_at: null,
+      },
+      {
+        id: "assistant-1",
+        role: "assistant",
+        content: "生成失败",
+        sequence: 1,
+        status: "completed",
+        created_at: "2026-08-09T00:00:02Z",
+        completed_at: null,
+      },
+      {
+        id: "user-2",
+        role: "user",
+        content: "分析原因",
+        sequence: 2,
+        status: "completed",
+        created_at: "2026-08-09T00:00:03Z",
+        completed_at: null,
+      },
+    ];
+    const runs = [
+      {
+        id: "run-1",
+        trigger_message_id: "user-1",
+        assistant_message_id: "assistant-1",
+        execution_mode: "execute",
+        status: "failed",
+        started_at: "2026-08-09T00:00:01Z",
+        media_task_count: 0,
+        media_output_count: 0,
+        media_cost_unknown: false,
+        llm_cost_unknown: false,
+        unknown_cost_sources: [],
+        events: [
+          {
+            sequence: 0,
+            event_type: "tool.call",
+            tool_name: "canvas_run_node",
+            input: {},
+            output: {},
+            created_at: "2026-08-09T00:00:01Z",
+          },
+          {
+            sequence: 1,
+            event_type: "tool.result",
+            tool_name: "canvas_run_node",
+            input: {},
+            output: { status: "failed", summary: "供应商失败" },
+            created_at: "2026-08-09T00:00:02Z",
+          },
+        ],
+      },
+    ] satisfies AgentRunHistory[];
+
+    const history = buildAgentHistoryMessages(messages, runs);
+
+    expect(history.map((item) => item.role)).toEqual([
+      "user",
+      "trace",
+      "trace",
+      "assistant",
+      "user",
+    ]);
+    expect(history[1]).toMatchObject({ status: "running" });
+    expect(history[2]).toMatchObject({
+      status: "failed",
+      text: "供应商失败",
+    });
+  });
+});

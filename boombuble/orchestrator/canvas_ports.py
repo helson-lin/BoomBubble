@@ -74,6 +74,11 @@ NODE_INPUTS: dict[str, tuple[Port, ...]] = {
     "inpaint": (Port("image", "image"), Port("mask", "mask")),
 }
 
+# Canonical node-kind sets consumed by manual canvas validation and Agent
+# contract tests. Asset nodes are graph inputs, not executable operations.
+CANVAS_NODE_KINDS = frozenset({*NODE_INPUTS, *NODE_OUTPUTS})
+EXECUTABLE_NODE_KINDS = CANVAS_NODE_KINDS - {"image_asset", "video_asset"}
+
 PORT_COMPATIBILITY: dict[str, tuple[str, ...]] = {
     "text": ("text", "prompt"),
     "image": ("image", "first_frame", "last_frame", "mask", "reference"),

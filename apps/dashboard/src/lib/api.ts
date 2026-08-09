@@ -136,6 +136,9 @@ export type AgentStreamEvent = {
     | "trace"
     | "tool.call"
     | "tool.result"
+    | "task.pending"
+    | "task.waiting"
+    | "task.done"
     | "message.start"
     | "message.delta"
     | "message.done"
@@ -168,12 +171,19 @@ export type AgentStreamEvent = {
     has_unknown_cost?: boolean
   }
   persisted?: boolean
+  run_id?: string
+  run_status?: string
+  wait_reason?: string
+  task_id?: string
+  node_id?: string
 }
 
 export type AgentRunStatus = {
   active: boolean
   run_id?: string | null
+  conversation_id?: string | null
   status?: string | null
+  wait_reason?: string | null
   started_at?: string | null
   finished_at?: string | null
   provider?: string | null
@@ -183,6 +193,12 @@ export type AgentRunStatus = {
   media_cost_cny?: number | null
   media_cost_unknown?: boolean
   media_task_count?: number
+  media_output_count?: number
+  media_estimated_cost_cny?: number | null
+  media_settled_cost_cny?: number | null
+  llm_estimated_cost_cny?: number | null
+  llm_cost_unknown?: boolean
+  unknown_cost_sources?: string[]
   failure_stage?: string | null
   error_message?: string | null
 }
@@ -190,6 +206,7 @@ export type AgentRunStatus = {
 export type AgentRunReleaseResult = {
   released: number
   run_ids: string[]
+  preserved_task_count?: number
   message: string
 }
 
@@ -223,6 +240,41 @@ export interface AgentSessionListResponse {
 export interface AgentSessionDetailResponse {
   session: AgentSessionSummary
   messages: AgentSessionMessage[]
+  runs: AgentRunHistory[]
+  events_truncated?: boolean
+}
+
+export interface AgentEventSummary {
+  sequence: number
+  event_type: string
+  tool_name?: string | null
+  input: Record<string, unknown>
+  output: Record<string, unknown>
+  created_at: string
+}
+
+export interface AgentRunHistory {
+  id: string
+  trigger_message_id?: string | null
+  assistant_message_id?: string | null
+  execution_mode: AgentExecutionMode | string
+  status: string
+  wait_reason?: string | null
+  started_at: string
+  finished_at?: string | null
+  failure_stage?: string | null
+  error_message?: string | null
+  input_tokens?: number | null
+  output_tokens?: number | null
+  media_task_count: number
+  media_output_count: number
+  media_estimated_cost_cny?: number | null
+  media_settled_cost_cny?: number | null
+  media_cost_unknown: boolean
+  llm_estimated_cost_cny?: number | null
+  llm_cost_unknown: boolean
+  unknown_cost_sources: string[]
+  events: AgentEventSummary[]
 }
 
 export interface TemplateItem {

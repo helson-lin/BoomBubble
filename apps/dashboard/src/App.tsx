@@ -141,6 +141,7 @@ import {
   type AgentApprovalRequest,
   type AgentExecutionMode,
   type AgentRunStatus,
+  type AgentRunHistory,
   type AgentStreamEvent,
   type AgentSessionMessage,
   type AgentSessionSummary,
@@ -157,6 +158,7 @@ import {
   type CanvasGraphVersion,
   type CanvasTaskActivity,
 } from "@/lib/api";
+import { nextAgentRunPollDelay } from "@/lib/agentPolling";
 import { message } from "@/lib/message";
 import {
   rerunCanvasHistory,
@@ -465,11 +467,22 @@ function DashboardShell() {
   const [agentUsage, setAgentUsage] = useState<{
     input_tokens: number;
     output_tokens: number;
+    media_task_count?: number;
+    media_output_count?: number;
+    media_estimated_cost_cny?: number | null;
+    media_settled_cost_cny?: number | null;
+    media_cost_unknown?: boolean;
+    llm_estimated_cost_cny?: number | null;
+    llm_cost_unknown?: boolean;
   } | null>(null);
   const [agentFailureStage, setAgentFailureStage] = useState<string | null>(
     null,
   );
   const [agentSlotActive, setAgentSlotActive] = useState(false);
+  const [agentRunLifecycleStatus, setAgentRunLifecycleStatus] = useState<
+    string | null
+  >(null);
+  const previousAgentSlotActiveRef = useRef(false);
   const [agentReleaseBusy, setAgentReleaseBusy] = useState(false);
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
   const [activeAgentSessionId, setActiveAgentSessionId] = useState<string | null>(
@@ -480,6 +493,7 @@ function DashboardShell() {
   const [agentSessionMessages, setAgentSessionMessages] = useState<
     AgentSessionMessage[]
   >([]);
+  const [agentSessionRuns, setAgentSessionRuns] = useState<AgentRunHistory[]>([]);
   const [agentSessionHistoryVersion, setAgentSessionHistoryVersion] =
     useState(0);
   const [agentSessionsLoading, setAgentSessionsLoading] = useState(false);
@@ -2609,26 +2623,47 @@ function DashboardShell() {
       const id = targetJobId || jobId;
       if (!id) {
         setAgentSlotActive(false);
+        setAgentRunLifecycleStatus(null);
         return null as AgentRunStatus | null;
       }
       try {
         const status = await getAgentRunStatus(id);
+        if (id !== activeProjectIdRef.current) return status;
         setAgentSlotActive(Boolean(status.active));
+        setAgentRunLifecycleStatus(status.status || null);
+        const selectedSessionId = activeAgentSessionIdRef.current;
+        const matchesSelectedSession =
+          !selectedSessionId || status.conversation_id === selectedSessionId;
         if (
-          status.input_tokens != null ||
-          status.output_tokens != null
+          matchesSelectedSession &&
+          (status.input_tokens != null ||
+            status.output_tokens != null ||
+            status.media_estimated_cost_cny != null ||
+            status.media_settled_cost_cny != null ||
+            status.media_cost_unknown)
         ) {
           setAgentUsage({
             input_tokens: Number(status.input_tokens || 0),
             output_tokens: Number(status.output_tokens || 0),
+            media_task_count: Number(status.media_task_count || 0),
+            media_output_count: Number(status.media_output_count || 0),
+            media_estimated_cost_cny: status.media_estimated_cost_cny,
+            media_settled_cost_cny: status.media_settled_cost_cny,
+            media_cost_unknown: Boolean(status.media_cost_unknown),
+            llm_estimated_cost_cny: status.llm_estimated_cost_cny,
+            llm_cost_unknown: Boolean(status.llm_cost_unknown),
           });
         }
-        if (status.failure_stage) {
+        if (matchesSelectedSession && status.status === "waiting_task") {
+          setAgentStatus("媒体任务正在后台生成，完成后 Agent 会自动继续");
+        } else if (matchesSelectedSession && status.status === "resume_pending") {
+          setAgentStatus("媒体任务已完成，Agent 正在恢复本轮目标");
+        }
+        if (matchesSelectedSession && status.failure_stage) {
           setAgentFailureStage(status.failure_stage);
         }
         return status;
       } catch {
-        setAgentSlotActive(false);
         return null;
       }
     },
@@ -2665,22 +2700,6 @@ function DashboardShell() {
         setJobId(j.job_id);
         void refreshAgentRunStatus(j.job_id);
         const metadata = j.metadata || {};
-        if (
-          metadata.agent_usage &&
-          typeof metadata.agent_usage === "object"
-        ) {
-          const usage = metadata.agent_usage as {
-            input_tokens?: number;
-            output_tokens?: number;
-          };
-          setAgentUsage({
-            input_tokens: Number(usage.input_tokens || 0),
-            output_tokens: Number(usage.output_tokens || 0),
-          });
-        }
-        if (metadata.agent_failure_stage) {
-          setAgentFailureStage(String(metadata.agent_failure_stage));
-        }
         const projectLlmSelection = {
           provider: String(metadata.llm_provider || ""),
           model: String(metadata.llm_model || ""),
@@ -2715,9 +2734,7 @@ function DashboardShell() {
         const metadataSessionId = String(metadata.agent_session_id || "");
         const selectedSessionId = activeAgentSessionIdRef.current;
         const metadataMatchesSession =
-          !selectedSessionId ||
-          !metadataSessionId ||
-          selectedSessionId === metadataSessionId;
+          !selectedSessionId || selectedSessionId === metadataSessionId;
         if (!metadataMatchesSession) {
           setAgentQuestions([]);
           setAgentQuestionOptions([]);
@@ -2800,6 +2817,7 @@ function DashboardShell() {
         if (!selectedId) {
           setActiveAgentSessionId(null);
           setAgentSessionMessages([]);
+          setAgentSessionRuns([]);
           setAgentSessionHistoryVersion((value) => value + 1);
           return;
         }
@@ -2811,6 +2829,7 @@ function DashboardShell() {
           return;
         setActiveAgentSessionId(detail.session.id);
         setAgentSessionMessages(detail.messages);
+        setAgentSessionRuns(detail.runs || []);
         setAgentSessionHistoryVersion((value) => value + 1);
         const latestAssistant = [...detail.messages]
           .reverse()
@@ -2825,6 +2844,24 @@ function DashboardShell() {
         setAgentQuestionOptions(restoredOptions);
         setAgentPendingApproval(restoredApproval);
         setAgentReply(null);
+        const latestRun = detail.runs?.at(-1);
+        if (latestRun) {
+          setAgentUsage({
+            input_tokens: Number(latestRun.input_tokens || 0),
+            output_tokens: Number(latestRun.output_tokens || 0),
+            media_task_count: Number(latestRun.media_task_count || 0),
+            media_output_count: Number(latestRun.media_output_count || 0),
+            media_estimated_cost_cny: latestRun.media_estimated_cost_cny,
+            media_settled_cost_cny: latestRun.media_settled_cost_cny,
+            media_cost_unknown: latestRun.media_cost_unknown,
+            llm_estimated_cost_cny: latestRun.llm_estimated_cost_cny,
+            llm_cost_unknown: latestRun.llm_cost_unknown,
+          });
+          setAgentFailureStage(latestRun.failure_stage || null);
+        } else {
+          setAgentUsage(null);
+          setAgentFailureStage(null);
+        }
         setAgentStatus(
           restoredApproval
             ? "Agent 等待审批"
@@ -2844,6 +2881,40 @@ function DashboardShell() {
     [],
   );
 
+  useEffect(() => {
+    const wasActive = previousAgentSlotActiveRef.current;
+    previousAgentSlotActiveRef.current = agentSlotActive;
+    if (
+      wasActive &&
+      !agentSlotActive &&
+      jobId &&
+      activeAgentSessionIdRef.current
+    ) {
+      void loadAgentSessions(jobId, activeAgentSessionIdRef.current);
+    }
+  }, [agentSlotActive, jobId, loadAgentSessions]);
+
+  useEffect(() => {
+    if (!jobId || nav !== "canvas" || !agentSlotActive) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      const status = await refreshAgentRunStatus(jobId);
+      if (cancelled) return;
+      const delay = nextAgentRunPollDelay(
+        status,
+        document.visibilityState !== "hidden",
+      );
+      if (delay === null) return;
+      timer = window.setTimeout(poll, delay);
+    };
+    timer = window.setTimeout(poll, 1200);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [agentSlotActive, jobId, nav, refreshAgentRunStatus]);
+
   async function selectAgentSession(sessionId: string) {
     if (busy || !jobId || sessionId === activeAgentSessionIdRef.current) return;
     await loadAgentSessions(jobId, sessionId);
@@ -2853,6 +2924,7 @@ function DashboardShell() {
     if (!jobId) {
       setActiveAgentSessionId(null);
       setAgentSessionMessages([]);
+      setAgentSessionRuns([]);
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentQuestions([]);
       setAgentQuestionOptions([]);
@@ -2873,6 +2945,7 @@ function DashboardShell() {
         return;
       setActiveAgentSessionId(detail.session.id);
       setAgentSessionMessages([]);
+      setAgentSessionRuns([]);
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentSessions((current) => [
         detail.session,
@@ -3052,6 +3125,7 @@ function DashboardShell() {
       setAgentSessions([]);
       setActiveAgentSessionId(null);
       setAgentSessionMessages([]);
+      setAgentSessionRuns([]);
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentSessionsLoading(false);
       return;
@@ -3358,6 +3432,7 @@ function DashboardShell() {
       const result = await releaseAgentRun(jobId);
       message.success(result.message);
       setAgentSlotActive(false);
+      setAgentRunLifecycleStatus(null);
       setError(null);
       setAgentStatus(
         result.released > 0
@@ -3384,6 +3459,7 @@ function DashboardShell() {
       "请根据当前项目上下文继续处理；缺少关键信息时只问一个问题。";
     if (!message) return;
     setBusy(true);
+    setAgentRunLifecycleStatus("running");
     setAgentSessionsLoading(true);
     setAutoRefresh(false);
     setAgentStatus("Agent 正在观察项目上下文…");
@@ -3545,18 +3621,41 @@ function DashboardShell() {
             setAgentReply(event.message || "");
             setAgentStatus("Agent 已完成本轮处理");
           } else if (event.type === "done") {
+            setAgentRunLifecycleStatus(
+              event.run_status || event.status || null,
+            );
             if (event.usage) {
               setAgentUsage({
                 input_tokens: Number(event.usage.input_tokens || 0),
                 output_tokens: Number(event.usage.output_tokens || 0),
+                media_task_count: Number(
+                  event.media_budget?.task_count || 0,
+                ),
+                media_output_count: Number(
+                  event.media_budget?.outputs_started ||
+                    event.media_budget?.runs_started ||
+                    0,
+                ),
+                media_estimated_cost_cny:
+                  event.media_budget?.known_cost_cny ?? null,
+                media_cost_unknown: Boolean(
+                  event.media_budget?.has_unknown_cost,
+                ),
+                llm_cost_unknown:
+                  Number(event.usage.input_tokens || 0) +
+                    Number(event.usage.output_tokens || 0) >
+                  0,
               });
             }
             if (event.failure_stage) {
               setAgentFailureStage(event.failure_stage);
             }
             setAgentStatus(
-              event.status === "waiting"
-                ? "Agent 等待你确认"
+              event.run_status === "waiting_task" ||
+                (event.status === "waiting" && event.wait_reason === "task")
+                ? "媒体任务正在后台生成，完成后 Agent 会自动继续"
+                : event.status === "waiting"
+                  ? "Agent 等待你确认"
                 : event.status === "limit"
                   ? "Agent 已暂停，可继续执行"
                   : event.status === "failed"
@@ -3576,6 +3675,7 @@ function DashboardShell() {
             }
             if (event.code === "agent_run_conflict") {
               setAgentSlotActive(true);
+              setAgentRunLifecycleStatus("running");
             }
           }
         },
@@ -3642,9 +3742,11 @@ function DashboardShell() {
     setAgentUsage(null);
     setAgentFailureStage(null);
     setAgentSlotActive(false);
+    setAgentRunLifecycleStatus(null);
     setAgentSessions([]);
     setActiveAgentSessionId(null);
     setAgentSessionMessages([]);
+    setAgentSessionRuns([]);
     setAgentSessionHistoryVersion((value) => value + 1);
     setAutoRefresh(true);
     setSelectedNode(null);
@@ -3671,6 +3773,7 @@ function DashboardShell() {
     setAgentSessions([]);
     setActiveAgentSessionId(null);
     setAgentSessionMessages([]);
+    setAgentSessionRuns([]);
     setAgentSessionHistoryVersion((value) => value + 1);
     navigate("/projects/new");
   }
@@ -5013,6 +5116,7 @@ function DashboardShell() {
             jobId ? () => void releaseStuckAgent() : undefined
           }
           agentSlotActive={agentSlotActive}
+          agentRunStatus={agentRunLifecycleStatus}
           agentReleaseBusy={agentReleaseBusy}
           agentUsage={agentUsage}
           agentFailureStage={agentFailureStage}
@@ -5031,6 +5135,7 @@ function DashboardShell() {
           activeSessionId={activeAgentSessionId}
           sessionsLoading={agentSessionsLoading}
           historyMessages={agentSessionMessages}
+          historyRuns={agentSessionRuns}
           historyVersion={agentSessionHistoryVersion}
           onSelectSession={(sessionId) => void selectAgentSession(sessionId)}
           onNewSession={() => void startAgentSession()}

@@ -9,7 +9,9 @@ from boombuble.orchestrator.node_execution import NodeExecutionRequest, NodeExec
 
 
 class _Session:
-    async def get(self, *_args):
+    async def get(self, model, identifier):
+        if model is worker.User:
+            return SimpleNamespace(id=identifier, role="user")
         return None
 
 
@@ -68,6 +70,75 @@ async def test_duplicate_delivery_never_calls_provider(monkeypatch):
     result = await worker.run_canvas_task({}, str(task_id))
 
     assert result["skipped"] is True
+    execute.assert_not_awaited()
+
+
+async def test_worker_reauthorizes_private_media_before_provider_execution(monkeypatch):
+    task_id = uuid.uuid4()
+    actor_id = uuid.uuid4()
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()),
+        node_id="node",
+        kind="gen_image",
+        prompt="产品图",
+        reference_uris=["file:///private/reference.png"],
+    )
+    task = SimpleNamespace(
+        id=task_id,
+        input_json=request.model_dump(),
+        lease_token="lease",
+        created_by_user_id=actor_id,
+        source="agent",
+    )
+    service = SimpleNamespace(
+        claim=AsyncMock(return_value=task),
+        complete=AsyncMock(),
+        fail=AsyncMock(return_value=True),
+    )
+    authorize = AsyncMock(side_effect=RuntimeError("access revoked"))
+    execute = AsyncMock()
+    monkeypatch.setattr(worker, "get_session_factory", lambda: _Factory())
+    monkeypatch.setattr(worker, "CanvasTaskService", lambda _session: service)
+    monkeypatch.setattr(worker, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(worker, "ensure_uris_access", authorize)
+    monkeypatch.setattr(worker, "execute_node", execute)
+
+    result = await worker.run_canvas_task({}, str(task_id))
+
+    assert result["error"] == "media_access_revoked"
+    authorize.assert_awaited_once()
+    assert authorize.await_args.args[1] == ["file:///private/reference.png"]
+    assert authorize.await_args.args[2].id == actor_id
+    service.fail.assert_awaited_once()
+    execute.assert_not_awaited()
+
+
+async def test_worker_fails_closed_when_user_task_actor_was_deleted(monkeypatch):
+    task_id = uuid.uuid4()
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()), node_id="node", kind="text", content="正文"
+    )
+    task = SimpleNamespace(
+        id=task_id,
+        input_json=request.model_dump(),
+        lease_token="lease",
+        created_by_user_id=None,
+        source="manual",
+    )
+    service = SimpleNamespace(
+        claim=AsyncMock(return_value=task),
+        fail=AsyncMock(return_value=True),
+    )
+    execute = AsyncMock()
+    monkeypatch.setattr(worker, "get_session_factory", lambda: _Factory())
+    monkeypatch.setattr(worker, "CanvasTaskService", lambda _session: service)
+    monkeypatch.setattr(worker, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(worker, "execute_node", execute)
+
+    result = await worker.run_canvas_task({}, str(task_id))
+
+    assert result == {"ok": False, "error": "task_actor_missing"}
+    service.fail.assert_awaited_once()
     execute.assert_not_awaited()
 
 
@@ -156,6 +227,7 @@ def test_completion_checks_lease_and_cancel_before_artifacts_or_canvas_patch():
 def test_worker_registers_canvas_generation_cancel_and_periodic_recovery():
     assert worker.run_canvas_task in worker.WorkerSettings.functions
     assert worker.cancel_canvas_task in worker.WorkerSettings.functions
+    assert worker.resume_agent_run in worker.WorkerSettings.functions
     assert any(
         job.coroutine is worker._recover_stale_tasks
         for job in worker.WorkerSettings.cron_jobs

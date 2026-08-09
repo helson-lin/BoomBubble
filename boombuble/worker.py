@@ -9,14 +9,20 @@ from typing import Any
 
 from arq import cron
 from arq.connections import RedisSettings
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
 from boombuble.agents.base import AgentContext
 from boombuble.agents.registry import build_agent_registry
+from boombuble.agents.run_lifecycle import (
+    recover_stale_agent_resumes,
+    schedule_ready_agent_resumes,
+)
+from boombuble.agents.run_resume import resume_agent_run_from_checkpoint
+from boombuble.api.authorization import ensure_uris_access
 from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.base import get_session_factory
-from boombuble.db.models import Artifact, JobTask, JobTaskAttempt, VideoJob
+from boombuble.db.models import AgentRun, Artifact, JobTask, JobTaskAttempt, User, VideoJob
 from boombuble.logging_setup import configure_logging, get_logger
 from boombuble.orchestrator.canvas_tasks import CanvasTaskService
 from boombuble.orchestrator.error_diagnostics import classify_canvas_error
@@ -102,6 +108,69 @@ async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
                 }
             )
         lease_token = str(task.lease_token)
+        created_by_user_id = getattr(task, "created_by_user_id", None)
+        task_source = str(getattr(task, "source", "") or "")
+        if task_source in {"manual", "agent"} and created_by_user_id is None:
+            await CanvasTaskService(session).fail(
+                tid,
+                lease_token,
+                "执行者身份已失效",
+                diagnostics={
+                    "error_code": "task_actor_missing",
+                    "error_category": "authorization",
+                    "retryable": False,
+                    "user_message": "任务创建者已不存在，无法重新验证素材访问权。",
+                },
+            )
+            return {"ok": False, "error": "task_actor_missing"}
+        if created_by_user_id is not None:
+            actor = await session.get(User, created_by_user_id)
+            if actor is None:
+                await CanvasTaskService(session).fail(
+                    tid,
+                    lease_token,
+                    "执行者身份已失效",
+                    diagnostics={
+                        "error_code": "task_actor_missing",
+                        "error_category": "authorization",
+                        "retryable": False,
+                        "user_message": "任务创建者已不存在，无法重新验证素材访问权。",
+                    },
+                )
+                return {"ok": False, "error": "task_actor_missing"}
+            input_media_uris = [
+                str(item.get("uri") or "")
+                for item in request.input_media
+                if isinstance(item, dict) and item.get("uri")
+            ]
+            execution_uris = [
+                *request.parent_uris,
+                *request.reference_uris,
+                *input_media_uris,
+            ]
+            try:
+                await ensure_uris_access(
+                    session,
+                    execution_uris,
+                    actor,
+                )
+            except Exception as access_error:  # noqa: BLE001
+                await CanvasTaskService(session).fail(
+                    tid,
+                    lease_token,
+                    "执行时媒体授权已失效",
+                    diagnostics={
+                        "error_code": "media_access_revoked",
+                        "error_category": "authorization",
+                        "retryable": False,
+                        "user_message": "引用媒体已删除或当前用户不再具有访问权。",
+                    },
+                )
+                return {
+                    "ok": False,
+                    "error": "media_access_revoked",
+                    "detail": str(access_error)[:200],
+                }
 
     stop = asyncio.Event()
     heartbeat = asyncio.create_task(_canvas_heartbeat_loop(tid, lease_token, stop))
@@ -180,6 +249,25 @@ async def cancel_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any
             task.cancellation_mode = "physical"
             await session.commit()
         return {"ok": True, "mode": "physical" if acknowledged else "logical"}
+
+
+async def resume_agent_run(
+    ctx: dict[str, Any], run_id: str, generation: int
+) -> dict[str, Any]:
+    """Continue one persisted Agent run after its task dependencies finish."""
+
+    del ctx
+    configure_logging()
+    rid = uuid.UUID(run_id)
+    stop = asyncio.Event()
+    heartbeat = asyncio.create_task(
+        _agent_resume_heartbeat(rid, int(generation), stop)
+    )
+    try:
+        return await resume_agent_run_from_checkpoint(rid, int(generation))
+    finally:
+        stop.set()
+        await heartbeat
 
 
 async def _load_prior_outputs(
@@ -531,6 +619,47 @@ async def run_pipeline_task(
 # would stay ``running`` forever and the canvas would wedge on its input
 # placeholder. Healthy long-running media jobs extend this lease by heartbeat.
 STALE_RUNNING_SECONDS = 120
+STALE_AGENT_RESUME_SECONDS = 180
+
+
+async def _agent_resume_heartbeat(
+    run_id: uuid.UUID,
+    generation: int,
+    stop: asyncio.Event,
+    *,
+    interval_seconds: int = 30,
+) -> None:
+    """Keep a claimed Agent resume generation recoverable after worker loss."""
+
+    factory = get_session_factory()
+    while True:
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval_seconds)
+            return
+        except TimeoutError:
+            pass
+        try:
+            async with factory() as session:
+                result = await session.execute(
+                    update(AgentRun)
+                    .where(
+                        AgentRun.id == run_id,
+                        AgentRun.status == "running",
+                        AgentRun.resume_generation == generation,
+                    )
+                    .values(last_event_at=datetime.now(UTC))
+                )
+                await session.commit()
+                if not result.rowcount:
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception(
+                "agent_resume_heartbeat_failed",
+                run_id=str(run_id),
+                generation=generation,
+            )
 
 
 async def _heartbeat_loop(
@@ -641,6 +770,24 @@ async def _recover_stale_tasks(ctx: dict[str, Any]) -> None:
         except Exception:  # noqa: BLE001
             log.exception("canvas_task_recovery_failed", task_id=str(canvas_task_id))
 
+    try:
+        async with factory() as recovery_session:
+            scheduled = await schedule_ready_agent_resumes(recovery_session)
+            recovered = await recover_stale_agent_resumes(
+                recovery_session,
+                stale_before=datetime.now(UTC)
+                - timedelta(seconds=STALE_AGENT_RESUME_SECONDS),
+            )
+            await recovery_session.commit()
+            if scheduled or recovered:
+                log.warning(
+                    "agent_resume_recovered",
+                    scheduled=len(scheduled),
+                    stale=len(recovered),
+                )
+    except Exception:  # noqa: BLE001
+        log.exception("agent_resume_recovery_failed")
+
     redis = ctx.get("redis")
     if redis is not None:
         async with factory() as dispatch_session:
@@ -687,7 +834,12 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    functions = [run_pipeline_task, run_canvas_task, cancel_canvas_task]
+    functions = [
+        run_pipeline_task,
+        run_canvas_task,
+        cancel_canvas_task,
+        resume_agent_run,
+    ]
     on_startup = startup
     on_shutdown = shutdown
     # Poll transactional dispatch intents while the worker is alive. The

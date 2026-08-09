@@ -96,6 +96,31 @@ def _task(**overrides):
     return JobTask(**values)
 
 
+async def test_canvas_task_job_lock_order_is_project_then_job():
+    job_id = uuid.uuid4()
+    project_id = uuid.uuid4()
+    job = SimpleNamespace(
+        id=job_id,
+        project_id=project_id,
+        meta={"work_mode": "free"},
+    )
+    calls: list[tuple[str, str]] = []
+
+    class Session:
+        async def scalar(self, statement):
+            calls.append(("scalar", str(statement)))
+            return project_id if len(calls) == 1 else job
+
+        async def execute(self, statement):
+            calls.append(("execute", str(statement)))
+            return SimpleNamespace()
+
+    assert await CanvasTaskService(Session())._locked_job(job_id) is job
+    assert "FOR UPDATE" not in calls[0][1]
+    assert "projects" in calls[1][1] and "FOR UPDATE" in calls[1][1]
+    assert "video_jobs" in calls[2][1] and "FOR UPDATE" in calls[2][1]
+
+
 @pytest.mark.parametrize("kind", ["gen_image", "gen_video", "text", "tts"])
 def test_graph_orchestration_builds_the_shared_execution_snapshot(kind):
     job = SimpleNamespace(
@@ -353,7 +378,7 @@ async def test_rerun_from_history_clones_snapshot_and_preserves_original(monkeyp
         kind="gen_image",
         status="pending",
     )
-    session = _Session([original, None, job])
+    session = _Session([original, None, job.project_id, job])
     service = CanvasTaskService(session)
     service.enqueue_requests = AsyncMock(return_value=(created.batch_id, [created]))
 
@@ -576,7 +601,7 @@ async def test_batch_and_retry_requests_are_idempotent_with_one_outbox_each(monk
         "edges": [],
     }
     session = _Session(
-        [job, job],
+        [job.project_id, job, job.project_id, job],
         scalar_lists=[
             [],
             [],

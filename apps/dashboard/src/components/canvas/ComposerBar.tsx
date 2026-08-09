@@ -32,6 +32,7 @@ import type {
   AgentApprovalResponse,
   AgentExecutionMode,
   AgentLlmSelection,
+  AgentRunHistory,
   AgentSessionMessage,
   AgentSessionSummary,
   AgentStreamEvent,
@@ -39,6 +40,10 @@ import type {
   TaskStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import {
+  buildAgentHistoryMessages,
+  type AgentHistoryMessage,
+} from "@/lib/agentHistory";
 
 /** One capability the Agent selected/executed, merged with its task status. */
 export type AgentToolCall = {
@@ -50,22 +55,7 @@ export type AgentToolCall = {
   error?: string | null;
 };
 
-export type ChatMsg =
-  | { role: "user" | "assistant"; text: string; streaming?: boolean }
-  | {
-      role: "tool";
-      label: string;
-      status: AgentToolCall["status"];
-      text: string;
-    }
-  | {
-      role: "trace";
-      id: string;
-      label: string;
-      status: AgentToolCall["status"];
-      text: string;
-      details?: string;
-    };
+export type ChatMsg = AgentHistoryMessage;
 
 export type AgentStreamEnvelope = {
   sequence: number;
@@ -260,6 +250,7 @@ export function ComposerBar({
   onStop,
   onReleaseStuckAgent,
   agentSlotActive = false,
+  agentRunStatus = null,
   agentReleaseBusy = false,
   agentUsage = null,
   agentFailureStage = null,
@@ -278,6 +269,7 @@ export function ComposerBar({
   activeSessionId,
   sessionsLoading = false,
   historyMessages = [],
+  historyRuns = [],
   historyVersion = 0,
   onSelectSession,
   onNewSession,
@@ -297,8 +289,19 @@ export function ComposerBar({
   /** Force-release server-side Agent occupancy when no local stream is active. */
   onReleaseStuckAgent?: () => void;
   agentSlotActive?: boolean;
+  agentRunStatus?: string | null;
   agentReleaseBusy?: boolean;
-  agentUsage?: { input_tokens: number; output_tokens: number } | null;
+  agentUsage?: {
+    input_tokens: number;
+    output_tokens: number;
+    media_task_count?: number;
+    media_output_count?: number;
+    media_estimated_cost_cny?: number | null;
+    media_settled_cost_cny?: number | null;
+    media_cost_unknown?: boolean;
+    llm_estimated_cost_cny?: number | null;
+    llm_cost_unknown?: boolean;
+  } | null;
   agentFailureStage?: string | null;
   onUpload: (files: FileList) => void;
   busy: boolean;
@@ -315,6 +318,7 @@ export function ComposerBar({
   activeSessionId?: string | null;
   sessionsLoading?: boolean;
   historyMessages?: AgentSessionMessage[];
+  historyRuns?: AgentRunHistory[];
   historyVersion?: number;
   onSelectSession?: (sessionId: string) => void;
   onNewSession?: () => void;
@@ -372,22 +376,11 @@ export function ComposerBar({
   } | null>(null);
 
   useEffect(() => {
-    setMessages(
-      historyMessages
-        .filter(
-          (message) =>
-            (message.role === "user" || message.role === "assistant") &&
-            message.content.trim(),
-        )
-        .map((message) => ({
-          role: message.role as "user" | "assistant",
-          text: message.content,
-        })),
-    );
+    setMessages(buildAgentHistoryMessages(historyMessages, historyRuns));
     toolEventSeenRef.current = {};
     setDraft("");
     setSessionMenuOpen(false);
-  }, [historyVersion, historyMessages]);
+  }, [historyVersion, historyMessages, historyRuns]);
 
   useEffect(() => {
     if (toolCalls.length === 0) return;
@@ -1171,6 +1164,50 @@ export function ComposerBar({
                         {agentUsage.output_tokens}
                       </span>
                     )}
+                  {agentUsage?.media_settled_cost_cny != null &&
+                    agentUsage.media_settled_cost_cny > 0 && (
+                      <span
+                        className="hidden max-w-36 truncate text-[10px] tabular-nums text-muted-foreground/65 sm:inline"
+                        title={`媒体已结算费用 ¥${agentUsage.media_settled_cost_cny.toFixed(2)}`}
+                      >
+                        媒体结算 ¥{agentUsage.media_settled_cost_cny.toFixed(2)}
+                      </span>
+                    )}
+                  {agentUsage?.media_settled_cost_cny == null &&
+                    agentUsage?.media_estimated_cost_cny != null &&
+                    agentUsage.media_estimated_cost_cny > 0 && (
+                      <span
+                        className="hidden max-w-40 truncate text-[10px] tabular-nums text-muted-foreground/65 sm:inline"
+                        title={`媒体预估费用 ¥${agentUsage.media_estimated_cost_cny.toFixed(2)}；${agentUsage.media_output_count || 0} 个输出，${agentUsage.media_task_count || 0} 个任务`}
+                      >
+                        媒体预估 ¥{agentUsage.media_estimated_cost_cny.toFixed(2)}
+                      </span>
+                    )}
+                  {agentUsage?.media_cost_unknown && (
+                    <span
+                      className="hidden max-w-32 truncate text-[10px] text-warning sm:inline"
+                      title="另有费率或结算信息不足、暂时无法核算的媒体费用"
+                    >
+                      另有费用暂无法核算
+                    </span>
+                  )}
+                  {agentUsage?.llm_estimated_cost_cny != null &&
+                    agentUsage.llm_estimated_cost_cny > 0 && (
+                      <span
+                        className="hidden max-w-36 truncate text-[10px] tabular-nums text-muted-foreground/65 sm:inline"
+                        title={`LLM 预估费用 ¥${agentUsage.llm_estimated_cost_cny.toFixed(2)}`}
+                      >
+                        LLM 预估 ¥{agentUsage.llm_estimated_cost_cny.toFixed(2)}
+                      </span>
+                    )}
+                  {agentUsage?.llm_cost_unknown && (
+                    <span
+                      className="hidden max-w-28 truncate text-[10px] text-muted-foreground/55 sm:inline"
+                      title="当前模型没有配置可核算的人民币费率；token 用量仍已保存"
+                    >
+                      LLM 价格未知
+                    </span>
+                  )}
                   {failureStageLabel(agentFailureStage) && (
                     <span
                       className="max-w-32 truncate text-[10px] text-warning"
@@ -1185,10 +1222,25 @@ export function ComposerBar({
                       onClick={onReleaseStuckAgent}
                       disabled={agentReleaseBusy}
                       className="rounded-md px-1.5 py-0.5 text-[10px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
-                      title="释放服务端占用的 Agent 轮次（无进行中的对话时使用）"
-                      aria-label="释放卡住的 Agent"
+                      title={
+                        agentRunStatus === "waiting_task" ||
+                        agentRunStatus === "resume_pending"
+                          ? "停止 Agent 自动续跑；已经入队的媒体任务会保留"
+                          : "释放服务端占用的 Agent 轮次（无进行中的对话时使用）"
+                      }
+                      aria-label={
+                        agentRunStatus === "waiting_task" ||
+                        agentRunStatus === "resume_pending"
+                          ? "停止后台 Agent"
+                          : "释放卡住的 Agent"
+                      }
                     >
-                      {agentReleaseBusy ? "释放中…" : "释放卡住的 Agent"}
+                      {agentReleaseBusy
+                        ? "停止中…"
+                        : agentRunStatus === "waiting_task" ||
+                            agentRunStatus === "resume_pending"
+                          ? "停止后台 Agent"
+                          : "释放卡住的 Agent"}
                     </button>
                   )}
                 </div>

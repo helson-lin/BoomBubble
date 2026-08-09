@@ -6,6 +6,7 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated, Any
 
 from arq import create_pool
@@ -17,6 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
+from boombuble.agents.run_lifecycle import (
+    build_agent_checkpoint,
+    runtime_status_to_run_status,
+    schedule_agent_resumes_for_task,
+)
 from boombuble.api.auth import UserOut, current_user
 from boombuble.api.authorization import audit, ensure_uris_access, get_authorized_job
 from boombuble.api.deps import session_dep
@@ -26,8 +32,10 @@ from boombuble.db.models import (
     AgentApproval,
     AgentEvent,
     AgentRun,
+    AgentRunTask,
     Asset,
     Conversation,
+    JobTask,
     Message,
     Project,
     ProjectMember,
@@ -59,7 +67,9 @@ from boombuble.provider_config import (
     refresh_provider_overrides,
 )
 from boombuble.schemas.api import (
+    AgentEventSummary,
     AgentMessageRequest,
+    AgentRunHistory,
     AgentRunReleaseResponse,
     AgentRunStatusResponse,
     AgentSessionDetailResponse,
@@ -99,7 +109,7 @@ def _agent_event_output(event: dict[str, Any]) -> dict[str, Any]:
 
     raw = event.get("output") or event.get("result") or {}
     if not isinstance(raw, dict):
-        return bounded_agent_payload({"summary": str(raw)[:4000]})
+        raw = {"summary": str(raw)[:4000]}
     nodes = raw.get("nodes") if isinstance(raw.get("nodes"), list) else None
     edges = raw.get("edges") if isinstance(raw.get("edges"), list) else None
     compact = {
@@ -107,6 +117,9 @@ def _agent_event_output(event: dict[str, Any]) -> dict[str, Any]:
         for key, value in raw.items()
         if key not in {"nodes", "edges", "free_graph"}
     }
+    for key in ("status", "summary", "recovered_error_stage"):
+        if key not in compact and event.get(key) is not None:
+            compact[key] = event[key]
     if nodes is not None or edges is not None:
         compact["graph_summary"] = {
             "revision": raw.get("revision"),
@@ -176,8 +189,13 @@ async def _acquire_agent_run_slot(
                 AgentEvent.agent_run_id == running.id
             )
         )
-        # Prefer last tool/message event; fall back to start time.
-        activity_at = last_event_at or started_at
+        heartbeat_at = getattr(running, "last_event_at", None)
+        # Resume workers heartbeat AgentRun even while one long model/tool
+        # call produces no AgentEvent. Use the newest durable activity source.
+        activity_at = max(
+            (item for item in (last_event_at, heartbeat_at, started_at) if item),
+            default=None,
+        )
         still_fresh = (
             started_at is not None
             and started_at >= stale_before
@@ -200,6 +218,7 @@ async def _acquire_agent_run_slot(
             reason=running.error_message,
             started_at=str(started_at),
             last_event_at=str(last_event_at),
+            heartbeat_at=str(heartbeat_at),
         )
     return not active
 
@@ -232,7 +251,7 @@ async def _finalize_orphaned_agent_run(
                 finished_at=finished_at,
             )
         )
-        if assistant_message_id is not None:
+        if result.rowcount and assistant_message_id is not None:
             await session.execute(
                 update(Message)
                 .where(
@@ -245,7 +264,7 @@ async def _finalize_orphaned_agent_run(
                     content=error_message,
                 )
             )
-        if conversation_id is not None:
+        if result.rowcount and conversation_id is not None:
             await session.execute(
                 update(Conversation)
                 .where(Conversation.id == conversation_id)
@@ -714,8 +733,38 @@ async def get_agent_session(
             )
         ).all()
     )
+    runs = list(
+        (
+            await session.scalars(
+                select(AgentRun)
+                .where(AgentRun.conversation_id == conversation.id)
+                .order_by(AgentRun.started_at.asc())
+            )
+        ).all()
+    )
+    run_ids = [run.id for run in runs]
+    newest_events = (
+        list(
+            (
+                await session.scalars(
+                    select(AgentEvent)
+                    .where(AgentEvent.agent_run_id.in_(run_ids))
+                    .order_by(AgentEvent.created_at.desc(), AgentEvent.sequence.desc())
+                    .limit(201)
+                )
+            ).all()
+        )
+        if run_ids
+        else []
+    )
+    events_truncated = len(newest_events) > 200
+    events = list(reversed(newest_events[:200]))
+    events_by_run: dict[uuid.UUID, list[AgentEvent]] = {}
+    for event in events:
+        events_by_run.setdefault(event.agent_run_id, []).append(event)
     return AgentSessionDetailResponse(
         session=_agent_session_summary(conversation, messages),
+        events_truncated=events_truncated,
         messages=[
             AgentSessionMessage(
                 id=str(item.id),
@@ -752,6 +801,62 @@ async def get_agent_session(
             )
             for item in messages
         ],
+        runs=[
+            AgentRunHistory(
+                id=str(run.id),
+                trigger_message_id=(
+                    str(run.trigger_message_id) if run.trigger_message_id else None
+                ),
+                assistant_message_id=(
+                    str(run.assistant_message_id) if run.assistant_message_id else None
+                ),
+                execution_mode=run.execution_mode,
+                status=run.status,
+                wait_reason=run.wait_reason,
+                started_at=run.started_at,
+                finished_at=run.finished_at,
+                failure_stage=run.failure_stage,
+                error_message=run.error_message,
+                input_tokens=run.input_tokens,
+                output_tokens=run.output_tokens,
+                media_task_count=int(run.media_task_count or 0),
+                media_output_count=int(run.media_output_count or 0),
+                media_estimated_cost_cny=(
+                    float(run.media_estimated_cost_cny)
+                    if run.media_estimated_cost_cny is not None
+                    else float(run.media_cost_cny)
+                    if run.media_cost_cny is not None
+                    else None
+                ),
+                media_settled_cost_cny=(
+                    float(run.media_settled_cost_cny)
+                    if run.media_settled_cost_cny is not None
+                    else None
+                ),
+                media_cost_unknown=bool(run.media_cost_unknown),
+                llm_estimated_cost_cny=(
+                    float(run.llm_estimated_cost_cny)
+                    if run.llm_estimated_cost_cny is not None
+                    else None
+                ),
+                llm_cost_unknown=bool(run.llm_cost_unknown),
+                unknown_cost_sources=[
+                    str(source) for source in (run.unknown_cost_sources or [])
+                ],
+                events=[
+                    AgentEventSummary(
+                        sequence=event.sequence,
+                        event_type=event.event_type,
+                        tool_name=event.tool_name,
+                        input=bounded_agent_payload(event.input_json or {}),
+                        output=bounded_agent_payload(event.output_json or {}),
+                        created_at=event.created_at,
+                    )
+                    for event in events_by_run.get(run.id, [])
+                ],
+            )
+            for run in runs
+        ],
     )
 
 
@@ -761,7 +866,13 @@ def _agent_run_status_payload(run: AgentRun | None, *, active: bool) -> AgentRun
     return AgentRunStatusResponse(
         active=active,
         run_id=str(run.id),
+        conversation_id=(
+            str(run.conversation_id)
+            if getattr(run, "conversation_id", None) is not None
+            else None
+        ),
         status=run.status,
+        wait_reason=getattr(run, "wait_reason", None),
         started_at=run.started_at,
         finished_at=run.finished_at,
         provider=run.provider,
@@ -771,6 +882,28 @@ def _agent_run_status_payload(run: AgentRun | None, *, active: bool) -> AgentRun
         media_cost_cny=getattr(run, "media_cost_cny", None),
         media_cost_unknown=bool(getattr(run, "media_cost_unknown", False)),
         media_task_count=int(getattr(run, "media_task_count", 0) or 0),
+        media_output_count=int(getattr(run, "media_output_count", 0) or 0),
+        media_estimated_cost_cny=(
+            float(run.media_estimated_cost_cny)
+            if getattr(run, "media_estimated_cost_cny", None) is not None
+            else float(run.media_cost_cny)
+            if getattr(run, "media_cost_cny", None) is not None
+            else None
+        ),
+        media_settled_cost_cny=(
+            float(run.media_settled_cost_cny)
+            if getattr(run, "media_settled_cost_cny", None) is not None
+            else None
+        ),
+        llm_estimated_cost_cny=(
+            float(run.llm_estimated_cost_cny)
+            if getattr(run, "llm_estimated_cost_cny", None) is not None
+            else None
+        ),
+        llm_cost_unknown=bool(getattr(run, "llm_cost_unknown", False)),
+        unknown_cost_sources=[
+            str(source) for source in (getattr(run, "unknown_cost_sources", []) or [])
+        ],
         failure_stage=getattr(run, "failure_stage", None),
         error_message=run.error_message,
     )
@@ -907,11 +1040,32 @@ async def release_agent_run(
         job.error_message = None
     await session.commit()
     count = len(released_ids)
+    preserved_task_count = 0
+    if released_ids and hasattr(session, "scalar"):
+        preserved_task_count = int(
+            await session.scalar(
+                select(func.count(JobTask.id))
+                .join(AgentRunTask, AgentRunTask.task_id == JobTask.id)
+                .where(
+                    AgentRunTask.agent_run_id.in_(
+                        [uuid.UUID(run_id) for run_id in released_ids]
+                    ),
+                    JobTask.status.in_(["pending", "running"]),
+                )
+            )
+            or 0
+        )
     return AgentRunReleaseResponse(
         released=count,
         run_ids=released_ids,
+        preserved_task_count=preserved_task_count,
         message=(
-            f"已释放 {count} 个卡住的 Agent 轮次。"
+            (
+                f"已释放 {count} 个 Agent 轮次；"
+                f"保留 {preserved_task_count} 个已入队任务，可在任务面板单独取消。"
+                if preserved_task_count
+                else f"已释放 {count} 个 Agent 轮次。"
+            )
             if count
             else "当前没有占用中的 Agent 轮次。"
         ),
@@ -998,6 +1152,8 @@ async def stream_agent_message(
         run_media_cost_cny = 0.0
         run_media_cost_unknown = False
         run_media_task_count = 0
+        run_media_output_count = 0
+        run_rate_snapshot: list[dict[str, Any]] = []
         run_turn_scope: dict[str, Any] = {}
         settings = get_settings()
         # The project row lock closes the race between checking for a live run
@@ -1124,6 +1280,8 @@ async def stream_agent_message(
             execution_mode=body.execution_mode,
             client_request_id=body.client_request_id,
             status="running",
+            checkpoint_json={},
+            last_event_at=now,
             provider=str(active_llm_provider or llm_snapshot["provider"]),
             model=(
                 str(active_llm_model or "").strip()
@@ -1133,6 +1291,9 @@ async def stream_agent_message(
             config_version=int(llm_snapshot.get("config_version") or 0),
         )
         session.add(agent_run)
+        run_provider = agent_run.provider
+        run_model = agent_run.model
+        run_config_version = agent_run.config_version
         conversation_id = conversation.id
         assistant_message_id = assistant_message.id
         agent_run_id = agent_run.id
@@ -1448,10 +1609,28 @@ async def stream_agent_message(
                         )
                         run_media_task_count = max(
                             run_media_task_count,
-                            int(media_budget.get("runs_started") or 0),
+                            int(
+                                media_budget.get("task_count")
+                                or media_budget.get("runs_started")
+                                or 0
+                            ),
+                        )
+                        run_media_output_count = max(
+                            run_media_output_count,
+                            int(
+                                media_budget.get("outputs_started")
+                                or media_budget.get("runs_started")
+                                or 0
+                            ),
                         )
                     except (TypeError, ValueError):
                         pass
+                    if isinstance(media_budget.get("rate_snapshot"), list):
+                        run_rate_snapshot = [
+                            item
+                            for item in media_budget["rate_snapshot"][-20:]
+                            if isinstance(item, dict)
+                        ]
                     run_media_cost_unknown = run_media_cost_unknown or bool(
                         media_budget.get("has_unknown_cost")
                     )
@@ -1584,6 +1763,16 @@ async def stream_agent_message(
                     else 0
                 )
 
+            # Persist streamed audit events before taking the canonical
+            # Project→AgentRun finalization locks. This avoids holding an
+            # AgentRun FK lock while waiting for Project, which would invert
+            # the release/new-turn lock order.
+            await session.commit()
+            await session.execute(
+                select(Project.id)
+                .where(Project.id == project_id)
+                .with_for_update()
+            )
             completed_at = datetime.now(UTC)
             history.append({"role": "assistant", "content": final_message})
             message_status = (
@@ -1612,30 +1801,56 @@ async def stream_agent_message(
                 .where(Conversation.id == conversation_id)
                 .values(updated_at=completed_at)
             )
-            run_status = (
-                "failed"
-                if final_status == "failed"
-                else "waiting_task"
-                if final_status == "waiting" and wait_reason == "task"
-                else "waiting_user"
-                if final_status == "waiting"
-                else "limit_reached"
-                if final_status == "limit"
-                else "completed"
+            run_status = runtime_status_to_run_status(final_status, wait_reason)
+            checkpoint = build_agent_checkpoint(
+                execution_mode=body.execution_mode,
+                wait_reason=wait_reason,
+                turn_scope=run_turn_scope,
+                pending_approval=pending_approval,
             )
-            await session.execute(
+            unknown_cost_sources = []
+            if run_media_cost_unknown:
+                unknown_cost_sources.append("media:provider_rate_or_settlement")
+            if run_input_tokens or run_output_tokens:
+                unknown_cost_sources.append(
+                    f"llm:{run_provider or 'unknown'}:{run_model or 'unknown'}"
+                )
+            run_update = await session.execute(
                 update(AgentRun)
-                .where(AgentRun.id == agent_run_id)
+                .where(
+                    AgentRun.id == agent_run_id,
+                    AgentRun.status == "running",
+                )
                 .values(
                     status=run_status,
+                    wait_reason=wait_reason,
+                    checkpoint_json=checkpoint,
+                    last_event_at=completed_at,
                     finished_at=(
                         None if run_status == "waiting_task" else datetime.now(UTC)
                     ),
                     input_tokens=run_input_tokens or None,
                     output_tokens=run_output_tokens or None,
                     media_cost_cny=run_media_cost_cny or None,
+                    media_estimated_cost_cny=(
+                        Decimal(str(round(run_media_cost_cny, 6)))
+                        if run_media_cost_cny
+                        else None
+                    ),
                     media_cost_unknown=run_media_cost_unknown,
                     media_task_count=run_media_task_count,
+                    media_output_count=run_media_output_count,
+                    llm_cost_unknown=bool(run_input_tokens or run_output_tokens),
+                    unknown_cost_sources=unknown_cost_sources,
+                    rate_snapshot={
+                        "llm": {
+                            "provider": run_provider,
+                            "model": run_model,
+                            "config_version": run_config_version,
+                            "pricing": "unknown",
+                        },
+                        "media": run_rate_snapshot,
+                    },
                     failure_stage=run_failure_stage,
                     error_message=(
                         final_message
@@ -1644,6 +1859,34 @@ async def stream_agent_message(
                     ),
                 )
             )
+            if not run_update.rowcount:
+                await session.rollback()
+                current_run = await session.get(AgentRun, agent_run_id)
+                slot_closed = True
+                persisted_terminal = {
+                    **(terminal_event or {"type": "done", "status": final_status}),
+                    "run_id": str(agent_run_id),
+                    "run_status": (
+                        str(current_run.status) if current_run is not None else "cancelled"
+                    ),
+                    "persisted": True,
+                }
+                yield (
+                    f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}"
+                    "\n\n"
+                )
+                return
+            persisted_run_status = run_status
+            if run_status == "waiting_task":
+                for raw_task_id in checkpoint["turn_scope"]["task_ids"]:
+                    try:
+                        scheduled = await schedule_agent_resumes_for_task(
+                            session, uuid.UUID(raw_task_id)
+                        )
+                    except ValueError:
+                        continue
+                    if any(scheduled_run_id == agent_run_id for scheduled_run_id, _ in scheduled):
+                        persisted_run_status = "resume_pending"
 
             def finish_turn(current: dict[str, Any]) -> dict[str, Any]:
                 return {
@@ -1680,7 +1923,7 @@ async def stream_agent_message(
             persisted_terminal = {
                 **(terminal_event or {"type": "done", "status": final_status}),
                 "run_id": str(agent_run_id),
-                "run_status": run_status,
+                "run_status": persisted_run_status,
                 "persisted": True,
             }
             yield (
@@ -1693,18 +1936,16 @@ async def stream_agent_message(
             await session.rollback()
             cancelled_at = datetime.now(UTC)
             await session.execute(
-                update(Message)
-                .where(Message.id == assistant_message_id)
-                .values(status="cancelled", completed_at=cancelled_at)
+                select(Project.id)
+                .where(Project.id == project_id)
+                .with_for_update()
             )
-            await session.execute(
-                update(Conversation)
-                .where(Conversation.id == conversation_id)
-                .values(updated_at=cancelled_at)
-            )
-            await session.execute(
+            cancelled_run = await session.execute(
                 update(AgentRun)
-                .where(AgentRun.id == agent_run_id)
+                .where(
+                    AgentRun.id == agent_run_id,
+                    AgentRun.status == "running",
+                )
                 .values(
                     status="cancelled",
                     error_message="用户已停止本轮 Agent",
@@ -1717,7 +1958,21 @@ async def stream_agent_message(
                     media_task_count=run_media_task_count,
                 )
             )
-            await session.commit()
+            if cancelled_run.rowcount:
+                await session.execute(
+                    update(Message)
+                    .where(Message.id == assistant_message_id)
+                    .values(status="cancelled", completed_at=cancelled_at)
+                )
+                await session.execute(
+                    update(Conversation)
+                    .where(Conversation.id == conversation_id)
+                    .values(updated_at=cancelled_at)
+                )
+            else:
+                await session.rollback()
+                slot_closed = True
+                raise
 
             def cancel_turn(current: dict[str, Any]) -> dict[str, Any]:
                 return {
@@ -1744,6 +1999,44 @@ async def stream_agent_message(
             await session.rollback()
             failed_at = datetime.now(UTC)
             await session.execute(
+                select(Project.id)
+                .where(Project.id == project_id)
+                .with_for_update()
+            )
+            failed_run = await session.execute(
+                update(AgentRun)
+                .where(
+                    AgentRun.id == agent_run_id,
+                    AgentRun.status == "running",
+                )
+                .values(
+                    status="failed",
+                    error_message=safe_error,
+                    failure_stage=run_failure_stage or "runtime.error",
+                    finished_at=datetime.now(UTC),
+                    input_tokens=run_input_tokens or None,
+                    output_tokens=run_output_tokens or None,
+                    media_cost_cny=run_media_cost_cny or None,
+                    media_cost_unknown=run_media_cost_unknown,
+                    media_task_count=run_media_task_count,
+                )
+            )
+            if not failed_run.rowcount:
+                await session.rollback()
+                current_run = await session.get(AgentRun, agent_run_id)
+                slot_closed = True
+                terminal = {
+                    "type": "done",
+                    "status": "cancelled",
+                    "run_id": str(agent_run_id),
+                    "run_status": (
+                        str(current_run.status) if current_run is not None else "cancelled"
+                    ),
+                    "persisted": True,
+                }
+                yield f"data: {json.dumps(terminal, ensure_ascii=False)}\n\n"
+                return
+            await session.execute(
                 update(Message)
                 .where(Message.id == assistant_message_id)
                 .values(
@@ -1761,22 +2054,6 @@ async def stream_agent_message(
             if failed is not None:
                 failed.status = JobStatus.FAILED_RETRYABLE.value
                 failed.error_message = safe_error
-                await session.commit()
-            await session.execute(
-                update(AgentRun)
-                .where(AgentRun.id == agent_run_id)
-                .values(
-                    status="failed",
-                    error_message=safe_error,
-                    failure_stage=run_failure_stage or "runtime.error",
-                    finished_at=datetime.now(UTC),
-                    input_tokens=run_input_tokens or None,
-                    output_tokens=run_output_tokens or None,
-                    media_cost_cny=run_media_cost_cny or None,
-                    media_cost_unknown=run_media_cost_unknown,
-                    media_task_count=run_media_task_count,
-                )
-            )
             await session.commit()
             slot_closed = True
             error_event = {
