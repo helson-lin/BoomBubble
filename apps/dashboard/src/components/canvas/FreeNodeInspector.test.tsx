@@ -56,10 +56,11 @@ describe("FreeNodeInspector processing providers", () => {
     expect(html).toContain("本地处理")
     expect(html).toContain("四周 256px")
     expect(html).toContain("模糊扩边")
+    expect(html).not.toContain("textarea")
     expect(html).not.toContain("描述希望 RunningHub")
   })
 
-  it("shows RunningHub prompt and workflow-specific inpaint copy", () => {
+  it("keeps RunningHub processing configuration compact and parameter-only", () => {
     const html = renderInspector({
       kind: "inpaint",
       title: "局部重绘",
@@ -69,8 +70,10 @@ describe("FreeNodeInspector processing providers", () => {
     })
 
     expect(html).toContain("RunningHub")
-    expect(html).toContain("把杯子改成蓝色")
     expect(html).toContain("Alpha 遮罩")
+    expect(html).not.toContain("把杯子改成蓝色")
+    expect(html).not.toContain("textarea")
+    expect(html).not.toContain("描述希望 RunningHub")
     expect(html).not.toContain("修复半径 48")
   })
 

@@ -1019,28 +1019,15 @@ export function FreeNodeInspector({
               maxRows={7}
               className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
             />
-          ) : isProcessingNode && currentProcessingProvider === "runninghub" ? (
-            <AutoTextarea
-              value={node.prompt}
-              onChange={(event) => onChange({ prompt: event.target.value })}
-              placeholder="描述希望 RunningHub 如何处理这张图片…"
-              minRows={3}
-              maxRows={7}
-              className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
-            />
-          ) : (
+          ) : !isProcessingNode ? (
             <div className="min-h-24 px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
               {node.kind === "timeline"
                 ? "连接一个或多个视频，可继续连接配音、BGM 和字幕。运行后生成 MP4 成片与可追溯时间线工程。"
                 : node.kind === "bgm"
                   ? "连接一个音频节点，将其标记为背景音乐后接入时间线。"
-                  : node.kind === "inpaint"
-                    ? "依次连接原图与黑白遮罩图；白色区域会使用本地邻域修复。"
-                    : node.kind === "remove_background"
-                      ? "连接一张上游图片后执行本地背景移除。"
-                      : "连接一张上游图片后使用本地处理。"}
+                  : "连接上游素材后运行此节点。"}
             </div>
-          )}
+          ) : null}
           {atPickerOpen && (
             <>
               <div
