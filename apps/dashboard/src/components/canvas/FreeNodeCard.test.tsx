@@ -68,10 +68,18 @@ describe("FreeNodeCard empty states", () => {
   it.each([
     ["subtitle", "等待生成字幕"],
     ["bgm", "等待添加 BGM"],
-    ["timeline", "等待合成视频"],
   ] as const)("renders a semantic %s placeholder", (kind, expected) => {
     const html = renderNode(kind)
     expect(html).toContain(expected)
+    expect(html).not.toContain("待生成图片")
+  })
+
+  it("embeds the timeline filmstrip editor on the node body", () => {
+    const html = renderNode("timeline", { title: "时间线成片" })
+    expect(html).toContain('aria-label="时间线成片节点，可直接裁剪"')
+    expect(html).toContain('aria-label="画布视频剪辑台"')
+    expect(html).toContain("连接一个或多个视频节点后，可直接在这里裁剪")
+    expect(html).not.toContain("等待合成视频")
     expect(html).not.toContain("待生成图片")
   })
 

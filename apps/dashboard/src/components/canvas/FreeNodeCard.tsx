@@ -15,12 +15,17 @@ import {
   X,
 } from "lucide-react"
 
+import {
+  CanvasTimelineEditor,
+  type TimelineEditorClip,
+} from "@/components/canvas/CanvasTimelineEditor"
 import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { InlineTitle } from "@/components/ui/inline-title"
 import {
-  FREE_NODE_W,
+  freeNodeWidth,
   isMediaAssetNode,
   type FreeNode,
+  type FreeNodeOperationConfig,
 } from "@/lib/freeCanvas"
 import { cn } from "@/lib/utils"
 
@@ -189,7 +194,8 @@ function VoiceWavePlayer({ src }: { src: string }) {
   )
 }
 
-/** Compact free-node card: config lives in the FreeNodeInspector popover below. */
+/** Compact free-node card: config lives in the FreeNodeInspector popover below.
+ *  Timeline nodes are an exception: the filmstrip editor is the card body. */
 export function FreeNodeCard({
   node,
   selected,
@@ -202,6 +208,9 @@ export function FreeNodeCard({
   onMeasure,
   onPreview,
   onRename,
+  timelineClips,
+  onTimelineApply,
+  onTimelineApplyAndRun,
 }: {
   node: FreeNode
   selected: boolean
@@ -220,6 +229,10 @@ export function FreeNodeCard({
   onPreview?: () => void
   /** Persist a custom node title (e.g. role / card name). */
   onRename: (title: string) => void
+  /** Wired upstream clips for timeline nodes (always rendered inline). */
+  timelineClips?: TimelineEditorClip[]
+  onTimelineApply?: (config: FreeNodeOperationConfig) => void
+  onTimelineApplyAndRun?: (config: FreeNodeOperationConfig) => void
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
   const [videoMetadata, setVideoMetadata] = useState<{
@@ -263,7 +276,9 @@ export function FreeNodeCard({
       <Bot className="size-3" />
     )
   const isTask = node.kind === "task"
+  const isTimeline = node.kind === "timeline"
   const isAsset = isMediaAssetNode(node.kind)
+  const cardWidth = freeNodeWidth(node.kind)
   const actualVideoDuration =
     videoMetadata && videoMetadata.src === node.previewUrl
       ? videoMetadata.duration
@@ -288,11 +303,14 @@ export function FreeNodeCard({
       aria-label={
         isAsset
           ? `${node.title}素材节点，可连接到下游`
-          : `${node.title}节点，按 Enter 打开配置`
+          : isTimeline
+            ? `${node.title}节点，可直接裁剪`
+            : `${node.title}节点，按 Enter 打开配置`
       }
       className={cn(
         "group/node glass-node absolute flex flex-col overflow-visible rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55",
-        !isTask && "aspect-[3/4]",
+        !isTask && !isTimeline && "aspect-[3/4]",
+        isTimeline && "min-h-0",
         selected
           ? "border border-primary/50 ring-2 ring-primary/35 z-10"
           : "border border-white/10 hover:border-white/20",
@@ -304,7 +322,7 @@ export function FreeNodeCard({
         wireHighlight === "invalid" &&
           "z-20 border-destructive/70 ring-2 ring-destructive/40",
       )}
-      style={{ left: node.x, top: node.y, width: FREE_NODE_W }}
+      style={{ left: node.x, top: node.y, width: cardWidth }}
       onClick={(e) => {
         e.stopPropagation()
         onSelect()
@@ -409,9 +427,49 @@ export function FreeNodeCard({
         </button>
       </div>
 
-      {/* Body — media result / task status / placeholder */}
-      <div className="min-h-0 flex-1 px-1.5 pb-1.5 pt-0.5">
-        {isTask && !node.previewUrl ? (
+      {/* Body — media result / task status / placeholder / inline timeline editor */}
+      <div
+        className={cn(
+          "min-h-0 flex-1 pt-0.5",
+          isTimeline ? "px-2 pb-2" : "px-1.5 pb-1.5",
+        )}
+      >
+        {isTimeline ? (
+          <div
+            className="relative"
+            onPointerDown={(e) => {
+              // Keep trim/playhead interactions off the canvas marquee / pan path.
+              e.stopPropagation()
+              onSelect()
+            }}
+            onClick={(e) => {
+              e.stopPropagation()
+              onSelect()
+            }}
+          >
+            {node.status === "running" && (
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/55 backdrop-blur-[2px]">
+                <DotMatrixLoader size={5} className="text-[color:var(--warning)]" />
+                <span className="text-[11px] text-white/90">
+                  {emptyState.running}
+                </span>
+              </div>
+            )}
+            {node.status === "failed" && node.message && (
+              <p className="mb-2 rounded-md border border-destructive/35 bg-destructive/10 px-2 py-1 text-[10px] text-destructive">
+                {node.message}
+              </p>
+            )}
+            <CanvasTimelineEditor
+              clips={timelineClips || []}
+              operationConfig={node.operationConfig}
+              onApply={(operationConfig) => onTimelineApply?.(operationConfig)}
+              onApplyAndRun={(operationConfig) =>
+                onTimelineApplyAndRun?.(operationConfig)
+              }
+            />
+          </div>
+        ) : isTask && !node.previewUrl ? (
           /* Agent task node without media: status message body */
           <div
             className={cn(

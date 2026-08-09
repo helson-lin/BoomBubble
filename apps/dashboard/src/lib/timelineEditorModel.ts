@@ -3,6 +3,74 @@ export function mediaDuration(media: Pick<HTMLMediaElement, "duration"> | null) 
   return Number.isFinite(duration) && Number(duration) > 0 ? Number(duration) : null;
 }
 
+/** Upstream video-like node fields used to build timeline editor clips. */
+export type TimelineUpstreamSource = {
+  id: string;
+  kind: string;
+  title: string;
+  durationSec?: number;
+  previewUrl?: string | null;
+  remoteUrl?: string | null;
+  outputUri?: string | null;
+  variants?: Array<{
+    id: string;
+    previewUrl?: string | null;
+    remoteUrl?: string | null;
+    outputUri?: string | null;
+  }>;
+  selectedVariantId?: string | null;
+};
+
+export type TimelineEditorClipModel = {
+  id: string;
+  title: string;
+  url: string | null;
+  durationSec?: number;
+};
+
+const TIMELINE_SOURCE_KINDS = new Set([
+  "video_asset",
+  "gen_video",
+  "timeline",
+]);
+
+/**
+ * Build ordered timeline clips from wired upstream video nodes.
+ * Honors clip_order when present; drops non-video kinds.
+ */
+export function buildTimelineEditorClips(
+  upstream: TimelineUpstreamSource[],
+  clipOrder: string[] | undefined,
+  mediaUriUrl: (uri: string) => string,
+): TimelineEditorClipModel[] {
+  const videos = upstream.filter((item) => TIMELINE_SOURCE_KINDS.has(item.kind));
+  const ordered = [
+    ...(clipOrder || [])
+      .map((id) => videos.find((item) => item.id === id))
+      .filter((item): item is TimelineUpstreamSource => Boolean(item)),
+    ...videos.filter((item) => !(clipOrder || []).includes(item.id)),
+  ];
+  return ordered.map((item) => {
+    const selectedVariant = item.variants?.find(
+      (variant) => variant.id === item.selectedVariantId,
+    );
+    return {
+      id: item.id,
+      title: item.title,
+      durationSec: item.durationSec,
+      url:
+        selectedVariant?.previewUrl ||
+        selectedVariant?.remoteUrl ||
+        (selectedVariant?.outputUri
+          ? mediaUriUrl(selectedVariant.outputUri)
+          : null) ||
+        item.previewUrl ||
+        item.remoteUrl ||
+        (item.outputUri ? mediaUriUrl(item.outputUri) : null),
+    };
+  });
+}
+
 export function reorderTimelineClips(
   order: string[],
   draggedId: string,

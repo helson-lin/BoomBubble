@@ -655,7 +655,11 @@ export function CanvasTimelineEditor({
 
   if (!orderedClips.length) {
     return (
-      <div className="flex h-28 flex-col items-center justify-center gap-2 rounded-2xl bg-[oklch(0.12_0.01_280/0.96)] px-4 text-[11px] text-muted-foreground ring-1 ring-white/10">
+      <div
+        role="region"
+        aria-label="画布视频剪辑台"
+        className="flex h-28 flex-col items-center justify-center gap-2 rounded-2xl bg-[oklch(0.12_0.01_280/0.96)] px-4 text-[11px] text-muted-foreground ring-1 ring-white/10"
+      >
         <Film className="size-5 text-primary/70" aria-hidden />
         <p className="text-center leading-relaxed">
           {clips.length

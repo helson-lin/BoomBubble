@@ -83,9 +83,11 @@ test("timeline node exposes an inline trim track and persists edits", async ({ p
   })
 
   const timelineNode = page.getByRole("group", {
-    name: "时间线成片节点，按 Enter 打开配置",
+    name: "时间线成片节点，可直接裁剪",
   })
-  await timelineNode.press("Enter")
+  await expect(timelineNode).toBeVisible()
+  // Editor stays embedded on the node — re-select and continue trimming.
+  await timelineNode.click()
   const existingEditor = page.getByRole("region", { name: "画布视频剪辑台" })
   const existingTrimStart = existingEditor.getByRole("slider", {
     name: "调整片段入点",
@@ -108,8 +110,9 @@ test("timeline node exposes an inline trim track and persists edits", async ({ p
     [secondTimeline.operationConfig.clip_order[0]]: { trim_start_sec: 0.2 },
   })
 
+  // Deselect then reselect — trim state remains on the inline editor.
   await page.keyboard.press("Escape")
-  await timelineNode.press("Enter")
+  await timelineNode.click()
   await expect(
     page.getByRole("slider", { name: "调整片段入点" }),
   ).toHaveAttribute("aria-valuenow", "0.2")

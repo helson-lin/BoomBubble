@@ -168,14 +168,23 @@ export function cameraSummary(camera?: CameraControl): string {
 /** Rendered FreeNodeCard dimensions; ports sit at each side's vertical center. */
 export const FREE_NODE_W = 208
 export const FREE_NODE_H = 277
+/** Timeline/edit nodes are wide filmstrip editors embedded on the canvas. */
+export const FREE_TIMELINE_NODE_W = 720
+
+export function freeNodeWidth(
+  kind: FreeNodeKind | string | undefined | null,
+): number {
+  return kind === "timeline" ? FREE_TIMELINE_NODE_W : FREE_NODE_W
+}
 
 export function freeNodePortPosition(
-  node: Pick<FreeNode, "x" | "y">,
+  node: Pick<FreeNode, "x" | "y"> & { kind?: FreeNodeKind | string },
   measuredHeight: number | undefined,
   side: "in" | "out",
 ) {
+  const width = freeNodeWidth(node.kind)
   return {
-    x: node.x + (side === "out" ? FREE_NODE_W : 0),
+    x: node.x + (side === "out" ? width : 0),
     y: node.y + (measuredHeight ?? FREE_NODE_H) / 2,
   }
 }
@@ -310,12 +319,14 @@ export function createContextNode(
   edges: FreeEdge[],
   defaults?: FreeNodeDefaults,
 ): { node: FreeNode; edge: FreeEdge | null } {
-  const x = source.x + FREE_NODE_W + 72
+  const sourceW = freeNodeWidth(source.kind)
+  const nodeW = freeNodeWidth(kind)
+  const x = source.x + sourceW + 72
   let y = source.y
   while (
     nodes.some(
       (item) =>
-        Math.abs(item.x - x) < FREE_NODE_W + 24 &&
+        Math.abs(item.x - x) < Math.max(nodeW, freeNodeWidth(item.kind)) + 24 &&
         Math.abs(item.y - y) < FREE_NODE_H + 24,
     )
   ) {
@@ -515,7 +526,7 @@ export function freeCanvasSize(graph: FreeGraph) {
   let maxX = 720
   let maxY = 480
   for (const n of graph.nodes) {
-    maxX = Math.max(maxX, n.x + FREE_NODE_W + 100)
+    maxX = Math.max(maxX, n.x + freeNodeWidth(n.kind) + 100)
     maxY = Math.max(maxY, n.y + FREE_NODE_H + 140)
   }
   return { width: maxX, height: maxY }

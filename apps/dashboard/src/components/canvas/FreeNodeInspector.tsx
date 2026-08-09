@@ -14,10 +14,6 @@ import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader";
 import { AutoTextarea } from "@/components/ui/auto-textarea";
 import { Button } from "@/components/ui/button";
 import {
-  CanvasTimelineEditor,
-  type TimelineEditorClip,
-} from "@/components/canvas/CanvasTimelineEditor";
-import {
   ReferenceStack,
   type ReferenceStackItem,
 } from "@/components/ui/reference-stack";
@@ -153,7 +149,6 @@ export function FreeNodeInspector({
   ugcTemplates = [],
   ugcSlots,
   upstreamReferences = [],
-  upstreamNodes = [],
   x,
   y,
   width = 520,
@@ -175,20 +170,6 @@ export function FreeNodeInspector({
   ugcTemplates?: TemplateItem[];
   ugcSlots?: UgcPresetSlots;
   upstreamReferences?: FreeNodeReference[];
-  upstreamNodes?: Array<
-    Pick<
-      FreeNode,
-      | "id"
-      | "kind"
-      | "title"
-      | "durationSec"
-      | "previewUrl"
-      | "remoteUrl"
-      | "outputUri"
-      | "variants"
-      | "selectedVariantId"
-    >
-  >;
   x: number;
   y: number;
   width?: number;
@@ -416,38 +397,6 @@ export function FreeNodeInspector({
     referenceCount < maxReferences &&
     !referenceUploading;
   const [atPickerOpen, setAtPickerOpen] = useState(false);
-  const timelineVideos = upstreamNodes.filter((item) =>
-    ["video_asset", "gen_video", "timeline"].includes(item.kind),
-  );
-  const orderedTimelineVideos = [
-    ...(node.operationConfig?.clip_order || [])
-      .map((id) => timelineVideos.find((item) => item.id === id))
-      .filter((item): item is (typeof timelineVideos)[number] => Boolean(item)),
-    ...timelineVideos.filter(
-      (item) => !(node.operationConfig?.clip_order || []).includes(item.id),
-    ),
-  ];
-  const timelineEditorClips: TimelineEditorClip[] = orderedTimelineVideos.map(
-    (item) => {
-      const selectedVariant = item.variants?.find(
-        (variant) => variant.id === item.selectedVariantId,
-      );
-      return {
-        id: item.id,
-        title: item.title,
-        durationSec: item.durationSec,
-        url:
-          selectedVariant?.previewUrl ||
-          selectedVariant?.remoteUrl ||
-          (selectedVariant?.outputUri
-            ? mediaUriUrl(selectedVariant.outputUri)
-            : null) ||
-          item.previewUrl ||
-          item.remoteUrl ||
-          (item.outputUri ? mediaUriUrl(item.outputUri) : null),
-      };
-    },
-  );
 
   const imageResolutionOptions: SelectOption[] = [];
   {
@@ -787,18 +736,13 @@ export function FreeNodeInspector({
       onClick={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
       style={{ left: x, top: y, width }}
-      className={cn(
-        "glass-deep absolute rounded-lg border border-white/12 shadow-2xl shadow-black/40",
-        node.kind === "timeline" ? "z-[80]" : "z-40",
-      )}
+      className="glass-deep absolute z-40 rounded-lg border border-white/12 shadow-2xl shadow-black/40"
     >
-      {node.kind !== "timeline" && (
-        <div
-          style={{ left: anchorX ?? width / 2 }}
-          className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
-          aria-hidden
-        />
-      )}
+      <div
+        style={{ left: anchorX ?? width / 2 }}
+        className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
+        aria-hidden
+      />
 
       <fieldset
         disabled={node.locked}
@@ -855,38 +799,6 @@ export function FreeNodeInspector({
                 </div>
               </div>
             )}
-          </div>
-        )}
-        {node.kind === "timeline" && (
-          <div className="p-3 pt-2.5">
-            <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
-              <div className="min-w-0">
-                <p className="truncate text-[12px] font-semibold text-foreground">
-                  {node.title}
-                </p>
-                <p className="text-[10px] text-muted-foreground">
-                  {timelineEditorClips.length
-                    ? `${timelineEditorClips.length} 段素材 · 拖两端裁剪，点 ✓ 合成`
-                    : "连接上游视频后即可剪辑"}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭配置"
-                onClick={onClose}
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
-            <CanvasTimelineEditor
-              clips={timelineEditorClips}
-              operationConfig={node.operationConfig}
-              onApply={(operationConfig) => onChange({ operationConfig })}
-              onApplyAndRun={(operationConfig) =>
-                onRun(node.id, { operationConfig })
-              }
-            />
           </div>
         )}
         {supportsReferences && (
@@ -988,7 +900,7 @@ export function FreeNodeInspector({
               maxRows={7}
               className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
             />
-          ) : !isProcessingNode && node.kind !== "timeline" ? (
+          ) : !isProcessingNode ? (
             <div className="min-h-24 px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
               {node.kind === "bgm"
                   ? "连接一个音频节点，将其标记为背景音乐后接入时间线。"
@@ -1059,7 +971,7 @@ export function FreeNodeInspector({
         )}
       </div>
 
-      {node.kind !== "task" && node.kind !== "timeline" && (
+      {node.kind !== "task" && (
         <footer className="relative flex min-h-12 items-center gap-1.5 border-t border-white/6 px-2 py-1.5">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {(node.kind === "gen_image" || node.kind === "gen_video") && (

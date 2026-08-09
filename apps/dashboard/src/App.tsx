@@ -81,12 +81,14 @@ import {
   createImportedMediaNode,
   createKeyframeMediaNodes,
   freeNodePortPosition,
+  freeNodeWidth,
   isMediaAssetNode,
   type FreeEdge,
   type FreeGraph,
   type FreeNode,
   type FreeNodeKind,
 } from "@/lib/freeCanvas";
+import { buildTimelineEditorClips } from "@/lib/timelineEditorModel";
 import { normalizeFreeGraph } from "@/lib/canvasGraphHydration";
 import { preferredVideoParameters } from "@/lib/videoModelCapabilities";
 import { resolveCanvasPorts } from "@/lib/canvasPorts";
@@ -991,7 +993,7 @@ function DashboardShell() {
       kind: node.kind === "task" ? "task" : node.kind,
       x: node.x,
       y: node.y,
-      width: FREE_NODE_W,
+      width: freeNodeWidth(node.kind),
       height: nodeHeights[node.id] ?? FREE_NODE_H,
       selected: selectedFreeNode === node.id,
       status: node.status || "idle",
@@ -1460,7 +1462,14 @@ function DashboardShell() {
       if (over(pos.x, pos.y, sz.w, sz.h)) hit.push(n.id);
     }
     for (const n of freeNodes) {
-      if (over(n.x, n.y, FREE_NODE_W, nodeHeights[n.id] ?? FREE_NODE_H))
+      if (
+        over(
+          n.x,
+          n.y,
+          freeNodeWidth(n.kind),
+          nodeHeights[n.id] ?? FREE_NODE_H,
+        )
+      )
         hit.push(n.id);
     }
     return hit;
@@ -4328,6 +4337,34 @@ function DashboardShell() {
                   prev[node.id] === h ? prev : { ...prev, [node.id]: h },
                 )
               }
+              timelineClips={
+                node.kind === "timeline"
+                  ? buildTimelineEditorClips(
+                      freeEdges
+                        .filter((edge) => edge.to === node.id)
+                        .map((edge) =>
+                          freeNodes.find((item) => item.id === edge.from),
+                        )
+                        .filter((item): item is FreeNode => Boolean(item)),
+                      node.operationConfig?.clip_order,
+                      mediaUriUrl,
+                    )
+                  : undefined
+              }
+              onTimelineApply={
+                node.kind === "timeline"
+                  ? (operationConfig) =>
+                      updateFreeNode(node.id, { operationConfig })
+                  : undefined
+              }
+              onTimelineApplyAndRun={
+                node.kind === "timeline"
+                  ? (operationConfig) => {
+                      updateFreeNode(node.id, { operationConfig });
+                      void enqueueCanvasRun([node.id], true, "selected");
+                    }
+                  : undefined
+              }
               onPreview={
                 node.previewUrl
                   ? () =>
@@ -4397,20 +4434,24 @@ function DashboardShell() {
                 key={`p0-state-${node.id}`}
                 aria-label={node.locked ? "节点已锁定" : "已复用缓存结果"}
                 className="pointer-events-none absolute z-20 flex items-center gap-1 rounded-full border border-white/12 bg-[oklch(0.13_0.012_280/0.92)] px-1.5 py-0.5 text-[8px] font-medium text-primary shadow-lg backdrop-blur"
-                style={{ left: node.x + FREE_NODE_W - 46, top: node.y - 8 }}
+                style={{
+                  left: node.x + freeNodeWidth(node.kind) - 46,
+                  top: node.y - 8,
+                }}
               >
                 {node.locked && <Lock className="size-2.5" />}
                 {node.locked ? "已锁" : "缓存"}
               </div>
             ))}
-          {/* Free-node config inspector — anchored under the selected card */}
+          {/* Free-node config inspector — anchored under the selected card.
+              Timeline nodes edit inline on the card; no floating panel. */}
           {selectedFreeNode &&
             (() => {
               const node = freeNodes.find((n) => n.id === selectedFreeNode);
               if (!node) return null;
               if (isMediaAssetNode(node.kind)) return null;
-              const preferredPanelW =
-                node.kind === "text" ? 420 : node.kind === "timeline" ? 680 : 520;
+              if (node.kind === "timeline") return null;
+              const preferredPanelW = node.kind === "text" ? 420 : 520;
               const attachedReferences = new Set(node.referenceUris || []);
               const projectReferences: FreeNodeReference[] =
                 node.kind === "gen_image" || node.kind === "gen_video"
@@ -4454,43 +4495,15 @@ function DashboardShell() {
                 ...projectReferences,
                 ...wiredReferences,
               ];
-              const upstreamNodes = freeEdges
-                .filter((edge) => edge.to === node.id)
-                .map((edge) => freeNodes.find((item) => item.id === edge.from))
-                .filter((item): item is FreeNode => Boolean(item))
-                .map((item) => ({
-                  id: item.id,
-                  kind: item.kind,
-                  title: item.title,
-                  durationSec: item.durationSec,
-                  previewUrl: item.previewUrl,
-                  remoteUrl: item.remoteUrl,
-                  outputUri: item.outputUri,
-                  variants: item.variants,
-                  selectedVariantId: item.selectedVariantId,
-                }));
-              const nodeCenterX = node.x + FREE_NODE_W / 2;
+              const nodeCenterX = node.x + freeNodeWidth(node.kind) / 2;
               const viewportWidth =
                 viewportRef.current?.clientWidth ?? window.innerWidth;
               const margin = 12 / zoom;
               const visibleLeft = -pan.x / zoom + margin;
               const visibleRight = (viewportWidth - pan.x) / zoom - margin;
-              const panelW =
-                node.kind === "timeline"
-                  ? Math.min(
-                      preferredPanelW,
-                      Math.max(1, visibleRight - visibleLeft),
-                    )
-                  : preferredPanelW;
-              const timelineVisibleRight =
-                node.kind === "timeline"
-                  ? Math.max(visibleLeft + panelW, visibleRight - 460 / zoom)
-                  : visibleRight;
-              const desiredPx =
-                node.kind === "timeline"
-                  ? visibleLeft + (timelineVisibleRight - visibleLeft - panelW) / 2
-                  : nodeCenterX - panelW / 2;
-              const maxPx = timelineVisibleRight - panelW;
+              const panelW = preferredPanelW;
+              const desiredPx = nodeCenterX - panelW / 2;
+              const maxPx = visibleRight - panelW;
               const px =
                 maxPx >= visibleLeft
                   ? Math.min(maxPx, Math.max(visibleLeft, desiredPx))
@@ -4499,11 +4512,7 @@ function DashboardShell() {
                 panelW - 16,
                 Math.max(16, nodeCenterX - px),
               );
-              const visibleTop = -pan.y / zoom + 56 / zoom;
-              const py =
-                node.kind === "timeline"
-                  ? visibleTop
-                  : node.y + (nodeHeights[node.id] ?? FREE_NODE_H) + 12;
+              const py = node.y + (nodeHeights[node.id] ?? FREE_NODE_H) + 12;
               return (
                 <FreeNodeInspector
                   node={node}
@@ -4531,7 +4540,6 @@ function DashboardShell() {
                   width={panelW}
                   anchorX={anchorX}
                   upstreamReferences={upstreamReferences}
-                  upstreamNodes={upstreamNodes}
                   onChange={(patch) => updateFreeNode(node.id, patch)}
                   onAddReferences={async (files) => {
                     const result = await uploadProductImages(files);
