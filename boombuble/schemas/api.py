@@ -90,6 +90,33 @@ class AgentSessionDetailResponse(BaseModel):
     messages: list[AgentSessionMessage]
 
 
+class AgentRunUsage(BaseModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class AgentRunStatusResponse(BaseModel):
+    """Current or last Agent turn occupancy for a project job."""
+
+    active: bool
+    run_id: str | None = None
+    status: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    provider: str | None = None
+    model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    failure_stage: str | None = None
+    error_message: str | None = None
+
+
+class AgentRunReleaseResponse(BaseModel):
+    released: int
+    run_ids: list[str] = Field(default_factory=list)
+    message: str
+
+
 class CreateVideoJobResponse(BaseModel):
     project_id: str
     job_id: str

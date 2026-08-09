@@ -58,6 +58,8 @@ from boombuble.provider_config import (
 )
 from boombuble.schemas.api import (
     AgentMessageRequest,
+    AgentRunReleaseResponse,
+    AgentRunStatusResponse,
     AgentSessionDetailResponse,
     AgentSessionListResponse,
     AgentSessionMessage,
@@ -689,6 +691,142 @@ async def get_agent_session(
     )
 
 
+def _agent_run_status_payload(run: AgentRun | None, *, active: bool) -> AgentRunStatusResponse:
+    if run is None:
+        return AgentRunStatusResponse(active=False)
+    return AgentRunStatusResponse(
+        active=active,
+        run_id=str(run.id),
+        status=run.status,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        provider=run.provider,
+        model=run.model,
+        input_tokens=run.input_tokens,
+        output_tokens=run.output_tokens,
+        failure_stage=getattr(run, "failure_stage", None),
+        error_message=run.error_message,
+    )
+
+
+@router.get(
+    "/{job_id}/agent-run",
+    response_model=AgentRunStatusResponse,
+)
+async def get_agent_run_status(
+    job_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> AgentRunStatusResponse:
+    """Return the live Agent turn if any, else the latest finished turn."""
+
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(session, jid, user, with_details=False)
+    running = await session.scalar(
+        select(AgentRun)
+        .where(
+            AgentRun.project_id == job.project_id,
+            AgentRun.status == "running",
+        )
+        .order_by(AgentRun.started_at.desc())
+        .limit(1)
+    )
+    if running is not None:
+        return _agent_run_status_payload(running, active=True)
+    latest = await session.scalar(
+        select(AgentRun)
+        .where(AgentRun.project_id == job.project_id)
+        .order_by(AgentRun.started_at.desc())
+        .limit(1)
+    )
+    return _agent_run_status_payload(latest, active=False)
+
+
+@router.post(
+    "/{job_id}/agent-run/release",
+    response_model=AgentRunReleaseResponse,
+)
+async def release_agent_run(
+    job_id: str,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> AgentRunReleaseResponse:
+    """Force-release stuck running Agent turns for this project.
+
+    Use when the UI shows no live stream but the project still reports an
+    occupied Agent slot (disconnected SSE / crashed tab).
+    """
+
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(session, jid, user, write=True, with_details=False)
+    await session.execute(
+        select(Project.id).where(Project.id == job.project_id).with_for_update()
+    )
+    running_runs = list(
+        (
+            await session.scalars(
+                select(AgentRun)
+                .where(
+                    AgentRun.project_id == job.project_id,
+                    AgentRun.status == "running",
+                )
+                .with_for_update()
+            )
+        ).all()
+    )
+    finished_at = datetime.now(UTC)
+    released_ids: list[str] = []
+    for run in running_runs:
+        run.status = "cancelled"
+        run.error_message = "用户手动释放卡住的 Agent 轮次"
+        run.failure_stage = run.failure_stage or "release.manual"
+        run.finished_at = finished_at
+        released_ids.append(str(run.id))
+        if run.message_id is not None:
+            await session.execute(
+                update(Message)
+                .where(
+                    Message.id == run.message_id,
+                    Message.status.in_(["streaming", "pending"]),
+                )
+                .values(
+                    status="cancelled",
+                    completed_at=finished_at,
+                    content="已手动释放卡住的 Agent 轮次",
+                )
+            )
+        # Also cancel the paired assistant streaming message if present.
+        if run.conversation_id is not None:
+            await session.execute(
+                update(Message)
+                .where(
+                    Message.conversation_id == run.conversation_id,
+                    Message.role == "assistant",
+                    Message.status.in_(["streaming", "pending"]),
+                )
+                .values(status="cancelled", completed_at=finished_at)
+            )
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.id == run.conversation_id)
+                .values(updated_at=finished_at)
+            )
+    if str(job.status) == JobStatus.PLANNING.value:
+        job.status = JobStatus.READY.value
+        job.error_message = None
+    await session.commit()
+    count = len(released_ids)
+    return AgentRunReleaseResponse(
+        released=count,
+        run_ids=released_ids,
+        message=(
+            f"已释放 {count} 个卡住的 Agent 轮次。"
+            if count
+            else "当前没有占用中的 Agent 轮次。"
+        ),
+    )
+
+
 @router.post("/{job_id}/agent-stream")
 async def stream_agent_message(
     job_id: str,
@@ -780,6 +918,9 @@ async def stream_agent_message(
         final_message = ""
         question_options: list[str] = []
         final_status = ""
+        run_input_tokens = 0
+        run_output_tokens = 0
+        run_failure_stage: str | None = None
         settings = get_settings()
         # The project row lock closes the race between checking for a live run
         # and inserting the next one; stale runs expire after a bounded lease.
@@ -978,6 +1119,21 @@ async def stream_agent_message(
                     artifact_ids.append(str(row.id))
                 if artifact_ids:
                     event["artifact_ids"] = artifact_ids
+                usage = event.get("usage")
+                if isinstance(usage, dict):
+                    try:
+                        run_input_tokens = max(
+                            run_input_tokens,
+                            int(usage.get("input_tokens") or 0),
+                        )
+                        run_output_tokens = max(
+                            run_output_tokens,
+                            int(usage.get("output_tokens") or 0),
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                if event.get("failure_stage"):
+                    run_failure_stage = str(event.get("failure_stage"))
                 if event.get("type") in {"trace", "tool.call", "tool.result"}:
                     trace.append(event)
                     session.add(
@@ -985,9 +1141,13 @@ async def stream_agent_message(
                             agent_run_id=agent_run_id,
                             event_type=str(event.get("type")),
                             tool_name=(
-                                str(event.get("tool") or event.get("tool_name") or "") or None
+                                str(event.get("tool") or event.get("tool_name") or event.get("name") or "")
+                                or None
                             ),
-                            input_json=event.get("input") or event.get("args") or {},
+                            input_json=event.get("input")
+                            or event.get("args")
+                            or event.get("arguments")
+                            or {},
                             output_json=event.get("output") or event.get("result") or {},
                             sequence=len(trace) - 1,
                         )
@@ -1004,6 +1164,11 @@ async def stream_agent_message(
                     question_options = [str(item) for item in event.get("options") or []]
                 elif event.get("type") == "done":
                     final_status = str(event.get("status") or "")
+                elif event.get("type") == "error":
+                    if not final_message:
+                        final_message = str(event.get("message") or "")
+                    if event.get("failure_stage"):
+                        run_failure_stage = str(event.get("failure_stage"))
                 yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
                 # A zero-length yield lets ASGI drain but is still commonly
                 # coalesced into one network read. Briefly pace visible text
@@ -1016,12 +1181,15 @@ async def stream_agent_message(
 
             completed_at = datetime.now(UTC)
             history.append({"role": "assistant", "content": final_message})
+            message_status = (
+                "failed" if final_status == "failed" else "completed"
+            )
             await session.execute(
                 update(Message)
                 .where(Message.id == assistant_message_id)
                 .values(
                     content=final_message,
-                    status="completed",
+                    status=message_status,
                     completed_at=completed_at,
                 )
             )
@@ -1030,10 +1198,26 @@ async def stream_agent_message(
                 .where(Conversation.id == conversation_id)
                 .values(updated_at=completed_at)
             )
+            run_status = (
+                "failed"
+                if final_status == "failed"
+                else "success"
+            )
             await session.execute(
                 update(AgentRun)
                 .where(AgentRun.id == agent_run_id)
-                .values(status="success", finished_at=datetime.now(UTC))
+                .values(
+                    status=run_status,
+                    finished_at=datetime.now(UTC),
+                    input_tokens=run_input_tokens or None,
+                    output_tokens=run_output_tokens or None,
+                    failure_stage=run_failure_stage,
+                    error_message=(
+                        final_message
+                        if run_status == "failed" and final_message
+                        else None
+                    ),
+                )
             )
 
             def finish_turn(current: dict[str, Any]) -> dict[str, Any]:
@@ -1055,6 +1239,11 @@ async def stream_agent_message(
                     "agent_trace": trace[-40:],
                     "agent_limit_reached": final_status == "limit",
                     "agent_continuation": False,
+                    "agent_usage": {
+                        "input_tokens": run_input_tokens,
+                        "output_tokens": run_output_tokens,
+                    },
+                    "agent_failure_stage": run_failure_stage,
                 }
 
             await CanvasService(session).merge_job_meta(
@@ -1084,7 +1273,10 @@ async def stream_agent_message(
                 .values(
                     status="cancelled",
                     error_message="用户已停止本轮 Agent",
+                    failure_stage=run_failure_stage or "cancel.user",
                     finished_at=cancelled_at,
+                    input_tokens=run_input_tokens or None,
+                    output_tokens=run_output_tokens or None,
                 )
             )
             await session.commit()
@@ -1096,6 +1288,10 @@ async def stream_agent_message(
                     "agent_questions": [],
                     "agent_question_options": [],
                     "agent_continuation": False,
+                    "agent_usage": {
+                        "input_tokens": run_input_tokens,
+                        "output_tokens": run_output_tokens,
+                    },
                 }
 
             await CanvasService(session).merge_job_meta(
@@ -1134,12 +1330,23 @@ async def stream_agent_message(
                 .values(
                     status="failed",
                     error_message=safe_error,
+                    failure_stage=run_failure_stage or "runtime.error",
                     finished_at=datetime.now(UTC),
+                    input_tokens=run_input_tokens or None,
+                    output_tokens=run_output_tokens or None,
                 )
             )
             await session.commit()
             slot_closed = True
-            error_event = {"type": "error", "message": safe_error}
+            error_event = {
+                "type": "error",
+                "message": safe_error,
+                "failure_stage": run_failure_stage or "runtime.error",
+                "usage": {
+                    "input_tokens": run_input_tokens,
+                    "output_tokens": run_output_tokens,
+                },
+            }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
         finally:
             if not slot_closed:

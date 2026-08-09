@@ -108,6 +108,11 @@ export interface CreateJobPayload {
   work_mode?: "agent" | "pipeline" | "free"
 }
 
+export type AgentStreamUsage = {
+  input_tokens?: number
+  output_tokens?: number
+}
+
 export type AgentStreamEvent = {
   type:
     | "session"
@@ -134,6 +139,29 @@ export type AgentStreamEvent = {
   output?: Record<string, unknown>
   artifact_ids?: string[]
   session_id?: string
+  code?: string
+  failure_stage?: string
+  usage?: AgentStreamUsage
+}
+
+export type AgentRunStatus = {
+  active: boolean
+  run_id?: string | null
+  status?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  provider?: string | null
+  model?: string | null
+  input_tokens?: number | null
+  output_tokens?: number | null
+  failure_stage?: string | null
+  error_message?: string | null
+}
+
+export type AgentRunReleaseResult = {
+  released: number
+  run_ids: string[]
+  message: string
 }
 
 export interface AgentSessionSummary {
@@ -531,6 +559,17 @@ export function createAgentSession(jobId: string) {
 export function getAgentSession(jobId: string, sessionId: string) {
   return request<AgentSessionDetailResponse>(
     `/api/v1/video-jobs/${jobId}/agent-sessions/${sessionId}`,
+  )
+}
+
+export function getAgentRunStatus(jobId: string) {
+  return request<AgentRunStatus>(`/api/v1/video-jobs/${jobId}/agent-run`)
+}
+
+export function releaseAgentRun(jobId: string) {
+  return request<AgentRunReleaseResult>(
+    `/api/v1/video-jobs/${jobId}/agent-run/release`,
+    { method: "POST" },
   )
 }
 

@@ -202,7 +202,9 @@ async def test_attachment_without_explicit_goal_asks_before_canvas_mutation(monk
         "message": "我已收到《第一集剧本.md》。你希望我先怎么处理？",
         "options": ["先分析剧本", "生成角色图", "生成场景/分镜图", "制作视频"],
     } in events
-    assert events[-1] == {"type": "done", "status": "waiting"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "waiting"
+    assert "usage" in events[-1]
     assert not any(event.get("type") == "tool.call" for event in events)
     chat.assert_not_awaited()
 
@@ -236,7 +238,9 @@ async def test_explicit_attachment_creation_goal_reaches_agent(monkeypatch):
 
     events = [event async for event in runtime.run()]
 
-    assert events[-1] == {"type": "done", "status": "complete"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "complete"
+    assert "usage" in events[-1]
     assert payloads[0]["current_attachment_intent"] == "creation"
     assert payloads[0]["tool_contracts"]["canvas_add_node"]["required"] == ["kind"]
     assert payloads[0]["tool_contracts"]["canvas_query"]["additional_properties"] is False
@@ -267,7 +271,9 @@ async def test_script_image_request_confirms_relevant_visual_scope(monkeypatch):
         ),
         "options": ["角色设定图", "场景图", "逐镜头分镜图", "先分析剧本"],
     } in events
-    assert events[-1] == {"type": "done", "status": "waiting"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "waiting"
+    assert "usage" in events[-1]
     chat.assert_not_awaited()
 
 
@@ -443,13 +449,16 @@ async def test_react_runtime_heartbeats_then_times_out_stalled_model(monkeypatch
         step_timeout_sec=0.04,
         heartbeat_interval_sec=0.01,
     )
-    events = []
-
-    with pytest.raises(RuntimeError, match="Agent 模型响应超时"):
-        async for event in runtime.run():
-            events.append(event)
+    events = [event async for event in runtime.run()]
 
     assert any(event.get("type") == "heartbeat" for event in events)
+    error = next(event for event in events if event.get("type") == "error")
+    assert "超时" in str(error.get("message") or "")
+    assert error.get("failure_stage") == "decide.timeout"
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "failed"
+    assert events[-1].get("failure_stage") == "decide.timeout"
+    assert "usage" in events[-1]
     assert cancelled.is_set()
 
 
@@ -542,7 +551,9 @@ async def test_react_runtime_exposes_limit_and_continuation_context(monkeypatch)
 
     limited_events = [event async for event in first_runtime.run()]
 
-    assert limited_events[-1] == {"type": "done", "status": "limit"}
+    assert limited_events[-1]["type"] == "done"
+    assert limited_events[-1]["status"] == "limit"
+    assert "usage" in limited_events[-1]
     assert {
         "type": "question",
         "message": "本轮行动次数已用完，是否继续执行剩余步骤？",
@@ -584,7 +595,9 @@ async def test_react_runtime_exposes_limit_and_continuation_context(monkeypatch)
 
     continuation_events = [event async for event in continuation_runtime.run()]
 
-    assert continuation_events[-1] == {"type": "done", "status": "complete"}
+    assert continuation_events[-1]["type"] == "done"
+    assert continuation_events[-1]["status"] == "complete"
+    assert "usage" in continuation_events[-1]
     assert captured_payloads[0]["continuation"] is True
     assert captured_payloads[0]["previous_trace"] == [
         {"type": "tool.result", "name": "canvas_query", "status": "success"}
@@ -632,7 +645,9 @@ async def test_react_runtime_sends_completed_nodes_to_next_decision(monkeypatch)
 
     events = [event async for event in runtime.run()]
 
-    assert events[-1] == {"type": "done", "status": "complete"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "complete"
+    assert "usage" in events[-1]
     assert payloads[0]["completed_nodes"] == [
         {
             "node_id": node_id,
@@ -683,7 +698,9 @@ async def test_react_runtime_deduplicates_unchanged_canvas_queries_without_compl
 
     events = [event async for event in runtime.run()]
 
-    assert events[-1] == {"type": "done", "status": "limit"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "limit"
+    assert "usage" in events[-1]
     assert any(event.get("status") == "skipped" for event in events)
     assert not any("停止重复查询" in str(event.get("message") or "") for event in events)
     assert any(
@@ -728,7 +745,9 @@ async def test_repeated_query_does_not_stop_when_nodes_are_unfinished(monkeypatc
 
     events = [event async for event in runtime.run()]
 
-    assert events[-1] == {"type": "done", "status": "limit"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "limit"
+    assert "usage" in events[-1]
     assert not any("停止重复查询" in str(event.get("message") or "") for event in events)
     query_results = [
         event
@@ -878,7 +897,9 @@ async def test_react_runtime_stops_repeated_mutations_without_progress(monkeypat
 
     events = [event async for event in runtime.run()]
 
-    assert events[-1] == {"type": "done", "status": "complete"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "complete"
+    assert "usage" in events[-1]
     assert sum(event.get("type") == "tool.call" for event in events) == 4
     assert any("没有带来新的画布变化" in str(event.get("message") or "") for event in events)
 
@@ -910,7 +931,9 @@ async def test_react_runtime_does_not_count_repeated_queries_as_loop(monkeypatch
 
     events = [event async for event in runtime.run()]
 
-    assert events[-1] == {"type": "done", "status": "limit"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "limit"
+    assert "usage" in events[-1]
     assert not any("没有带来新的画布变化" in str(event.get("message") or "") for event in events)
 
 
@@ -1420,5 +1443,7 @@ async def test_runtime_surfaces_server_approval_as_a_deterministic_question(monk
         "message": "预计费用约 ¥8.00，请确认后继续。",
         "options": ["确认并继续生成", "调整方案"],
     } in events
-    assert events[-1] == {"type": "done", "status": "waiting"}
+    assert events[-1]["type"] == "done"
+    assert events[-1]["status"] == "waiting"
+    assert "usage" in events[-1]
     assert chat.await_count == 1

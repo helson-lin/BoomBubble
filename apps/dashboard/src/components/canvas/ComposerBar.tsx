@@ -134,9 +134,7 @@ function applyAgentStreamEvent(
       label: event.label || event.name || "能力结果",
       status: event.status === "failed" ? "failed" : "success",
       text: event.summary || "调用完成",
-      details: event.output
-        ? JSON.stringify(event.output, null, 2)
-        : undefined,
+      details: event.output ? JSON.stringify(event.output, null, 2) : undefined,
     };
     if (existing < 0) return [...messages, trace];
     const next = [...messages];
@@ -229,11 +227,34 @@ function QuickChip({
   );
 }
 
+const FAILURE_STAGE_LABELS: Record<string, string> = {
+  "decide.timeout": "模型决策超时",
+  "decide.empty": "模型返回空内容",
+  "decide.parse": "模型输出解析失败",
+  "decide.http": "模型服务请求失败",
+  "decide.error": "模型决策失败",
+  "cancel.user": "用户停止",
+  "release.manual": "手动释放占用",
+  "runtime.error": "运行时错误",
+};
+
+function failureStageLabel(stage: string | null | undefined) {
+  if (!stage) return null;
+  if (FAILURE_STAGE_LABELS[stage]) return FAILURE_STAGE_LABELS[stage];
+  if (stage.startsWith("tool.")) return `工具失败 · ${stage.slice(5)}`;
+  return stage;
+}
+
 export function ComposerBar({
   form,
   onChange,
   onSend,
   onStop,
+  onReleaseStuckAgent,
+  agentSlotActive = false,
+  agentReleaseBusy = false,
+  agentUsage = null,
+  agentFailureStage = null,
   onUpload,
   busy,
   uploading,
@@ -262,6 +283,12 @@ export function ComposerBar({
   ) => void;
   onSend: (message: string) => void;
   onStop?: () => void;
+  /** Force-release server-side Agent occupancy when no local stream is active. */
+  onReleaseStuckAgent?: () => void;
+  agentSlotActive?: boolean;
+  agentReleaseBusy?: boolean;
+  agentUsage?: { input_tokens: number; output_tokens: number } | null;
+  agentFailureStage?: string | null;
   onUpload: (files: FileList) => void;
   busy: boolean;
   uploading: boolean;
@@ -382,9 +409,7 @@ export function ComposerBar({
     );
     if (pending.length === 0) return;
     lastStreamSequenceRef.current = pending.at(-1)?.sequence || 0;
-    setMessages((current) =>
-      pending.reduce(applyAgentStreamEvent, current),
-    );
+    setMessages((current) => pending.reduce(applyAgentStreamEvent, current));
   }, [streamEvents]);
 
   useEffect(() => {
@@ -588,7 +613,7 @@ export function ComposerBar({
           "pointer-events-none absolute z-30",
           expanded
             ? "inset-3"
-            : "h-[min(42rem,calc(100%-5rem))] w-[min(23rem,92vw)]",
+            : "h-[min(42rem,calc(100%-5rem))] w-[min(28rem,92vw)]",
           dragging && "z-40",
           !dragging &&
             !expanded &&
@@ -609,7 +634,7 @@ export function ComposerBar({
         <div
           className={cn(
             "glass-deep pointer-events-auto relative flex flex-col overflow-visible rounded-xl border border-white/15 shadow-2xl shadow-black/35",
-            expanded ? "h-full w-full" : "h-full w-[min(23rem,92vw)]",
+            expanded ? "h-full w-full" : "h-full w-[min(28rem,92vw)]",
           )}
         >
           {/* Drag the title area to move; releasing snaps to the nearest side. */}
@@ -1070,6 +1095,37 @@ export function ComposerBar({
                         <span className="ml-1 inline-block h-2 w-px animate-pulse bg-primary" />
                       )}
                     </span>
+                  )}
+                  {agentUsage &&
+                    (agentUsage.input_tokens > 0 ||
+                      agentUsage.output_tokens > 0) && (
+                      <span
+                        className="hidden max-w-36 truncate text-[10px] tabular-nums text-muted-foreground/65 sm:inline"
+                        title={`本轮 LLM token：输入 ${agentUsage.input_tokens} · 输出 ${agentUsage.output_tokens}`}
+                      >
+                        tokens {agentUsage.input_tokens}+
+                        {agentUsage.output_tokens}
+                      </span>
+                    )}
+                  {failureStageLabel(agentFailureStage) && (
+                    <span
+                      className="max-w-32 truncate text-[10px] text-warning"
+                      title={agentFailureStage || undefined}
+                    >
+                      {failureStageLabel(agentFailureStage)}
+                    </span>
+                  )}
+                  {!busy && agentSlotActive && onReleaseStuckAgent && (
+                    <button
+                      type="button"
+                      onClick={onReleaseStuckAgent}
+                      disabled={agentReleaseBusy}
+                      className="rounded-md px-1.5 py-0.5 text-[10px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
+                      title="释放服务端占用的 Agent 轮次（无进行中的对话时使用）"
+                      aria-label="释放卡住的 Agent"
+                    >
+                      {agentReleaseBusy ? "释放中…" : "释放卡住的 Agent"}
+                    </button>
                   )}
                 </div>
                 <Button

@@ -124,7 +124,28 @@ async def chat_structured[T: BaseModel](
         ChatMessage(role="user", content=user_content),
     ]
     last_error: Exception | None = None
-    meta: dict[str, Any] = {"provider": llm.provider, "attempts": []}
+    meta: dict[str, Any] = {
+        "provider": llm.provider,
+        "attempts": [],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0},
+    }
+
+    def _accumulate_usage(usage: dict[str, Any] | None) -> None:
+        if not isinstance(usage, dict):
+            return
+        bucket = meta["usage"]
+        for src, dst in (
+            ("prompt_tokens", "prompt_tokens"),
+            ("input_tokens", "prompt_tokens"),
+            ("completion_tokens", "completion_tokens"),
+            ("output_tokens", "completion_tokens"),
+        ):
+            if usage.get(src) is None:
+                continue
+            try:
+                bucket[dst] = int(bucket.get(dst) or 0) + max(0, int(usage[src]))
+            except (TypeError, ValueError):
+                continue
 
     for attempt in range(retries + 1):
         # Prefer json_object once; after gateway errors skip it (smaller request surface)
@@ -170,7 +191,10 @@ async def chat_structured[T: BaseModel](
                 continue
 
         meta["model"] = resp.model
-        meta["usage"] = resp.usage
+        _accumulate_usage(resp.usage if isinstance(resp.usage, dict) else None)
+        # Mirror OpenAI-style aliases for consumers.
+        meta["usage"]["input_tokens"] = meta["usage"]["prompt_tokens"]
+        meta["usage"]["output_tokens"] = meta["usage"]["completion_tokens"]
         content = resp.content or ""
         meta["attempts"].append(
             {

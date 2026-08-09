@@ -103,6 +103,46 @@ async def test_agent_run_slot_expires_idle_disconnected_turn():
     assert "无活动" in str(idle.error_message)
 
 
+def test_agent_run_status_payload_includes_usage_and_stage():
+    run = SimpleNamespace(
+        id=uuid.uuid4(),
+        status="failed",
+        started_at=datetime.now(UTC),
+        finished_at=datetime.now(UTC),
+        provider="deepseek",
+        model="deepseek-reasoner",
+        input_tokens=1200,
+        output_tokens=340,
+        failure_stage="decide.parse",
+        error_message="LLM structured output failed",
+    )
+    payload = routes_jobs._agent_run_status_payload(run, active=False)
+    assert payload.active is False
+    assert payload.input_tokens == 1200
+    assert payload.output_tokens == 340
+    assert payload.failure_stage == "decide.parse"
+    assert payload.provider == "deepseek"
+
+
+def test_react_agent_classifies_decide_failures():
+    from boombuble.agents.react_agent import ReactAgentRuntime
+
+    assert (
+        ReactAgentRuntime._classify_decide_failure(
+            RuntimeError("LLM structured output failed after retries: Expecting value")
+        )
+        == "decide.parse"
+    )
+    assert (
+        ReactAgentRuntime._classify_decide_failure(RuntimeError("Agent 模型响应超时"))
+        == "decide.timeout"
+    )
+    assert (
+        ReactAgentRuntime._classify_decide_failure(RuntimeError("empty model content"))
+        == "decide.empty"
+    )
+
+
 async def test_agent_session_cannot_cross_project_boundary():
     session = SimpleNamespace(scalar=AsyncMock(return_value=None))
 

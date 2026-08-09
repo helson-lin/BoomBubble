@@ -532,6 +532,61 @@ class ReactAgentRuntime:
         self.known_media_cost_cny = 0.0
         self.inspection_node_id: str | None = None
         self.attachment_intent = self._attachment_turn_intent()
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.failure_stage: str | None = None
+
+    def usage_payload(self) -> dict[str, int]:
+        return {
+            "input_tokens": int(self.input_tokens or 0),
+            "output_tokens": int(self.output_tokens or 0),
+        }
+
+    def _record_usage(self, meta: dict[str, Any] | None) -> None:
+        usage = (meta or {}).get("usage") if isinstance(meta, dict) else None
+        if not isinstance(usage, dict):
+            return
+        prompt = usage.get("prompt_tokens")
+        if prompt is None:
+            prompt = usage.get("input_tokens")
+        completion = usage.get("completion_tokens")
+        if completion is None:
+            completion = usage.get("output_tokens")
+        try:
+            self.input_tokens += max(0, int(prompt or 0))
+            self.output_tokens += max(0, int(completion or 0))
+        except (TypeError, ValueError):
+            return
+
+    @staticmethod
+    def _classify_decide_failure(exc: BaseException) -> str:
+        text = str(exc).lower()
+        if "超时" in text or "timeout" in text:
+            return "decide.timeout"
+        if "empty content" in text or "empty model" in text:
+            return "decide.empty"
+        if (
+            "json" in text
+            or "expecting value" in text
+            or "schema" in text
+            or "validation" in text
+            or "structured output" in text
+        ):
+            return "decide.parse"
+        if "http" in text or "network" in text or "transport" in text:
+            return "decide.http"
+        return "decide.error"
+
+    def _done_event(self, status: str, **extra: Any) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "type": "done",
+            "status": status,
+            "usage": self.usage_payload(),
+        }
+        if self.failure_stage:
+            payload["failure_stage"] = self.failure_stage
+        payload.update(extra)
+        return payload
 
     async def run(self) -> AsyncIterator[dict[str, Any]]:
         yield {
@@ -554,7 +609,7 @@ class ReactAgentRuntime:
                 "message": message,
                 "options": options,
             }
-            yield {"type": "done", "status": "waiting"}
+            yield self._done_event("waiting")
             return
         for step in range(1, self.max_steps + 1):
             completed_nodes = self._completed_nodes(self.job_meta.get("free_graph") or {})
@@ -605,6 +660,8 @@ class ReactAgentRuntime:
             )
             loop = asyncio.get_running_loop()
             deadline = loop.time() + self.step_timeout_sec
+            decision = None
+            decide_meta: dict[str, Any] = {}
             try:
                 while True:
                     remaining = deadline - loop.time()
@@ -613,7 +670,7 @@ class ReactAgentRuntime:
                             "Agent 模型响应超时，请检查当前模型配置后重试。"
                         )
                     try:
-                        decision, _meta = await asyncio.wait_for(
+                        decision, decide_meta = await asyncio.wait_for(
                             asyncio.shield(decision_task),
                             timeout=min(self.heartbeat_interval_sec, remaining),
                         )
@@ -629,15 +686,33 @@ class ReactAgentRuntime:
                             "status": "running",
                             "summary": "模型仍在生成回复…",
                         }
+            except Exception as exc:  # noqa: BLE001
+                self.failure_stage = self._classify_decide_failure(exc)
+                safe_error = sanitize_run_message(str(exc))
+                yield {
+                    "type": "error",
+                    "code": "agent_decide_failed",
+                    "message": safe_error,
+                    "failure_stage": self.failure_stage,
+                    "usage": self.usage_payload(),
+                }
+                yield self._done_event("failed")
+                return
             finally:
                 if not decision_task.done():
                     decision_task.cancel()
                     await asyncio.gather(decision_task, return_exceptions=True)
+            if decision is None:
+                self.failure_stage = self.failure_stage or "decide.error"
+                yield self._done_event("failed")
+                return
+            self._record_usage(decide_meta if isinstance(decide_meta, dict) else {})
             yield {
                 "type": "trace",
                 "stage": "decide",
                 "status": "success",
                 "summary": decision.summary or "已选择下一步行动。",
+                "usage": self.usage_payload(),
             }
 
             if decision.action in {"ask", "respond"}:
@@ -653,10 +728,9 @@ class ReactAgentRuntime:
                     for chunk in _chunks(message):
                         yield {"type": "message.delta", "delta": chunk}
                     yield {"type": "message.done", "message": message}
-                yield {
-                    "type": "done",
-                    "status": "waiting" if decision.action == "ask" else "complete",
-                }
+                yield self._done_event(
+                    "waiting" if decision.action == "ask" else "complete"
+                )
                 return
 
             tool_name = decision.tool_name.strip()
@@ -766,7 +840,7 @@ class ReactAgentRuntime:
                             if str(item).strip()
                         ][:4],
                     }
-                    yield {"type": "done", "status": "waiting"}
+                    yield self._done_event("waiting")
                     return
                 if self.no_progress_streak >= 4:
                     message = "连续动作没有带来新的画布变化，已停止本轮以避免循环。"
@@ -774,10 +848,11 @@ class ReactAgentRuntime:
                     for chunk in _chunks(message):
                         yield {"type": "message.delta", "delta": chunk}
                     yield {"type": "message.done", "message": message}
-                    yield {"type": "done", "status": "complete"}
+                    yield self._done_event("complete")
                     return
             except Exception as exc:  # noqa: BLE001
                 safe_error = sanitize_run_message(str(exc))
+                self.failure_stage = f"tool.{tool_name or 'unknown'}"
                 self.observations.append({"tool": tool_name, "ok": False, "error": safe_error})
                 yield {
                     "type": "tool.result",
@@ -786,6 +861,7 @@ class ReactAgentRuntime:
                     "label": TOOL_LABELS[tool_name],
                     "status": "failed",
                     "summary": safe_error,
+                    "failure_stage": self.failure_stage,
                 }
 
         message = "已达到本轮最大行动次数。我保留了调用记录，请确认是否继续。"
@@ -798,7 +874,7 @@ class ReactAgentRuntime:
             "message": "本轮行动次数已用完，是否继续执行剩余步骤？",
             "options": ["继续执行"],
         }
-        yield {"type": "done", "status": "limit"}
+        yield self._done_event("limit")
 
     def _project_image_urls(self) -> list[str]:
         """Return reference and generated images for a vision-capable model."""
