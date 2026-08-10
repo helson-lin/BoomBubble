@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
 
+import { ThemeToggle } from "@/components/theme/ThemeToggle"
 import { getCurrentUser, login } from "@/lib/api"
 import { message } from "@/lib/message"
 
@@ -108,6 +109,9 @@ export function LoginPage() {
         </section>
 
         <section className="auth-panel" aria-labelledby="auth-title">
+          <div className="mb-1 flex justify-end">
+            <ThemeToggle />
+          </div>
           <div className="auth-heading">
             <h1 id="auth-title">登录</h1>
             <p>进入项目、资产与画布工作区。</p>

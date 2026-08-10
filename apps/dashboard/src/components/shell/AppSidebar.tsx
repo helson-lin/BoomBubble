@@ -1,6 +1,7 @@
 import { useState, type ComponentType } from "react"
 import { FolderKanban, Images, Settings2 } from "lucide-react"
 
+import { ThemeToggle } from "@/components/theme/ThemeToggle"
 import { SkillIcon } from "@/components/ui/skill-icon"
 import { cn } from "@/lib/utils"
 
@@ -112,8 +113,8 @@ export function AppSidebar({
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   open ? "size-11" : "size-9",
                   on
-                    ? "bg-primary text-primary-foreground shadow-[0_4px_16px_oklch(0.86_0.04_95/0.25)]"
-                    : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
+                    ? "bg-primary text-primary-foreground shadow-[0_4px_16px_color-mix(in_oklch,var(--primary)_35%,transparent)]"
+                    : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-foreground",
                 )}
               >
                 <Icon
@@ -133,6 +134,14 @@ export function AppSidebar({
               </button>
             )
           })}
+          <div
+            className={cn(
+              "mt-0.5 border-t border-border/60 pt-1.5",
+              open ? "w-11" : "w-9",
+            )}
+          >
+            <ThemeToggle compact className={open ? "size-11 w-full" : undefined} />
+          </div>
         </nav>
       </div>
     </aside>

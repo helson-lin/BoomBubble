@@ -495,7 +495,7 @@ export function FreeNodeCard({
           // Border color for run states is owned by .glass-node[data-run=*]
           selected
             ? "border border-primary/60"
-            : "border border-white/[0.14] hover:border-white/24",
+            : "border border-border hover:border-primary/35",
           marqueeSelected &&
             !selected &&
             "outline-2 outline-offset-2 outline-primary/70",
