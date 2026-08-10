@@ -1,3 +1,5 @@
+import type { FreeNode } from "@/lib/freeCanvas"
+
 export type CanvasTaskStatus =
   | "pending"
   | "running"
@@ -116,6 +118,84 @@ export function reconcileCanvasTasks(
     loaded: true,
     lastSyncedAt: now,
   }
+}
+
+function taskCreatedAt(task: CanvasTaskActivity): number {
+  const timestamp = Date.parse(task.created_at)
+  return Number.isFinite(timestamp) ? timestamp : 0
+}
+
+function completedNodePatch(
+  task: CanvasTaskActivity,
+): Partial<FreeNode> | null {
+  const patch = task.output?.node_patch
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null
+  const patchId = String((patch as { id?: unknown }).id || "")
+  if (patchId && patchId !== task.node_id) return null
+  return patch as Partial<FreeNode>
+}
+
+/**
+ * Keep the canvas node's visible runtime state aligned with durable server
+ * tasks. The task result is a second completion source when graph refresh is
+ * delayed or a stale local runtime snapshot would otherwise keep a node busy.
+ */
+export function reconcileCanvasNodeTaskStates(
+  nodes: FreeNode[],
+  tasks: CanvasTaskActivity[],
+): FreeNode[] {
+  const latestByNode = new Map<string, CanvasTaskActivity>()
+  for (const task of tasks) {
+    const previous = latestByNode.get(task.node_id)
+    if (!previous || taskCreatedAt(task) > taskCreatedAt(previous)) {
+      latestByNode.set(task.node_id, task)
+    }
+  }
+
+  return nodes.map((node) => {
+    const task = latestByNode.get(node.id)
+    if (!task) return node
+    if (task.status === "pending") {
+      return { ...node, status: "idle", message: "等待服务器派发…" }
+    }
+    if (task.status === "running") {
+      return {
+        ...node,
+        status: "running",
+        message: task.stage
+          ? `${task.stage}${task.progress == null ? "" : ` ${task.progress}%`}`
+          : "服务器正在运行…",
+      }
+    }
+    if (task.status === "success" || task.status === "cached") {
+      const patch = completedNodePatch(task)
+      return {
+        ...node,
+        ...patch,
+        status: "success",
+        message:
+          (typeof patch?.message === "string" && patch.message) ||
+          (task.status === "cached" ? "已使用缓存结果" : "生成完成"),
+      }
+    }
+    if (task.status === "failed") {
+      return { ...node, status: "failed", message: task.error || "任务失败" }
+    }
+    if (
+      (task.status === "cancelled" || task.status === "skipped") &&
+      node.status === "running"
+    ) {
+      return {
+        ...node,
+        status: "idle",
+        message:
+          task.status === "cancelled"
+            ? "任务已取消，结果不会写回"
+            : "任务已跳过",
+      }
+    }
+    return node
+  })
 }
 
 export function markCanvasTasksOffline(

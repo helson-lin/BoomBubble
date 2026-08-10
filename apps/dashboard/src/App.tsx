@@ -183,6 +183,7 @@ import {
   canSubmitCanvasTasks,
   createCanvasClientRequestId,
   markCanvasTasksOffline,
+  reconcileCanvasNodeTaskStates,
   reconcileCanvasTasks,
   type CanvasTaskActivityState,
 } from "@/lib/canvasTasks";
@@ -2615,11 +2616,20 @@ function DashboardShell() {
               task.status,
             ),
         );
-        setCanvasTaskState((current) => {
-          const next = reconcileCanvasTasks(current, result.tasks);
-          canvasTasksRef.current = next.tasks;
-          return next;
-        });
+        // Update the imperative task snapshot before applying the completed
+        // server graph. Otherwise applyServerFreeGraph can still see the old
+        // running task and overwrite the fresh success node back to running.
+        const nextActivity = reconcileCanvasTasks(
+          {
+            tasks: canvasTasksRef.current,
+            connection: "online",
+            loaded: canvasTasksRef.current.length > 0,
+            lastSyncedAt: null,
+          },
+          result.tasks,
+        );
+        canvasTasksRef.current = nextActivity.tasks;
+        setCanvasTaskState(nextActivity);
         if (hasCompletion) {
           const [graph, artifactResult] = await Promise.all([
             getFreeGraph(target),
@@ -2639,37 +2649,8 @@ function DashboardShell() {
   );
 
   useEffect(() => {
-    const latestByNode = new Map<string, CanvasTaskActivity>();
-    for (const task of canvasTaskState.tasks) {
-      const previous = latestByNode.get(task.node_id);
-      if (!previous || Date.parse(task.created_at) > Date.parse(previous.created_at)) {
-        latestByNode.set(task.node_id, task);
-      }
-    }
     setFreeNodes((current) =>
-      current.map((node) => {
-        const task = latestByNode.get(node.id);
-        if (!task) return node;
-        if (task.status === "pending") {
-          return { ...node, status: "idle", message: "等待服务器派发…" };
-        }
-        if (task.status === "running") {
-          return {
-            ...node,
-            status: "running",
-            message: task.stage
-              ? `${task.stage}${task.progress == null ? "" : ` ${task.progress}%`}`
-              : "服务器正在运行…",
-          };
-        }
-        if (task.status === "failed") {
-          return { ...node, status: "failed", message: task.error || "任务失败" };
-        }
-        if (task.status === "cancelled" && node.status === "running") {
-          return { ...node, status: "idle", message: "任务已取消，结果不会写回" };
-        }
-        return node;
-      }),
+      reconcileCanvasNodeTaskStates(current, canvasTaskState.tasks),
     );
   }, [canvasTaskState.tasks]);
 

@@ -7,10 +7,12 @@ import {
   canvasTaskStatusLabel,
   canSubmitCanvasTasks,
   markCanvasTasksOffline,
+  reconcileCanvasNodeTaskStates,
   reconcileCanvasTasks,
   type CanvasTaskActivity,
   type CanvasTaskActivityState,
 } from "./canvasTasks"
+import type { FreeNode } from "./freeCanvas"
 
 function task(
   id: string,
@@ -47,6 +49,18 @@ const initial: CanvasTaskActivityState = {
   connection: "online",
   loaded: false,
   lastSyncedAt: null,
+}
+
+function imageNode(status: FreeNode["status"] = "idle"): FreeNode {
+  return {
+    id: "node-1",
+    kind: "gen_image",
+    title: "产品图",
+    x: 0,
+    y: 0,
+    prompt: "产品摄影",
+    status,
+  }
 }
 
 describe("canvas task activity", () => {
@@ -91,5 +105,54 @@ describe("canvas task activity", () => {
     expect(canvasCancellationMessage(logical)).not.toContain("停止模型处理")
     expect(canvasCancellationMessage(physical)).toContain("已确认停止模型处理")
     expect(canvasRetryMessage()).toContain("原任务记录保持不变")
+  })
+
+  it("closes a stale image loading state from the completed task result", () => {
+    const [node] = reconcileCanvasNodeTaskStates(
+      [imageNode("running")],
+      [
+        task("1", "success", {
+          output: {
+            node_patch: {
+              id: "node-1",
+              status: "success",
+              artifactIds: ["artifact-1"],
+              previewUrl: "/api/v1/video-jobs/job-1/artifacts/artifact-1/content",
+              previewKind: "image",
+            },
+          },
+        }),
+      ],
+    )
+
+    expect(node).toMatchObject({
+      status: "success",
+      artifactIds: ["artifact-1"],
+      previewUrl: "/api/v1/video-jobs/job-1/artifacts/artifact-1/content",
+      previewKind: "image",
+    })
+  })
+
+  it.each(["pending", "running"] as const)(
+    "keeps an unfinished %s image task unfinished",
+    (status) => {
+      const [node] = reconcileCanvasNodeTaskStates(
+        [imageNode("running")],
+        [task("1", status)],
+      )
+
+      expect(node.status).toBe(status === "running" ? "running" : "idle")
+      expect(node.status).not.toBe("success")
+    },
+  )
+
+  it("does not misclassify a skipped waiting task as completed", () => {
+    const [node] = reconcileCanvasNodeTaskStates(
+      [imageNode("running")],
+      [task("1", "skipped")],
+    )
+
+    expect(node.status).toBe("idle")
+    expect(node.message).toBe("任务已跳过")
   })
 })
