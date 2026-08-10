@@ -287,6 +287,8 @@ export function ComposerBar({
   skillLoading = false,
   skillError = null,
   skillBusy = false,
+  skillProjectReady = true,
+  onPrepareSkillMenu,
   onSelectSkill,
   onClearSkill,
 }: {
@@ -344,6 +346,10 @@ export function ComposerBar({
   skillLoading?: boolean;
   skillError?: string | null;
   skillBusy?: boolean;
+  /** False when the project has no job yet (e.g. empty /projects/new). */
+  skillProjectReady?: boolean;
+  /** Refresh published skills and ensure a session exists before binding. */
+  onPrepareSkillMenu?: () => void;
   onSelectSkill?: (skillId: string) => void;
   onClearSkill?: () => void;
 }) {
@@ -1104,53 +1110,58 @@ export function ComposerBar({
                   <div className="relative">
                     <button
                       type="button"
-                      onClick={() => setSkillMenuOpen((open) => !open)}
-                      disabled={busy || skillBusy || !activeSessionId}
+                      onClick={() => {
+                        if (busy || skillBusy) return;
+                        setSkillMenuOpen((open) => {
+                          const next = !open;
+                          if (next) onPrepareSkillMenu?.();
+                          return next;
+                        });
+                      }}
+                      disabled={busy || skillBusy || !skillProjectReady}
                       className={cn(
                         "flex h-7 items-center gap-1.5 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
                         skillBinding?.name
-                          ? "bg-primary/10 text-primary"
-                          : "text-foreground/90",
+                          ? "bg-primary/12 text-primary"
+                          : "text-foreground",
                       )}
                       title={
-                        !activeSessionId
-                          ? "请先打开 Agent 会话再绑定 Skill"
+                        !skillProjectReady
+                          ? "请先打开或创建项目后再绑定 Skill"
                           : skillBinding?.name
                             ? `当前 Skill：${skillBinding.name} v${skillBinding.version ?? "?"}`
-                            : "选择 Creative Skill"
+                            : "选择已发布的 Creative Skill（无会话时会自动创建）"
                       }
                       aria-label="选择 Skill"
                       aria-expanded={skillMenuOpen}
                     >
                       <SkillIcon
-                        className={cn(
-                          "size-3.5",
-                          skillBinding?.name
-                            ? "text-primary"
-                            : "text-muted-foreground",
-                        )}
+                        className="size-3.5 text-primary"
                         strokeWidth={1.9}
                       />
                       {skillBinding?.name ? (
-                        <span className="max-w-24 truncate">
+                        <span className="max-w-24 truncate font-medium">
                           {skillBinding.name}
                           {skillBinding.version != null
                             ? ` · v${skillBinding.version}`
                             : ""}
                         </span>
                       ) : (
-                        <span className="text-muted-foreground">Skill</span>
+                        <span>Skill</span>
                       )}
                       {skillBusy && (
                         <Loader2 className="size-3 animate-spin opacity-70" />
                       )}
                     </button>
                     {skillMenuOpen && (
-                      <div className="absolute bottom-full left-0 z-50 mb-1 w-64 overflow-hidden rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
+                      <div className="absolute bottom-full left-0 z-50 mb-1 w-72 overflow-hidden rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
                         <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
                           <span className="flex items-center gap-1.5 text-[11px] font-medium">
-                            <SkillIcon className="size-3.5 text-primary" strokeWidth={1.9} />
-                            我的 Skill
+                            <SkillIcon
+                              className="size-3.5 text-primary"
+                              strokeWidth={1.9}
+                            />
+                            已发布 Skill
                           </span>
                           <button
                             type="button"
@@ -1162,35 +1173,64 @@ export function ComposerBar({
                           </button>
                         </div>
                         <div className="max-h-52 overflow-y-auto p-1">
-                          {skillLoading ? (
+                          {!skillProjectReady ? (
+                            <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+                              请先打开项目，或在画布上运行/发送消息以创建项目。
+                            </p>
+                          ) : skillLoading || skillBusy ? (
                             <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
                               <Loader2 className="mr-1 inline size-3 animate-spin" />
-                              加载中…
+                              {skillBusy && !skillLoading
+                                ? "准备会话…"
+                                : "加载 Skill…"}
                             </p>
-                          ) : skillOptions.filter((s) => s.status === "active")
-                              .length === 0 ? (
-                            <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                              暂无已发布 Skill。请到「Skill」页创建并发布。
-                            </p>
+                          ) : skillOptions.filter(
+                              (s) =>
+                                s.status === "active" ||
+                                (s.current_version ?? 0) > 0,
+                            ).length === 0 ? (
+                            <div className="space-y-1.5 px-2 py-3 text-center">
+                              <p className="text-[11px] text-muted-foreground">
+                                暂无已发布 Skill。草稿不能绑定，请到「Skill」页发布版本。
+                              </p>
+                              <button
+                                type="button"
+                                className="text-[11px] font-medium text-primary hover:underline"
+                                onClick={() => {
+                                  setSkillMenuOpen(false);
+                                  onPrepareSkillMenu?.();
+                                }}
+                              >
+                                重新加载
+                              </button>
+                            </div>
                           ) : (
                             skillOptions
-                              .filter((skill) => skill.status === "active")
+                              .filter(
+                                (skill) =>
+                                  skill.status === "active" ||
+                                  (skill.current_version ?? 0) > 0,
+                              )
                               .map((skill) => (
                                 <button
                                   key={skill.id}
                                   type="button"
-                                  className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-white/8"
+                                  className={cn(
+                                    "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-white/8",
+                                    skillBinding?.skill_id === skill.id &&
+                                      "bg-primary/10",
+                                  )}
                                   onClick={() => {
                                     onSelectSkill?.(skill.id);
                                     setSkillMenuOpen(false);
                                   }}
                                 >
                                   <SkillIcon
-                                    className="mt-0.5 size-3.5 shrink-0 text-primary/80"
+                                    className="mt-0.5 size-3.5 shrink-0 text-primary"
                                     strokeWidth={1.9}
                                   />
                                   <span className="min-w-0 flex-1">
-                                    <span className="block truncate text-[12px] font-medium">
+                                    <span className="block truncate text-[12px] font-medium text-foreground">
                                       {skill.name}
                                     </span>
                                     <span className="block text-[10px] text-muted-foreground">

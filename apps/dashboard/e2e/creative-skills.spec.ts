@@ -65,7 +65,7 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
   const skillPicker = page.getByRole("button", { name: "选择 Skill" })
   await expect(skillPicker).toBeEnabled({ timeout: 8_000 })
   await skillPicker.click()
-  await expect(page.getByText("我的 Skill")).toBeVisible()
+  await expect(page.getByText("已发布 Skill")).toBeVisible()
   await page.getByRole("button", { name: skillName }).click()
   await expect(skillPicker).toContainText(skillName)
   await expect(skillPicker).toContainText("v1")
