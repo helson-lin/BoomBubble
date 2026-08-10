@@ -82,11 +82,14 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
     timeout: 10_000,
   })
 
-  // Unbind
+  // Unbind — chip returns to icon-only (aria-label stays 选择 Skill)
   await skillPicker.click()
   await page.getByRole("button", { name: "取消绑定" }).click()
-  await expect(skillPicker).toContainText("Skill")
   await expect(skillPicker).not.toContainText(skillName)
+  await expect(skillPicker).toHaveAttribute(
+    "title",
+    "选择已发布的 Creative Skill",
+  )
 
   const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
   expect(stateResponse.ok()).toBe(true)
