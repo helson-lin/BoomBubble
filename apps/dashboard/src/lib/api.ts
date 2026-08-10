@@ -817,8 +817,22 @@ export function apiErrorMessageFromText(text: string, fallback: string): string 
         .filter(Boolean)
       if (messages.length) return messages.join("；")
     }
-    if (detail && typeof detail === "object" && "message" in detail) {
-      return String((detail as { message: unknown }).message)
+    if (detail && typeof detail === "object") {
+      const record = detail as {
+        message?: unknown
+        issues?: Array<{ message?: unknown; code?: unknown }>
+      }
+      const issueMessages = (record.issues || [])
+        .map((item) =>
+          item && typeof item === "object" && item.message
+            ? String(item.message)
+            : "",
+        )
+        .filter(Boolean)
+      if (issueMessages.length) return issueMessages.join("；")
+      if (record.message != null && String(record.message).trim()) {
+        return String(record.message)
+      }
     }
   } catch {
     return text

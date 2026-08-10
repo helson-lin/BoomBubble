@@ -39,6 +39,28 @@ describe("apiErrorMessageFromText", () => {
       "服务暂时不可用",
     )
   })
+
+  it("prefers Skill binding issue messages over generic envelope text", () => {
+    expect(
+      apiErrorMessageFromText(
+        JSON.stringify({
+          detail: {
+            code: "skill_binding_invalid",
+            message: "Creative Skill 当前无法绑定",
+            issues: [
+              {
+                level: "error",
+                code: "cover_required",
+                path: "cover_asset_id",
+                message: "必须设置一张封面图后才能校验通过并发布",
+              },
+            ],
+          },
+        }),
+        "请求失败",
+      ),
+    ).toBe("必须设置一张封面图后才能校验通过并发布")
+  })
 })
 
 describe("buildAgentMessagePayload", () => {

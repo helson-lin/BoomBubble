@@ -285,7 +285,6 @@ export function ComposerBar({
   skillBinding = null,
   skillOptions = [],
   skillLoading = false,
-  skillError = null,
   skillBusy = false,
   skillProjectReady = true,
   onPrepareSkillMenu,
@@ -344,7 +343,6 @@ export function ComposerBar({
   skillBinding?: CreativeSkillBindingSummary | null;
   skillOptions?: CreativeSkillSummary[];
   skillLoading?: boolean;
-  skillError?: string | null;
   skillBusy?: boolean;
   /** False when the project has no job yet (e.g. empty /projects/new). */
   skillProjectReady?: boolean;
@@ -1259,24 +1257,6 @@ export function ComposerBar({
                       </div>
                     )}
                   </div>
-                  {skillBinding &&
-                    skillBinding.availability &&
-                    skillBinding.availability !== "active" && (
-                      <span
-                        className="max-w-28 truncate text-[10px] text-destructive"
-                        title={`Skill 不可用：${skillBinding.availability}`}
-                      >
-                        Skill {skillBinding.availability}
-                      </span>
-                    )}
-                  {skillError && (
-                    <span
-                      className="max-w-32 truncate text-[10px] text-destructive"
-                      title={skillError}
-                    >
-                      {skillError}
-                    </span>
-                  )}
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}

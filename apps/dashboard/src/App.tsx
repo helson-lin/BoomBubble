@@ -517,7 +517,7 @@ function DashboardShell() {
     useState<CreativeSkillBindingSummary | null>(null);
   const [skillOptions, setSkillOptions] = useState<CreativeSkillSummary[]>([]);
   const [skillOptionsLoading, setSkillOptionsLoading] = useState(false);
-  const [skillError, setSkillError] = useState<string | null>(null);
+
   const [skillBusy, setSkillBusy] = useState(false);
   const [agentLlmChannels, setAgentLlmChannels] = useState<LlmChannelItem[]>([]);
   const [agentLlmSelection, setAgentLlmSelection] =
@@ -2854,14 +2854,16 @@ function DashboardShell() {
         setAgentSessionRuns(detail.runs || []);
         setAgentSessionHistoryVersion((value) => value + 1);
         setSkillBinding(detail.active_skill || null);
-        setSkillError(
+        if (
           detail.active_skill &&
-            detail.active_skill.availability &&
-            detail.active_skill.availability !== "active" &&
-            detail.active_skill.availability !== "private"
-            ? `Skill 不可用：${detail.active_skill.availability}`
-            : null,
-        );
+          detail.active_skill.availability &&
+          detail.active_skill.availability !== "active" &&
+          detail.active_skill.availability !== "private"
+        ) {
+          message.warning(
+            `当前会话绑定的 Skill 不可用：${detail.active_skill.availability}`,
+          );
+        }
         const latestAssistant = [...detail.messages]
           .reverse()
           .find((message) => message.role === "assistant");
@@ -2960,15 +2962,9 @@ function DashboardShell() {
         status: "active",
       });
       setSkillOptions(result.skills);
-      if (result.skills.length === 0) {
-        // Clear stale bind errors when the list is simply empty.
-        setSkillError((current) =>
-          current && /加载 Skill|Skill 列表/i.test(current) ? null : current,
-        );
-      }
     } catch (err) {
       setSkillOptions([]);
-      setSkillError(
+      message.error(
         err instanceof Error ? err.message : "加载 Skill 列表失败",
       );
     } finally {
@@ -2979,7 +2975,9 @@ function DashboardShell() {
   async function ensureAgentSessionForSkill(): Promise<string | null> {
     if (activeAgentSessionIdRef.current) return activeAgentSessionIdRef.current;
     if (!jobId) {
-      setSkillError("请先打开一个项目（新项目可先发送消息或运行画布创建）");
+      message.warning(
+        "请先打开一个项目（新项目可先发送消息或运行画布创建）",
+      );
       return null;
     }
     const targetJobId = jobId;
@@ -2997,7 +2995,6 @@ function DashboardShell() {
       setAgentSessionMessages([]);
       setAgentSessionRuns([]);
       setSkillBinding(detail.active_skill || null);
-      setSkillError(null);
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentSessions((current) => [
         detail.session,
@@ -3010,7 +3007,7 @@ function DashboardShell() {
       setAgentStatus(null);
       return detail.session.id;
     } catch (err) {
-      setSkillError(
+      message.error(
         err instanceof Error ? err.message : "创建 Agent 会话失败",
       );
       return null;
@@ -3022,7 +3019,6 @@ function DashboardShell() {
   }
 
   async function prepareSkillMenu() {
-    setSkillError(null);
     await refreshSkillOptions();
     // Binding requires a session; create one lazily so the picker is usable
     // immediately on a fresh project (no prior Agent messages).
@@ -3033,21 +3029,28 @@ function DashboardShell() {
 
   async function selectSkillForSession(skillId: string) {
     if (!jobId) {
-      setSkillError("请先打开一个项目");
+      message.warning("请先打开一个项目");
       return;
     }
     setSkillBusy(true);
-    setSkillError(null);
     try {
       const sessionId = await ensureAgentSessionForSkill();
       if (!sessionId) return;
       const result = await bindAgentSessionSkill(jobId, sessionId, skillId);
       setSkillBinding(result.binding);
       if (result.binding && result.binding.availability !== "active") {
-        setSkillError(`Skill 不可用：${result.binding.availability}`);
+        message.warning(
+          `Skill 已绑定，但当前状态为：${result.binding.availability}`,
+        );
+      } else {
+        const name = result.binding?.name || "Skill";
+        const version = result.binding?.version;
+        message.success(
+          version != null ? `已绑定 ${name} · v${version}` : `已绑定 ${name}`,
+        );
       }
     } catch (err) {
-      setSkillError(err instanceof Error ? err.message : "绑定 Skill 失败");
+      message.error(err instanceof Error ? err.message : "绑定 Skill 失败");
     } finally {
       setSkillBusy(false);
     }
@@ -3056,15 +3059,15 @@ function DashboardShell() {
   async function clearSkillForSession() {
     if (!jobId || !activeAgentSessionIdRef.current) return;
     setSkillBusy(true);
-    setSkillError(null);
     try {
       const result = await unbindAgentSessionSkill(
         jobId,
         activeAgentSessionIdRef.current,
       );
       setSkillBinding(result.binding);
+      message.success("已取消 Skill 绑定");
     } catch (err) {
-      setSkillError(err instanceof Error ? err.message : "取消绑定失败");
+      message.error(err instanceof Error ? err.message : "取消绑定失败");
     } finally {
       setSkillBusy(false);
     }
@@ -3082,7 +3085,6 @@ function DashboardShell() {
       setAgentReply(null);
       setAgentStatus(null);
       setSkillBinding(null);
-      setSkillError(null);
       return;
     }
     // Always create a fresh session (do not reuse ensureAgentSessionForSkill).
@@ -3101,7 +3103,6 @@ function DashboardShell() {
       setAgentSessionMessages([]);
       setAgentSessionRuns([]);
       setSkillBinding(detail.active_skill || null);
-      setSkillError(null);
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentSessions((current) => [
         detail.session,
@@ -3287,7 +3288,6 @@ function DashboardShell() {
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentSessionsLoading(false);
       setSkillBinding(null);
-      setSkillError(null);
       return;
     }
     void loadAgentSessions(routeJobId);
@@ -3910,7 +3910,6 @@ function DashboardShell() {
     setAgentSessionRuns([]);
     setAgentSessionHistoryVersion((value) => value + 1);
     setSkillBinding(null);
-    setSkillError(null);
     setAutoRefresh(true);
     setSelectedNode(null);
     navigate(`/projects/${id}`);
@@ -3939,7 +3938,6 @@ function DashboardShell() {
     setAgentSessionRuns([]);
     setAgentSessionHistoryVersion((value) => value + 1);
     setSkillBinding(null);
-    setSkillError(null);
     navigate("/projects/new");
   }
 
@@ -5309,7 +5307,6 @@ function DashboardShell() {
           skillBinding={skillBinding}
           skillOptions={skillOptions}
           skillLoading={skillOptionsLoading}
-          skillError={skillError}
           skillBusy={skillBusy || agentSessionsLoading}
           skillProjectReady={Boolean(jobId)}
           onPrepareSkillMenu={() => void prepareSkillMenu()}

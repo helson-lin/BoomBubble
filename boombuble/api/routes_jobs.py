@@ -654,12 +654,25 @@ async def _locked_project_conversation(
 
 
 def _raise_skill_validation(issues: list[Any]) -> None:
+    first_message = next(
+        (
+            str(getattr(issue, "message", "") or "").strip()
+            for issue in issues
+            if str(getattr(issue, "message", "") or "").strip()
+        ),
+        "",
+    )
     raise HTTPException(
         status_code=422,
         detail={
             "code": "skill_binding_invalid",
-            "message": "Creative Skill 当前无法绑定",
-            "issues": [issue.model_dump(mode="json") for issue in issues],
+            "message": first_message or "Creative Skill 当前无法绑定",
+            "issues": [
+                issue.model_dump(mode="json")
+                if hasattr(issue, "model_dump")
+                else issue
+                for issue in issues
+            ],
         },
     )
 
@@ -992,15 +1005,21 @@ async def bind_agent_session_skill(
                 "message": "Creative Skill 已发布版本配置无效",
             },
         ) from exc
+    # Cover is required for publish/bind; re-authorize it together with references.
+    cover_asset_id = skill.cover_asset_id
+    asset_ids = list(manifest.reference_asset_ids)
+    if cover_asset_id is not None:
+        asset_ids.append(cover_asset_id)
     authorized = await authorized_assets_by_id(
         session,
-        list(manifest.reference_asset_ids),
+        asset_ids,
         user,
         for_update=True,
     )
     validation = validate_creative_skill(
         manifest,
         authorized_asset_ids=set(authorized),
+        cover_asset_id=cover_asset_id,
     )
     errors = [issue for issue in validation.issues if issue.level == "error"]
     if errors:
