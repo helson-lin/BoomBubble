@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
   Download,
@@ -23,6 +23,7 @@ import {
   MediaPlayer,
   downloadMediaFile,
   mediaDownloadFilename,
+  videoLoadPhaseFromElement,
   type MediaPlayerHandle,
 } from "@/components/ui/media-player"
 import { type AssetItem } from "@/lib/api"
@@ -467,12 +468,15 @@ function AssetCard({
 }) {
   const isVideo = a.kind === "video"
   const hasProject = Boolean(a.job_id)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const [mediaFailed, setMediaFailed] = useState(false)
   const [videoReady, setVideoReady] = useState(false)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setMediaFailed(false)
-    setVideoReady(false)
+    // Cached videos may already have a frame; don't force-loading forever.
+    const cached = videoLoadPhaseFromElement(videoRef.current)
+    setVideoReady(cached === "ready")
   }, [a.url])
 
   return (
@@ -504,6 +508,7 @@ function AssetCard({
           <div className="media-load-frame absolute inset-0">
             <MediaLoadOverlay visible={!videoReady} label="视频加载中" />
             <video
+              ref={videoRef}
               src={a.url}
               className="media-load-media absolute inset-0 size-full object-cover"
               data-ready={videoReady ? "true" : "false"}

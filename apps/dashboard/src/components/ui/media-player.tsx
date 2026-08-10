@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type ImgHTMLAttributes,
@@ -155,6 +156,32 @@ export type MediaPlayerHandle = {
 
 export type MediaLoadPhase = "loading" | "ready" | "error";
 
+/**
+ * If the image element already finished (browser cache / instant decode),
+ * return the terminal phase; otherwise null so the caller keeps "loading".
+ * Cached images often never re-fire `load` after a React effect resets state.
+ */
+export function imageLoadPhaseFromElement(
+  img: Pick<HTMLImageElement, "complete" | "naturalWidth"> | null | undefined,
+): MediaLoadPhase | null {
+  if (!img || !img.complete) return null;
+  return img.naturalWidth > 0 ? "ready" : "error";
+}
+
+/** Video has a first frame (HAVE_CURRENT_DATA+) or a hard error. */
+export function videoLoadPhaseFromElement(
+  video:
+    | Pick<HTMLVideoElement, "readyState" | "error">
+    | null
+    | undefined,
+): MediaLoadPhase | null {
+  if (!video) return null;
+  if (video.error) return "error";
+  // HAVE_CURRENT_DATA = 2 — enough for a first painted frame.
+  if (video.readyState >= 2) return "ready";
+  return null;
+}
+
 /** Quiet studio exposure while image/video bytes decode. */
 export function MediaLoadOverlay({
   visible,
@@ -233,10 +260,15 @@ export function MediaImage({
   onLoad,
   onClick,
 }: MediaImageProps) {
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [phase, setPhase] = useState<MediaLoadPhase>("loading");
 
-  useEffect(() => {
-    setPhase("loading");
+  // After src commit: if the browser already has pixels (cache), mark ready
+  // immediately. Unconditionally forcing "loading" here leaves the overlay
+  // stuck because a completed image will not fire `load` again.
+  useLayoutEffect(() => {
+    const cached = imageLoadPhaseFromElement(imgRef.current);
+    setPhase(cached ?? "loading");
   }, [src]);
 
   return (
@@ -246,6 +278,7 @@ export function MediaImage({
         label="图片加载中"
       />
       <img
+        ref={imgRef}
         src={src}
         alt={alt}
         loading={loading}
@@ -345,8 +378,13 @@ export const MediaPlayer = forwardRef<MediaPlayerHandle, MediaPlayerProps>(
       if (video) video.muted = muted;
     }, [muted, src]);
 
-    useEffect(() => {
-      setPhase(src ? "loading" : "ready");
+    useLayoutEffect(() => {
+      if (!src) {
+        setPhase("ready");
+        return;
+      }
+      const cached = videoLoadPhaseFromElement(videoRef.current);
+      setPhase(cached ?? "loading");
     }, [src]);
 
     const aspectClass =

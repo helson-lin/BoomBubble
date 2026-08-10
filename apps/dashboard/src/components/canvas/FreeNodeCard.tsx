@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   AudioLines,
   Bot,
@@ -24,6 +24,7 @@ import { InlineTitle } from "@/components/ui/inline-title"
 import {
   MediaImage,
   MediaLoadOverlay,
+  videoLoadPhaseFromElement,
 } from "@/components/ui/media-player"
 import {
   FREE_TEXT_NODE_DEFAULT_H,
@@ -127,16 +128,19 @@ function NodeVideoPreview({
   src: string
   onDuration: (duration: number) => void
 }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const [ready, setReady] = useState(false)
 
-  useEffect(() => {
-    setReady(false)
+  useLayoutEffect(() => {
+    const cached = videoLoadPhaseFromElement(videoRef.current)
+    setReady(cached === "ready")
   }, [src])
 
   return (
     <div className="media-load-frame size-full">
       <MediaLoadOverlay visible={!ready} label="视频加载中" />
       <video
+        ref={videoRef}
         src={src}
         className="media-load-media size-full object-contain"
         data-ready={ready ? "true" : "false"}

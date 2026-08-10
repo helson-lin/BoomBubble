@@ -5,10 +5,55 @@ import { describe, expect, it } from "vitest";
 import {
   MediaLightbox,
   MediaPlayer,
+  imageLoadPhaseFromElement,
   mediaDownloadFilename,
   mediaDownloadRequestUrl,
+  videoLoadPhaseFromElement,
   type MediaPlayerHandle,
 } from "./media-player";
+
+describe("imageLoadPhaseFromElement", () => {
+  it("returns null while the image is still loading", () => {
+    expect(
+      imageLoadPhaseFromElement({ complete: false, naturalWidth: 0 }),
+    ).toBeNull();
+  });
+
+  it("marks cached images with pixels as ready", () => {
+    expect(
+      imageLoadPhaseFromElement({ complete: true, naturalWidth: 512 }),
+    ).toBe("ready");
+  });
+
+  it("marks broken complete images as error", () => {
+    expect(
+      imageLoadPhaseFromElement({ complete: true, naturalWidth: 0 }),
+    ).toBe("error");
+  });
+});
+
+describe("videoLoadPhaseFromElement", () => {
+  it("returns null until a frame is available", () => {
+    expect(
+      videoLoadPhaseFromElement({ readyState: 1, error: null }),
+    ).toBeNull();
+  });
+
+  it("marks HAVE_CURRENT_DATA+ as ready", () => {
+    expect(
+      videoLoadPhaseFromElement({ readyState: 2, error: null }),
+    ).toBe("ready");
+  });
+
+  it("surfaces media errors", () => {
+    expect(
+      videoLoadPhaseFromElement({
+        readyState: 0,
+        error: { code: 4, message: "broken" } as MediaError,
+      }),
+    ).toBe("error");
+  });
+});
 
 describe("MediaPlayer", () => {
   it("renders a fixed aspect frame so native video cannot jump size", () => {
