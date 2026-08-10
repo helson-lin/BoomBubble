@@ -11,6 +11,7 @@ venv/
 .env
 .env.*
 !.env.example
+infra/docker/compose.env
 *.egg
 
 # Tooling

@@ -27,7 +27,51 @@ Agent 工具清单：`docs/agent-tools.md`
 
 - [ ] 根据模型能力接入原生相机参数，并为生视频补充推近、拉远和环绕等镜头运动。当前水平角度、垂直角度、镜头距离、快捷预设、持久化和提示词编译已经接入。
 
-## 快速开始
+## 单机 Docker 部署（推荐上线方式）
+
+仓库提供完整单机栈：`web (Nginx)` + `api` + `worker` + `postgres` + `redis`。
+
+```bash
+# 1) 环境文件
+cp infra/docker/compose.env.example infra/docker/compose.env
+# 编辑 compose.env：AUTH_PASSWORD / AUTH_SECRET / PROVIDER_CONFIG_SECRET / POSTGRES_PASSWORD
+# 生成示例：
+#   openssl rand -base64 24
+#   openssl rand -hex 32
+
+# 2) 构建并启动（在仓库根目录）
+docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env up -d --build
+
+# 3) 查看状态
+docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env ps
+curl -s http://localhost:8080/healthz
+```
+
+浏览器打开 **http://localhost:8080**（端口由 `WEB_PORT` 控制）。
+
+- 首次用 `AUTH_USERNAME` / `AUTH_PASSWORD` 登录，会创建唯一管理员  
+- 媒体与任务文件落在 Docker volume `boombuble_storage`  
+- API 启动时自动 `alembic upgrade head`  
+- Agent SSE 经 Nginx 反代到 `api:8000`，超时已放宽  
+
+常用运维：
+
+```bash
+# 日志
+docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env logs -f api worker web
+
+# 只重建前端
+docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env up -d --build web
+
+# 停止
+docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env down
+```
+
+公网 HTTPS：在宿主机再套一层 Caddy/Nginx 终止 TLS，反代到 `127.0.0.1:8080`，并把 `CORS_ORIGINS` 改成你的 `https://域名`。
+
+---
+
+## 快速开始（本地开发）
 
 画布时间线统一使用 FFmpeg 完成片段拼接、配音、BGM 和字幕烧录。
 
