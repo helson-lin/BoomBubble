@@ -79,6 +79,65 @@ async def test_serve_uri_degrades_to_not_found_for_legacy_storage_uri(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_serve_uri_preview_uses_inline_content_disposition(tmp_path, monkeypatch):
+    """Asset grid <video>/<img> must receive inline, not attachment."""
+    media_file = tmp_path / "clip.mp4"
+    media_file.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 32)
+
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+    monkeypatch.setattr(
+        routes_media,
+        "_resolve_safe_path",
+        lambda _uri: media_file,
+    )
+
+    response = await routes_media._serve_uri("jobs/demo/clip.mp4")
+
+    disposition = response.headers.get("content-disposition", "")
+    assert disposition.startswith("inline")
+    assert "clip.mp4" in disposition
+    assert response.media_type == "video/mp4"
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_download_uses_attachment_content_disposition(
+    tmp_path, monkeypatch
+):
+    media_file = tmp_path / "clip.mp4"
+    media_file.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 32)
+
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+    monkeypatch.setattr(
+        routes_media,
+        "_resolve_safe_path",
+        lambda _uri: media_file,
+    )
+
+    response = await routes_media._serve_uri(
+        "jobs/demo/clip.mp4", as_download=True, download_name="成片.mp4"
+    )
+
+    disposition = response.headers.get("content-disposition", "")
+    assert disposition.startswith("attachment")
+    assert response.media_type == "video/mp4"
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_streamed_preview_is_inline(monkeypatch):
+    storage = Mock()
+    storage.resolve_local_path.side_effect = ValueError("not local")
+    storage.get_bytes = AsyncMock(return_value=b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 8)
+    monkeypatch.setattr(routes_media, "get_storage", lambda: storage)
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+
+    response = await routes_media._serve_uri("s3://bucket/jobs/demo/clip.mp4")
+
+    disposition = response.headers.get("content-disposition", "")
+    assert disposition.startswith("inline")
+    assert response.media_type == "video/mp4"
+
+
+@pytest.mark.asyncio
 async def test_provider_image_input_reads_private_storage_as_data_url(monkeypatch):
     png = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

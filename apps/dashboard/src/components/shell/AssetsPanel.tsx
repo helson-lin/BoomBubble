@@ -451,17 +451,129 @@ export function AssetsPanel({
   )
 }
 
-/** Avoid t=0 — many generated MP4s open on a black (or empty) frame. */
-const ASSET_VIDEO_COVER_T = 0.15
+/**
+ * Avoid parking on t=0 — many generated MP4s open on a black (or empty) frame.
+ * Prefer a mid-intro sample rather than a hair past zero.
+ */
+const ASSET_VIDEO_COVER_T = 0.35
 
-function assetVideoSrcWithCover(url: string): string {
-  const base = url.split("#")[0] || url
-  return `${base}#t=${ASSET_VIDEO_COVER_T}`
+function stripMediaFragment(url: string): string {
+  return url.split("#")[0] || url
+}
+
+function coverCandidateTimes(duration: number): number[] {
+  if (!(duration > 0) || !Number.isFinite(duration)) {
+    // Prefer mid-intro samples before a hair-past-zero.
+    return [0.8, ASSET_VIDEO_COVER_T, 1.5]
+  }
+  const mid = Math.min(Math.max(duration * 0.2, ASSET_VIDEO_COVER_T), duration * 0.45)
+  const late = Math.min(Math.max(duration * 0.4, 0.8), Math.max(duration - 0.05, 0.05))
+  const early = Math.min(ASSET_VIDEO_COVER_T, Math.max(duration * 0.08, 0.05))
+  const half = Math.min(1.0, duration * 0.5)
+  // Prefer mid first (least likely pure-black lead-in on generated MP4s).
+  const ordered = [mid, half, late, early]
+  const seen = new Set<number>()
+  const out: number[] = []
+  for (const t of ordered) {
+    const key = Math.round(t * 1000) / 1000
+    if (t < 0 || t >= duration || seen.has(key)) continue
+    seen.add(key)
+    out.push(t)
+  }
+  return out
+}
+
+function seekVideo(video: HTMLVideoElement, time: number, timeoutMs = 900): Promise<void> {
+  return new Promise((resolve) => {
+    if (!Number.isFinite(time)) {
+      resolve()
+      return
+    }
+    if (Math.abs(video.currentTime - time) <= 0.04 && video.readyState >= 2) {
+      resolve()
+      return
+    }
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      video.removeEventListener("seeked", onSeeked)
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const onSeeked = () => done()
+    video.addEventListener("seeked", onSeeked)
+    const timer = window.setTimeout(done, timeoutMs)
+    try {
+      video.currentTime = time
+    } catch {
+      done()
+    }
+  })
+}
+
+/** Wait until the browser has presented at least one decoded frame. */
+function waitForPaintedFrame(video: HTMLVideoElement, timeoutMs = 500): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const timer = window.setTimeout(done, timeoutMs)
+    const anyVideo = video as HTMLVideoElement & {
+      requestVideoFrameCallback?: (
+        cb: (now: number, meta: { mediaTime: number }) => void,
+      ) => number
+    }
+    if (typeof anyVideo.requestVideoFrameCallback === "function") {
+      anyVideo.requestVideoFrameCallback(() => done())
+      return
+    }
+    // Fallback: two rAFs + a short wall-clock gap so the decoder can paint.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.setTimeout(done, 120)
+      })
+    })
+  })
 }
 
 /**
- * Asset grid video cover: land on a non-zero frame, force one decode via a
- * short muted play, then hover-play from the card surface.
+ * Sample mean luma of the current video frame (0–255).
+ * Returns null when canvas is tainted / unavailable (cross-origin CDN, etc.).
+ */
+function sampleFrameLuma(video: HTMLVideoElement): number | null {
+  const w = video.videoWidth
+  const h = video.videoHeight
+  if (!(w > 0 && h > 0)) return null
+  try {
+    const canvas = document.createElement("canvas")
+    // Tiny sample is enough for "is this pure black?"
+    canvas.width = 24
+    canvas.height = 24
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })
+    if (!ctx) return null
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    let sum = 0
+    const pixels = data.length / 4
+    for (let i = 0; i < data.length; i += 4) {
+      // Rec. 601 luma
+      sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
+    }
+    return sum / pixels
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Asset grid video cover: land on a non-black frame, force a real decode,
+ * snapshot a poster so idle cards never depend on paused <video> paint,
+ * then hover-play from the card surface.
  */
 function AssetVideoCover({
   src,
@@ -469,7 +581,7 @@ function AssetVideoCover({
   onFailed,
 }: {
   src: string
-  /** When true, play muted loop; when false, pause on the cover frame. */
+  /** When true, play muted loop; when false, show poster / parked cover. */
   active: boolean
   onFailed: () => void
 }) {
@@ -478,26 +590,42 @@ function AssetVideoCover({
   const coverTimeRef = useRef(ASSET_VIDEO_COVER_T)
   const revealTokenRef = useRef(0)
   const revealStartedForTokenRef = useRef(-1)
+  const posterUrlRef = useRef<string | null>(null)
   const [ready, setReady] = useState(false)
+  const [posterUrl, setPosterUrl] = useState<string | null>(null)
   onFailedRef.current = onFailed
 
-  const resolveCoverTime = (video: HTMLVideoElement) => {
-    const duration = Number.isFinite(video.duration) ? video.duration : 0
-    if (duration > 0) {
-      coverTimeRef.current = Math.min(
-        Math.max(ASSET_VIDEO_COVER_T, duration * 0.08),
-        Math.min(1.2, Math.max(0.05, duration * 0.5)),
-      )
-    } else {
-      coverTimeRef.current = ASSET_VIDEO_COVER_T
+  const revokePoster = () => {
+    if (posterUrlRef.current?.startsWith("blob:")) {
+      URL.revokeObjectURL(posterUrlRef.current)
     }
-    return coverTimeRef.current
+    posterUrlRef.current = null
+  }
+
+  const capturePoster = (video: HTMLVideoElement): string | null => {
+    const w = video.videoWidth
+    const h = video.videoHeight
+    if (!(w > 0 && h > 0)) return null
+    try {
+      const canvas = document.createElement("canvas")
+      // Cap poster resolution for grid thumbs — keeps memory in check.
+      const maxEdge = 480
+      const scale = Math.min(1, maxEdge / Math.max(w, h))
+      canvas.width = Math.max(1, Math.round(w * scale))
+      canvas.height = Math.max(1, Math.round(h * scale))
+      const ctx = canvas.getContext("2d")
+      if (!ctx) return null
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+      return canvas.toDataURL("image/jpeg", 0.82)
+    } catch {
+      return null
+    }
   }
 
   /**
    * Decode a real painted frame:
-   * 1) seek off zero  2) short muted play  3) pause parked on cover time.
-   * Never leave currentTime at 0 after "ready" — that is the black-thumb bug.
+   * 1) try cover candidates off zero  2) short muted play + frame callback
+   * 3) skip pure-black samples when canvas is readable  4) freeze poster.
    */
   const revealCover = (video: HTMLVideoElement, token: number) => {
     if (video.readyState < 1) return
@@ -506,9 +634,8 @@ function AssetVideoCover({
     if (revealStartedForTokenRef.current === token) return
     revealStartedForTokenRef.current = token
 
-    const target = resolveCoverTime(video)
     let finished = false
-    const finish = () => {
+    const finish = (poster: string | null) => {
       if (finished || token !== revealTokenRef.current) return
       finished = true
       try {
@@ -516,6 +643,7 @@ function AssetVideoCover({
       } catch {
         /* ignore */
       }
+      const target = coverTimeRef.current
       if (Math.abs(video.currentTime - target) > 0.08) {
         try {
           video.currentTime = target
@@ -523,46 +651,81 @@ function AssetVideoCover({
           /* ignore */
         }
       }
+      if (poster) {
+        revokePoster()
+        posterUrlRef.current = poster
+        setPosterUrl(poster)
+      }
       setReady(true)
     }
 
     const run = async () => {
+      let bestPoster: string | null = null
       try {
-        if (Math.abs(video.currentTime - target) > 0.05) {
-          await new Promise<void>((resolve) => {
-            const onSeeked = () => {
-              video.removeEventListener("seeked", onSeeked)
-              resolve()
-            }
-            video.addEventListener("seeked", onSeeked)
+        // Property mute (not only attribute) — required for autoplay policies.
+        video.muted = true
+        video.playsInline = true
+
+        const duration = Number.isFinite(video.duration) ? video.duration : 0
+        const candidates = coverCandidateTimes(duration)
+
+        for (const candidate of candidates) {
+          if (token !== revealTokenRef.current) return
+          coverTimeRef.current = candidate
+          await seekVideo(video, candidate)
+          if (token !== revealTokenRef.current) return
+
+          // Force decode even when a still seek paints black.
+          try {
+            await video.play()
+          } catch {
+            /* autoplay blocked — still try to sample paused frame */
+          }
+          if (token !== revealTokenRef.current) {
             try {
-              video.currentTime = target
+              video.pause()
             } catch {
-              video.removeEventListener("seeked", onSeeked)
-              resolve()
+              /* ignore */
             }
-            // Range/proxy edge cases: don't hang the grid on seeked.
-            window.setTimeout(() => {
-              video.removeEventListener("seeked", onSeeked)
-              resolve()
-            }, 700)
-          })
+            return
+          }
+          await waitForPaintedFrame(video)
+          if (token !== revealTokenRef.current) {
+            try {
+              video.pause()
+            } catch {
+              /* ignore */
+            }
+            return
+          }
+
+          try {
+            video.pause()
+          } catch {
+            /* ignore */
+          }
+
+          const luma = sampleFrameLuma(video)
+          const poster = capturePoster(video)
+          if (poster) bestPoster = poster
+
+          // Luma unreadable (tainted / no size): accept first painted candidate.
+          // Luma readable: skip near-black lead-ins common in gen MP4s.
+          if (luma === null || luma >= 12) {
+            coverTimeRef.current = candidate
+            finish(bestPoster)
+            return
+          }
         }
-        if (token !== revealTokenRef.current) return
-        // Force at least one decoded frame even when still-frame seek paints black.
-        await video.play()
-        if (token !== revealTokenRef.current) {
-          video.pause()
-          return
+
+        // All candidates black — still show the last capture / parked frame.
+        if (candidates.length > 0) {
+          coverTimeRef.current = candidates[candidates.length - 1]
         }
-        // One rAF is enough for the compositor to present the frame.
-        await new Promise<void>((resolve) => {
-          requestAnimationFrame(() => resolve())
-        })
       } catch {
-        /* autoplay / decode — still show whatever we have */
+        /* decode errors — show whatever we captured */
       } finally {
-        finish()
+        finish(bestPoster)
       }
     }
 
@@ -572,6 +735,8 @@ function AssetVideoCover({
   useLayoutEffect(() => {
     const token = ++revealTokenRef.current
     setReady(false)
+    setPosterUrl(null)
+    revokePoster()
     coverTimeRef.current = ASSET_VIDEO_COVER_T
     const video = videoRef.current
     if (!video) return
@@ -590,15 +755,19 @@ function AssetVideoCover({
       } catch {
         /* unmount */
       }
+      revokePoster()
     }
+    // revealCover closes over latest token helpers; src is the real reset key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src])
 
   useEffect(() => {
     const video = videoRef.current
     if (!video || !ready) return
     if (active) {
+      video.muted = true
       void video.play().catch(() => {
-        /* keep cover */
+        /* keep poster */
       })
       return
     }
@@ -613,14 +782,29 @@ function AssetVideoCover({
     }
   }, [active, ready, src])
 
+  const cleanSrc = stripMediaFragment(src)
+  // Media fragment hints progressive demuxers to start away from t=0 before JS runs.
+  const videoSrc = `${cleanSrc}#t=${ASSET_VIDEO_COVER_T}`
+
   return (
     <div className="media-load-frame absolute inset-0">
       <MediaLoadOverlay visible={!ready} label="视频加载中" />
+      {/* Poster image is the idle surface — paused <video> paint is unreliable. */}
+      {posterUrl && !active && (
+        <img
+          src={posterUrl}
+          alt=""
+          draggable={false}
+          className="media-load-media absolute inset-0 size-full object-cover"
+          data-ready={ready ? "true" : "false"}
+        />
+      )}
       <video
         ref={videoRef}
-        src={assetVideoSrcWithCover(src)}
+        src={videoSrc}
         className="media-load-media absolute inset-0 size-full object-cover"
-        data-ready={ready ? "true" : "false"}
+        // Hide under the poster until hover; when no poster, this is the cover.
+        data-ready={ready && (active || !posterUrl) ? "true" : "false"}
         muted
         loop
         playsInline

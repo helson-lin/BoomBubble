@@ -108,10 +108,14 @@ async def _serve_uri(
                 content_disposition_type="attachment",
                 headers=headers,
             )
+        # Inline preview for <video>/<img>. Starlette defaults to attachment
+        # whenever filename= is set, which some browsers refuse to paint as a
+        # media subresource (pure-black video frames in the assets grid).
         return FileResponse(
             path,
             media_type=_guess_media_type(path),
             filename=path.name,
+            content_disposition_type="inline",
             headers=headers,
         )
     except (HTTPException, OSError, ValueError):
@@ -126,6 +130,10 @@ async def _serve_uri(
     headers = {"Cache-Control": "private, max-age=60"}
     if as_download:
         headers["Content-Disposition"] = _content_disposition(filename, attachment=True)
+    else:
+        # Match FileResponse inline preview so streamed object-store bytes can
+        # still be painted by <video>/<img> instead of treated as downloads.
+        headers["Content-Disposition"] = _content_disposition(filename, attachment=False)
     return Response(
         content=data,
         media_type=_media_type_for_uri(uri),
