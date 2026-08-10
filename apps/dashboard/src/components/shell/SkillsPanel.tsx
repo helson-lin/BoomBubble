@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   AlertTriangle,
+  BookOpen,
   CheckCircle2,
   Copy,
   Loader2,
@@ -36,6 +37,12 @@ import {
   type CreativeSkillSummary,
   type CreativeSkillValidationResponse,
 } from "@/lib/api"
+import {
+  SKILL_EXAMPLES,
+  SKILL_WRITING_GUIDE,
+  cloneSkillExampleManifest,
+  type SkillExample,
+} from "@/lib/skillExamples"
 import { cn } from "@/lib/utils"
 
 const CAPABILITY_OPTIONS: { id: CreativeSkillCapabilityId; label: string }[] = [
@@ -156,23 +163,55 @@ export function SkillsPanel({
     }
   }
 
-  async function handleCreate() {
+  async function handleCreate(manifest?: CreativeSkillManifestV1, notice?: string) {
     setBusyId("create")
     setError(null)
     try {
       const detail = await createCreativeSkill({
-        manifest: emptyCreativeSkillManifest(`Skill ${skills.length + 1}`),
+        manifest:
+          manifest || emptyCreativeSkillManifest(`Skill ${skills.length + 1}`),
       })
       await refresh()
       setEditor(detail)
       setDraft(structuredClone(detail.draft_manifest))
       setValidation(null)
-      setEditorNotice("已创建草稿，编辑后可校验并发布。")
+      setEditorNotice(
+        notice || "已创建草稿。可参考示例改写，保存后校验并发布。",
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建失败")
     } finally {
       setBusyId(null)
     }
+  }
+
+  async function handleCreateFromExample(example: SkillExample) {
+    await handleCreate(
+      cloneSkillExampleManifest(example),
+      `已从示例「${example.title}」创建草稿。请按你的品牌/素材改写后校验并发布。`,
+    )
+  }
+
+  function applyExampleToDraft(example: SkillExample) {
+    if (!editor) return
+    if (
+      draft &&
+      (draft.instructions !== emptyCreativeSkillManifest().instructions ||
+        (draft.name && !draft.name.startsWith("Skill ")))
+    ) {
+      const ok = window.confirm(
+        `用示例「${example.title}」覆盖当前草稿内容？未保存的修改会丢失。`,
+      )
+      if (!ok) return
+    }
+    const next = cloneSkillExampleManifest(example)
+    // Keep any already-selected reference assets the user may have picked.
+    next.reference_asset_ids = draft?.reference_asset_ids || []
+    setDraft(next)
+    setValidation(null)
+    setEditorNotice(
+      `已套用示例「${example.title}」。修改后请保存草稿并校验。`,
+    )
   }
 
   async function handleSaveDraft() {
@@ -365,11 +404,11 @@ export function SkillsPanel({
                 <Sparkles className="size-6 text-muted-foreground/50" />
                 <p className="text-sm font-medium">还没有 Skill</p>
                 <p className="text-[11px] text-muted-foreground">
-                  创建私有创作方法后，可在 Agent 输入框选择绑定。
+                  从右侧示例一键创建，或从空白草稿开始写你的创作方法。
                 </p>
                 <Button size="sm" onClick={() => void handleCreate()}>
                   <Plus className="size-3.5" />
-                  创建第一个
+                  空白草稿
                 </Button>
               </div>
             ) : (
@@ -455,10 +494,13 @@ export function SkillsPanel({
 
         <div className="min-w-0 flex-1 overflow-y-auto">
           {!draft || !editor ? (
-            <div className="flex h-full min-h-60 flex-col items-center justify-center gap-2 text-muted-foreground">
-              <Sparkles className="size-7 opacity-40" />
-              <p className="text-sm">选择或创建一个 Skill 开始编辑</p>
-            </div>
+            <SkillOnboarding
+              creating={busyId === "create"}
+              onCreateBlank={() => void handleCreate()}
+              onCreateFromExample={(example) =>
+                void handleCreateFromExample(example)
+              }
+            />
           ) : (
             <div className="space-y-4 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -510,6 +552,11 @@ export function SkillsPanel({
                 </div>
               </div>
 
+              <SkillExampleStrip
+                disabled={editorBusy || busyId === "create"}
+                onApply={applyExampleToDraft}
+              />
+
               {(editorError || editorNotice) && (
                 <p
                   className={cn(
@@ -527,6 +574,9 @@ export function SkillsPanel({
                 <h4 className="text-[12px] font-medium">基础信息</h4>
                 <label className="block text-[11px] text-muted-foreground">
                   名称
+                  <span className="ml-1 text-muted-foreground/70">
+                    · 短、可辨认，如「新中式美学 TVC」
+                  </span>
                   <Input
                     className="mt-1 h-8 text-xs"
                     value={draft.name}
@@ -537,6 +587,9 @@ export function SkillsPanel({
                 </label>
                 <label className="block text-[11px] text-muted-foreground">
                   描述
+                  <span className="ml-1 text-muted-foreground/70">
+                    · 一句话说明适用谁、解决什么
+                  </span>
                   <Textarea
                     className="mt-1 min-h-16 text-xs"
                     value={draft.description || ""}
@@ -547,6 +600,9 @@ export function SkillsPanel({
                 </label>
                 <label className="block text-[11px] text-muted-foreground">
                   适用场景（每行一条）
+                  <span className="ml-1 text-muted-foreground/70">
+                    · 搜索关键词，如「电商广告」
+                  </span>
                   <Textarea
                     className="mt-1 min-h-16 text-xs"
                     value={listToLines(draft.triggers)}
@@ -560,6 +616,9 @@ export function SkillsPanel({
                 </label>
                 <label className="block text-[11px] text-muted-foreground">
                   示例请求（每行一条）
+                  <span className="ml-1 text-muted-foreground/70">
+                    · 用户会怎么说，便于你自检约束是否完整
+                  </span>
                   <Textarea
                     className="mt-1 min-h-16 text-xs"
                     value={listToLines(draft.example_requests)}
@@ -574,19 +633,33 @@ export function SkillsPanel({
               </section>
 
               <section className="space-y-2 rounded-lg border border-white/8 p-3">
-                <h4 className="text-[12px] font-medium">创作方法</h4>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h4 className="text-[12px] font-medium">创作方法</h4>
+                  <p className="text-[10px] text-muted-foreground">
+                    建议结构：角色 → 流程 → 事实边界 → 镜头/文案规则 → 成本策略
+                  </p>
+                </div>
                 <label className="block text-[11px] text-muted-foreground">
                   说明与约束
+                  <span className="ml-1 text-muted-foreground/70">
+                    · 核心字段，运行时会压缩进 Agent（约 3000 字上限）
+                  </span>
                   <Textarea
                     className="mt-1 min-h-28 text-xs"
                     value={draft.instructions}
                     onChange={(event) =>
                       setDraft({ ...draft, instructions: event.target.value })
                     }
+                    placeholder={
+                      "例：\n角色：品牌短片导演…\n流程：先静帧再短视频…\n禁止：虚构功效、未授权 Logo…"
+                    }
                   />
                 </label>
                 <label className="block text-[11px] text-muted-foreground">
                   镜头规则（每行一条）
+                  <span className="ml-1 text-muted-foreground/70">
+                    · 可检查的短规则，避免空泛形容词
+                  </span>
                   <Textarea
                     className="mt-1 min-h-16 text-xs"
                     value={listToLines(draft.shot_rules)}
@@ -596,6 +669,7 @@ export function SkillsPanel({
                         shot_rules: linesToList(event.target.value),
                       })
                     }
+                    placeholder={"前三秒建立产品与场景关系\n运镜缓慢且有明确落点"}
                   />
                 </label>
               </section>
@@ -919,6 +993,186 @@ export function SkillsPanel({
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+function SkillOnboarding({
+  creating,
+  onCreateBlank,
+  onCreateFromExample,
+}: {
+  creating: boolean
+  onCreateBlank: () => void
+  onCreateFromExample: (example: SkillExample) => void
+}) {
+  return (
+    <div className="space-y-5 p-4 sm:p-6">
+      <div className="max-w-2xl">
+        <div className="flex items-center gap-2 text-foreground">
+          <BookOpen className="size-4 text-primary" />
+          <h3 className="text-sm font-semibold">如何编写 Skill</h3>
+        </div>
+        <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+          Skill
+          是你的私有创作方法包：方法说明、允许的节点、风格与成本上限。它不会执行代码，也不会替代手动画布——只有在
+          Agent 会话中绑定并发送请求后才会影响 Agent 行为。
+        </p>
+      </div>
+
+      <ol className="grid gap-2 sm:grid-cols-2">
+        {SKILL_WRITING_GUIDE.map((item, index) => (
+          <li
+            key={item.title}
+            className="rounded-lg border border-white/8 bg-white/[0.02] px-3 py-2.5"
+          >
+            <p className="text-[11px] font-medium text-foreground/90">
+              <span className="mr-1.5 tabular-nums text-primary/80">
+                {String(index + 1).padStart(2, "0")}
+              </span>
+              {item.title}
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+              {item.body}
+            </p>
+          </li>
+        ))}
+      </ol>
+
+      <div>
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h4 className="text-[12px] font-semibold">从示例开始</h4>
+            <p className="text-[11px] text-muted-foreground">
+              一键创建可编辑草稿，改成你的品牌与素材后再发布。
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={creating}
+            onClick={onCreateBlank}
+          >
+            {creating ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Plus className="size-3.5" />
+            )}
+            空白草稿
+          </Button>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {SKILL_EXAMPLES.map((example) => (
+            <ExampleCard
+              key={example.id}
+              example={example}
+              busy={creating}
+              actionLabel="用此示例创建"
+              onAction={() => onCreateFromExample(example)}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-dashed border-white/12 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+        <span className="font-medium text-foreground/80">推荐流程：</span>
+        选示例 → 改名称/说明/参考素材 → 校验预览（确认 will_execute=false）→
+        发布 → 在画布 Agent 输入栏选择绑定 → 发送创作请求。
+      </div>
+    </div>
+  )
+}
+
+function SkillExampleStrip({
+  disabled,
+  onApply,
+}: {
+  disabled?: boolean
+  onApply: (example: SkillExample) => void
+}) {
+  return (
+    <section className="space-y-2 rounded-lg border border-primary/20 bg-primary/[0.06] p-3">
+      <div className="flex items-center gap-1.5">
+        <BookOpen className="size-3.5 text-primary" />
+        <h4 className="text-[12px] font-medium">套用内置示例</h4>
+        <span className="text-[10px] text-muted-foreground">
+          覆盖当前表单（参考素材会保留）
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {SKILL_EXAMPLES.map((example) => (
+          <button
+            key={example.id}
+            type="button"
+            disabled={disabled}
+            title={example.blurb}
+            onClick={() => onApply(example)}
+            className="rounded-md border border-white/12 bg-black/20 px-2 py-1 text-[10px] text-foreground/90 transition hover:border-primary/40 hover:bg-primary/15 disabled:opacity-40"
+          >
+            {example.title}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function ExampleCard({
+  example,
+  busy,
+  actionLabel,
+  onAction,
+}: {
+  example: SkillExample
+  busy?: boolean
+  actionLabel: string
+  onAction: () => void
+}) {
+  return (
+    <div className="flex flex-col rounded-lg border border-white/10 bg-white/[0.03] p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="truncate text-[13px] font-medium">{example.title}</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+            {example.blurb}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {example.tags.map((tag) => (
+            <Badge
+              key={tag}
+              variant="secondary"
+              className="px-1.5 py-0 text-[9px]"
+            >
+              {tag}
+            </Badge>
+          ))}
+        </div>
+      </div>
+      <ul className="mt-2 space-y-0.5 text-[10px] text-muted-foreground">
+        <li>
+          节点：{(example.manifest.allowed_node_kinds || []).join(" · ") || "—"}
+        </li>
+        <li>
+          风格：
+          {example.manifest.style?.mode === "locked"
+            ? "锁定"
+            : example.manifest.style?.mode === "suggested"
+              ? "建议"
+              : "不锁定"}
+          {" · "}
+          最多 {example.manifest.cost_policy?.max_media_tasks ?? 1} 媒体任务
+        </li>
+      </ul>
+      <Button
+        size="sm"
+        className="mt-3 w-full"
+        disabled={busy}
+        onClick={onAction}
+      >
+        {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+        {actionLabel}
+      </Button>
     </div>
   )
 }
