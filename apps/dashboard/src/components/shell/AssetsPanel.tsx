@@ -931,8 +931,8 @@ function AssetLightbox({
             src={asset.url}
             alt={asset.name}
             fit="contain"
-            className="max-h-full max-w-full rounded-lg shadow-2xl"
-            mediaClassName="max-h-[min(80vh,900px)] w-auto max-w-full"
+            className="flex max-h-full max-w-full items-center justify-center rounded-lg shadow-2xl"
+            mediaClassName="h-auto max-h-full w-auto max-w-full object-center"
             onError={() => setMediaFailed(true)}
           />
         )}
