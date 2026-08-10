@@ -1698,6 +1698,15 @@ async def stream_agent_message(
             if previous_assistant_message is not None
             else {}
         )
+        assistant_message_by_id = {
+            item.id: item
+            for item in stored_messages
+            if item.role == "assistant" and isinstance(item.meta, dict)
+        }
+        assistant_meta_by_id = {
+            item_id: dict(item.meta or {})
+            for item_id, item in assistant_message_by_id.items()
+        }
         pending_approval = (
             dict(previous_assistant_meta.get("pending_approval") or {})
             if isinstance(previous_assistant_meta.get("pending_approval"), dict)
@@ -1791,20 +1800,59 @@ async def stream_agent_message(
                 .where(AgentApproval.id == approval_id)
                 .with_for_update()
             )
+            approval_source_message_id = (
+                approval_row.source_message_id if approval_row is not None else None
+            )
+            approval_source_meta = dict(
+                assistant_meta_by_id.get(approval_source_message_id) or {}
+            )
+            if approval_source_message_id is not None and not approval_source_meta:
+                approval_source_message = await session.scalar(
+                    select(Message).where(Message.id == approval_source_message_id)
+                )
+                if (
+                    approval_source_message is not None
+                    and approval_source_message.conversation_id == conversation_id
+                    and approval_source_message.role == "assistant"
+                    and isinstance(approval_source_message.meta, dict)
+                ):
+                    assistant_message_by_id[approval_source_message_id] = (
+                        approval_source_message
+                    )
+                    approval_source_meta = dict(approval_source_message.meta or {})
+            source_pending_approval = (
+                dict(approval_source_meta.get("pending_approval") or {})
+                if isinstance(approval_source_meta.get("pending_approval"), dict)
+                else None
+            )
             approval_is_current = bool(
                 approval_row is not None
                 and approval_row.status == "pending"
                 and approval_row.project_id == project_id
                 and approval_row.conversation_id == conversation_id
-                and previous_assistant_message_id is not None
-                and approval_row.source_message_id == previous_assistant_message_id
-                and pending_approval
-                and str(pending_approval.get("id") or "") == approval_id
+                and approval_source_message_id is not None
+                and source_pending_approval
+                and str(source_pending_approval.get("id") or "") == approval_id
                 and approval_row.expires_at >= datetime.now(UTC)
             )
             if not approval_is_current:
                 failed_at = datetime.now(UTC)
                 stale_message = "该审批已失效、已被处理或不属于当前会话，请重新发起操作。"
+                if (
+                    approval_row is not None
+                    and approval_row.project_id == project_id
+                    and approval_row.conversation_id == conversation_id
+                    and approval_source_message_id is not None
+                    and source_pending_approval
+                    and str(source_pending_approval.get("id") or "") == approval_id
+                ):
+                    cleared_source_meta = dict(approval_source_meta)
+                    cleared_source_meta["pending_approval"] = None
+                    await session.execute(
+                        update(Message)
+                        .where(Message.id == approval_source_message_id)
+                        .values(meta=cleared_source_meta)
+                    )
                 await session.execute(
                     update(Message)
                     .where(Message.id == assistant_message_id)
@@ -1847,6 +1895,14 @@ async def stream_agent_message(
                     + "\n\n"
                 )
                 return
+            # Bind approval consumption to the message that issued this exact
+            # authorization. A later assistant message must not invalidate it.
+            previous_assistant_message_id = approval_source_message_id
+            previous_assistant_meta = approval_source_meta
+            previous_assistant_message = assistant_message_by_id.get(
+                approval_source_message_id
+            )
+            pending_approval = source_pending_approval
             if body.approval.decision == "reject":
                 rejected_at = datetime.now(UTC)
                 approval_row.status = "rejected"

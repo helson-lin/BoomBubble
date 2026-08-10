@@ -24,6 +24,43 @@ export type AgentHistoryMessage =
       details?: string;
     };
 
+export type RecoverableAgentPrompt = {
+  message: AgentSessionMessage;
+  pendingApproval: NonNullable<AgentSessionMessage["pending_approval"]> | null;
+  questionOptions: string[];
+};
+
+/**
+ * Restore a durable approval from its source message even when a later
+ * assistant message records a failed/retried turn. Ordinary clarification
+ * options remain tied to the latest assistant response.
+ */
+export function findRecoverableAgentPrompt(
+  messages: AgentSessionMessage[],
+): RecoverableAgentPrompt | null {
+  const assistants = [...messages]
+    .filter((message) => message.role === "assistant")
+    .sort((left, right) => right.sequence - left.sequence);
+  const approvalMessage = assistants.find(
+    (message) => message.pending_approval?.id,
+  );
+  if (approvalMessage?.pending_approval) {
+    return {
+      message: approvalMessage,
+      pendingApproval: approvalMessage.pending_approval,
+      questionOptions: approvalMessage.question_options || [],
+    };
+  }
+  const latestAssistant = assistants[0];
+  const questionOptions = latestAssistant?.question_options || [];
+  if (!latestAssistant || questionOptions.length === 0) return null;
+  return {
+    message: latestAssistant,
+    pendingApproval: null,
+    questionOptions,
+  };
+}
+
 function eventStatus(event: AgentEventSummary): AgentHistoryToolStatus {
   if (event.event_type === "tool.call") return "running";
   const rawStatus = String(event.output.status || "").toLowerCase();

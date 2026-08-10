@@ -508,6 +508,14 @@ async def test_structured_reject_finishes_without_model_or_canvas_tools(monkeypa
         sequence=1,
         meta={"pending_approval": pending, "question_options": ["批准", "拒绝"]},
     )
+    later = SimpleNamespace(
+        id=uuid.uuid4(),
+        role="assistant",
+        content="上一次重试未完成。",
+        status="completed",
+        sequence=3,
+        meta={"question_options": []},
+    )
     conversation = SimpleNamespace(
         id=conversation_id,
         project_id=project_id,
@@ -534,7 +542,7 @@ async def test_structured_reject_finishes_without_model_or_canvas_tools(monkeypa
     scalars = AsyncMock(
         side_effect=[
             SimpleNamespace(all=lambda: []),
-            SimpleNamespace(all=lambda: [previous]),
+            SimpleNamespace(all=lambda: [previous, later]),
         ]
     )
     session = SimpleNamespace(
@@ -591,6 +599,7 @@ async def test_structured_reject_finishes_without_model_or_canvas_tools(monkeypa
     assert any('"run_status": "completed"' in frame for frame in frames)
     assert approval.status == "rejected"
     assert previous.meta["pending_approval"] is None
+    assert later.meta == {"question_options": []}
     assert merged["agent_response"] == "已取消该操作，画布和媒体任务均未执行。"
     decide.assert_not_awaited()
 

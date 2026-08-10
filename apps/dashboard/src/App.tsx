@@ -167,6 +167,7 @@ import {
   type CreativeSkillSummary,
 } from "@/lib/api";
 import { nextAgentRunPollDelay } from "@/lib/agentPolling";
+import { findRecoverableAgentPrompt } from "@/lib/agentHistory";
 import { message } from "@/lib/message";
 import {
   rerunCanvasHistory,
@@ -2890,14 +2891,12 @@ function DashboardShell() {
             skillAvailabilityMessage(detail.active_skill.availability),
           );
         }
-        const latestAssistant = [...detail.messages]
-          .reverse()
-          .find((message) => message.role === "assistant");
-        const restoredApproval = latestAssistant?.pending_approval || null;
-        const restoredOptions = latestAssistant?.question_options || [];
+        const recoverablePrompt = findRecoverableAgentPrompt(detail.messages);
+        const restoredApproval = recoverablePrompt?.pendingApproval || null;
+        const restoredOptions = recoverablePrompt?.questionOptions || [];
         setAgentQuestions(
           restoredApproval || restoredOptions.length > 0
-            ? [latestAssistant?.content || ""]
+            ? [recoverablePrompt?.message.content || ""]
             : [],
         );
         setAgentQuestionOptions(restoredOptions);
@@ -3643,6 +3642,15 @@ function DashboardShell() {
       agentMessage.trim() ||
       "请根据当前项目上下文继续处理；缺少关键信息时只问一个问题。";
     if (!userMessage) return;
+    const submittedApproval = turnOptions.approval
+      ? agentPendingApproval
+      : null;
+    const submittedApprovalQuestions = submittedApproval
+      ? agentQuestions
+      : [];
+    const submittedApprovalOptions = submittedApproval
+      ? agentQuestionOptions
+      : [];
     setBusy(true);
     setAgentRunLifecycleStatus("running");
     setAgentSessionsLoading(true);
@@ -3891,9 +3899,9 @@ function DashboardShell() {
           ? "已停止本轮 Agent；已入队的媒体任务需在任务面板单独取消"
           : null,
       );
-      setAgentQuestions([]);
-      setAgentQuestionOptions([]);
-      setAgentPendingApproval(null);
+      setAgentQuestions(submittedApproval ? submittedApprovalQuestions : []);
+      setAgentQuestionOptions(submittedApproval ? submittedApprovalOptions : []);
+      setAgentPendingApproval(submittedApproval);
       setAgentReply(null);
       setError(stopped ? null : errText);
       if (!stopped && /已有 Agent|未结束的 Agent|agent_run_conflict/i.test(errText)) {

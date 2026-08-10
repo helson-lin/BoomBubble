@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { buildAgentHistoryMessages } from "@/lib/agentHistory";
+import {
+  buildAgentHistoryMessages,
+  findRecoverableAgentPrompt,
+} from "@/lib/agentHistory";
 import type { AgentRunHistory, AgentSessionMessage } from "@/lib/api";
 
 describe("buildAgentHistoryMessages", () => {
@@ -82,5 +85,48 @@ describe("buildAgentHistoryMessages", () => {
       status: "failed",
       text: "供应商失败",
     });
+  });
+});
+
+describe("findRecoverableAgentPrompt", () => {
+  it("restores a pending approval from its source message after a later reply", () => {
+    const messages: AgentSessionMessage[] = [
+      {
+        id: "assistant-approval",
+        role: "assistant",
+        content: "本节点费率未知，请确认后继续。",
+        sequence: 1,
+        status: "completed",
+        created_at: "2026-08-09T00:00:00Z",
+        completed_at: "2026-08-09T00:00:01Z",
+        question_options: ["确认并继续生成", "调整方案"],
+        pending_approval: {
+          id: "approval-media-cost",
+          operation: "media_cost",
+          target: "image-node",
+          revision: 4,
+          max_cost_cny: null,
+          expires_at: 1_800_000_000,
+        },
+      },
+      {
+        id: "assistant-later",
+        role: "assistant",
+        content: "上一次操作没有完成。",
+        sequence: 3,
+        status: "failed",
+        created_at: "2026-08-09T00:00:02Z",
+        completed_at: "2026-08-09T00:00:03Z",
+      },
+    ];
+
+    const prompt = findRecoverableAgentPrompt(messages);
+
+    expect(prompt?.message.id).toBe("assistant-approval");
+    expect(prompt?.pendingApproval?.id).toBe("approval-media-cost");
+    expect(prompt?.questionOptions).toEqual([
+      "确认并继续生成",
+      "调整方案",
+    ]);
   });
 });

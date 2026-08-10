@@ -999,7 +999,7 @@ export function ComposerBar({
                         disabled={busy}
                         className="rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-left text-[11px] text-foreground transition hover:bg-primary/18 disabled:opacity-40"
                       >
-                        批准执行
+                        {agentQuestionOptions[0] || "确认并继续"}
                       </button>
                       <button
                         type="button"
@@ -1007,7 +1007,7 @@ export function ComposerBar({
                         disabled={busy}
                         className="rounded-md border border-white/10 bg-white/[0.035] px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition hover:border-destructive/35 hover:text-foreground disabled:opacity-40"
                       >
-                        拒绝
+                        {agentQuestionOptions[1] || "取消操作"}
                       </button>
                     </div>
                   ) : agentQuestionOptions.length > 0 ? (
@@ -1035,7 +1035,7 @@ export function ComposerBar({
                   ) : null}
                   <p className="mt-1.5 text-[10px] text-muted-foreground/65">
                     {pendingApproval
-                      ? "审批绑定当前操作与画布版本，不可通过编辑文本替代"
+                      ? "确认仅对当前操作与画布版本生效；发送失败时可直接重试"
                       : "选择一个答案或自行输入，发送后确认"}
                   </p>
                 </div>
