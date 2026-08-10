@@ -15,8 +15,8 @@ import {
   MessageSquarePlus,
   Minus,
   Paperclip,
+  ImageIcon,
   Square,
-  Sparkles,
   Video,
   X,
   XCircle,
@@ -26,6 +26,7 @@ import { AutoTextarea } from "@/components/ui/auto-textarea";
 import { Button } from "@/components/ui/button";
 import { MarkdownText } from "@/components/ui/markdown";
 import { ReferenceStack } from "@/components/ui/reference-stack";
+import { SkillIcon } from "@/components/ui/skill-icon";
 import { mediaUriUrl } from "@/lib/api";
 import type {
   AgentAttachment,
@@ -819,7 +820,7 @@ export function ComposerBar({
           {showStarters && (
             <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/8 px-3 py-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden">
               <QuickChip
-                icon={<Sparkles className="size-4 text-primary" />}
+                icon={<ImageIcon className="size-4 text-primary" />}
                 label="生成图片"
                 onClick={() => applyStarter("生成一张图片：")}
               />
@@ -1106,9 +1107,9 @@ export function ComposerBar({
                       onClick={() => setSkillMenuOpen((open) => !open)}
                       disabled={busy || skillBusy || !activeSessionId}
                       className={cn(
-                        "flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
+                        "flex h-7 items-center gap-1.5 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
                         skillBinding?.name
-                          ? "text-primary"
+                          ? "bg-primary/10 text-primary"
                           : "text-foreground/90",
                       )}
                       title={
@@ -1121,7 +1122,15 @@ export function ComposerBar({
                       aria-label="选择 Skill"
                       aria-expanded={skillMenuOpen}
                     >
-                      <Sparkles className="size-3.5 text-primary" />
+                      <SkillIcon
+                        className={cn(
+                          "size-3.5",
+                          skillBinding?.name
+                            ? "text-primary"
+                            : "text-muted-foreground",
+                        )}
+                        strokeWidth={1.9}
+                      />
                       {skillBinding?.name ? (
                         <span className="max-w-24 truncate">
                           {skillBinding.name}
@@ -1139,7 +1148,8 @@ export function ComposerBar({
                     {skillMenuOpen && (
                       <div className="absolute bottom-full left-0 z-50 mb-1 w-64 overflow-hidden rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
                         <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
-                          <span className="text-[11px] font-medium">
+                          <span className="flex items-center gap-1.5 text-[11px] font-medium">
+                            <SkillIcon className="size-3.5 text-primary" strokeWidth={1.9} />
                             我的 Skill
                           </span>
                           <button
@@ -1169,20 +1179,26 @@ export function ComposerBar({
                                 <button
                                   key={skill.id}
                                   type="button"
-                                  className="flex w-full flex-col rounded-md px-2 py-1.5 text-left transition hover:bg-white/8"
+                                  className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-white/8"
                                   onClick={() => {
                                     onSelectSkill?.(skill.id);
                                     setSkillMenuOpen(false);
                                   }}
                                 >
-                                  <span className="truncate text-[12px] font-medium">
-                                    {skill.name}
-                                  </span>
-                                  <span className="text-[10px] text-muted-foreground">
-                                    v{skill.current_version}
-                                    {skill.description
-                                      ? ` · ${skill.description.slice(0, 40)}`
-                                      : ""}
+                                  <SkillIcon
+                                    className="mt-0.5 size-3.5 shrink-0 text-primary/80"
+                                    strokeWidth={1.9}
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-[12px] font-medium">
+                                      {skill.name}
+                                    </span>
+                                    <span className="block text-[10px] text-muted-foreground">
+                                      v{skill.current_version}
+                                      {skill.description
+                                        ? ` · ${skill.description.slice(0, 40)}`
+                                        : ""}
+                                    </span>
                                   </span>
                                 </button>
                               ))

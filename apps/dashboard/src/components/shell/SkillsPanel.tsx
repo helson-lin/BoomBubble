@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   ArrowLeft,
-  BookOpen,
   CheckCircle2,
   Copy,
   ImagePlus,
@@ -20,6 +19,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { SkillIcon } from "@/components/ui/skill-icon"
 import { Textarea } from "@/components/ui/textarea"
 import {
   createCreativeSkill,
@@ -652,7 +652,7 @@ export function SkillsPanel({
                     : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
                 )}
               >
-                <BookOpen className="mr-1 inline size-3.5" />
+                <SkillIcon className="mr-1 inline size-3.5" strokeWidth={1.9} />
                 写法与示例
               </button>
 
@@ -1431,7 +1431,9 @@ function SkillOnboarding({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="max-w-2xl">
           <div className="flex items-center gap-2 text-foreground">
-            <BookOpen className="size-4 text-primary" />
+            <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary/12 text-primary">
+              <SkillIcon className="size-4" strokeWidth={1.85} variant="solid" />
+            </span>
             <h3 className="text-sm font-semibold">
               {empty ? "创建你的第一个 Skill" : "如何编写 Skill"}
             </h3>
@@ -1524,7 +1526,7 @@ function SkillExampleStrip({
   return (
     <section className="space-y-2 rounded-lg border border-primary/20 bg-primary/[0.06] p-3">
       <div className="flex items-center gap-1.5">
-        <BookOpen className="size-3.5 text-primary" />
+        <SkillIcon className="size-3.5 text-primary" strokeWidth={1.9} />
         <h4 className="text-[12px] font-medium">套用内置示例</h4>
         <span className="text-[10px] text-muted-foreground">
           覆盖当前表单（参考素材会保留）

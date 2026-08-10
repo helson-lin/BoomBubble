@@ -1,20 +1,20 @@
-import { useState } from "react"
-import {
-  FolderKanban,
-  Images,
-  Settings2,
-  Sparkles,
-  type LucideIcon,
-} from "lucide-react"
+import { useState, type ComponentType } from "react"
+import { FolderKanban, Images, Settings2 } from "lucide-react"
 
+import { SkillIcon } from "@/components/ui/skill-icon"
 import { cn } from "@/lib/utils"
 
 export type NavKey = "projects" | "assets" | "skills" | "settings" | "canvas"
 
+type NavIcon = ComponentType<{
+  className?: string
+  strokeWidth?: number | string
+}>
+
 const ITEMS: {
   key: NavKey
   label: string
-  icon: LucideIcon
+  icon: NavIcon
   description: string
 }[] = [
   {
@@ -32,7 +32,7 @@ const ITEMS: {
   {
     key: "skills",
     label: "Skill",
-    icon: Sparkles,
+    icon: SkillIcon,
     description: "私有创作方法",
   },
   {
