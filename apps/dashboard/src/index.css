@@ -665,25 +665,39 @@ body {
   box-shadow: var(--shadow-node-selected);
 }
 
+/* Outer ring via outline so full-bleed media cannot paint over it */
 .glass-node[data-run="success"] {
+  border-color: oklch(0.72 0.12 155 / 0.55) !important;
+  outline: 1.5px solid oklch(0.72 0.12 155 / 0.45);
+  outline-offset: 0px;
   box-shadow:
     0 1px 0 oklch(1 0 0 / 0.06) inset,
-    0 0 0 1px oklch(0.72 0.12 155 / 0.28),
     0 14px 36px oklch(0 0 0 / 0.48);
 }
 
 .glass-node[data-run="running"] {
+  border-color: oklch(0.78 0.12 85 / 0.5) !important;
+  outline: 1.5px solid oklch(0.78 0.12 85 / 0.35);
+  outline-offset: 0px;
   box-shadow:
     0 1px 0 oklch(1 0 0 / 0.06) inset,
-    0 0 0 1px oklch(0.78 0.12 85 / 0.32),
     0 12px 32px oklch(0 0 0 / 0.42);
 }
 
 .glass-node[data-run="failed"] {
+  border-color: oklch(0.62 0.18 25 / 0.55) !important;
+  outline: 1.5px solid oklch(0.62 0.18 25 / 0.4);
+  outline-offset: 0px;
   box-shadow:
     0 1px 0 oklch(1 0 0 / 0.04) inset,
-    0 0 0 1px oklch(0.62 0.18 25 / 0.4),
     0 12px 32px oklch(0 0 0 / 0.42);
+}
+
+.glass-node[data-selected="true"][data-run="success"],
+.glass-node[data-selected="true"][data-run="running"],
+.glass-node[data-selected="true"][data-run="failed"] {
+  /* Selection ring wins; keep status hue on the border only */
+  outline: none;
 }
 
 .glass-node-media {

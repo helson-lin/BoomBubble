@@ -399,15 +399,11 @@ export function FreeNodeCard({
         !isMediaFrame && !isTask && !isTimeline && !isText && "aspect-[3/4]",
         isTimeline && "min-h-0 rounded-md",
         isText && "min-h-0",
+        // Border color for run states is owned by .glass-node[data-run=*] so
+        // full-bleed media cannot paint over a half-covered 1px edge.
         selected
           ? "z-10 border border-primary/55"
-          : node.status === "success" && hasMediaPreview
-            ? "border border-emerald-400/25 hover:border-emerald-400/40"
-            : node.status === "running"
-              ? "border border-amber-400/30"
-              : node.status === "failed"
-                ? "border border-destructive/35"
-                : "border border-white/[0.08] hover:border-white/16",
+          : "border border-white/[0.08] hover:border-white/16",
         marqueeSelected &&
           !selected &&
           "outline-2 outline-offset-2 outline-primary/70",
@@ -551,7 +547,8 @@ export function FreeNodeCard({
           isTimeline
             ? "px-2 pb-2 pt-0.5"
             : overlayChrome
-              ? "overflow-hidden rounded-xl p-0"
+              ? // Inset 1px so media never covers the outer status border
+                "m-px min-h-0 overflow-hidden rounded-[11px] p-0"
               : "px-1.5 pb-1.5 pt-0.5",
         )}
       >
@@ -666,9 +663,6 @@ export function FreeNodeCard({
                 />
               )}
               <span className="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-90" />
-              {node.status === "success" && (
-                <span className="pointer-events-none absolute inset-0 z-[2] shadow-[inset_0_0_0_1px_oklch(0.72_0.12_155/0.22)]" />
-              )}
               <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-black/20 opacity-0 transition group-hover:opacity-100">
                 <Maximize2 className="size-4 text-white drop-shadow" />
               </span>
