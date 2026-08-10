@@ -68,7 +68,10 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
   await expect(page.getByText("已发布 Skill")).toBeVisible()
   await page.getByRole("button", { name: skillName }).click()
   await expect(skillPicker).toContainText(skillName)
-  await expect(skillPicker).toContainText("v1")
+  await expect(skillPicker).toHaveAttribute(
+    "title",
+    new RegExp(`${skillName}.*v1`),
+  )
 
   // Agent turn with bound Skill still streams a reply (optional assistant path).
   const agentInput = page.getByPlaceholder("描述你想完成的任务，例如：帮我整理这份会议记录，输出行动项和负责人…")

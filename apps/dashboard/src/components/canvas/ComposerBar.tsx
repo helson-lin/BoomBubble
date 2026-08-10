@@ -14,6 +14,7 @@ import {
   Minimize2,
   MessageSquarePlus,
   Minus,
+  MoreHorizontal,
   Paperclip,
   ImageIcon,
   Square,
@@ -387,6 +388,7 @@ export function ComposerBar({
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const answerRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -497,8 +499,7 @@ export function ComposerBar({
     messages.length || agentReply || agentQuestions.length || toolCalls.length,
   );
   const showStarters = expanded || !hasConversation;
-  // Progress belongs to the stream mechanics, not the composer chrome. Keep
-  // only actionable errors beside the input.
+  // Progress belongs to stream mechanics. Toolbar keeps one caption row max.
   const statusText = error || "";
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) || null;
@@ -517,8 +518,71 @@ export function ComposerBar({
   const selectedAgentModel = agentModelOptions.find(
     (option) =>
       option.provider === llmSelection?.provider &&
-      option.model === llmSelection.model,
+      option.model === llmSelection?.model,
   );
+  const usageCaption = useMemo(() => {
+    if (!agentUsage) return null;
+    const parts: string[] = [];
+    if (
+      (agentUsage.input_tokens ?? 0) > 0 ||
+      (agentUsage.output_tokens ?? 0) > 0
+    ) {
+      parts.push(
+        `tokens ${agentUsage.input_tokens}+${agentUsage.output_tokens}`,
+      );
+    }
+    if (
+      agentUsage.media_settled_cost_cny != null &&
+      agentUsage.media_settled_cost_cny > 0
+    ) {
+      parts.push(`媒体 ¥${agentUsage.media_settled_cost_cny.toFixed(2)}`);
+    } else if (
+      agentUsage.media_estimated_cost_cny != null &&
+      agentUsage.media_estimated_cost_cny > 0
+    ) {
+      parts.push(`媒体约 ¥${agentUsage.media_estimated_cost_cny.toFixed(2)}`);
+    } else if (agentUsage.media_cost_unknown) {
+      parts.push("媒体费用未知");
+    }
+    if (
+      agentUsage.llm_estimated_cost_cny != null &&
+      agentUsage.llm_estimated_cost_cny > 0
+    ) {
+      parts.push(`LLM ¥${agentUsage.llm_estimated_cost_cny.toFixed(2)}`);
+    } else if (agentUsage.llm_cost_unknown) {
+      parts.push("LLM 价格未知");
+    }
+    return parts.length ? parts.join(" · ") : null;
+  }, [agentUsage]);
+  const usageTitle = useMemo(() => {
+    if (!agentUsage) return undefined;
+    const lines = [
+      `输入 ${agentUsage.input_tokens ?? 0} · 输出 ${agentUsage.output_tokens ?? 0} tokens`,
+    ];
+    if (agentUsage.media_settled_cost_cny != null) {
+      lines.push(`媒体结算 ¥${agentUsage.media_settled_cost_cny.toFixed(2)}`);
+    } else if (agentUsage.media_estimated_cost_cny != null) {
+      lines.push(
+        `媒体预估 ¥${agentUsage.media_estimated_cost_cny.toFixed(2)} · ${agentUsage.media_task_count || 0} 任务`,
+      );
+    }
+    if (agentUsage.llm_estimated_cost_cny != null) {
+      lines.push(`LLM 预估 ¥${agentUsage.llm_estimated_cost_cny.toFixed(2)}`);
+    }
+    if (agentUsage.media_cost_unknown) lines.push("部分媒体费用暂无法核算");
+    if (agentUsage.llm_cost_unknown) lines.push("当前模型未配置可核算费率");
+    return lines.join("\n");
+  }, [agentUsage]);
+  const showReleaseAction = Boolean(
+    !busy && agentSlotActive && onReleaseStuckAgent,
+  );
+  const failureLabel = failureStageLabel(agentFailureStage);
+  const toolbarCaption = statusText || failureLabel || usageCaption;
+  const toolbarCaptionTitle = statusText
+    ? statusText
+    : failureLabel
+      ? agentFailureStage || failureLabel
+      : usageTitle;
 
   function submitMessage() {
     const message = draft.trim();
@@ -1091,25 +1155,32 @@ export function ComposerBar({
                 }}
               />
 
-              {/* Bottom row: attachment/status on the left, send on the right. */}
-              <div className="flex shrink-0 items-center justify-between gap-2 px-2.5 pb-2 pt-1">
-                <div className="flex min-w-0 items-center gap-1">
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,application/pdf,text/html,text/markdown,text/plain,application/json,text/csv,.pdf,.html,.htm,.md,.markdown,.txt,.json,.csv"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files?.length) onUpload(e.target.files);
-                      e.target.value = "";
-                    }}
-                  />
+              {/*
+                Bottom toolbar (Operate):
+                tools | settings cluster ··· caption ··· more | send
+                One row; secondary actions and multi-line usage collapse.
+              */}
+              <div className="flex shrink-0 items-center gap-1.5 border-t border-white/6 px-2.5 py-2">
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf,text/html,text/markdown,text/plain,application/json,text/csv,.pdf,.html,.htm,.md,.markdown,.txt,.json,.csv"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) onUpload(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+
+                {/* Primary tools: Skill + attach */}
+                <div className="flex shrink-0 items-center gap-0.5">
                   <div className="relative">
                     <button
                       type="button"
                       onClick={() => {
                         if (busy || skillBusy) return;
+                        setMoreMenuOpen(false);
                         setSkillMenuOpen((open) => {
                           const next = !open;
                           if (next) onPrepareSkillMenu?.();
@@ -1118,17 +1189,17 @@ export function ComposerBar({
                       }}
                       disabled={busy || skillBusy || !skillProjectReady}
                       className={cn(
-                        "flex h-7 items-center gap-1.5 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
+                        "flex h-8 items-center gap-1 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
                         skillBinding?.name
                           ? "bg-primary/12 text-primary"
-                          : "text-foreground",
+                          : "text-muted-foreground hover:text-foreground",
                       )}
                       title={
                         !skillProjectReady
                           ? "请先打开或创建项目后再绑定 Skill"
                           : skillBinding?.name
                             ? `当前 Skill：${skillBinding.name} v${skillBinding.version ?? "?"}`
-                            : "选择已发布的 Creative Skill（无会话时会自动创建）"
+                            : "选择已发布的 Creative Skill"
                       }
                       aria-label="选择 Skill"
                       aria-expanded={skillMenuOpen}
@@ -1138,21 +1209,16 @@ export function ComposerBar({
                         strokeWidth={1.9}
                       />
                       {skillBinding?.name ? (
-                        <span className="max-w-24 truncate font-medium">
+                        <span className="max-w-[4.5rem] truncate font-medium">
                           {skillBinding.name}
-                          {skillBinding.version != null
-                            ? ` · v${skillBinding.version}`
-                            : ""}
                         </span>
-                      ) : (
-                        <span>Skill</span>
-                      )}
-                      {skillBusy && (
+                      ) : null}
+                      {skillBusy ? (
                         <Loader2 className="size-3 animate-spin opacity-70" />
-                      )}
+                      ) : null}
                     </button>
                     {skillMenuOpen && (
-                      <div className="absolute bottom-full left-0 z-50 mb-1 w-72 overflow-hidden rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
+                      <div className="absolute bottom-full left-0 z-50 mb-1.5 w-72 overflow-hidden rounded-xl border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
                         <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
                           <span className="flex items-center gap-1.5 text-[11px] font-medium">
                             <SkillIcon
@@ -1189,7 +1255,7 @@ export function ComposerBar({
                             ).length === 0 ? (
                             <div className="space-y-1.5 px-2 py-3 text-center">
                               <p className="text-[11px] text-muted-foreground">
-                                暂无已发布 Skill。草稿不能绑定，请到「Skill」页发布版本。
+                                暂无已发布 Skill。请到「Skill」页发布版本。
                               </p>
                               <button
                                 type="button"
@@ -1257,17 +1323,30 @@ export function ComposerBar({
                       </div>
                     )}
                   </div>
+
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
                     disabled={uploading || busy}
-                    className="flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground/90 transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
-                    title="添加附件（图片、PDF、HTML、Markdown、文本）"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
+                    title="添加附件"
                     aria-label="添加附件"
                   >
-                    <Paperclip className="size-4 text-primary" />
+                    {uploading ? (
+                      <Loader2 className="size-3.5 animate-spin text-primary" />
+                    ) : (
+                      <Paperclip className="size-3.5 text-primary" />
+                    )}
                   </button>
+                </div>
+
+                {/* Settings cluster: mode + model share one surface */}
+                <div className="glass-soft flex h-8 min-w-0 shrink items-center rounded-lg p-0.5">
+                  <label className="sr-only" htmlFor="agent-execution-mode">
+                    执行模式
+                  </label>
                   <select
+                    id="agent-execution-mode"
                     aria-label="选择 Agent 执行模式"
                     title="控制本轮 Agent 可以产生的最大影响"
                     value={executionMode}
@@ -1277,13 +1356,21 @@ export function ComposerBar({
                       )
                     }
                     disabled={busy}
-                    className="h-7 shrink-0 rounded-md border border-white/8 bg-white/[0.035] px-2 text-[11px] text-foreground/80 outline-none transition hover:border-white/15 hover:bg-white/[0.07] focus-visible:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary/25 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="h-7 max-w-[4.75rem] shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-1.5 text-[11px] font-medium text-foreground/90 outline-none transition hover:bg-white/8 focus-visible:bg-white/10 focus-visible:ring-1 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-45"
                   >
-                    <option value="analyze">仅分析</option>
-                    <option value="draft">仅起草</option>
-                    <option value="execute">可执行</option>
+                    <option value="analyze">分析</option>
+                    <option value="draft">起草</option>
+                    <option value="execute">执行</option>
                   </select>
+                  <span
+                    className="mx-0.5 h-3.5 w-px shrink-0 bg-white/12"
+                    aria-hidden
+                  />
+                  <label className="sr-only" htmlFor="agent-model">
+                    模型
+                  </label>
                   <select
+                    id="agent-model"
                     aria-label="选择 Agent 模型"
                     title={
                       selectedAgentModel
@@ -1303,129 +1390,97 @@ export function ComposerBar({
                       }
                     }}
                     disabled={busy || agentModelOptions.length === 0}
-                    className="h-7 min-w-0 max-w-32 rounded-md border border-white/8 bg-white/[0.035] px-2 text-[11px] text-foreground/80 outline-none transition hover:border-white/15 hover:bg-white/[0.07] focus-visible:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary/25 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="h-7 min-w-0 max-w-[7.5rem] flex-1 cursor-pointer truncate rounded-md border-0 bg-transparent px-1.5 text-[11px] text-foreground/80 outline-none transition hover:bg-white/8 focus-visible:bg-white/10 focus-visible:ring-1 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {agentModelOptions.length === 0 && (
-                      <option value="">无可用模型</option>
+                      <option value="">无模型</option>
                     )}
                     {agentModelOptions.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.providerLabel} · {option.model}
+                        {option.model}
                       </option>
                     ))}
                   </select>
-                  {statusText && (
-                    <span
+                </div>
+
+                {/* One caption for status / failure / usage */}
+                <div className="min-w-0 flex-1 px-1">
+                  {toolbarCaption ? (
+                    <p
                       className={cn(
-                        "max-w-40 truncate text-[10px]",
-                        error ? "text-destructive" : "text-muted-foreground/70",
+                        "truncate text-[10px] leading-4",
+                        statusText
+                          ? "text-destructive"
+                          : failureLabel
+                            ? "text-warning"
+                            : "text-muted-foreground/70",
                       )}
-                      title={statusText}
+                      title={toolbarCaptionTitle}
                       aria-live="polite"
                     >
-                      {statusText}
-                      {busy && !error && (
-                        <span className="ml-1 inline-block h-2 w-px animate-pulse bg-primary" />
-                      )}
-                    </span>
-                  )}
-                  {agentUsage &&
-                    (agentUsage.input_tokens > 0 ||
-                      agentUsage.output_tokens > 0) && (
-                      <span
-                        className="hidden max-w-36 truncate text-[10px] tabular-nums text-muted-foreground/65 sm:inline"
-                        title={`本轮 LLM token：输入 ${agentUsage.input_tokens} · 输出 ${agentUsage.output_tokens}`}
-                      >
-                        tokens {agentUsage.input_tokens}+
-                        {agentUsage.output_tokens}
-                      </span>
-                    )}
-                  {agentUsage?.media_settled_cost_cny != null &&
-                    agentUsage.media_settled_cost_cny > 0 && (
-                      <span
-                        className="hidden max-w-36 truncate text-[10px] tabular-nums text-muted-foreground/65 sm:inline"
-                        title={`媒体已结算费用 ¥${agentUsage.media_settled_cost_cny.toFixed(2)}`}
-                      >
-                        媒体结算 ¥{agentUsage.media_settled_cost_cny.toFixed(2)}
-                      </span>
-                    )}
-                  {agentUsage?.media_settled_cost_cny == null &&
-                    agentUsage?.media_estimated_cost_cny != null &&
-                    agentUsage.media_estimated_cost_cny > 0 && (
-                      <span
-                        className="hidden max-w-40 truncate text-[10px] tabular-nums text-muted-foreground/65 sm:inline"
-                        title={`媒体预估费用 ¥${agentUsage.media_estimated_cost_cny.toFixed(2)}；${agentUsage.media_output_count || 0} 个输出，${agentUsage.media_task_count || 0} 个任务`}
-                      >
-                        媒体预估 ¥{agentUsage.media_estimated_cost_cny.toFixed(2)}
-                      </span>
-                    )}
-                  {agentUsage?.media_cost_unknown && (
-                    <span
-                      className="hidden max-w-32 truncate text-[10px] text-warning sm:inline"
-                      title="另有费率或结算信息不足、暂时无法核算的媒体费用"
-                    >
-                      另有费用暂无法核算
-                    </span>
-                  )}
-                  {agentUsage?.llm_estimated_cost_cny != null &&
-                    agentUsage.llm_estimated_cost_cny > 0 && (
-                      <span
-                        className="hidden max-w-36 truncate text-[10px] tabular-nums text-muted-foreground/65 sm:inline"
-                        title={`LLM 预估费用 ¥${agentUsage.llm_estimated_cost_cny.toFixed(2)}`}
-                      >
-                        LLM 预估 ¥{agentUsage.llm_estimated_cost_cny.toFixed(2)}
-                      </span>
-                    )}
-                  {agentUsage?.llm_cost_unknown && (
-                    <span
-                      className="hidden max-w-28 truncate text-[10px] text-muted-foreground/55 sm:inline"
-                      title="当前模型没有配置可核算的人民币费率；token 用量仍已保存"
-                    >
-                      LLM 价格未知
-                    </span>
-                  )}
-                  {failureStageLabel(agentFailureStage) && (
-                    <span
-                      className="max-w-32 truncate text-[10px] text-warning"
-                      title={agentFailureStage || undefined}
-                    >
-                      {failureStageLabel(agentFailureStage)}
-                    </span>
-                  )}
-                  {!busy && agentSlotActive && onReleaseStuckAgent && (
+                      {toolbarCaption}
+                      {busy && !statusText ? (
+                        <span className="ml-1 inline-block h-2 w-px animate-pulse bg-primary align-middle" />
+                      ) : null}
+                    </p>
+                  ) : null}
+                </div>
+
+                {/* Overflow: release stuck agent, mode hint */}
+                {showReleaseAction ? (
+                  <div className="relative shrink-0">
                     <button
                       type="button"
-                      onClick={onReleaseStuckAgent}
-                      disabled={agentReleaseBusy}
-                      className="rounded-md px-1.5 py-0.5 text-[10px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
-                      title={
-                        agentRunStatus === "waiting_task" ||
-                        agentRunStatus === "resume_pending"
-                          ? "停止 Agent 自动续跑；已经入队的媒体任务会保留"
-                          : "释放服务端占用的 Agent 轮次（无进行中的对话时使用）"
-                      }
-                      aria-label={
-                        agentRunStatus === "waiting_task" ||
-                        agentRunStatus === "resume_pending"
-                          ? "停止后台 Agent"
-                          : "释放卡住的 Agent"
-                      }
+                      onClick={() => {
+                        setSkillMenuOpen(false);
+                        setMoreMenuOpen((open) => !open);
+                      }}
+                      className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      title="更多"
+                      aria-label="更多操作"
+                      aria-expanded={moreMenuOpen}
                     >
-                      {agentReleaseBusy
-                        ? "停止中…"
-                        : agentRunStatus === "waiting_task" ||
-                            agentRunStatus === "resume_pending"
-                          ? "停止后台 Agent"
-                          : "释放卡住的 Agent"}
+                      <MoreHorizontal className="size-3.5" />
                     </button>
-                  )}
-                </div>
+                    {moreMenuOpen && (
+                      <div className="absolute bottom-full right-0 z-50 mb-1.5 w-52 overflow-hidden rounded-xl border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] py-1 shadow-2xl shadow-black/50 backdrop-blur-xl">
+                        <p className="px-3 py-1.5 text-[10px] text-muted-foreground">
+                          模式：{executionMode === "analyze"
+                            ? "仅分析"
+                            : executionMode === "draft"
+                              ? "仅起草"
+                              : "可执行"}
+                          {selectedAgentModel
+                            ? ` · ${selectedAgentModel.providerLabel}`
+                            : ""}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={agentReleaseBusy}
+                          className="flex w-full items-center px-3 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
+                          onClick={() => {
+                            onReleaseStuckAgent?.();
+                            setMoreMenuOpen(false);
+                          }}
+                        >
+                          {agentReleaseBusy
+                            ? "停止中…"
+                            : agentRunStatus === "waiting_task" ||
+                                agentRunStatus === "resume_pending"
+                              ? "停止后台 Agent"
+                              : "释放卡住的 Agent"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
                 <Button
                   type="button"
                   onClick={busy ? onStop : submitMessage}
                   disabled={busy ? !onStop : !draft.trim()}
                   size="icon"
-                  className="size-9 shrink-0 rounded-lg bg-foreground text-background shadow-lg shadow-black/20 hover:bg-white disabled:bg-white/20 disabled:text-white/35"
+                  className="size-9 shrink-0 rounded-lg bg-primary text-primary-foreground shadow-md shadow-black/25 hover:bg-primary/90 disabled:bg-white/15 disabled:text-white/35"
                   aria-label={
                     busy
                       ? "停止 Agent"
