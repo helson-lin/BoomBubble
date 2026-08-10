@@ -394,7 +394,7 @@ export const MediaPlayer = forwardRef<MediaPlayerHandle, MediaPlayerProps>(
       <div
         data-media-player
         className={cn(
-          "media-load-frame relative w-full overflow-hidden bg-black",
+          "media-load-frame media-void relative w-full overflow-hidden",
           aspectClass,
           // When aspect is auto (lightbox max-box), still reserve space via min size.
           aspectRatio === "auto" && "min-h-[12rem]",
@@ -524,7 +524,7 @@ export function MediaLightbox({
 
   const node = (
     <div
-      className="fixed inset-0 z-[200] flex flex-col bg-black/90 backdrop-blur-sm"
+      className="fixed inset-0 z-[200] flex flex-col bg-[var(--scrim-heavy)] backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={title || (kind === "video" ? "视频预览" : "图片预览")}
@@ -536,13 +536,13 @@ export function MediaLightbox({
         onClick={onClose}
       />
       <div className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-4 py-3">
-        <p className="min-w-0 truncate text-sm text-white/90">{title}</p>
+        <p className="chrome-on-media min-w-0 truncate text-sm">{title}</p>
         <div className="flex shrink-0 items-center gap-2">
           {actions}
           {showDownload && url ? (
             <button
               type="button"
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/20 disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--hover-fill)] px-3 text-[11px] font-medium text-foreground transition hover:bg-primary/15 disabled:opacity-50"
               onClick={(event) => void handleDownload(event)}
               disabled={downloading}
               aria-label={kind === "video" ? "下载视频" : "下载图片"}
@@ -558,7 +558,7 @@ export function MediaLightbox({
           ) : null}
           <button
             type="button"
-            className="flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+            className="chrome-on-media flex size-9 items-center justify-center rounded-full bg-[var(--hover-fill)] transition hover:bg-primary/15"
             onClick={(event) => {
               event.stopPropagation();
               onClose();

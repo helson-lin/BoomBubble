@@ -292,7 +292,7 @@ function FreeNodeCard({
 
       {/* Preview */}
       <div
-        className="group/prev relative min-h-0 flex-1 cursor-pointer bg-black/55"
+        className="group/prev media-void relative min-h-0 flex-1 cursor-pointer"
         data-no-drag
         onClick={(e) => {
           e.stopPropagation()

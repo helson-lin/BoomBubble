@@ -110,7 +110,7 @@ export function NodeGenerationOverlay({
           aria-label="打开失败节点配置"
           className={cn(
             "group relative size-full overflow-hidden rounded-xl border border-destructive/35",
-            "bg-[oklch(0.1_0.014_280)] text-left",
+            "bg-[var(--node-surface)] text-left",
             "transition duration-200 hover:border-destructive/50",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40",
           )}
@@ -122,13 +122,13 @@ export function NodeGenerationOverlay({
         >
           <span className="node-empty-surface absolute inset-0 opacity-80" />
           <span className="absolute inset-x-3 top-3 z-[1] flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-[10px] font-medium text-[oklch(0.82_0.09_25)]">
+            <span className="flex items-center gap-1.5 text-[10px] font-medium text-destructive">
               <span className="size-1.5 rounded-full bg-destructive" />
               生成失败
             </span>
             <ArrowUpRight className="size-3.5 text-muted-foreground transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
           </span>
-          <span className="absolute left-1/2 top-1/2 z-[1] flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/10 bg-black/40 text-destructive backdrop-blur-sm transition duration-200 group-hover:border-destructive/35">
+          <span className="absolute left-1/2 top-1/2 z-[1] flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-[var(--scrim)] text-destructive backdrop-blur-sm transition duration-200 group-hover:border-destructive/35">
             <CircleAlert className="size-5" strokeWidth={1.6} />
           </span>
           <span className="absolute inset-x-3 bottom-3 z-[1]">
@@ -152,7 +152,7 @@ export function NodeGenerationOverlay({
       aria-label={`${isVideo ? "视频" : "图片"}正在生成，共 ${count} 个候选`}
       className={cn(
         "pointer-events-none absolute z-20 overflow-hidden rounded-xl border border-amber-400/25",
-        "bg-[oklch(0.09_0.01_280)]",
+        "media-void",
       )}
       style={{
         left: node.x,
@@ -172,18 +172,18 @@ export function NodeGenerationOverlay({
       </div>
 
       {/* Soft plate + caption — no competing “加载中” badge chrome */}
-      <div className="absolute inset-x-0 bottom-0 z-[1] bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 pb-3 pt-10">
+      <div className="chrome-fade-bottom absolute inset-x-0 bottom-0 z-[1] px-3 pb-3 pt-10">
         <div className="flex items-end justify-between gap-2">
           <div>
-            <p className="text-[11px] font-medium tracking-tight text-white/92">
+            <p className="chrome-on-media text-[11px] font-medium tracking-tight">
               {isVideo ? "正在生成视频" : "正在生成图片"}
             </p>
-            <p className="mt-0.5 text-[10px] text-white/50">
-              暗房显影中，完成后会出现在此
+            <p className="chrome-on-media-muted mt-0.5 text-[10px]">
+              生成中，完成后会出现在此
             </p>
           </div>
           {count > 1 && (
-            <span className="mb-0.5 shrink-0 rounded-md border border-primary/25 bg-black/40 px-1.5 py-0.5 text-[9px] tabular-nums text-primary/85 backdrop-blur-sm">
+            <span className="mb-0.5 shrink-0 rounded-md border border-primary/25 bg-[var(--scrim)] px-1.5 py-0.5 text-[9px] tabular-nums text-primary backdrop-blur-sm">
               {count} 候选
             </span>
           )}

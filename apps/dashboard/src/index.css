@@ -104,7 +104,35 @@ html.dark {
 
   /* Soft scrims used by overlays / media chrome */
   --scrim: oklch(0 0 0 / 0.55);
+  --scrim-heavy: oklch(0 0 0 / 0.88);
   --hover-fill: oklch(1 0 0 / 0.1);
+  --media-void: oklch(0.09 0.01 280);
+  --media-void-soft: oklch(0 0 0 / 0.45);
+  --chrome-on-media: oklch(0.98 0.005 95);
+  --chrome-on-media-muted: oklch(1 0 0 / 0.55);
+  --chrome-fade-top: linear-gradient(
+    to bottom,
+    oklch(0 0 0 / 0.78) 0%,
+    oklch(0 0 0 / 0.35) 55%,
+    transparent 100%
+  );
+  --chrome-fade-bottom: linear-gradient(
+    to top,
+    oklch(0 0 0 / 0.8) 0%,
+    oklch(0 0 0 / 0.35) 55%,
+    transparent 100%
+  );
+  --media-load-mid: oklch(0.22 0.02 280 / 0.55);
+  --media-load-deep: oklch(0.09 0.01 280 / 0.92);
+  --media-load-dot: oklch(0.74 0.018 280 / 0.22);
+  --minimap-panel: oklch(0.12 0.012 280 / 0.92);
+  --minimap-scene: oklch(0.1 0.01 280 / 0.72);
+  --minimap-grid: oklch(1 0 0 / 0.05);
+  --minimap-node: oklch(0.88 0.01 280 / 0.52);
+  --minimap-node-stroke: oklch(1 0 0 / 0.18);
+  --minimap-edge: oklch(0.86 0.04 95 / 0.35);
+  --minimap-viewport-fill: oklch(0.86 0.04 95 / 0.08);
+  --minimap-viewport-stroke: oklch(0.86 0.04 95 / 0.9);
 }
 
 /* Daylight studio — light operate surface, same champagne accent */
@@ -161,8 +189,36 @@ html.light {
   --shadow-node: none;
   --shadow-node-selected: none;
 
-  --scrim: oklch(0.2 0.01 280 / 0.35);
+  --scrim: oklch(0.35 0.015 280 / 0.28);
+  --scrim-heavy: oklch(0.97 0.006 280 / 0.92);
   --hover-fill: oklch(0.2 0.01 280 / 0.06);
+  --media-void: oklch(0.93 0.006 280);
+  --media-void-soft: oklch(0.35 0.01 280 / 0.12);
+  --chrome-on-media: oklch(0.22 0.014 280);
+  --chrome-on-media-muted: oklch(0.35 0.015 280 / 0.72);
+  --chrome-fade-top: linear-gradient(
+    to bottom,
+    oklch(1 0 0 / 0.94) 0%,
+    oklch(1 0 0 / 0.55) 55%,
+    transparent 100%
+  );
+  --chrome-fade-bottom: linear-gradient(
+    to top,
+    oklch(1 0 0 / 0.94) 0%,
+    oklch(1 0 0 / 0.5) 55%,
+    transparent 100%
+  );
+  --media-load-mid: oklch(0.98 0.008 95 / 0.65);
+  --media-load-deep: oklch(0.94 0.008 280 / 0.92);
+  --media-load-dot: oklch(0.45 0.02 280 / 0.2);
+  --minimap-panel: oklch(1 0 0 / 0.94);
+  --minimap-scene: oklch(0.94 0.008 280 / 0.95);
+  --minimap-grid: oklch(0.25 0.01 280 / 0.1);
+  --minimap-node: oklch(0.55 0.02 280 / 0.28);
+  --minimap-node-stroke: oklch(0.25 0.01 280 / 0.2);
+  --minimap-edge: oklch(0.62 0.06 90 / 0.45);
+  --minimap-viewport-fill: oklch(0.72 0.055 90 / 0.1);
+  --minimap-viewport-stroke: oklch(0.55 0.07 90 / 0.95);
 }
 
 * {
@@ -938,10 +994,35 @@ body {
   background:
     radial-gradient(
       120% 90% at 50% 20%,
-      oklch(0.2 0.015 280 / 0.55) 0%,
+      color-mix(in oklch, var(--foreground) 8%, transparent) 0%,
       transparent 55%
     ),
     var(--node-empty);
+}
+
+/* Media / chrome helpers — theme-aware replacements for hardcoded black */
+.media-void {
+  background: var(--media-void);
+}
+.media-void-soft {
+  background: var(--media-void-soft);
+}
+.chrome-fade-top {
+  background: var(--chrome-fade-top);
+}
+.chrome-fade-bottom {
+  background: var(--chrome-fade-bottom);
+}
+.chrome-on-media {
+  color: var(--chrome-on-media);
+}
+.chrome-on-media-muted {
+  color: var(--chrome-on-media-muted);
+}
+.minimap-panel {
+  background: var(--minimap-panel);
+  border-color: var(--glass-border);
+  box-shadow: var(--shadow-elevated);
 }
 
 .canvas-empty-hint {
@@ -1076,7 +1157,7 @@ body {
 .media-load-frame {
   position: relative;
   overflow: hidden;
-  background: oklch(0.09 0.01 280);
+  background: var(--media-void);
 }
 
 .media-load-overlay {
@@ -1089,8 +1170,8 @@ body {
   background:
     radial-gradient(
       120% 80% at 50% 40%,
-      oklch(0.22 0.02 280 / 0.55),
-      oklch(0.09 0.01 280 / 0.92)
+      var(--media-load-mid),
+      var(--media-load-deep)
     );
   transition:
     opacity 280ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -1113,7 +1194,7 @@ body {
   opacity: 0.45;
   background-image: radial-gradient(
     circle,
-    oklch(0.74 0.018 280 / 0.22) 1.1px,
+    var(--media-load-dot) 1.1px,
     transparent 1.4px
   );
   background-position: 5px 5px;

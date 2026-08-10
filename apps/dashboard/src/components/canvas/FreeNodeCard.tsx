@@ -510,7 +510,7 @@ export function FreeNodeCard({
         className={cn(
           "flex shrink-0 cursor-grab items-center gap-1.5 active:cursor-grabbing",
           overlayChrome
-            ? "absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-2.5 pb-6 pt-2"
+            ? "chrome-fade-top absolute inset-x-0 top-0 z-20 px-2.5 pb-6 pt-2"
             : "px-2.5 pb-1.5 pt-2",
         )}
         onPointerDown={(e) => {
@@ -521,7 +521,7 @@ export function FreeNodeCard({
         <span
           className={cn(
             "flex size-4 shrink-0 items-center justify-center",
-            overlayChrome ? "text-white/85" : "text-primary/85",
+            overlayChrome ? "chrome-on-media opacity-90" : "text-primary/85",
           )}
         >
           {icon}
@@ -530,7 +530,7 @@ export function FreeNodeCard({
           <span
             className={cn(
               "block truncate text-[11px] font-medium tracking-tight",
-              overlayChrome && "text-white drop-shadow",
+              overlayChrome && "chrome-on-media",
             )}
           >
             <InlineTitle value={node.title} onRename={onRename} />
@@ -548,8 +548,8 @@ export function FreeNodeCard({
           className={cn(
             "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
             overlayChrome
-              ? "text-white/70 hover:bg-white/15 hover:text-white"
-              : "text-muted-foreground hover:bg-white/10 hover:text-destructive",
+              ? "chrome-on-media-muted hover:bg-[var(--hover-fill)] hover:opacity-100"
+              : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-destructive",
             selected && "opacity-100",
           )}
           onClick={(e) => {
@@ -591,9 +591,9 @@ export function FreeNodeCard({
             }}
           >
             {node.status === "running" && (
-              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/55 backdrop-blur-[2px]">
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl bg-[var(--scrim)] backdrop-blur-[2px]">
                 <DotMatrixLoader size={5} className="text-[color:var(--warning)]" />
-                <span className="text-[11px] text-white/90">
+                <span className="text-[11px] text-foreground">
                   {emptyState.running}
                 </span>
               </div>
@@ -647,14 +647,14 @@ export function FreeNodeCard({
         ) : node.previewUrl ? (
           node.previewKind === "audio" ? (
             /* TTS result: WeChat-style voice player */
-            <div className="flex size-full items-center justify-center bg-black/50 px-2">
+            <div className="media-void-soft flex size-full items-center justify-center px-2">
               <VoiceWavePlayer src={node.previewUrl} />
             </div>
           ) : (
             <button
               type="button"
               title="查看大图"
-              className="group relative block size-full overflow-hidden bg-black"
+              className="group media-void relative block size-full overflow-hidden"
               onClick={(e) => {
                 e.stopPropagation()
                 onPreview?.()
@@ -683,13 +683,13 @@ export function FreeNodeCard({
                   mediaClassName="transition duration-500 group-hover:scale-[1.03]"
                 />
               )}
-              <span className="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-90" />
-              <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-black/20 opacity-0 transition group-hover:opacity-100">
-                <Maximize2 className="size-4 text-white drop-shadow" />
+              <span className="chrome-fade-bottom pointer-events-none absolute inset-0 z-[2] opacity-90" />
+              <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-[var(--scrim)] opacity-0 transition group-hover:opacity-100">
+                <Maximize2 className="size-4 chrome-on-media" />
               </span>
               {showSuccessMark && (
                 <span
-                  className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-emerald-300/40 bg-black/55 text-[color:var(--success)] shadow-md backdrop-blur-sm"
+                  className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-emerald-300/40 bg-[var(--scrim)] text-[color:var(--success)] backdrop-blur-sm"
                   title="已完成"
                 >
                   <CheckCircle2 className="size-3" strokeWidth={2.2} />
@@ -699,7 +699,7 @@ export function FreeNodeCard({
                 <time
                   dateTime={`PT${actualVideoDuration}S`}
                   title={`实际时长 ${videoDurationLabel}`}
-                  className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] tabular-nums text-white/90 backdrop-blur-sm"
+                  className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-md bg-[var(--scrim)] px-1.5 py-0.5 text-[9px] tabular-nums chrome-on-media backdrop-blur-sm"
                 >
                   {videoDurationLabel}
                 </time>
@@ -776,7 +776,7 @@ export function FreeNodeCard({
           title="拖动调整文本节点大小"
           aria-label="拖动调整文本节点大小"
           className={cn(
-            "absolute bottom-0.5 right-0.5 z-40 flex size-4 cursor-nwse-resize items-center justify-center rounded-sm border border-white/15 bg-black/45 text-white/55 transition",
+            "absolute bottom-0.5 right-0.5 z-40 flex size-4 cursor-nwse-resize items-center justify-center rounded-sm border border-border bg-[var(--scrim)] text-muted-foreground transition",
             "hover:border-primary/50 hover:bg-primary/20 hover:text-primary",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
             selected ? "opacity-100" : "opacity-0 group-hover/node:opacity-100",

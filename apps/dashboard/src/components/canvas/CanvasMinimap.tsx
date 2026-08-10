@@ -8,6 +8,7 @@ import {
 } from "react"
 import { LocateFixed, Map as MapIcon } from "lucide-react"
 
+import { useTheme } from "@/components/theme/ThemeProvider"
 import { cn } from "@/lib/utils"
 import type { FreeNodeKind } from "@/lib/freeCanvas"
 
@@ -62,16 +63,24 @@ function sceneBounds(nodes: MinimapNode[]): Bounds {
   }
 }
 
+function cssVar(name: string, fallback: string) {
+  if (typeof window === "undefined") return fallback
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(name)
+    .trim()
+  return value || fallback
+}
+
 function nodeFill(node: MinimapNode) {
-  if (node.selected) return "oklch(0.86 0.04 95 / 0.95)"
-  if (node.status === "running") return "oklch(0.78 0.12 85 / 0.9)"
-  if (node.status === "success") return "oklch(0.72 0.12 155 / 0.82)"
-  if (node.status === "failed") return "oklch(0.62 0.18 25 / 0.86)"
+  if (node.selected) return cssVar("--primary", "oklch(0.86 0.04 95 / 0.95)")
+  if (node.status === "running") return cssVar("--warning", "oklch(0.78 0.12 85 / 0.9)")
+  if (node.status === "success") return cssVar("--success", "oklch(0.72 0.12 155 / 0.82)")
+  if (node.status === "failed") return cssVar("--destructive", "oklch(0.62 0.18 25 / 0.86)")
   if (node.kind === "gen_video" || node.kind === "video_asset") {
-    return "oklch(0.78 0.12 85 / 0.7)"
+    return cssVar("--warning", "oklch(0.78 0.12 85 / 0.7)")
   }
-  if (node.kind === "task") return "oklch(0.86 0.04 95 / 0.62)"
-  return "oklch(0.88 0.01 280 / 0.52)"
+  if (node.kind === "task") return cssVar("--primary", "oklch(0.86 0.04 95 / 0.62)")
+  return cssVar("--minimap-node", "oklch(0.88 0.01 280 / 0.52)")
 }
 
 function nodeLabel(node: MinimapNode) {
@@ -106,6 +115,8 @@ export function CanvasMinimap({
   onNavigate: (worldX: number, worldY: number) => void
   collapsed?: boolean
 }) {
+  // Re-read CSS vars for SVG paints when appearance flips.
+  useTheme()
   const [draggingViewport, setDraggingViewport] = useState(false)
   const viewportDragRef = useRef<{
     pointerId: number
@@ -243,10 +254,10 @@ export function CanvasMinimap({
 
   return (
     <div
-      className="w-[280px] overflow-hidden rounded-2xl border border-white/12 bg-[oklch(0.12_0.012_280/0.9)] shadow-[0_16px_42px_oklch(0_0_0/0.46)] backdrop-blur-xl"
+      className="minimap-panel w-[280px] overflow-hidden rounded-2xl border backdrop-blur-xl"
       onPointerDown={(event) => event.stopPropagation()}
     >
-      <div className="flex h-8 items-center justify-between border-b border-white/8 px-2.5">
+      <div className="flex h-8 items-center justify-between border-b border-border/70 px-2.5">
         <span className="flex items-center gap-1.5 text-[10px] font-medium text-foreground/85">
           <MapIcon className="size-3.5 text-primary" />
           画布小地图
@@ -296,11 +307,11 @@ export function CanvasMinimap({
             y="0"
             width={MAP_WIDTH}
             height={MAP_HEIGHT}
-            fill="oklch(0.1 0.01 280 / 0.62)"
+            fill={cssVar("--minimap-scene", "oklch(0.1 0.01 280 / 0.62)")}
           />
           <path
             d={`M 0 ${MAP_HEIGHT / 2} H ${MAP_WIDTH} M ${MAP_WIDTH / 2} 0 V ${MAP_HEIGHT}`}
-            stroke="oklch(1 0 0 / 0.05)"
+            stroke={cssVar("--minimap-grid", "oklch(1 0 0 / 0.05)")}
             strokeWidth="1"
           />
           {edges?.map((edge, index) => {
@@ -311,7 +322,7 @@ export function CanvasMinimap({
               <path
                 key={`${edge.from}-${edge.to}-${index}`}
                 d={`M ${projectX(from.x + from.width)} ${projectY(from.y + from.height / 2)} L ${projectX(to.x)} ${projectY(to.y + to.height / 2)}`}
-                stroke="oklch(0.86 0.04 95 / 0.3)"
+                stroke={cssVar("--minimap-edge", "oklch(0.86 0.04 95 / 0.3)")}
                 strokeWidth="1.2"
                 fill="none"
                 vectorEffect="non-scaling-stroke"
@@ -330,7 +341,11 @@ export function CanvasMinimap({
                 height={height}
                 rx="2"
                 fill={nodeFill(node)}
-                stroke={node.selected ? "oklch(0.96 0.005 95 / 0.95)" : "oklch(1 0 0 / 0.18)"}
+                stroke={
+                  node.selected
+                    ? cssVar("--foreground", "oklch(0.96 0.005 95 / 0.95)")
+                    : cssVar("--minimap-node-stroke", "oklch(1 0 0 / 0.18)")
+                }
                 strokeWidth={node.selected ? 1.5 : 0.7}
                 vectorEffect="non-scaling-stroke"
               >
@@ -345,8 +360,11 @@ export function CanvasMinimap({
               width={visibleViewportRect?.width ?? Math.max(8, viewportRect.width)}
               height={visibleViewportRect?.height ?? Math.max(8, viewportRect.height)}
               rx="2"
-              fill="oklch(0.86 0.04 95 / 0.06)"
-              stroke="oklch(0.86 0.04 95 / 0.9)"
+              fill={cssVar("--minimap-viewport-fill", "oklch(0.86 0.04 95 / 0.06)")}
+              stroke={cssVar(
+                "--minimap-viewport-stroke",
+                "oklch(0.86 0.04 95 / 0.9)",
+              )}
               strokeWidth={draggingViewport ? 2 : 1.4}
               vectorEffect="non-scaling-stroke"
             />

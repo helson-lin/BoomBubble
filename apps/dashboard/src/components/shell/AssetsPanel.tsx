@@ -382,7 +382,7 @@ export function AssetsPanel({
 
       {deleteTargets.length > 0 && (
         <div
-          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[300] flex items-center justify-center bg-[var(--scrim)] px-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label="删除资产"
@@ -532,7 +532,7 @@ function AssetVideoCover({
   const mediaSrc = inView && !failed ? src : undefined
 
   return (
-    <div ref={rootRef} className="absolute inset-0 bg-black/40">
+    <div ref={rootRef} className="media-void absolute inset-0">
       {failed ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-muted-foreground/70">
           <Film className="size-6 opacity-50" />
@@ -594,7 +594,7 @@ function AssetCard({
       )}
     >
       <div
-        className="relative aspect-square overflow-hidden bg-black/50"
+        className="media-void relative aspect-square overflow-hidden"
         onMouseEnter={() => {
           if (isVideo && !mediaFailed) setHoverPlay(true)
         }}
@@ -646,7 +646,7 @@ function AssetCard({
           />
         )}
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[3] h-2/5 bg-gradient-to-t from-black/75 to-transparent" />
+        <div className="chrome-fade-bottom pointer-events-none absolute inset-x-0 bottom-0 z-[3] h-2/5" />
 
         <div className="pointer-events-none absolute left-1.5 top-1.5 z-[4]">
           <Badge
@@ -670,7 +670,7 @@ function AssetCard({
             "pointer-events-none absolute right-1.5 top-1.5 z-[4] flex size-6 items-center justify-center rounded-full backdrop-blur transition",
             selected
               ? "bg-primary text-primary-foreground shadow-[0_2px_8px_oklch(0_0_0/0.45)]"
-              : "bg-black/50 text-white opacity-0 group-hover:opacity-100",
+              : "bg-[var(--scrim)] chrome-on-media opacity-0 group-hover:opacity-100",
           )}
         >
           {selected ? (
@@ -802,7 +802,7 @@ function AssetLightbox({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex flex-col bg-black/85 backdrop-blur-md"
+      className="fixed inset-0 z-[80] flex flex-col bg-[var(--scrim-heavy)] backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label={isVideo ? "视频预览" : "图片预览"}

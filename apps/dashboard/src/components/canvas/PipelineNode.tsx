@@ -82,7 +82,7 @@ function VideoPreview({ src }: { src: string }) {
 
   return (
     <div
-      className="group/video relative min-h-0 flex-1 cursor-pointer bg-black"
+      className="group/video media-void relative min-h-0 flex-1 cursor-pointer"
       onPointerDown={(e) => {
         // Don't start node drag when scrubbing / tapping play
         e.stopPropagation()
@@ -117,13 +117,13 @@ function VideoPreview({ src }: { src: string }) {
         className={cn(
           "pointer-events-none absolute inset-0 flex items-center justify-center transition",
           playing
-            ? "bg-transparent opacity-0 group-hover/video:bg-black/25 group-hover/video:opacity-100"
-            : "bg-black/35 opacity-100",
+            ? "bg-transparent opacity-0 group-hover/video:bg-[var(--scrim)] group-hover/video:opacity-100"
+            : "bg-[var(--scrim)] opacity-100",
         )}
       >
         <span
           className={cn(
-            "flex size-9 items-center justify-center rounded-full border border-white/20 bg-black/55 text-white shadow-md backdrop-blur-sm",
+            "chrome-on-media flex size-9 items-center justify-center rounded-full border border-border bg-[var(--scrim)] backdrop-blur-sm",
             !ready && "opacity-50",
           )}
         >
@@ -146,7 +146,7 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
   const urls = media.urls.slice(0, 3)
   if (!urls.length) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 bg-black/40 text-muted-foreground">
+      <div className="media-void-soft flex min-h-0 flex-1 flex-col items-center justify-center gap-1 text-muted-foreground">
         <ImageIcon className="size-6 opacity-40" />
         <span className="text-[10px]">暂无预览</span>
       </div>
@@ -155,7 +155,7 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
 
   if (urls.length === 1) {
     return (
-      <div className="relative min-h-0 flex-1 bg-black/30">
+      <div className="media-void relative min-h-0 flex-1">
         <img
           src={urls[0]}
           alt=""
@@ -169,12 +169,12 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
   return (
     <div
       className={cn(
-        "grid min-h-0 flex-1 gap-px bg-black/50",
+        "media-void grid min-h-0 flex-1 gap-px",
         urls.length === 2 ? "grid-cols-2" : "grid-cols-3",
       )}
     >
       {urls.map((u) => (
-        <div key={u} className="relative min-h-0 overflow-hidden bg-black/40">
+        <div key={u} className="media-void relative min-h-0 overflow-hidden">
           <img
             src={u}
             alt=""
