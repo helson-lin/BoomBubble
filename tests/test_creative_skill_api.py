@@ -115,7 +115,8 @@ async def test_create_only_creates_a_private_draft_and_safe_audit(monkeypatch):
     session = _WriteSession()
     user = _user()
     audit_call = AsyncMock()
-    monkeypatch.setattr(routes_skills, "_validation", AsyncMock(return_value=_validation()))
+    validation = AsyncMock(return_value=_validation())
+    monkeypatch.setattr(routes_skills, "_validation", validation)
     monkeypatch.setattr(routes_skills, "audit", audit_call)
 
     result = await routes_skills.create_creative_skill(
@@ -128,6 +129,7 @@ async def test_create_only_creates_a_private_draft_and_safe_audit(monkeypatch):
     assert result.versions == []
     assert skill.owner_user_id == uuid.UUID(user.id)
     assert skill.visibility == "private"
+    assert validation.await_args.kwargs["require_cover"] is False
     detail = audit_call.await_args.kwargs["detail"]
     assert "instructions" not in detail
     assert "manifest" not in detail
@@ -165,7 +167,8 @@ async def test_publish_is_monotonic_and_keeps_previous_version_json(monkeypatch)
     owner_id = uuid.uuid4()
     row = _row(owner_id)
     session = _WriteSession(row=row)
-    monkeypatch.setattr(routes_skills, "_validation", AsyncMock(return_value=_validation()))
+    validation = AsyncMock(return_value=_validation())
+    monkeypatch.setattr(routes_skills, "_validation", validation)
     monkeypatch.setattr(routes_skills, "audit", AsyncMock())
 
     first = await routes_skills.publish_creative_skill(
@@ -197,6 +200,10 @@ async def test_publish_is_monotonic_and_keeps_previous_version_json(monkeypatch)
     assert first_row.manifest_json == first_json
     assert first_row.manifest_json["name"] == "品牌导演"
     assert second.manifest.name == "修改后的草稿"
+    assert all(
+        call.kwargs["require_cover"] is True
+        for call in validation.await_args_list
+    )
 
 
 async def test_stale_draft_revision_fails_before_publish(monkeypatch):
@@ -241,6 +248,31 @@ async def test_patch_preserves_cover_when_field_is_omitted(monkeypatch):
 
     assert row.cover_asset_id is not None
     assert validation.await_args.args[2] == row.cover_asset_id
+    assert validation.await_args.kwargs["require_cover"] is False
+
+
+async def test_patch_allows_saving_a_draft_without_a_cover(monkeypatch):
+    owner_id = uuid.uuid4()
+    row = _row(owner_id)
+    session = _WriteSession(row=row)
+    validation = AsyncMock(return_value=_validation())
+    monkeypatch.setattr(routes_skills, "_validation", validation)
+    monkeypatch.setattr(routes_skills, "audit", AsyncMock())
+
+    result = await routes_skills.update_creative_skill_draft(
+        str(row.id),
+        CreativeSkillDraftPatch(
+            expected_draft_revision=1,
+            manifest=_manifest("无封面草稿"),
+            cover_asset_id=None,
+        ),
+        session,
+        _user(owner_id),
+    )
+
+    assert result.name == "无封面草稿"
+    assert result.cover_asset_id is None
+    assert validation.await_args.kwargs["require_cover"] is False
 
 
 async def test_duplicate_rechecks_assets_and_does_not_silently_drop_them(monkeypatch):
@@ -279,7 +311,8 @@ async def test_validate_preview_never_claims_execution(monkeypatch):
     owner_id = uuid.uuid4()
     row = _row(owner_id)
     session = _WriteSession(row=row)
-    monkeypatch.setattr(routes_skills, "_validation", AsyncMock(return_value=_validation()))
+    validation = AsyncMock(return_value=_validation())
+    monkeypatch.setattr(routes_skills, "_validation", validation)
     monkeypatch.setattr(routes_skills, "audit", AsyncMock())
 
     result = await routes_skills.validate_creative_skill_draft(
@@ -288,6 +321,7 @@ async def test_validate_preview_never_claims_execution(monkeypatch):
 
     assert result.will_execute is False
     assert result.media_tasks_created == 0
+    assert validation.await_args.kwargs["require_cover"] is True
     assert not any(
         item.__class__.__name__ in {"AgentRun", "JobTask", "OutboxEvent"} for item in session.added
     )

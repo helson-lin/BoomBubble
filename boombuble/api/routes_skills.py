@@ -134,12 +134,15 @@ async def _validation(
     manifest: CreativeSkillManifestV1,
     cover_asset_id: uuid.UUID | None,
     user: UserOut,
+    *,
+    require_cover: bool = True,
 ) -> CreativeSkillValidationResponse:
     await refresh_provider_overrides(session)
     return validate_creative_skill(
         manifest,
         authorized_asset_ids=await _authorized_ids(session, manifest, cover_asset_id, user),
         cover_asset_id=cover_asset_id,
+        require_cover=require_cover,
     )
 
 
@@ -215,7 +218,13 @@ async def create_creative_skill(
 ) -> CreativeSkillDetail:
     """Create an editable private draft without creating a published version."""
 
-    validation = await _validation(session, body.manifest, body.cover_asset_id, user)
+    validation = await _validation(
+        session,
+        body.manifest,
+        body.cover_asset_id,
+        user,
+        require_cover=False,
+    )
     _require_valid(validation)
     row = CreativeSkill(
         owner_user_id=_user_uuid(user),
@@ -271,7 +280,13 @@ async def update_creative_skill_draft(
     cover_asset_id = (
         body.cover_asset_id if "cover_asset_id" in body.model_fields_set else row.cover_asset_id
     )
-    validation = await _validation(session, body.manifest, cover_asset_id, user)
+    validation = await _validation(
+        session,
+        body.manifest,
+        cover_asset_id,
+        user,
+        require_cover=False,
+    )
     _require_valid(validation)
     row.name = body.manifest.name
     row.description = body.manifest.description
@@ -304,7 +319,13 @@ async def validate_creative_skill_draft(
     """Return a deterministic preview; never invoke an Agent or media provider."""
 
     row = await _owned_skill(session, skill_id, user, with_versions=False)
-    result = await _validation(session, _manifest(row), row.cover_asset_id, user)
+    result = await _validation(
+        session,
+        _manifest(row),
+        row.cover_asset_id,
+        user,
+        require_cover=True,
+    )
     await audit(
         session,
         action="creative_skill.validate",
@@ -338,7 +359,15 @@ async def publish_creative_skill(
     )
     _require_revision(row, body.expected_draft_revision)
     manifest = _manifest(row)
-    _require_valid(await _validation(session, manifest, row.cover_asset_id, user))
+    _require_valid(
+        await _validation(
+            session,
+            manifest,
+            row.cover_asset_id,
+            user,
+            require_cover=True,
+        )
+    )
     next_version = row.current_version + 1
     version = CreativeSkillVersion(
         skill_id=row.id,
@@ -388,7 +417,13 @@ async def duplicate_creative_skill(
     copied_manifest = CreativeSkillManifestV1.model_validate(
         {**manifest.model_dump(mode="json"), "name": copy_name}
     )
-    validation = await _validation(session, copied_manifest, source.cover_asset_id, user)
+    validation = await _validation(
+        session,
+        copied_manifest,
+        source.cover_asset_id,
+        user,
+        require_cover=False,
+    )
     _require_valid(validation)
     duplicate = CreativeSkill(
         owner_user_id=_user_uuid(user),

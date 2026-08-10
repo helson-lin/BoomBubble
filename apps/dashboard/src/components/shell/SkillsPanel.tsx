@@ -252,7 +252,7 @@ export function SkillsPanel({
       setDraft(structuredClone(detail.draft_manifest))
       setCoverAssetId(detail.cover_asset_id || null)
       if (!detail.cover_asset_id) {
-        setEditorNotice("请先上传封面图，校验与发布前封面为必填。")
+        setEditorNotice("草稿可继续编辑和保存；发布前需要上传封面图。")
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "读取 Skill 失败")
@@ -273,7 +273,7 @@ export function SkillsPanel({
       setDraft(structuredClone(detail.draft_manifest))
       setCoverAssetId(detail.cover_asset_id || null)
       setValidation(null)
-      setEditorNotice("已创建草稿。请先上传封面图，再完善内容并校验发布。")
+      setEditorNotice("已创建草稿。你可以先完善内容，发布前再上传封面图。")
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建失败")
     } finally {
@@ -324,10 +324,6 @@ export function SkillsPanel({
 
   async function handleSaveDraft(): Promise<boolean> {
     if (!editor || !draft) return false
-    if (!coverAssetId) {
-      setEditorError("请先上传封面图（必填）")
-      return false
-    }
     setEditorBusy(true)
     setEditorError(null)
     setEditorNotice(null)
@@ -385,6 +381,10 @@ export function SkillsPanel({
 
   async function handlePublish() {
     if (!editor) return
+    if (!coverAssetId) {
+      setEditorError("发布前请先上传封面图")
+      return
+    }
     const saved = await handleSaveDraft()
     if (!saved) return
     setEditorBusy(true)
@@ -716,7 +716,7 @@ export function SkillsPanel({
                           disabled={editorBusy}
                           onClick={() => {
                             setCoverAssetId(null)
-                            setEditorNotice("已清除封面，保存前需重新上传。")
+                            setEditorNotice("已清除封面，发布前需重新上传。")
                           }}
                         >
                           清除
@@ -725,7 +725,7 @@ export function SkillsPanel({
                     </div>
                     {!coverAssetId && (
                       <p className="text-[11px] text-destructive">
-                        请上传封面图后再保存校验与发布。
+                        草稿可正常保存；发布前需要上传封面图。
                       </p>
                     )}
                   </div>
@@ -1319,5 +1319,3 @@ function SkillCard({
     </div>
   )
 }
-
-
