@@ -819,6 +819,7 @@ export function apiErrorMessageFromText(text: string, fallback: string): string 
     }
     if (detail && typeof detail === "object") {
       const record = detail as {
+        code?: unknown
         message?: unknown
         issues?: Array<{ message?: unknown; code?: unknown }>
       }
@@ -832,6 +833,9 @@ export function apiErrorMessageFromText(text: string, fallback: string): string 
       if (issueMessages.length) return issueMessages.join("；")
       if (record.message != null && String(record.message).trim()) {
         return String(record.message)
+      }
+      if (record.code != null && String(record.code).trim()) {
+        return String(record.code)
       }
     }
   } catch {

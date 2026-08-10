@@ -61,6 +61,21 @@ describe("apiErrorMessageFromText", () => {
       ),
     ).toBe("必须设置一张封面图后才能校验通过并发布")
   })
+
+  it("preserves machine-readable conflict codes", () => {
+    expect(
+      apiErrorMessageFromText(
+        JSON.stringify({
+          detail: {
+            code: "canvas_revision_conflict",
+            expected: 3,
+            current: 4,
+          },
+        }),
+        "409 Conflict",
+      ),
+    ).toBe("canvas_revision_conflict")
+  })
 })
 
 describe("buildAgentMessagePayload", () => {

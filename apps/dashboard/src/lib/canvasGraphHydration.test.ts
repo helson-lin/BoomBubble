@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest"
 
-import { normalizeFreeGraph } from "@/lib/canvasGraphHydration"
+import {
+  canvasGraphRevision,
+  normalizeFreeGraph,
+} from "@/lib/canvasGraphHydration"
+
+describe("canvasGraphRevision", () => {
+  it("uses the revision embedded in Agent tool graph output", () => {
+    expect(canvasGraphRevision({ nodes: [], edges: [], revision: 7 })).toBe(7)
+  })
+
+  it("prefers an explicit API revision and rejects invalid values", () => {
+    expect(canvasGraphRevision({ revision: 7 }, 9)).toBe(9)
+    expect(canvasGraphRevision({ revision: 0 }, Number.NaN)).toBe(1)
+  })
+})
 
 describe("normalizeFreeGraph", () => {
   it("rejects invalid graphs and filters invalid nodes and dangling edges", () => {

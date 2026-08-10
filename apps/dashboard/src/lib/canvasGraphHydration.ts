@@ -7,6 +7,23 @@ import {
   type FreeNodeKind,
 } from "@/lib/freeCanvas"
 
+/** Read the optimistic canvas revision from either an explicit API field or a graph payload. */
+export function canvasGraphRevision(
+  raw: unknown,
+  explicitRevision?: number,
+): number {
+  const embeddedRevision =
+    raw && typeof raw === "object"
+      ? Number((raw as { revision?: unknown }).revision)
+      : Number.NaN
+  for (const candidate of [explicitRevision, embeddedRevision]) {
+    if (Number.isInteger(candidate) && Number(candidate) >= 1) {
+      return Number(candidate)
+    }
+  }
+  return 1
+}
+
 function durableMediaPreview(
   value: {
     previewUrl?: unknown

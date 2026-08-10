@@ -93,7 +93,10 @@ import {
   type FreeNodeKind,
 } from "@/lib/freeCanvas";
 import { buildTimelineEditorClips } from "@/lib/timelineEditorModel";
-import { normalizeFreeGraph } from "@/lib/canvasGraphHydration";
+import {
+  canvasGraphRevision,
+  normalizeFreeGraph,
+} from "@/lib/canvasGraphHydration";
 import { preferredVideoParameters } from "@/lib/videoModelCapabilities";
 import { resolveCanvasPorts } from "@/lib/canvasPorts";
 import { AppSidebar, type NavKey } from "@/components/shell/AppSidebar";
@@ -2501,7 +2504,10 @@ function DashboardShell() {
           };
         });
       }
-      const serverRevision = Math.max(1, Number(revision) || 1);
+      // Agent mutation events carry the authoritative revision inside their
+      // graph payload. Reading it here keeps autosave based on the new head
+      // instead of repeatedly writing against revision 1 and receiving 409.
+      const serverRevision = canvasGraphRevision(raw, revision);
       if (canvasPersistence.getSnapshot().projectId !== targetJobId) {
         if (userEditedCanvasRef.current) {
           const localGraph = {
