@@ -458,10 +458,10 @@ function assetVideoPosterUrl(uri: string): string {
 /**
  * Asset grid video cover.
  *
- * Idle: server JPEG poster (avoids black lead-in frames and cross-origin CDN
- * canvas taint). Hover: mount a muted looping <video> over the poster.
- * Never opacity-hide a video while awaiting a client-side seek/play pipeline —
- * that left every card pure black when play() stalled on many concurrent loads.
+ * - Idle: server JPEG poster (only requested when the card is near the
+ *   viewport — avoids stampeding the API with dozens of FFmpeg jobs).
+ * - Hover: muted looping <video> over the poster.
+ * - Poster failure: fall back to a simple video element (still visible).
  */
 function AssetVideoCover({
   src,
@@ -471,16 +471,36 @@ function AssetVideoCover({
 }: {
   src: string
   uri: string
-  /** When true, play muted loop over the poster. */
   active: boolean
   onFailed: () => void
 }) {
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const [inView, setInView] = useState(false)
   const [posterReady, setPosterReady] = useState(false)
   const [posterFailed, setPosterFailed] = useState(false)
   const [videoReady, setVideoReady] = useState(false)
 
-  const posterSrc = uri ? assetVideoPosterUrl(uri) : ""
+  const posterSrc = uri && inView ? assetVideoPosterUrl(uri) : ""
+
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setInView(true)
+      return
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true)
+          io.disconnect()
+        }
+      },
+      { rootMargin: "200px 0px", threshold: 0.01 },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
 
   useEffect(() => {
     setPosterReady(false)
@@ -493,31 +513,22 @@ function AssetVideoCover({
     if (!video) return
     if (active) {
       video.muted = true
-      void video.play().catch(() => {
-        /* keep poster underneath */
-      })
+      void video.play().catch(() => {})
       return
     }
     video.pause()
   }, [active, src])
 
-  // Both poster and video failed → parent placeholder.
-  useEffect(() => {
-    if (posterFailed && !active) {
-      // Wait until hover tries the real video before declaring total failure,
-      // unless there is no playable src either.
-      if (!src) onFailed()
-    }
-  }, [posterFailed, active, src, onFailed])
-
-  const showVideo = active || posterFailed
   const showPoster = Boolean(posterSrc) && !posterFailed
+  // Mount video on hover, or as fallback when poster is unavailable.
+  const showVideo = active || posterFailed || (inView && !uri)
   const overlayVisible =
-    (showPoster && !posterReady && !active) ||
-    (posterFailed && showVideo && !videoReady)
+    inView &&
+    ((showPoster && !posterReady && !active) ||
+      (showVideo && !showPoster && !videoReady))
 
   return (
-    <div className="media-load-frame absolute inset-0">
+    <div ref={rootRef} className="media-load-frame absolute inset-0">
       <MediaLoadOverlay visible={overlayVisible} label="视频加载中" />
       {showPoster && (
         <img
@@ -538,7 +549,7 @@ function AssetVideoCover({
           ref={videoRef}
           src={src}
           className="media-load-media absolute inset-0 size-full object-cover"
-          data-ready={videoReady ? "true" : "false"}
+          data-ready={videoReady || active ? "true" : "false"}
           muted
           loop
           playsInline
@@ -553,7 +564,8 @@ function AssetVideoCover({
           }}
           onCanPlay={() => setVideoReady(true)}
           onError={() => {
-            if (posterFailed) onFailed()
+            // Only hard-fail when we have nothing left to show.
+            if (posterFailed || !uri) onFailed()
           }}
         />
       )}
@@ -921,20 +933,18 @@ function AssetLightbox({
             fit="contain"
             controls
             autoPlay
-            muted={false}
+            playsInline
             preload="auto"
+            className="max-h-full max-w-full rounded-lg shadow-2xl"
             onError={() => setMediaFailed(true)}
-            className="w-full max-w-5xl rounded-lg shadow-2xl ring-1 ring-white/10 outline-none"
-            aria-label={asset.name}
           />
         ) : (
           <MediaImage
             src={asset.url}
             alt={asset.name}
             fit="contain"
-            loading="eager"
             className="max-h-full max-w-full rounded-lg shadow-2xl"
-            mediaClassName="max-h-[calc(100vh-7rem)] max-w-full"
+            mediaClassName="max-h-[min(80vh,900px)] w-auto max-w-full"
             onError={() => setMediaFailed(true)}
           />
         )}

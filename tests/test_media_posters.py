@@ -1,7 +1,7 @@
 """Server-side video poster extraction for asset-grid covers."""
 
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
@@ -24,8 +24,11 @@ async def test_ensure_video_poster_extracts_and_caches(tmp_path, monkeypatch):
         "get_settings",
         lambda: Mock(storage_local_root=str(tmp_path)),
     )
+    # Force local-file path (no CDN) so the test stays offline.
+    monkeypatch.setattr(posters, "public_url", lambda _uri: None)
     storage = Mock()
     storage.resolve_local_path.return_value = sample
+    storage.get_bytes = AsyncMock(side_effect=AssertionError("should not download"))
     monkeypatch.setattr(posters, "get_storage", lambda: storage)
 
     uri = "jobs/demo/sample.mp4"
