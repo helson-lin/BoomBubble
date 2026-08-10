@@ -190,15 +190,23 @@ async def _resolve_conversation_skill(
     elif skill.status != "active":
         availability = "disabled"
     else:
+        # Cover is list metadata; re-authorize it if present, but do not require it
+        # for an already-published version bound to a session.
+        cover_asset_id = skill.cover_asset_id
+        asset_ids = list(manifest.reference_asset_ids)
+        if cover_asset_id is not None:
+            asset_ids.append(cover_asset_id)
         authorized = await authorized_assets_by_id(
             session,
-            list(manifest.reference_asset_ids),
+            asset_ids,
             user,
             for_update=for_update,
         )
         validation = validate_creative_skill(
             manifest,
             authorized_asset_ids=set(authorized),
+            cover_asset_id=cover_asset_id,
+            require_cover=False,
         )
         error_codes = {
             issue.code for issue in validation.issues if issue.level == "error"
@@ -1005,7 +1013,8 @@ async def bind_agent_session_skill(
                 "message": "Creative Skill 已发布版本配置无效",
             },
         ) from exc
-    # Cover is required for publish/bind; re-authorize it together with references.
+    # Cover is list metadata for the registry; re-authorize when present, but do
+    # not block binding solely because a published version has no cover.
     cover_asset_id = skill.cover_asset_id
     asset_ids = list(manifest.reference_asset_ids)
     if cover_asset_id is not None:
@@ -1020,6 +1029,7 @@ async def bind_agent_session_skill(
         manifest,
         authorized_asset_ids=set(authorized),
         cover_asset_id=cover_asset_id,
+        require_cover=False,
     )
     errors = [issue for issue in validation.issues if issue.level == "error"]
     if errors:

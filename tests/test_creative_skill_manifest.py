@@ -162,6 +162,22 @@ def test_cover_image_is_required_for_valid_skill():
     assert any(issue.code == "cover_required" for issue in result.issues)
 
 
+def test_runtime_binding_check_does_not_require_cover():
+    """Session bind/resolve reuses validate without forcing cover metadata."""
+    manifest = CreativeSkillManifestV1.model_validate(manifest_payload())
+    result = validate_creative_skill(
+        manifest,
+        require_cover=False,
+        settings=Settings(
+            react_max_media_runs=4,
+            react_cost_confirmation_cny=5,
+        ),
+        model_catalog={"image_models": [], "video_models": []},
+    )
+    assert result.valid is True
+    assert not any(issue.code == "cover_required" for issue in result.issues)
+
+
 def test_preview_keeps_policy_and_negative_rules_ahead_of_long_content():
     manifest = CreativeSkillManifestV1.model_validate(
         manifest_payload(

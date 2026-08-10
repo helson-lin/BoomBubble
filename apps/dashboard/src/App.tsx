@@ -222,6 +222,23 @@ const GENERIC_STEP_LABELS: Record<string, string> = {
   review: "评审复核",
 };
 
+function skillAvailabilityMessage(availability: string): string {
+  switch (availability) {
+    case "disabled":
+      return "当前会话绑定的 Skill 已禁用，请取消绑定或重新选择已发布版本。";
+    case "deleted":
+      return "当前会话绑定的 Skill 已删除，请取消绑定或重新选择。";
+    case "invalid_assets":
+      return "当前会话绑定的 Skill 参考素材/封面已失效，请到 Skill 页更新后重新绑定。";
+    case "invalid_configuration":
+      return "当前会话绑定的 Skill 配置已失效（例如默认模型不可用），请到 Skill 页修复后重新发布并绑定。";
+    case "private":
+      return "当前会话绑定了他人的私有 Skill，你无法使用。请取消绑定或选择自己的 Skill。";
+    default:
+      return `当前会话绑定的 Skill 不可用（${availability}），请取消绑定后重新选择。`;
+  }
+}
+
 function startedAsPromptDesign(metadata: Record<string, unknown>): boolean {
   const history = Array.isArray(metadata.agent_messages)
     ? metadata.agent_messages
@@ -2861,7 +2878,7 @@ function DashboardShell() {
           detail.active_skill.availability !== "private"
         ) {
           message.warning(
-            `当前会话绑定的 Skill 不可用：${detail.active_skill.availability}`,
+            skillAvailabilityMessage(detail.active_skill.availability),
           );
         }
         const latestAssistant = [...detail.messages]
@@ -3039,9 +3056,7 @@ function DashboardShell() {
       const result = await bindAgentSessionSkill(jobId, sessionId, skillId);
       setSkillBinding(result.binding);
       if (result.binding && result.binding.availability !== "active") {
-        message.warning(
-          `Skill 已绑定，但当前状态为：${result.binding.availability}`,
-        );
+        message.warning(skillAvailabilityMessage(result.binding.availability));
       } else {
         const name = result.binding?.name || "Skill";
         const version = result.binding?.version;

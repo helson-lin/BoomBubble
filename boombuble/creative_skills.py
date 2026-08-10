@@ -98,16 +98,22 @@ def validate_creative_skill(
     *,
     authorized_asset_ids: Collection[uuid.UUID] = (),
     cover_asset_id: uuid.UUID | None = None,
+    require_cover: bool = True,
     settings: Settings | None = None,
     model_catalog: dict[str, Any] | None = None,
 ) -> CreativeSkillValidationResponse:
-    """Validate current platform constraints without invoking an LLM or provider."""
+    """Validate current platform constraints without invoking an LLM or provider.
+
+    ``require_cover`` is for draft validate/publish UX. Session bind and runtime
+    re-resolve of a published version only re-check assets/models that affect
+    execution; a missing cover must not mark an otherwise valid binding unusable.
+    """
 
     config = settings or get_settings()
     catalog = model_catalog if model_catalog is not None else catalog_payload()
     issues: list[CreativeSkillValidationIssue] = []
     authorized = set(authorized_asset_ids)
-    if cover_asset_id is None:
+    if require_cover and cover_asset_id is None:
         issues.append(
             CreativeSkillValidationIssue(
                 level="error",
