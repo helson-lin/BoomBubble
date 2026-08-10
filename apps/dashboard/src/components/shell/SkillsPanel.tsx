@@ -19,7 +19,6 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { SkillIcon } from "@/components/ui/skill-icon"
 import { Textarea } from "@/components/ui/textarea"
 import {
   createCreativeSkill,
@@ -42,12 +41,6 @@ import {
   type CreativeSkillSummary,
   type CreativeSkillValidationResponse,
 } from "@/lib/api"
-import {
-  SKILL_EXAMPLES,
-  SKILL_WRITING_GUIDE,
-  cloneSkillExampleManifest,
-  type SkillExample,
-} from "@/lib/skillExamples"
 import { cn } from "@/lib/utils"
 
 const CAPABILITY_OPTIONS: { id: CreativeSkillCapabilityId; label: string }[] = [
@@ -164,7 +157,6 @@ export function SkillsPanel({
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
-  const [showGuide, setShowGuide] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [editor, setEditor] = useState<CreativeSkillDetail | null>(null)
@@ -269,58 +261,24 @@ export function SkillsPanel({
     }
   }
 
-  async function handleCreate(manifest?: CreativeSkillManifestV1, notice?: string) {
+  async function handleCreate() {
     setBusyId("create")
     setError(null)
     try {
       const detail = await createCreativeSkill({
-        manifest:
-          manifest || emptyCreativeSkillManifest(`Skill ${skills.length + 1}`),
+        manifest: emptyCreativeSkillManifest(`Skill ${skills.length + 1}`),
       })
       await refresh()
       setEditor(detail)
       setDraft(structuredClone(detail.draft_manifest))
       setCoverAssetId(detail.cover_asset_id || null)
       setValidation(null)
-      setShowGuide(false)
-      setEditorNotice(
-        notice ||
-          "已创建草稿。请先上传封面图，再完善内容并校验发布。",
-      )
+      setEditorNotice("已创建草稿。请先上传封面图，再完善内容并校验发布。")
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建失败")
     } finally {
       setBusyId(null)
     }
-  }
-
-  async function handleCreateFromExample(example: SkillExample) {
-    await handleCreate(
-      cloneSkillExampleManifest(example),
-      `已从示例「${example.title}」创建草稿。请上传封面图后改写并发布。`,
-    )
-  }
-
-  function applyExampleToDraft(example: SkillExample) {
-    if (!editor) return
-    if (
-      draft &&
-      (draft.instructions !== emptyCreativeSkillManifest().instructions ||
-        (draft.name && !draft.name.startsWith("Skill ")))
-    ) {
-      const ok = window.confirm(
-        `用示例「${example.title}」覆盖当前草稿内容？未保存的修改会丢失（封面保留）。`,
-      )
-      if (!ok) return
-    }
-    const next = cloneSkillExampleManifest(example)
-    // Keep any already-selected reference assets the user may have picked.
-    next.reference_asset_ids = draft?.reference_asset_ids || []
-    setDraft(next)
-    setValidation(null)
-    setEditorNotice(
-      `已套用示例「${example.title}」。封面需单独设置；修改后请保存并校验。`,
-    )
   }
 
   async function refreshImageAssets() {
@@ -642,20 +600,6 @@ export function SkillsPanel({
                 ))}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowGuide((v) => !v)}
-                className={cn(
-                  "glass-soft rounded-md px-2.5 py-2 text-[11px] font-medium transition",
-                  showGuide
-                    ? "bg-primary/20 text-foreground"
-                    : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
-                )}
-              >
-                <SkillIcon className="mr-1 inline size-3.5" strokeWidth={1.9} />
-                写法与示例
-              </button>
-
               <Button
                 size="sm"
                 onClick={() => void handleCreate()}
@@ -706,11 +650,6 @@ export function SkillsPanel({
                 {editorError || editorNotice}
               </p>
             )}
-              <SkillExampleStrip
-                disabled={editorBusy || busyId === "create"}
-                onApply={applyExampleToDraft}
-              />
-
               <section
                 className={cn(
                   "space-y-2 rounded-lg border p-3",
@@ -1253,24 +1192,32 @@ export function SkillsPanel({
               )}
 
           </div>
-        ) : showGuide || skills.length === 0 ? (
-          <SkillOnboarding
-            creating={busyId === "create"}
-            empty={skills.length === 0}
-            onCreateBlank={() => void handleCreate()}
-            onCreateFromExample={(example) =>
-              void handleCreateFromExample(example)
-            }
-            onDismissGuide={
-              skills.length > 0 ? () => setShowGuide(false) : undefined
-            }
-          />
         ) : (
           <div className="px-4 py-3 sm:px-6">
             {loading && skills.length === 0 ? (
               <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
                 <Loader2 className="mr-2 size-4 animate-spin" />
                 加载 Skill…
+              </div>
+            ) : skills.length === 0 ? (
+              <div className="mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl border border-dashed border-white/12 px-6 py-14 text-center">
+                <p className="text-sm font-medium">暂无 Skill</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  点击右上角「新建」创建草稿，完善后发布并在画布 Agent 中绑定。
+                </p>
+                <Button
+                  size="sm"
+                  className="mt-4"
+                  onClick={() => void handleCreate()}
+                  disabled={busyId === "create"}
+                >
+                  {busyId === "create" ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="size-3.5" />
+                  )}
+                  新建 Skill
+                </Button>
               </div>
             ) : (
               <div className={cn("grid gap-2.5", COL_CLASS[cols])}>
@@ -1412,200 +1359,4 @@ function SkillCard({
   )
 }
 
-function SkillOnboarding({
-  creating,
-  empty,
-  onCreateBlank,
-  onCreateFromExample,
-  onDismissGuide,
-}: {
-  creating: boolean
-  empty?: boolean
-  onCreateBlank: () => void
-  onCreateFromExample: (example: SkillExample) => void
-  onDismissGuide?: () => void
-}) {
-  return (
-    <div className="space-y-5 p-4 sm:p-6">
-      <div className="mx-auto max-w-3xl">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="max-w-2xl">
-          <div className="flex items-center gap-2 text-foreground">
-            <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary/12 text-primary">
-              <SkillIcon className="size-4" strokeWidth={1.85} variant="solid" />
-            </span>
-            <h3 className="text-sm font-semibold">
-              {empty ? "创建你的第一个 Skill" : "如何编写 Skill"}
-            </h3>
-          </div>
-          <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-            Skill
-            是你的私有创作方法包：方法说明、允许的节点、风格与成本上限。它不会执行代码，也不会替代手动画布——只有在
-            Agent 会话中绑定并发送请求后才会影响 Agent 行为。布局与资产库相同：封面卡片网格，点击进入编辑。
-          </p>
-        </div>
-        {onDismissGuide && (
-          <Button size="sm" variant="ghost" onClick={onDismissGuide}>
-            <X className="size-3.5" />
-            返回列表
-          </Button>
-        )}
-      </div>
 
-      <ol className="grid gap-2 sm:grid-cols-2">
-        {SKILL_WRITING_GUIDE.map((item, index) => (
-          <li
-            key={item.title}
-            className="rounded-lg border border-white/8 bg-white/[0.02] px-3 py-2.5"
-          >
-            <p className="text-[11px] font-medium text-foreground/90">
-              <span className="mr-1.5 tabular-nums text-primary/80">
-                {String(index + 1).padStart(2, "0")}
-              </span>
-              {item.title}
-            </p>
-            <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-              {item.body}
-            </p>
-          </li>
-        ))}
-      </ol>
-
-      <div>
-        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h4 className="text-[12px] font-semibold">从示例开始</h4>
-            <p className="text-[11px] text-muted-foreground">
-              一键创建可编辑草稿，改成你的品牌与素材后再发布。
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={creating}
-            onClick={onCreateBlank}
-          >
-            {creating ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Plus className="size-3.5" />
-            )}
-            空白草稿
-          </Button>
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {SKILL_EXAMPLES.map((example) => (
-            <ExampleCard
-              key={example.id}
-              example={example}
-              busy={creating}
-              actionLabel="用此示例创建"
-              onAction={() => onCreateFromExample(example)}
-            />
-          ))}
-        </div>
-      </div>
-
-      <div className="rounded-lg border border-dashed border-white/12 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
-        <span className="font-medium text-foreground/80">推荐流程：</span>
-        选示例 → 上传封面 → 改名称/说明/参考素材 → 校验预览（确认 will_execute=false）→
-        发布 → 在画布 Agent 输入栏选择绑定 → 发送创作请求。
-      </div>
-      </div>
-    </div>
-  )
-}
-
-function SkillExampleStrip({
-  disabled,
-  onApply,
-}: {
-  disabled?: boolean
-  onApply: (example: SkillExample) => void
-}) {
-  return (
-    <section className="space-y-2 rounded-lg border border-primary/20 bg-primary/[0.06] p-3">
-      <div className="flex items-center gap-1.5">
-        <SkillIcon className="size-3.5 text-primary" strokeWidth={1.9} />
-        <h4 className="text-[12px] font-medium">套用内置示例</h4>
-        <span className="text-[10px] text-muted-foreground">
-          覆盖当前表单（参考素材会保留）
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {SKILL_EXAMPLES.map((example) => (
-          <button
-            key={example.id}
-            type="button"
-            disabled={disabled}
-            title={example.blurb}
-            onClick={() => onApply(example)}
-            className="rounded-md border border-white/12 bg-black/20 px-2 py-1 text-[10px] text-foreground/90 transition hover:border-primary/40 hover:bg-primary/15 disabled:opacity-40"
-          >
-            {example.title}
-          </button>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-function ExampleCard({
-  example,
-  busy,
-  actionLabel,
-  onAction,
-}: {
-  example: SkillExample
-  busy?: boolean
-  actionLabel: string
-  onAction: () => void
-}) {
-  return (
-    <div className="flex flex-col rounded-lg border border-white/10 bg-white/[0.03] p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-[13px] font-medium">{example.title}</p>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-            {example.blurb}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1">
-          {example.tags.map((tag) => (
-            <Badge
-              key={tag}
-              variant="secondary"
-              className="px-1.5 py-0 text-[9px]"
-            >
-              {tag}
-            </Badge>
-          ))}
-        </div>
-      </div>
-      <ul className="mt-2 space-y-0.5 text-[10px] text-muted-foreground">
-        <li>
-          节点：{(example.manifest.allowed_node_kinds || []).join(" · ") || "—"}
-        </li>
-        <li>
-          风格：
-          {example.manifest.style?.mode === "locked"
-            ? "锁定"
-            : example.manifest.style?.mode === "suggested"
-              ? "建议"
-              : "不锁定"}
-          {" · "}
-          最多 {example.manifest.cost_policy?.max_media_tasks ?? 1} 媒体任务
-        </li>
-      </ul>
-      <Button
-        size="sm"
-        className="mt-3 w-full"
-        disabled={busy}
-        onClick={onAction}
-      >
-        {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
-        {actionLabel}
-      </Button>
-    </div>
-  )
-}
