@@ -277,9 +277,10 @@ export function ProviderSettingsPanel({
         models,
         default_model: getDraft(item).default_model || models[0] || "",
       })
+      const usesDocumentationCatalog = ["apimart", "minimax"].includes(item.provider)
       message.success(
-        item.provider === "apimart"
-          ? `已从 APIMart 官方文档同步 ${models.length} 个模型`
+        usesDocumentationCatalog
+          ? `已从 ${item.label} 官方文档同步 ${models.length} 个模型`
           : `已从 ${item.label} 获取 ${models.length} 个模型`,
       )
     } catch (error) {
@@ -373,7 +374,7 @@ export function ProviderSettingsPanel({
                     const expanded = expandedKey === key
                     const providerIcon = PROVIDER_ICONS[item.provider]
                     const providerIconIsMask = item.provider === "apimart"
-                    const usesDocumentationCatalog = item.provider === "apimart"
+                    const usesDocumentationCatalog = ["apimart", "minimax"].includes(item.provider)
                     const supportsRemoteCatalog = !usesDocumentationCatalog && !(
                       item.capability === "processing" ||
                       (item.provider === "tencent" && ["video", "tts"].includes(item.capability))
@@ -544,7 +545,7 @@ export function ProviderSettingsPanel({
                                     disabled={modelLoadingKey !== null || !supportsModelCatalog}
                                     title={
                                       usesDocumentationCatalog
-                                        ? "从 APIMart 官方文档同步内置模型"
+                                        ? `从 ${item.label} 官方文档同步内置模型`
                                         : supportsRemoteCatalog
                                           ? "使用当前配置从渠道接口获取模型"
                                           : "该能力没有远程模型目录接口"

@@ -207,6 +207,30 @@ class MiniMaxClient:
         )
         if constraint:
             raise ValueError(f"video_model_constraint: {constraint['message']}")
+        if use_model == "MiniMax-H3":
+            content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": image_url},
+                    "role": "first_frame",
+                }
+            )
+            data = await self._request(
+                "POST",
+                "/v2/video_generation",
+                json_body={
+                    "model": use_model,
+                    "content": content,
+                    "duration": int(duration or 5),
+                    "resolution": selected_resolution,
+                    "ratio": "adaptive",
+                },
+            )
+            task_id = data.get("task_id")
+            if not task_id:
+                raise RuntimeError(f"MiniMax video task missing task_id: {data}")
+            return await self.wait_video_v2(str(task_id), model=use_model)
         data = await self._request(
             "POST",
             "/v1/video_generation",
@@ -223,6 +247,33 @@ class MiniMaxClient:
         if not task_id:
             raise RuntimeError(f"MiniMax video task missing task_id: {data}")
         return await self.wait_video(str(task_id), model=use_model)
+
+    async def wait_video_v2(
+        self,
+        task_id: str,
+        *,
+        model: str | None = None,
+    ) -> MiniMaxVideoResult:
+        elapsed = 0.0
+        while elapsed <= self.poll_timeout_sec:
+            data = await self._request("GET", f"/v2/query/video_generation/{task_id}")
+            task = data.get("task") or {}
+            status = str(task.get("status") or "").lower()
+            if status == "succeeded":
+                url = (task.get("content") or {}).get("url")
+                if not url:
+                    raise RuntimeError(f"MiniMax video succeeded without content URL: {data}")
+                return MiniMaxVideoResult(
+                    task_id=task_id,
+                    video_url=str(url),
+                    model=str(task.get("model") or model or self.video_model),
+                    raw=data,
+                )
+            if status in {"failed", "cancelled"}:
+                raise RuntimeError(f"MiniMax video task failed: {data}")
+            await asyncio.sleep(self.poll_interval_sec)
+            elapsed += self.poll_interval_sec
+        raise RuntimeError(f"MiniMax video task timeout: {task_id}")
 
     async def wait_video(
         self,

@@ -19,6 +19,7 @@ from boombuble.db.models import ProviderConfig
 from boombuble.llm.base import ChatMessage
 from boombuble.llm.openai_compatible import OpenAICompatibleClient
 from boombuble.media.apimart_catalog import apimart_documented_models
+from boombuble.media.minimax_catalog import minimax_documented_models
 from boombuble.provider_config import (
     PROVIDER_DEFINITIONS,
     clear_provider_overrides,
@@ -83,7 +84,7 @@ def _public_row(provider: str, capability: str, row: ProviderConfig | None) -> d
     stored_models = list(row.models_json or []) if row else []
     models = (
         list(dict.fromkeys([*stored_models, *(env.get("models") or [])]))
-        if provider == "apimart"
+        if provider in {"apimart", "minimax"}
         else stored_models
         or list(env.get("models") or [])
         or ([env["default_model"]] if env.get("default_model") else [])
@@ -459,6 +460,11 @@ async def list_provider_models(
     if provider == "apimart":
         return {
             "models": apimart_documented_models(capability),
+            "source": "documentation",
+        }
+    if provider == "minimax":
+        return {
+            "models": minimax_documented_models(capability),
             "source": "documentation",
         }
     if provider == "tencent" and capability in {"video", "tts"}:

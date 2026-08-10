@@ -506,6 +506,28 @@ TENCENT_VIDEO_MODELS: list[dict[str, Any]] = [
 
 MINIMAX_VIDEO_MODELS: list[dict[str, Any]] = [
     {
+        "id": "MiniMax-H3",
+        "label": "MiniMax H3",
+        "family": "hailuo",
+        "tier": "quality",
+        "best_for": "H3 首帧图生视频（V2）",
+        "provider": "minimax",
+        "duration_min": 4,
+        "duration_max": 15,
+        "duration_options": list(range(4, 16)),
+        "default_duration": 5,
+        "resolutions": ["768P", "2K"],
+        "default_resolution": "768P",
+        "resolution_duration_options": {
+            "768P": list(range(4, 16)),
+            "2K": list(range(4, 16)),
+        },
+        "aspect_ratios": ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        "modes": ["first_frame"],
+        "supports_reference_images": True,
+        "max_reference_images": 1,
+    },
+    {
         "id": "MiniMax-Hailuo-2.3",
         "label": "MiniMax Hailuo 2.3",
         "family": "hailuo",

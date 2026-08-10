@@ -10,6 +10,7 @@ from boombuble.api.routes_provider_configs import (
     list_provider_models,
 )
 from boombuble.media.apimart_catalog import apimart_documented_models
+from boombuble.media.minimax_catalog import minimax_documented_models
 from boombuble.provider_config import (
     decrypt_secret,
     effective_config,
@@ -164,6 +165,59 @@ async def test_apimart_model_discovery_uses_documentation_catalog(monkeypatch):
         "models": apimart_documented_models("image"),
         "source": "documentation",
     }
+
+
+async def test_minimax_model_discovery_uses_documentation_catalog(monkeypatch):
+    async def no_refresh(_session):
+        return None
+
+    async def fail_remote_fetch(*_args, **_kwargs):
+        raise AssertionError("MiniMax model discovery must not call GET /models")
+
+    monkeypatch.setattr(
+        "boombuble.api.routes_provider_configs.refresh_provider_overrides",
+        no_refresh,
+    )
+    monkeypatch.setattr(
+        "boombuble.api.routes_provider_configs._fetch_remote_models",
+        fail_remote_fetch,
+    )
+
+    for capability in ("llm", "image", "video"):
+        result = await list_provider_models(
+            capability=capability,
+            provider="minimax",
+            body=ProviderConfigPatch(),
+            session=object(),
+            _=object(),
+        )
+        assert result == {
+            "models": minimax_documented_models(capability),
+            "source": "documentation",
+        }
+
+
+def test_minimax_effective_config_keeps_documented_and_custom_models(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("minimax", "llm"),
+        {
+            "provider": "minimax",
+            "capability": "llm",
+            "enabled": True,
+            "api_key": "test-key",
+            "base_url": "https://api.minimaxi.com/v1",
+            "default_model": "MiniMax-private-preview",
+            "models": ["MiniMax-private-preview"],
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+
+    models = effective_config("minimax", "llm")["models"]
+
+    assert models[0] == "MiniMax-private-preview"
+    assert models[1:] == minimax_documented_models("llm")
 
 
 async def test_apimart_connection_test_uses_token_balance_endpoint(monkeypatch):

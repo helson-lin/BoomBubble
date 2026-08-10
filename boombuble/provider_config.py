@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from boombuble.config import get_settings
 from boombuble.db.models import ProviderConfig
 from boombuble.media.apimart_catalog import apimart_documented_models
+from boombuble.media.minimax_catalog import minimax_documented_models
 
 CAPABILITIES = ("llm", "image", "video", "tts", "processing")
 PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
@@ -81,7 +82,13 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
     if capability == "llm":
         base, key, model = s.resolved_llm(provider)
         models = (
-            apimart_documented_models("llm") if provider == "apimart" else [model] if model else []
+            apimart_documented_models("llm")
+            if provider == "apimart"
+            else minimax_documented_models("llm")
+            if provider == "minimax"
+            else [model]
+            if model
+            else []
         )
         return {
             "base_url": base,
@@ -133,6 +140,8 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             "models": (
                 apimart_documented_models("image")
                 if provider == "apimart"
+                else minimax_documented_models("image")
+                if provider == "minimax"
                 else [
                     *(["hunyuan-image"] if tencent_legacy else []),
                     "hy-image-lite",
@@ -190,6 +199,8 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             "models": (
                 apimart_documented_models("video")
                 if provider == "apimart"
+                else minimax_documented_models("video")
+                if provider == "minimax"
                 else [model]
                 if model
                 else []
@@ -314,7 +325,7 @@ def effective_config(provider: str, capability: str) -> dict[str, Any]:
         and not override.get("base_url")
     ):
         merged["base_url"] = get_settings().tencent_tokenhub_base_url
-    if provider == "apimart":
+    if provider in {"apimart", "minimax"}:
         merged["models"] = list(
             dict.fromkeys(
                 [

@@ -256,6 +256,48 @@ def test_video_parameter_validation_rejects_long_clip_and_invalid_combo():
     )
 
 
+def test_minimax_h3_uses_documented_video_parameters(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("minimax", "video"),
+        {
+            "provider": "minimax",
+            "capability": "video",
+            "enabled": True,
+            "is_default": True,
+            "version": 1,
+            "api_key": "test-key",
+            "base_url": "https://api.minimaxi.com",
+            "default_model": "MiniMax-H3",
+            "models": ["MiniMax-H3"],
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+    h3 = next(item for item in list_video_models() if item["id"] == "MiniMax-H3")
+
+    assert h3["duration_options"] == list(range(4, 16))
+    assert h3["resolutions"] == ["768P", "2K"]
+    assert h3["aspect_ratios"] == [
+        "adaptive",
+        "21:9",
+        "16:9",
+        "4:3",
+        "1:1",
+        "3:4",
+        "9:16",
+    ]
+    assert (
+        validate_video_parameters(
+            model_id="MiniMax-H3",
+            provider="minimax",
+            duration=15,
+            resolution="2K",
+        )
+        is None
+    )
+
+
 def test_media_channels_only_include_configured_providers(monkeypatch):
     monkeypatch.setenv("VOLC_LLM_API_KEY", "volc-key")
     monkeypatch.setenv("MINIMAX_LLM_API_KEY", "minimax-key")
