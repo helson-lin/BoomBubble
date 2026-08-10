@@ -10,12 +10,14 @@ from typing import Any
 from sqlalchemy import func, select, update
 
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
+from boombuble.agents.llm_budget import decimal_or_none
 from boombuble.agents.react_agent import ReactAgentRuntime
 from boombuble.agents.run_lifecycle import (
     build_agent_checkpoint,
     runtime_status_to_run_status,
     schedule_agent_resumes_for_task,
 )
+from boombuble.agents.skill_runtime import effective_cost_limits, parse_skill_manifest
 from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.base import get_session_factory
@@ -27,6 +29,7 @@ from boombuble.db.models import (
     Conversation,
     Message,
     Project,
+    ProviderConfig,
     VideoJob,
 )
 from boombuble.logging_setup import get_logger
@@ -161,18 +164,42 @@ async def resume_agent_run_from_checkpoint(
                 "agent_question_options": previous_meta.get("question_options") or [],
             }
             settings = get_settings()
+            skill_manifest = parse_skill_manifest(claimed_skill_snapshot)
+            effective_media_runs, effective_confirmation = effective_cost_limits(
+                server_max_media_runs=settings.react_max_media_runs,
+                server_confirmation_cny=settings.react_cost_confirmation_cny,
+                skill_manifest=skill_manifest,
+            )
+            llm_provider_configs: dict[tuple[str, str], dict[str, Any]] = {}
+            try:
+                provider_rows = list(
+                    (await session.scalars(select(ProviderConfig))).all()
+                )
+                llm_provider_configs = {
+                    (row.provider, row.capability): dict(row.config_json or {})
+                    for row in provider_rows
+                    if row.enabled
+                }
+            except Exception:  # noqa: BLE001
+                llm_provider_configs = {}
+            # Seed ledger with prior usage so joint budgets continue correctly.
+            prior_llm_cost = float(getattr(run, "llm_estimated_cost_cny", 0) or 0.0)
             runtime = ReactAgentRuntime(
                 job_id=job_id,
                 version=int(job.current_version or 1),
                 trace_id=str(job.trace_id or ""),
                 product_brief=dict(job.product_brief or {}),
                 conversation=history,
-                job_meta=job_meta,
+                job_meta={
+                    **job_meta,
+                    "llm_provider": run.provider,
+                    "llm_model": run.model,
+                },
                 session=session,
                 max_steps=settings.react_max_steps,
                 step_timeout_sec=settings.react_step_timeout_sec,
-                max_media_runs=settings.react_max_media_runs,
-                cost_confirmation_cny=settings.react_cost_confirmation_cny,
+                max_media_runs=effective_media_runs,
+                cost_confirmation_cny=effective_confirmation,
                 actor_user_id=actor_user_id,
                 agent_run_id=run_id,
                 expected_resume_generation=generation,
@@ -183,7 +210,23 @@ async def resume_agent_run_from_checkpoint(
                 approval_project_id=project_id,
                 approval_conversation_id=conversation_id,
                 persistent_approvals=True,
+                skill_snapshot=claimed_skill_snapshot,
+                llm_config_version=int(run.config_version or 0),
+                llm_provider_configs=llm_provider_configs,
             )
+            runtime.input_tokens = prior_input_tokens
+            runtime.output_tokens = prior_output_tokens
+            runtime.llm_ledger.input_tokens = prior_input_tokens
+            runtime.llm_ledger.output_tokens = prior_output_tokens
+            runtime.llm_ledger.known_cost_cny = prior_llm_cost
+            runtime.llm_ledger.rate_unknown = bool(getattr(run, "llm_cost_unknown", False))
+            runtime.llm_ledger.usage_missing = any(
+                str(item).startswith("llm:usage") for item in prior_unknown_sources
+            )
+            runtime.known_media_cost_cny = prior_media_cost
+            runtime.media_cost_unknown = prior_media_unknown
+            runtime.media_task_count = prior_media_task_count
+            runtime.media_runs_started = prior_media_output_count
 
             final_message = ""
             final_status = "failed"
@@ -198,6 +241,12 @@ async def resume_agent_run_from_checkpoint(
             ]
             input_tokens = 0
             output_tokens = 0
+            llm_known_cost = 0.0
+            llm_cost_unknown = bool(getattr(run, "llm_cost_unknown", False))
+            llm_usage_missing = any(
+                str(item).startswith("llm:usage") for item in prior_unknown_sources
+            )
+            llm_rate_snapshot: dict[str, Any] | None = None
             known_media_cost = 0.0
             media_unknown = False
             media_task_count = 0
@@ -236,6 +285,13 @@ async def resume_agent_run_from_checkpoint(
                 if isinstance(usage, dict):
                     input_tokens = max(input_tokens, int(usage.get("input_tokens") or 0))
                     output_tokens = max(output_tokens, int(usage.get("output_tokens") or 0))
+                    llm_known_cost = max(
+                        llm_known_cost, float(usage.get("known_cost_cny") or 0.0)
+                    )
+                    llm_cost_unknown = llm_cost_unknown or bool(usage.get("cost_unknown"))
+                    llm_usage_missing = llm_usage_missing or bool(
+                        usage.get("usage_missing")
+                    )
                 media_budget = event.get("media_budget")
                 if isinstance(media_budget, dict):
                     known_media_cost = max(
@@ -245,6 +301,20 @@ async def resume_agent_run_from_checkpoint(
                     media_unknown = media_unknown or bool(
                         media_budget.get("has_unknown_cost")
                     )
+                    if isinstance(media_budget.get("llm_rate"), dict):
+                        llm_rate_snapshot = dict(media_budget["llm_rate"])
+                    llm_usage = media_budget.get("llm")
+                    if isinstance(llm_usage, dict):
+                        llm_cost_unknown = llm_cost_unknown or bool(
+                            llm_usage.get("cost_unknown")
+                        )
+                        llm_usage_missing = llm_usage_missing or bool(
+                            llm_usage.get("usage_missing")
+                        )
+                        llm_known_cost = max(
+                            llm_known_cost,
+                            float(llm_usage.get("known_cost_cny") or 0.0),
+                        )
                     media_task_count = max(
                         media_task_count,
                         int(
@@ -327,6 +397,24 @@ async def resume_agent_run_from_checkpoint(
             unknown_sources = list(prior_unknown_sources)
             if media_unknown and "media:provider_rate_or_settlement" not in unknown_sources:
                 unknown_sources.append("media:provider_rate_or_settlement")
+            if llm_usage_missing and "llm:usage_missing" not in unknown_sources:
+                unknown_sources.append("llm:usage_missing")
+            if (
+                llm_cost_unknown
+                and not any(str(item).startswith("llm:") for item in unknown_sources)
+            ):
+                unknown_sources.append(
+                    f"llm:{run.provider or 'unknown'}/{run.model or 'unknown'}"
+                )
+            next_rate_snapshot = {
+                **prior_rate_snapshot,
+                "media": [
+                    *(prior_rate_snapshot.get("media") or []),
+                    *media_rate_snapshot,
+                ][-20:],
+            }
+            if llm_rate_snapshot:
+                next_rate_snapshot["llm"] = llm_rate_snapshot
             if pending_approval and assistant_message_id is not None:
                 approval_id = str(pending_approval.get("id") or "")
                 if approval_id and await session.get(AgentApproval, approval_id) is None:
@@ -394,20 +482,12 @@ async def resume_agent_run_from_checkpoint(
                     media_cost_unknown=prior_media_unknown or media_unknown,
                     media_task_count=prior_media_task_count + media_task_count,
                     media_output_count=prior_media_output_count + media_output_count,
-                    llm_cost_unknown=bool(
-                        prior_input_tokens
-                        + prior_output_tokens
-                        + input_tokens
-                        + output_tokens
+                    llm_estimated_cost_cny=decimal_or_none(
+                        max(prior_llm_cost, llm_known_cost)
                     ),
+                    llm_cost_unknown=bool(llm_cost_unknown or llm_usage_missing),
                     unknown_cost_sources=unknown_sources,
-                    rate_snapshot={
-                        **prior_rate_snapshot,
-                        "media": [
-                            *(prior_rate_snapshot.get("media") or []),
-                            *media_rate_snapshot,
-                        ][-20:],
-                    },
+                    rate_snapshot=next_rate_snapshot,
                     failure_stage=failure_stage,
                     error_message=final_message if run_status == "failed" else None,
                 )

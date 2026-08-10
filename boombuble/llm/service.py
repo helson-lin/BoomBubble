@@ -127,13 +127,17 @@ async def chat_structured[T: BaseModel](
     meta: dict[str, Any] = {
         "provider": llm.provider,
         "attempts": [],
-        "usage": {"prompt_tokens": 0, "completion_tokens": 0},
+        # usage starts empty so missing provider usage is not confused with a
+        # real zero-token response.
+        "usage": {},
+        "usage_present": False,
     }
 
     def _accumulate_usage(usage: dict[str, Any] | None) -> None:
-        if not isinstance(usage, dict):
+        if not isinstance(usage, dict) or not usage:
             return
-        bucket = meta["usage"]
+        saw_field = False
+        bucket = meta["usage"] if isinstance(meta.get("usage"), dict) else {}
         for src, dst in (
             ("prompt_tokens", "prompt_tokens"),
             ("input_tokens", "prompt_tokens"),
@@ -142,10 +146,18 @@ async def chat_structured[T: BaseModel](
         ):
             if usage.get(src) is None:
                 continue
+            saw_field = True
             try:
                 bucket[dst] = int(bucket.get(dst) or 0) + max(0, int(usage[src]))
             except (TypeError, ValueError):
                 continue
+        if not saw_field:
+            return
+        meta["usage"] = bucket
+        meta["usage_present"] = True
+        # Mirror OpenAI-style aliases for consumers.
+        bucket["input_tokens"] = int(bucket.get("prompt_tokens") or 0)
+        bucket["output_tokens"] = int(bucket.get("completion_tokens") or 0)
 
     for attempt in range(retries + 1):
         # Prefer json_object once; after gateway errors skip it (smaller request surface)
@@ -192,9 +204,6 @@ async def chat_structured[T: BaseModel](
 
         meta["model"] = resp.model
         _accumulate_usage(resp.usage if isinstance(resp.usage, dict) else None)
-        # Mirror OpenAI-style aliases for consumers.
-        meta["usage"]["input_tokens"] = meta["usage"]["prompt_tokens"]
-        meta["usage"]["output_tokens"] = meta["usage"]["completion_tokens"]
         content = resp.content or ""
         meta["attempts"].append(
             {

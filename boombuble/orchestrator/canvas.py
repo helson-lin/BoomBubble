@@ -146,6 +146,8 @@ def _canonical_node(node: dict[str, Any]) -> dict[str, Any]:
         "fillMode",
         "backgroundThreshold",
         "repairRadius",
+        # Agent/Skill provenance for P2 node source tracking.
+        "source",
     ):
         if node.get(field) is not None:
             out[field] = node[field]

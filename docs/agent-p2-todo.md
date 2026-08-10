@@ -74,25 +74,41 @@
 
 ## P2-C：ReAct 安全接入
 
-- [ ] **P2-12 active_skill 上下文治理**
+- [x] **P2-12 active_skill 上下文治理**
   - 作为不可信用户数据注入，确定性限制在 3,000 字符以内。
-- [ ] **P2-13 Capability 与 Node Kind 求交**
+- [x] **P2-13 Capability 与 Node Kind 求交**
   - 平台能力、用户权限、Skill capability、节点类型与执行模式共同收紧。
-- [ ] **P2-14 默认参数与风格编译**
+- [x] **P2-14 默认参数与风格编译**
   - 用户本轮明确要求优先；无效 provider/model 组合显式拒绝。
   - 只有显式选择 `style.mode=locked` 的 Skill 才允许生成可审计风格锁。
-- [ ] **P2-15 节点来源追踪**
+- [x] **P2-15 节点来源追踪**
   - 画布 canonical schema 保存受控的 `skill_id + version + agent_run_id` 来源。
+
+### P2-C 验收记录（2026-08-10）
+
+- `active_skill` 以 `trust=untrusted_user_data` 注入 ReAct user payload；指令摘要复用 `compile_context_summary`，硬上限 3000 字符。
+- 工具集合 = 平台注册 ∩ 执行模式 effect ∩ Skill `allowed_capabilities`；节点 kind 与 `canvas_run_node` 受 `allowed_node_kinds` 收紧。
+- Skill defaults 仅填充缺失字段；显式 provider/model 优先；目录外组合返回 `skill_node_policy_rejected`。
+- 仅 `style.mode=locked` 编译可审计 `styleLock`；创建节点写入 `source.skill_id/version/agent_run_id`。
+- 无 Skill 时工具与手动画布行为保持原状。
 
 ## P2-D：LLM 与媒体联合预算
 
-- [ ] **P2-16 Usage 缺失语义**
+- [x] **P2-16 Usage 缺失语义**
   - 区分真实 0 token 与 Provider 未返回 usage。
-- [ ] **P2-17 LLM 费率与快照**
+- [x] **P2-17 LLM 费率与快照**
   - 按 provider、model、配置版本记录输入/输出费率和人民币成本。
-- [ ] **P2-18 下一步费用预测与联合确认**
+- [x] **P2-18 下一步费用预测与联合确认**
   - 预计累计费用包含已发生 LLM、下一步 LLM、媒体费用与未知来源。
   - Skill 成本策略只能取更严格上限。
+
+### P2-D 验收记录（2026-08-10）
+
+- `chat_structured` 以 `usage_present` 区分真实 0 token 与缺失 usage；缺失不会记为已知 ¥0。
+- ProviderConfig `pricing.input_per_1k_tokens/output_per_1k_tokens` 写入 `AgentRun.rate_snapshot.llm`，已知费率时累计 `llm_estimated_cost_cny`。
+- 媒体提交前联合投影 `incurred_llm + incurred_media + next_media`；已知累计超阈值或媒体费率未知时要求确认。
+- Skill `cost_policy` 与服务器取 `min`，只能收紧 `max_media_tasks` 与 `confirmation_cny`。
+- 后台 resume 继续使用 AgentRun 快照中的 Skill 与已累计 LLM/媒体费用。
 
 ## P2-E：Dashboard 与端到端
 

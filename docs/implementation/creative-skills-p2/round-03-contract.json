@@ -1,0 +1,51 @@
+{
+  "round": 3,
+  "goal": "Inject Creative Skill into ReAct safely and enforce joint LLM/media cost budgets without expanding platform power.",
+  "ownedTasks": [
+    "P2-12",
+    "P2-13",
+    "P2-14",
+    "P2-15",
+    "P2-16",
+    "P2-17",
+    "P2-18"
+  ],
+  "deliverables": [
+    "active_skill untrusted context with a 3000-character deterministic bound.",
+    "Tool and node-kind intersection across platform registry, execution mode and Skill policy.",
+    "Skill defaults, invalid model rejection, locked-only styleLock and node source provenance.",
+    "Usage missing semantics, LLM rate snapshots and joint LLM/media cost confirmation with Skill-tightened limits."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "Skill instructions never become system prompts and stay within 3000 characters.",
+      "howToCheck": "Unit tests build active_skill and assert trust label plus length; decide payload includes active_skill only as user data.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Skill can only narrow tools and node kinds; mode policy errors remain distinct.",
+      "howToCheck": "Integration tests forbid out-of-policy tools/kinds and keep agent_execution_mode_forbidden for analyze/draft.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Defaults, locked style and source stamps apply only under Agent/Skill paths.",
+      "howToCheck": "Add-node tests assert defaults fill, locked styleLock, and source.skill_id/version/agent_run_id.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Missing usage is not treated as known zero cost; known rates produce CNY estimates and joint confirmation.",
+      "howToCheck": "llm_budget and react integration tests cover present/missing usage, rate snapshots and projected totals.",
+      "hardFail": true
+    },
+    {
+      "criterion": "No Skill keeps previous Agent and canvas behavior green.",
+      "howToCheck": "Existing react_agent, canvas and creative skill binding tests stay green.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "Dashboard Skill selector or management UI (P2-E).",
+    "Public marketplace, team sharing or executable plugins.",
+    "Exact billing for providers that never expose usage or admin rates."
+  ]
+}

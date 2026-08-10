@@ -20,11 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
+from boombuble.agents.llm_budget import decimal_or_none
 from boombuble.agents.run_lifecycle import (
     build_agent_checkpoint,
     runtime_status_to_run_status,
     schedule_agent_resumes_for_task,
 )
+from boombuble.agents.skill_runtime import effective_cost_limits, parse_skill_manifest
 from boombuble.api.auth import UserOut, current_user
 from boombuble.api.authorization import (
     audit,
@@ -1554,12 +1556,17 @@ async def stream_agent_message(
         wait_reason: str | None = None
         run_input_tokens = 0
         run_output_tokens = 0
+        run_llm_known_cost_cny = 0.0
+        run_llm_cost_unknown = False
+        run_llm_usage_missing = False
         run_failure_stage: str | None = None
         run_media_cost_cny = 0.0
         run_media_cost_unknown = False
         run_media_task_count = 0
         run_media_output_count = 0
         run_rate_snapshot: list[dict[str, Any]] = []
+        run_llm_rate_snapshot: dict[str, Any] | None = None
+        run_unknown_cost_sources: list[str] = []
         run_turn_scope: dict[str, Any] = {}
         settings = get_settings()
         # The project row lock closes the race between checking for a live run
@@ -1947,6 +1954,24 @@ async def stream_agent_message(
                 product_brief["attachment_context"] = await load_attachment_context(
                     attachment_files
                 )
+            skill_manifest = parse_skill_manifest(run_skill_snapshot)
+            effective_media_runs, effective_confirmation = effective_cost_limits(
+                server_max_media_runs=settings.react_max_media_runs,
+                server_confirmation_cny=settings.react_cost_confirmation_cny,
+                skill_manifest=skill_manifest,
+            )
+            llm_provider_configs: dict[tuple[str, str], dict[str, Any]] = {}
+            try:
+                provider_rows = list(
+                    (await session.scalars(select(ProviderConfig))).all()
+                )
+                llm_provider_configs = {
+                    (row.provider, row.capability): dict(row.config_json or {})
+                    for row in provider_rows
+                    if row.enabled
+                }
+            except Exception:  # noqa: BLE001
+                llm_provider_configs = {}
             runtime = ReactAgentRuntime(
                 job_id=jid,
                 version=version,
@@ -1972,8 +1997,8 @@ async def stream_agent_message(
                 max_steps=settings.react_max_steps,
                 step_timeout_sec=settings.react_step_timeout_sec,
                 request_base=str(request.base_url),
-                max_media_runs=settings.react_max_media_runs,
-                cost_confirmation_cny=settings.react_cost_confirmation_cny,
+                max_media_runs=effective_media_runs,
+                cost_confirmation_cny=effective_confirmation,
                 actor_user_id=uuid.UUID(user.id),
                 agent_run_id=agent_run_id,
                 task_wait_timeout_sec=settings.react_task_wait_timeout_sec,
@@ -1992,6 +2017,9 @@ async def stream_agent_message(
                 approval_project_id=project_id,
                 approval_conversation_id=conversation_id,
                 persistent_approvals=True,
+                skill_snapshot=run_skill_snapshot,
+                llm_config_version=int(run_config_version or 0),
+                llm_provider_configs=llm_provider_configs,
                 turn_assets=[
                     *[
                         {
@@ -2038,8 +2066,18 @@ async def stream_agent_message(
                             run_output_tokens,
                             int(usage.get("output_tokens") or 0),
                         )
+                        run_llm_known_cost_cny = max(
+                            run_llm_known_cost_cny,
+                            float(usage.get("known_cost_cny") or 0.0),
+                        )
                     except (TypeError, ValueError):
                         pass
+                    run_llm_cost_unknown = run_llm_cost_unknown or bool(
+                        usage.get("cost_unknown")
+                    )
+                    run_llm_usage_missing = run_llm_usage_missing or bool(
+                        usage.get("usage_missing")
+                    )
                 media_budget = event.get("media_budget")
                 if isinstance(media_budget, dict):
                     try:
@@ -2071,9 +2109,32 @@ async def stream_agent_message(
                             for item in media_budget["rate_snapshot"][-20:]
                             if isinstance(item, dict)
                         ]
+                    if isinstance(media_budget.get("llm_rate"), dict):
+                        run_llm_rate_snapshot = dict(media_budget["llm_rate"])
+                    joint = media_budget.get("joint")
+                    if isinstance(joint, dict):
+                        for source in joint.get("unknown_cost_sources") or []:
+                            text = str(source)
+                            if text and text not in run_unknown_cost_sources:
+                                run_unknown_cost_sources.append(text)
+                        try:
+                            run_llm_known_cost_cny = max(
+                                run_llm_known_cost_cny,
+                                float(joint.get("incurred_llm_cny") or 0.0),
+                            )
+                        except (TypeError, ValueError):
+                            pass
                     run_media_cost_unknown = run_media_cost_unknown or bool(
                         media_budget.get("has_unknown_cost")
                     )
+                    llm_usage = media_budget.get("llm")
+                    if isinstance(llm_usage, dict):
+                        run_llm_cost_unknown = run_llm_cost_unknown or bool(
+                            llm_usage.get("cost_unknown")
+                        )
+                        run_llm_usage_missing = run_llm_usage_missing or bool(
+                            llm_usage.get("usage_missing")
+                        )
                 if isinstance(event.get("turn_scope"), dict):
                     run_turn_scope = dict(event["turn_scope"])
                 if event.get("failure_stage"):
@@ -2248,12 +2309,28 @@ async def stream_agent_message(
                 turn_scope=run_turn_scope,
                 pending_approval=pending_approval,
             )
-            unknown_cost_sources = []
-            if run_media_cost_unknown:
+            unknown_cost_sources = list(run_unknown_cost_sources)
+            if run_media_cost_unknown and (
+                "media:provider_rate_or_settlement" not in unknown_cost_sources
+            ):
                 unknown_cost_sources.append("media:provider_rate_or_settlement")
-            if run_input_tokens or run_output_tokens:
+            if run_llm_usage_missing and "llm:usage_missing" not in unknown_cost_sources:
+                unknown_cost_sources.append("llm:usage_missing")
+            llm_rate = dict(run_llm_rate_snapshot or {})
+            if not llm_rate:
+                llm_rate = {
+                    "provider": run_provider,
+                    "model": run_model,
+                    "config_version": run_config_version,
+                    "pricing": "unknown",
+                }
+            # Rates known and usage present ⇒ cost is not unknown merely because
+            # tokens were recorded.
+            if run_llm_cost_unknown and not any(
+                str(item).startswith("llm:") for item in unknown_cost_sources
+            ):
                 unknown_cost_sources.append(
-                    f"llm:{run_provider or 'unknown'}:{run_model or 'unknown'}"
+                    f"llm:{run_provider or 'unknown'}/{run_model or 'unknown'}"
                 )
             run_update = await session.execute(
                 update(AgentRun)
@@ -2269,8 +2346,16 @@ async def stream_agent_message(
                     finished_at=(
                         None if run_status == "waiting_task" else datetime.now(UTC)
                     ),
-                    input_tokens=run_input_tokens or None,
-                    output_tokens=run_output_tokens or None,
+                    input_tokens=(
+                        run_input_tokens
+                        if run_input_tokens or not run_llm_usage_missing
+                        else None
+                    ),
+                    output_tokens=(
+                        run_output_tokens
+                        if run_output_tokens or not run_llm_usage_missing
+                        else None
+                    ),
                     media_cost_cny=run_media_cost_cny or None,
                     media_estimated_cost_cny=(
                         Decimal(str(round(run_media_cost_cny, 6)))
@@ -2280,15 +2365,11 @@ async def stream_agent_message(
                     media_cost_unknown=run_media_cost_unknown,
                     media_task_count=run_media_task_count,
                     media_output_count=run_media_output_count,
-                    llm_cost_unknown=bool(run_input_tokens or run_output_tokens),
+                    llm_estimated_cost_cny=decimal_or_none(run_llm_known_cost_cny),
+                    llm_cost_unknown=bool(run_llm_cost_unknown or run_llm_usage_missing),
                     unknown_cost_sources=unknown_cost_sources,
                     rate_snapshot={
-                        "llm": {
-                            "provider": run_provider,
-                            "model": run_model,
-                            "config_version": run_config_version,
-                            "pricing": "unknown",
-                        },
+                        "llm": llm_rate,
                         "media": run_rate_snapshot,
                     },
                     failure_stage=run_failure_stage,
