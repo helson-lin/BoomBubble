@@ -547,8 +547,8 @@ export function FreeNodeCard({
           isTimeline
             ? "px-2 pb-2 pt-0.5"
             : overlayChrome
-              ? // Inset 1px so media never covers the outer status border
-                "m-px min-h-0 overflow-hidden rounded-[11px] p-0"
+              ? // Inset so full-bleed media sits inside the ::after status ring
+                "m-[2px] min-h-0 overflow-hidden rounded-[10px] p-0"
               : "px-1.5 pb-1.5 pt-0.5",
         )}
       >
