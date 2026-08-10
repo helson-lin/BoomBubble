@@ -1043,8 +1043,7 @@ export function ComposerBar({
             </div>
           )}
 
-          {/* Bordered input field pinned to the bottom of the panel; attachment
-            button, attachment previews and the send button all live inside. */}
+          {/* Input shell: attachments strip always sits above the textarea. */}
           <div
             className={cn(
               "mt-auto flex min-h-0 flex-col px-4 pb-3 pt-1 sm:px-5",
@@ -1057,80 +1056,105 @@ export function ComposerBar({
                 expanded ? "min-h-0 flex-1" : "",
               )}
             >
-              {/* Attachment previews start at the top-left of the border. */}
-              {(imageList.length > 0 ||
-                documentAttachments.length > 0 ||
-                uploading) && (
-                <div className="flex shrink-0 flex-wrap items-start gap-2 px-2.5 pt-2 pb-1">
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    disabled={uploading || busy}
-                    className="flex size-9 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 bg-white/[0.04] text-[9px] text-muted-foreground transition hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40"
-                    title="添加附件"
-                    aria-label="添加附件"
-                  >
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf,text/html,text/markdown,text/plain,application/json,text/csv,.pdf,.html,.htm,.md,.markdown,.txt,.json,.csv"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) onUpload(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              {/* Attachment strip — always above the dialog input */}
+              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/6 px-2.5 py-2">
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={uploading || busy}
+                  className={cn(
+                    "flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40",
+                    imageList.length > 0 || documentAttachments.length > 0
+                      ? "border-primary/30 bg-primary/10 text-foreground"
+                      : "border-white/10 bg-white/[0.04] text-muted-foreground hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground",
+                  )}
+                  title="添加附件（图片、PDF、HTML、Markdown、文本）"
+                  aria-label="添加附件"
+                >
+                  {uploading ? (
+                    <Loader2 className="size-3.5 animate-spin text-primary" />
+                  ) : (
                     <Paperclip className="size-3.5 text-primary" />
-                    <span>添加</span>
-                  </button>
-                  <ReferenceStack
-                    size="sm"
-                    references={imageList.slice(0, 5).map((uri, index) => ({
-                      id: `composer:${index}:${uri}`,
-                      source: uri,
-                      url: mediaUriUrl(uri),
-                      label: `参考图 ${index + 1}`,
-                      removable: true,
-                    }))}
-                    onPreview={(reference) =>
-                      setPreviewUri(reference.source || reference.url)
-                    }
-                    onRemove={(reference) => {
-                      if (!reference.source) return;
-                      onChange(
-                        "images",
-                        imageList
-                          .filter((uri) => uri !== reference.source)
-                          .join("\n"),
-                      );
-                    }}
-                  />
-                  {documentAttachments.map((attachment) => (
-                    <div
-                      key={attachment.uri}
-                      className="flex h-9 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] pl-2 pr-1 text-[10px] text-foreground/80"
-                      title={attachment.name}
-                    >
-                      <FileText className="size-3.5 shrink-0 text-primary" />
-                      <span className="min-w-0 truncate">{attachment.name}</span>
-                      <button
-                        type="button"
-                        className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                        onClick={() =>
-                          onChange(
-                            "attachments",
-                            form.attachments.filter(
-                              (item) => item.uri !== attachment.uri,
-                            ),
-                          )
-                        }
-                        aria-label={`移除附件 ${attachment.name}`}
-                        title={`移除附件 ${attachment.name}`}
+                  )}
+                  <span className="font-medium">
+                    {uploading ? "上传中…" : "添加附件"}
+                  </span>
+                </button>
+                {imageList.length > 0 || documentAttachments.length > 0 ? (
+                  <>
+                    <ReferenceStack
+                      size="sm"
+                      references={imageList.slice(0, 5).map((uri, index) => ({
+                        id: `composer:${index}:${uri}`,
+                        source: uri,
+                        url: mediaUriUrl(uri),
+                        label: `参考图 ${index + 1}`,
+                        removable: true,
+                      }))}
+                      onPreview={(reference) =>
+                        setPreviewUri(reference.source || reference.url)
+                      }
+                      onRemove={(reference) => {
+                        if (!reference.source) return;
+                        onChange(
+                          "images",
+                          imageList
+                            .filter((uri) => uri !== reference.source)
+                            .join("\n"),
+                        );
+                      }}
+                    />
+                    {documentAttachments.map((attachment) => (
+                      <div
+                        key={attachment.uri}
+                        className="flex h-8 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] pl-2 pr-1 text-[10px] text-foreground/80"
+                        title={attachment.name}
                       >
-                        <XCircle className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                  {imageList.length > 5 && (
-                    <span className="self-center text-[10px] text-muted-foreground">
-                      +{imageList.length - 5}
-                    </span>
-                  )}
-                  {uploading && (
-                    <Loader2 className="m-2 size-4 animate-spin text-muted-foreground" />
-                  )}
-                </div>
-              )}
+                        <FileText className="size-3.5 shrink-0 text-primary" />
+                        <span className="min-w-0 truncate">
+                          {attachment.name}
+                        </span>
+                        <button
+                          type="button"
+                          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          onClick={() =>
+                            onChange(
+                              "attachments",
+                              form.attachments.filter(
+                                (item) => item.uri !== attachment.uri,
+                              ),
+                            )
+                          }
+                          aria-label={`移除附件 ${attachment.name}`}
+                          title={`移除附件 ${attachment.name}`}
+                        >
+                          <XCircle className="size-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    {imageList.length > 5 && (
+                      <span className="self-center text-[10px] text-muted-foreground">
+                        +{imageList.length - 5}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-[10px] text-muted-foreground/70">
+                    图片 / PDF / 文档
+                  </span>
+                )}
+              </div>
 
               <AutoTextarea
                 ref={answerRef}
@@ -1162,183 +1186,154 @@ export function ComposerBar({
                 One row; secondary actions and multi-line usage collapse.
               */}
               <div className="flex shrink-0 items-center gap-1.5 border-t border-white/6 px-2.5 py-2">
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf,text/html,text/markdown,text/plain,application/json,text/csv,.pdf,.html,.htm,.md,.markdown,.txt,.json,.csv"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files?.length) onUpload(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-
-                {/* Primary tools: Skill + attach */}
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (busy || skillBusy) return;
-                        setMoreMenuOpen(false);
-                        setSkillMenuOpen((open) => {
-                          const next = !open;
-                          if (next) onPrepareSkillMenu?.();
-                          return next;
-                        });
-                      }}
-                      disabled={busy || skillBusy || !skillProjectReady}
-                      className={cn(
-                        "flex h-8 items-center gap-1 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
-                        skillBinding?.name
-                          ? "bg-primary/12 text-primary"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                      title={
-                        !skillProjectReady
-                          ? "请先打开或创建项目后再绑定 Skill"
-                          : skillBinding?.name
-                            ? `当前 Skill：${skillBinding.name} v${skillBinding.version ?? "?"}`
-                            : "选择已发布的 Creative Skill"
-                      }
-                      aria-label="选择 Skill"
-                      aria-expanded={skillMenuOpen}
-                    >
-                      <SkillIcon
-                        className="size-3.5 text-primary"
-                        strokeWidth={1.9}
-                      />
-                      {skillBinding?.name ? (
-                        <span className="max-w-[4.5rem] truncate font-medium">
-                          {skillBinding.name}
-                        </span>
-                      ) : null}
-                      {skillBusy ? (
-                        <Loader2 className="size-3 animate-spin opacity-70" />
-                      ) : null}
-                    </button>
-                    {skillMenuOpen && (
-                      <div className="absolute bottom-full left-0 z-50 mb-1.5 w-72 overflow-hidden rounded-xl border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
-                        <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
-                          <span className="flex items-center gap-1.5 text-[11px] font-medium">
-                            <SkillIcon
-                              className="size-3.5 text-primary"
-                              strokeWidth={1.9}
-                            />
-                            已发布 Skill
-                          </span>
-                          <button
-                            type="button"
-                            className="rounded p-0.5 text-muted-foreground hover:bg-white/10"
-                            onClick={() => setSkillMenuOpen(false)}
-                            aria-label="关闭"
-                          >
-                            <X className="size-3.5" />
-                          </button>
-                        </div>
-                        <div className="max-h-52 overflow-y-auto p-1">
-                          {!skillProjectReady ? (
-                            <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                              请先打开项目，或在画布上运行/发送消息以创建项目。
-                            </p>
-                          ) : skillLoading || skillBusy ? (
-                            <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                              <Loader2 className="mr-1 inline size-3 animate-spin" />
-                              {skillBusy && !skillLoading
-                                ? "准备会话…"
-                                : "加载 Skill…"}
-                            </p>
-                          ) : skillOptions.filter(
-                              (s) =>
-                                s.status === "active" ||
-                                (s.current_version ?? 0) > 0,
-                            ).length === 0 ? (
-                            <div className="space-y-1.5 px-2 py-3 text-center">
-                              <p className="text-[11px] text-muted-foreground">
-                                暂无已发布 Skill。请到「Skill」页发布版本。
-                              </p>
-                              <button
-                                type="button"
-                                className="text-[11px] font-medium text-primary hover:underline"
-                                onClick={() => {
-                                  setSkillMenuOpen(false);
-                                  onPrepareSkillMenu?.();
-                                }}
-                              >
-                                重新加载
-                              </button>
-                            </div>
-                          ) : (
-                            skillOptions
-                              .filter(
-                                (skill) =>
-                                  skill.status === "active" ||
-                                  (skill.current_version ?? 0) > 0,
-                              )
-                              .map((skill) => (
-                                <button
-                                  key={skill.id}
-                                  type="button"
-                                  className={cn(
-                                    "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-white/8",
-                                    skillBinding?.skill_id === skill.id &&
-                                      "bg-primary/10",
-                                  )}
-                                  onClick={() => {
-                                    onSelectSkill?.(skill.id);
-                                    setSkillMenuOpen(false);
-                                  }}
-                                >
-                                  <SkillIcon
-                                    className="mt-0.5 size-3.5 shrink-0 text-primary"
-                                    strokeWidth={1.9}
-                                  />
-                                  <span className="min-w-0 flex-1">
-                                    <span className="block truncate text-[12px] font-medium text-foreground">
-                                      {skill.name}
-                                    </span>
-                                    <span className="block text-[10px] text-muted-foreground">
-                                      v{skill.current_version}
-                                      {skill.description
-                                        ? ` · ${skill.description.slice(0, 40)}`
-                                        : ""}
-                                    </span>
-                                  </span>
-                                </button>
-                              ))
-                          )}
-                        </div>
-                        {skillBinding?.skill_id && (
-                          <button
-                            type="button"
-                            className="w-full border-t border-white/8 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-white/6 hover:text-foreground"
-                            onClick={() => {
-                              onClearSkill?.();
-                              setSkillMenuOpen(false);
-                            }}
-                          >
-                            取消绑定
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
+                {/* Primary tools: Skill only (attachments live above the input) */}
+                <div className="relative shrink-0">
                   <button
                     type="button"
-                    onClick={() => fileRef.current?.click()}
-                    disabled={uploading || busy}
-                    className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
-                    title="添加附件"
-                    aria-label="添加附件"
-                  >
-                    {uploading ? (
-                      <Loader2 className="size-3.5 animate-spin text-primary" />
-                    ) : (
-                      <Paperclip className="size-3.5 text-primary" />
+                    onClick={() => {
+                      if (busy || skillBusy) return;
+                      setMoreMenuOpen(false);
+                      setSkillMenuOpen((open) => {
+                        const next = !open;
+                        if (next) onPrepareSkillMenu?.();
+                        return next;
+                      });
+                    }}
+                    disabled={busy || skillBusy || !skillProjectReady}
+                    className={cn(
+                      "flex h-8 items-center gap-1 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
+                      skillBinding?.name
+                        ? "bg-primary/12 text-primary"
+                        : "text-muted-foreground hover:text-foreground",
                     )}
+                    title={
+                      !skillProjectReady
+                        ? "请先打开或创建项目后再绑定 Skill"
+                        : skillBinding?.name
+                          ? `当前 Skill：${skillBinding.name} v${skillBinding.version ?? "?"}`
+                          : "选择已发布的 Creative Skill"
+                    }
+                    aria-label="选择 Skill"
+                    aria-expanded={skillMenuOpen}
+                  >
+                    <SkillIcon
+                      className="size-3.5 text-primary"
+                      strokeWidth={1.9}
+                    />
+                    {skillBinding?.name ? (
+                      <span className="max-w-[4.5rem] truncate font-medium">
+                        {skillBinding.name}
+                      </span>
+                    ) : null}
+                    {skillBusy ? (
+                      <Loader2 className="size-3 animate-spin opacity-70" />
+                    ) : null}
                   </button>
+                  {skillMenuOpen && (
+                    <div className="absolute bottom-full left-0 z-50 mb-1.5 w-72 overflow-hidden rounded-xl border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
+                      <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
+                        <span className="flex items-center gap-1.5 text-[11px] font-medium">
+                          <SkillIcon
+                            className="size-3.5 text-primary"
+                            strokeWidth={1.9}
+                          />
+                          已发布 Skill
+                        </span>
+                        <button
+                          type="button"
+                          className="rounded p-0.5 text-muted-foreground hover:bg-white/10"
+                          onClick={() => setSkillMenuOpen(false)}
+                          aria-label="关闭"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                      <div className="max-h-52 overflow-y-auto p-1">
+                        {!skillProjectReady ? (
+                          <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+                            请先打开项目，或在画布上运行/发送消息以创建项目。
+                          </p>
+                        ) : skillLoading || skillBusy ? (
+                          <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+                            <Loader2 className="mr-1 inline size-3 animate-spin" />
+                            {skillBusy && !skillLoading
+                              ? "准备会话…"
+                              : "加载 Skill…"}
+                          </p>
+                        ) : skillOptions.filter(
+                            (s) =>
+                              s.status === "active" ||
+                              (s.current_version ?? 0) > 0,
+                          ).length === 0 ? (
+                          <div className="space-y-1.5 px-2 py-3 text-center">
+                            <p className="text-[11px] text-muted-foreground">
+                              暂无已发布 Skill。请到「Skill」页发布版本。
+                            </p>
+                            <button
+                              type="button"
+                              className="text-[11px] font-medium text-primary hover:underline"
+                              onClick={() => {
+                                setSkillMenuOpen(false);
+                                onPrepareSkillMenu?.();
+                              }}
+                            >
+                              重新加载
+                            </button>
+                          </div>
+                        ) : (
+                          skillOptions
+                            .filter(
+                              (skill) =>
+                                skill.status === "active" ||
+                                (skill.current_version ?? 0) > 0,
+                            )
+                            .map((skill) => (
+                              <button
+                                key={skill.id}
+                                type="button"
+                                className={cn(
+                                  "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-white/8",
+                                  skillBinding?.skill_id === skill.id &&
+                                    "bg-primary/10",
+                                )}
+                                onClick={() => {
+                                  onSelectSkill?.(skill.id);
+                                  setSkillMenuOpen(false);
+                                }}
+                              >
+                                <SkillIcon
+                                  className="mt-0.5 size-3.5 shrink-0 text-primary"
+                                  strokeWidth={1.9}
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-[12px] font-medium text-foreground">
+                                    {skill.name}
+                                  </span>
+                                  <span className="block text-[10px] text-muted-foreground">
+                                    v{skill.current_version}
+                                    {skill.description
+                                      ? ` · ${skill.description.slice(0, 40)}`
+                                      : ""}
+                                  </span>
+                                </span>
+                              </button>
+                            ))
+                        )}
+                      </div>
+                      {skillBinding?.skill_id && (
+                        <button
+                          type="button"
+                          className="w-full border-t border-white/8 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-white/6 hover:text-foreground"
+                          onClick={() => {
+                            onClearSkill?.();
+                            setSkillMenuOpen(false);
+                          }}
+                        >
+                          取消绑定
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Settings cluster: shared Select (mode + model) */}
