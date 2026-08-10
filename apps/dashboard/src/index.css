@@ -110,12 +110,6 @@ html.dark {
   --media-void-soft: oklch(0 0 0 / 0.45);
   --chrome-on-media: oklch(0.98 0.005 95);
   --chrome-on-media-muted: oklch(1 0 0 / 0.55);
-  --chrome-fade-top: linear-gradient(
-    to bottom,
-    oklch(0 0 0 / 0.78) 0%,
-    oklch(0 0 0 / 0.35) 55%,
-    transparent 100%
-  );
   --chrome-fade-bottom: linear-gradient(
     to top,
     oklch(0 0 0 / 0.8) 0%,
@@ -196,12 +190,6 @@ html.light {
   --media-void-soft: oklch(0.35 0.01 280 / 0.12);
   --chrome-on-media: oklch(0.22 0.014 280);
   --chrome-on-media-muted: oklch(0.35 0.015 280 / 0.72);
-  --chrome-fade-top: linear-gradient(
-    to bottom,
-    oklch(1 0 0 / 0.94) 0%,
-    oklch(1 0 0 / 0.55) 55%,
-    transparent 100%
-  );
   --chrome-fade-bottom: linear-gradient(
     to top,
     oklch(1 0 0 / 0.94) 0%,
@@ -985,11 +973,17 @@ body {
 .media-void-soft {
   background: var(--media-void-soft);
 }
-.chrome-fade-top {
-  background: var(--chrome-fade-top);
-}
 .chrome-fade-bottom {
   background: var(--chrome-fade-bottom);
+}
+.media-title-chrome {
+  color: oklch(0.98 0.005 95);
+  text-shadow:
+    0 1px 2px oklch(0 0 0 / 0.95),
+    0 0 10px oklch(0 0 0 / 0.55);
+}
+.media-title-chrome svg {
+  filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.9));
 }
 .chrome-on-media {
   color: var(--chrome-on-media);

@@ -511,7 +511,7 @@ export function FreeNodeCard({
         className={cn(
           "flex shrink-0 cursor-grab items-center gap-1.5 active:cursor-grabbing",
           overlayChrome
-            ? "chrome-fade-top absolute inset-x-0 top-0 z-20 px-2.5 pb-6 pt-2"
+            ? "media-title-chrome absolute inset-x-0 top-0 z-20 px-2.5 py-2"
             : "px-2.5 pb-1.5 pt-2",
         )}
         onPointerDown={(e) => {
@@ -522,7 +522,7 @@ export function FreeNodeCard({
         <span
           className={cn(
             "flex size-4 shrink-0 items-center justify-center",
-            overlayChrome ? "chrome-on-media opacity-90" : "text-primary/85",
+            overlayChrome ? "opacity-95" : "text-primary/85",
           )}
         >
           {icon}
@@ -531,7 +531,6 @@ export function FreeNodeCard({
           <span
             className={cn(
               "block truncate text-[11px] font-medium tracking-tight",
-              overlayChrome && "chrome-on-media",
             )}
           >
             <InlineTitle value={node.title} onRename={onRename} />
@@ -549,7 +548,7 @@ export function FreeNodeCard({
           className={cn(
             "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
             overlayChrome
-              ? "chrome-on-media-muted hover:bg-[var(--hover-fill)] hover:opacity-100"
+              ? "text-white/70 hover:bg-black/25 hover:text-white hover:opacity-100"
               : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-destructive",
             selected && "opacity-100",
           )}
