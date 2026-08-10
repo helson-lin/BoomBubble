@@ -213,7 +213,7 @@ export function VariantStackOverlay({
             return (
               <article
                 key={variant.id}
-                className="variant-spread-item group/item relative shrink-0 overflow-hidden rounded-xl border border-white/14 bg-black/70 shadow-[var(--shadow-node)]"
+                className="variant-spread-item group/item relative shrink-0 overflow-hidden rounded-xl border border-white/14 bg-black/70"
                 style={{
                   width: cardWidth,
                   height: mediaHeight,

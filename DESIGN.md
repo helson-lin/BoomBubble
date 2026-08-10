@@ -151,16 +151,18 @@ BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收
 
 - **elevated** (`0 1px 0 oklch(1 0 0 / 0.06) inset, 0 12px 40px oklch(0 0 0 / 0.4)`): 侧栏、顶栏、卡片 hover  
 - **deep** (`0 20px 56px oklch(0 0 0 / 0.5)` + inset): Composer / 模态  
+- **canvas node:** **无外阴影**（`--shadow-node: none`）。近黑画布上 drop shadow 会糊死节点边缘；节点靠实心底 + 更清晰 hairline 边 + 选中/状态描边分层。
 
 ### Glass tiers
 
 | Tier | Blur | 用途 |
 |------|------|------|
-| Soft | 14px | 节点、chip |
+| Soft | 14px | chip 等小浮层（非画布节点本体） |
 | Standard | 20px | 侧栏、顶栏 |
 | Deep | 32px | Composer、Inspector |
 
-**The Functional Glass Rule.** 玻璃只用于浮层系统；列表每一行禁止 `backdrop-filter`。
+**The Functional Glass Rule.** 玻璃只用于浮层系统；列表每一行禁止 `backdrop-filter`。  
+**The Flat Node Rule.** 画布节点禁止外投阴影；状态环用边框 / 内 `::after`，不叠大面积 black shadow。
 
 ## Shapes
 
@@ -186,7 +188,7 @@ BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收
 ### Cards / Containers
 
 - **项目卡:** 实心/弱玻璃 + 封面图；选中 primary 环  
-- **节点卡:** Soft 玻璃；状态描边  
+- **节点卡:** 实心 studio plate（`.glass-node`），**无外阴影**；hairline 边 + 选中 primary 边 + 运行态内环  
 - **面板:** Standard / Deep 玻璃  
 
 ### Inputs / Fields

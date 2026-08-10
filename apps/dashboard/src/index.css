@@ -86,10 +86,10 @@
   --glass-blur-deep: 32px;
   --shadow-elevated: 0 1px 0 oklch(1 0 0 / 0.06) inset,
     0 12px 40px oklch(0 0 0 / 0.4);
-  --shadow-node: 0 1px 0 oklch(1 0 0 / 0.05) inset,
-    0 12px 32px oklch(0 0 0 / 0.42), 0 2px 8px oklch(0 0 0 / 0.28);
-  --shadow-node-selected: 0 1px 0 oklch(1 0 0 / 0.08) inset,
-    0 0 0 1px oklch(0.86 0.04 95 / 0.35), 0 16px 40px oklch(0 0 0 / 0.5);
+  /* Canvas nodes: no exterior drop shadow — dark field + soft shadow made
+     cards unreadable. Edge definition is border (+ optional inset hairline). */
+  --shadow-node: none;
+  --shadow-node-selected: none;
 }
 
 * {
@@ -752,7 +752,7 @@ body {
 
 /* Canvas node cards — shared by Agent-planned (PipelineNode) and free nodes
    (FreeNodeCard) so both surfaces render the same glass language. */
-/* Media-first node: solid studio plate, not mushy full-glass */
+/* Media-first node: solid studio plate, no exterior shadow on the void canvas. */
 .glass-node {
   background: var(--node-surface);
   backdrop-filter: none;
@@ -774,6 +774,8 @@ body {
 .glass-node[data-run="running"],
 .glass-node[data-run="failed"] {
   isolation: isolate;
+  /* Never reintroduce exterior drop shadows on run states */
+  box-shadow: none;
 }
 
 .glass-node[data-run="success"]::after,
@@ -790,9 +792,6 @@ body {
 
 .glass-node[data-run="success"] {
   border-color: oklch(0.72 0.12 155 / 0.75) !important;
-  box-shadow:
-    0 1px 0 oklch(1 0 0 / 0.06) inset,
-    0 14px 36px oklch(0 0 0 / 0.48);
 }
 
 .glass-node[data-run="success"]::after {
@@ -803,9 +802,6 @@ body {
 
 .glass-node[data-run="running"] {
   border-color: oklch(0.78 0.12 85 / 0.65) !important;
-  box-shadow:
-    0 1px 0 oklch(1 0 0 / 0.06) inset,
-    0 12px 32px oklch(0 0 0 / 0.42);
 }
 
 .glass-node[data-run="running"]::after {
@@ -815,9 +811,6 @@ body {
 
 .glass-node[data-run="failed"] {
   border-color: oklch(0.62 0.18 25 / 0.7) !important;
-  box-shadow:
-    0 1px 0 oklch(1 0 0 / 0.04) inset,
-    0 12px 32px oklch(0 0 0 / 0.42);
 }
 
 .glass-node[data-run="failed"]::after {

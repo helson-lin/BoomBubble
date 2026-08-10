@@ -406,8 +406,8 @@ export function FreeNodeCard({
         // Border color for run states is owned by .glass-node[data-run=*] so
         // full-bleed media cannot paint over a half-covered 1px edge.
         selected
-          ? "z-10 border border-primary/55"
-          : "border border-white/[0.08] hover:border-white/16",
+          ? "z-10 border border-primary/60"
+          : "border border-white/[0.14] hover:border-white/24",
         marqueeSelected &&
           !selected &&
           "outline-2 outline-offset-2 outline-primary/70",

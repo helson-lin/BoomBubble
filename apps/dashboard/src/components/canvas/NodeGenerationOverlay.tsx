@@ -110,7 +110,7 @@ export function NodeGenerationOverlay({
           aria-label="打开失败节点配置"
           className={cn(
             "group relative size-full overflow-hidden rounded-xl border border-destructive/35",
-            "bg-[oklch(0.1_0.014_280)] text-left shadow-[var(--shadow-node)]",
+            "bg-[oklch(0.1_0.014_280)] text-left",
             "transition duration-200 hover:border-destructive/50",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40",
           )}
@@ -152,7 +152,7 @@ export function NodeGenerationOverlay({
       aria-label={`${isVideo ? "视频" : "图片"}正在生成，共 ${count} 个候选`}
       className={cn(
         "pointer-events-none absolute z-20 overflow-hidden rounded-xl border border-amber-400/25",
-        "bg-[oklch(0.09_0.01_280)] shadow-[var(--shadow-node)]",
+        "bg-[oklch(0.09_0.01_280)]",
       )}
       style={{
         left: node.x,
