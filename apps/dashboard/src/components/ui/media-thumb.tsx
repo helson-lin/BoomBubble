@@ -2,6 +2,7 @@ import { useState } from "react"
 import { ImageOff, X } from "lucide-react"
 
 import { mediaUriUrl } from "@/lib/api"
+import { MediaImage } from "@/components/ui/media-player"
 import { cn } from "@/lib/utils"
 
 /**
@@ -41,19 +42,17 @@ export function MediaThumb({
       title={label || uri}
     >
       {!failed ? (
-        <img
+        <MediaImage
           src={url}
           alt={label || ""}
-          loading="lazy"
+          fit="cover"
+          className="size-full"
+          mediaClassName={cn(onPreview && "cursor-zoom-in")}
           onError={() => setFailed(true)}
           onClick={(e) => {
             e.stopPropagation()
             onPreview?.(uri)
           }}
-          className={cn(
-            "size-full object-cover",
-            onPreview && "cursor-zoom-in",
-          )}
         />
       ) : (
         <span className="flex size-full items-center justify-center">
@@ -65,7 +64,7 @@ export function MediaThumb({
       {onRemove && (
         <button
           type="button"
-          className="absolute inset-0 flex items-center justify-center bg-black/60 text-white opacity-0 transition group-hover:opacity-100"
+          className="absolute inset-0 z-[2] flex items-center justify-center bg-black/60 text-white opacity-0 transition group-hover:opacity-100"
           onClick={(e) => {
             e.stopPropagation()
             onRemove()

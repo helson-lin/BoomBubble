@@ -18,6 +18,8 @@ import {
 
 import { Badge } from "@/components/ui/badge"
 import {
+  MediaImage,
+  MediaLoadOverlay,
   MediaPlayer,
   downloadMediaFile,
   mediaDownloadFilename,
@@ -466,6 +468,12 @@ function AssetCard({
   const isVideo = a.kind === "video"
   const hasProject = Boolean(a.job_id)
   const [mediaFailed, setMediaFailed] = useState(false)
+  const [videoReady, setVideoReady] = useState(false)
+
+  useEffect(() => {
+    setMediaFailed(false)
+    setVideoReady(false)
+  }, [a.url])
 
   return (
     <div
@@ -493,27 +501,34 @@ function AssetCard({
         {mediaFailed ? (
           <MediaPlaceholder />
         ) : isVideo ? (
-          <video
-            src={a.url}
-            className="absolute inset-0 size-full object-cover"
-            muted
-            playsInline
-            preload="metadata"
-            onError={() => setMediaFailed(true)}
-            onMouseEnter={(e) => {
-              void e.currentTarget.play().catch(() => {})
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.pause()
-              e.currentTarget.currentTime = 0
-            }}
-          />
+          <div className="media-load-frame absolute inset-0">
+            <MediaLoadOverlay visible={!videoReady} label="视频加载中" />
+            <video
+              src={a.url}
+              className="media-load-media absolute inset-0 size-full object-cover"
+              data-ready={videoReady ? "true" : "false"}
+              muted
+              playsInline
+              preload="metadata"
+              onLoadedData={() => setVideoReady(true)}
+              onCanPlay={() => setVideoReady(true)}
+              onError={() => setMediaFailed(true)}
+              onMouseEnter={(e) => {
+                void e.currentTarget.play().catch(() => {})
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.pause()
+                e.currentTarget.currentTime = 0
+              }}
+            />
+          </div>
         ) : (
-          <img
+          <MediaImage
             src={a.url}
             alt={a.name}
-            className="absolute inset-0 size-full object-cover transition duration-300 group-hover:scale-[1.04]"
-            loading="lazy"
+            fit="cover"
+            className="absolute inset-0 size-full"
+            mediaClassName="transition duration-300 group-hover:scale-[1.04]"
             onError={() => setMediaFailed(true)}
           />
         )}
@@ -805,11 +820,13 @@ function AssetLightbox({
             aria-label={asset.name}
           />
         ) : (
-          <img
+          <MediaImage
             src={asset.url}
             alt={asset.name}
-            className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-            style={{ maxHeight: "calc(100vh - 7rem)" }}
+            fit="contain"
+            loading="eager"
+            className="max-h-full max-w-full rounded-lg shadow-2xl"
+            mediaClassName="max-h-[calc(100vh-7rem)] max-w-full"
             onError={() => setMediaFailed(true)}
           />
         )}

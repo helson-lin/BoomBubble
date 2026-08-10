@@ -5,6 +5,7 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type ImgHTMLAttributes,
   type MouseEvent,
   type ReactNode,
   type VideoHTMLAttributes,
@@ -152,6 +153,33 @@ export type MediaPlayerHandle = {
   seek: (timeSec: number) => void;
 };
 
+export type MediaLoadPhase = "loading" | "ready" | "error";
+
+/** Quiet studio exposure while image/video bytes decode. */
+export function MediaLoadOverlay({
+  visible,
+  label = "加载中",
+}: {
+  visible: boolean;
+  label?: string;
+}) {
+  return (
+    <div
+      className="media-load-overlay"
+      data-visible={visible ? "true" : "false"}
+      aria-hidden={!visible}
+      role={visible ? "status" : undefined}
+      aria-label={visible ? label : undefined}
+    >
+      <span className="media-load-grid" />
+      <span className="media-load-sheen" />
+      <span className="relative z-[1] rounded-full border border-white/10 bg-black/35 px-2.5 py-1 text-[10px] font-medium tracking-wide text-white/55 backdrop-blur-sm">
+        {label}
+      </span>
+    </div>
+  );
+}
+
 export type MediaPlayerProps = {
   src?: string | null;
   /** Fixed frame — prevents the native video "tiny then jump" resize. */
@@ -177,6 +205,72 @@ export type MediaPlayerProps = {
   onClick?: VideoHTMLAttributes<HTMLVideoElement>["onClick"];
   "aria-label"?: string;
 };
+
+export type MediaImageProps = {
+  src: string;
+  alt?: string;
+  fit?: "contain" | "cover";
+  className?: string;
+  mediaClassName?: string;
+  loading?: "lazy" | "eager";
+  draggable?: boolean;
+  onError?: () => void;
+  onLoad?: ImgHTMLAttributes<HTMLImageElement>["onLoad"];
+  onClick?: ImgHTMLAttributes<HTMLImageElement>["onClick"];
+};
+
+/**
+ * Image surface with studio exposure while decoding — used by lightbox,
+ * canvas thumbs, and asset cards.
+ */
+export function MediaImage({
+  src,
+  alt = "",
+  fit = "contain",
+  className,
+  mediaClassName,
+  loading = "lazy",
+  draggable = false,
+  onError,
+  onLoad,
+  onClick,
+}: MediaImageProps) {
+  const [phase, setPhase] = useState<MediaLoadPhase>("loading");
+
+  useEffect(() => {
+    setPhase("loading");
+  }, [src]);
+
+  return (
+    <div className={cn("media-load-frame relative size-full", className)}>
+      <MediaLoadOverlay
+        visible={phase === "loading"}
+        label="图片加载中"
+      />
+      <img
+        src={src}
+        alt={alt}
+        loading={loading}
+        draggable={draggable}
+        className={cn(
+          "media-load-media block size-full",
+          fit === "cover" ? "object-cover" : "object-contain",
+          mediaClassName,
+        )}
+        data-ready={phase === "ready" ? "true" : "false"}
+        onLoad={(event) => {
+          setPhase("ready");
+          onLoad?.(event);
+        }}
+        onError={() => {
+          setPhase("error");
+          onError?.();
+        }}
+        onClick={onClick}
+      />
+    </div>
+  );
+}
 
 const ASPECT_CLASS: Record<
   Exclude<NonNullable<MediaPlayerProps["aspectRatio"]>, "auto">,
@@ -221,6 +315,7 @@ export const MediaPlayer = forwardRef<MediaPlayerHandle, MediaPlayerProps>(
     ref,
   ) {
     const videoRef = useRef<HTMLVideoElement>(null);
+    const [phase, setPhase] = useState<MediaLoadPhase>(src ? "loading" : "ready");
 
     useImperativeHandle(
       ref,
@@ -252,6 +347,10 @@ export const MediaPlayer = forwardRef<MediaPlayerHandle, MediaPlayerProps>(
       if (video) video.muted = muted;
     }, [muted, src]);
 
+    useEffect(() => {
+      setPhase(src ? "loading" : "ready");
+    }, [src]);
+
     const aspectClass =
       aspectRatio === "auto" ? null : ASPECT_CLASS[aspectRatio];
 
@@ -259,7 +358,7 @@ export const MediaPlayer = forwardRef<MediaPlayerHandle, MediaPlayerProps>(
       <div
         data-media-player
         className={cn(
-          "relative w-full overflow-hidden bg-black",
+          "media-load-frame relative w-full overflow-hidden bg-black",
           aspectClass,
           // When aspect is auto (lightbox max-box), still reserve space via min size.
           aspectRatio === "auto" && "min-h-[12rem]",
@@ -268,29 +367,47 @@ export const MediaPlayer = forwardRef<MediaPlayerHandle, MediaPlayerProps>(
         aria-label={ariaLabel}
       >
         {src ? (
-          <video
-            ref={videoRef}
-            src={src}
-            controls={controls}
-            autoPlay={autoPlay}
-            muted={muted}
-            loop={loop}
-            playsInline={playsInline}
-            preload={preload}
-            poster={poster}
-            className={cn(
-              // Absolute fill inside the fixed frame — no intrinsic size flash.
-              "absolute inset-0 size-full",
-              fit === "cover" ? "object-cover" : "object-contain",
-              mediaClassName,
-            )}
-            onError={onError}
-            onLoadedMetadata={onLoadedMetadata}
-            onTimeUpdate={onTimeUpdate}
-            onPlay={onPlay}
-            onPause={onPause}
-            onClick={onClick}
-          />
+          <>
+            <MediaLoadOverlay
+              visible={phase === "loading"}
+              label="视频加载中"
+            />
+            <video
+              ref={videoRef}
+              src={src}
+              controls={controls}
+              autoPlay={autoPlay}
+              muted={muted}
+              loop={loop}
+              playsInline={playsInline}
+              preload={preload}
+              poster={poster}
+              className={cn(
+                // Absolute fill inside the fixed frame — no intrinsic size flash.
+                "media-load-media absolute inset-0 size-full",
+                fit === "cover" ? "object-cover" : "object-contain",
+                mediaClassName,
+              )}
+              data-ready={phase === "ready" ? "true" : "false"}
+              onError={() => {
+                setPhase("error");
+                onError?.();
+              }}
+              onLoadedData={() => setPhase("ready")}
+              onCanPlay={() => setPhase("ready")}
+              onLoadedMetadata={(event) => {
+                // Metadata alone is enough for a first frame in many browsers.
+                if (event.currentTarget.readyState >= 2) {
+                  setPhase("ready");
+                }
+                onLoadedMetadata?.(event);
+              }}
+              onTimeUpdate={onTimeUpdate}
+              onPlay={onPlay}
+              onPause={onPause}
+              onClick={onClick}
+            />
+          </>
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
             {empty ?? (
@@ -433,11 +550,13 @@ export function MediaLightbox({
             aria-label={title || "视频预览"}
           />
         ) : (
-          <img
+          <MediaImage
             src={url}
             alt={title || ""}
-            className="pointer-events-auto max-h-[calc(100vh-7rem)] max-w-full rounded-lg object-contain shadow-2xl"
-            draggable={false}
+            fit="contain"
+            loading="eager"
+            className="pointer-events-auto max-h-[calc(100vh-7rem)] max-w-full rounded-lg shadow-2xl"
+            mediaClassName="max-h-[calc(100vh-7rem)] max-w-full"
           />
         )}
       </div>

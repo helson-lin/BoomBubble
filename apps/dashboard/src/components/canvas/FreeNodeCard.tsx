@@ -22,6 +22,10 @@ import {
 import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { InlineTitle } from "@/components/ui/inline-title"
 import {
+  MediaImage,
+  MediaLoadOverlay,
+} from "@/components/ui/media-player"
+import {
   freeNodeWidth,
   isMediaAssetNode,
   type FreeNode,
@@ -109,6 +113,42 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
     running: "图片生成中…",
     failed: "图片生成失败",
   }
+}
+
+/** Compact node video with studio exposure while metadata/first frame loads. */
+function NodeVideoPreview({
+  src,
+  onDuration,
+}: {
+  src: string
+  onDuration: (duration: number) => void
+}) {
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    setReady(false)
+  }, [src])
+
+  return (
+    <div className="media-load-frame size-full">
+      <MediaLoadOverlay visible={!ready} label="视频加载中" />
+      <video
+        src={src}
+        className="media-load-media size-full object-contain"
+        data-ready={ready ? "true" : "false"}
+        muted
+        loop
+        playsInline
+        preload="metadata"
+        onLoadedData={() => setReady(true)}
+        onCanPlay={() => setReady(true)}
+        onLoadedMetadata={(event) => {
+          if (event.currentTarget.readyState >= 2) setReady(true)
+          onDuration(event.currentTarget.duration)
+        }}
+      />
+    </div>
+  )
 }
 
 /**
@@ -522,15 +562,9 @@ export function FreeNodeCard({
               }}
             >
               {node.previewKind === "video" ? (
-                <video
+                <NodeVideoPreview
                   src={node.previewUrl}
-                  className="size-full object-contain"
-                  muted
-                  loop
-                  playsInline
-                  preload="metadata"
-                  onLoadedMetadata={(event) => {
-                    const duration = event.currentTarget.duration
+                  onDuration={(duration) => {
                     if (!Number.isFinite(duration) || duration <= 0) {
                       setVideoMetadata(null)
                       return
@@ -542,21 +576,21 @@ export function FreeNodeCard({
                   }}
                 />
               ) : (
-                <img
+                <MediaImage
                   src={node.previewUrl}
                   alt=""
-                  className="size-full object-contain"
-                  draggable={false}
+                  fit="contain"
+                  className="size-full"
                 />
               )}
-              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 transition group-hover:opacity-100">
+              <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-black/25 opacity-0 transition group-hover:opacity-100">
                 <Maximize2 className="size-4 text-white" />
               </span>
               {node.previewKind === "video" && videoDurationLabel && (
                 <time
                   dateTime={`PT${actualVideoDuration}S`}
                   title={`实际时长 ${videoDurationLabel}`}
-                  className="pointer-events-none absolute right-1.5 top-1.5 rounded-sm bg-black/65 px-1.5 py-0.5 text-[8px] tabular-nums text-white/80 backdrop-blur-sm"
+                  className="pointer-events-none absolute right-1.5 top-1.5 z-[2] rounded-sm bg-black/65 px-1.5 py-0.5 text-[8px] tabular-nums text-white/80 backdrop-blur-sm"
                 >
                   {videoDurationLabel}
                 </time>

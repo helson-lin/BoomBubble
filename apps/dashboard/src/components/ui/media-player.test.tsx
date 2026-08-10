@@ -20,6 +20,8 @@ describe("MediaPlayer", () => {
     expect(html).toContain("absolute inset-0");
     expect(html).toContain("object-contain");
     expect(html).toContain('src="/api/v1/media/demo.mp4"');
+    expect(html).toContain("media-load-overlay");
+    expect(html).toContain("视频加载中");
   });
 
   it("shows empty state when src is missing", () => {
