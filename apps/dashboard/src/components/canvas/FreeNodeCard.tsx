@@ -710,28 +710,40 @@ export function FreeNodeCard({
             </p>
           </div>
         ) : node.kind !== "tts" ? (
-          /* Quiet studio plate — no dashed “placeholder tax” */
-          <div
-            className={cn(
-              "node-empty-surface flex size-full flex-col items-center justify-center gap-2",
-              node.status === "failed"
-                ? "text-destructive"
-                : "text-muted-foreground",
-            )}
-          >
-            {node.status === "running" ? (
-              <DotMatrixLoader size={5} className="text-[color:var(--warning)]" />
-            ) : (
-              <EmptyStateIcon className="size-6 opacity-30" strokeWidth={1.5} />
-            )}
-            <span className="text-[10px] tracking-wide">
-              {node.status === "running"
-                ? emptyState.running
-                : node.status === "failed"
-                  ? emptyState.failed
-                  : emptyState.idle}
-            </span>
-          </div>
+          /* Quiet studio plate. Image/video generation running/failed use
+             NodeGenerationOverlay for full-card exposure — keep body empty. */
+          (node.kind === "gen_image" || node.kind === "gen_video") &&
+          (node.status === "running" || node.status === "failed") ? (
+            <div className="node-empty-surface size-full" aria-hidden />
+          ) : (
+            <div
+              className={cn(
+                "node-empty-surface flex size-full flex-col items-center justify-center gap-2",
+                node.status === "failed"
+                  ? "text-destructive"
+                  : "text-muted-foreground",
+              )}
+            >
+              {node.status === "running" ? (
+                <DotMatrixLoader
+                  size={5}
+                  className="text-[color:var(--warning)]"
+                />
+              ) : (
+                <EmptyStateIcon
+                  className="size-6 opacity-30"
+                  strokeWidth={1.5}
+                />
+              )}
+              <span className="text-[10px] tracking-wide">
+                {node.status === "running"
+                  ? emptyState.running
+                  : node.status === "failed"
+                    ? emptyState.failed
+                    : emptyState.idle}
+              </span>
+            </div>
+          )
         ) : (
           /* TTS keeps a compact centered summary */
           <div className="node-empty-surface flex size-full items-center justify-center text-center">

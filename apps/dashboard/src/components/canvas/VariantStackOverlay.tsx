@@ -2,8 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { Download, Layers3, Loader2, Minimize2 } from "lucide-react"
 
 import {
-  FREE_NODE_H,
-  FREE_NODE_W,
+  freeNodeHeight,
+  freeNodeWidth,
   type FreeNode,
   type FreeNodeVariant,
 } from "@/lib/freeCanvas"
@@ -134,7 +134,8 @@ export function VariantStackOverlay({
   const otherVariants = variants.filter(
     ({ variant }) => variant.id !== selectedId,
   )
-  const mediaHeight = Math.max(112, (height || FREE_NODE_H) - 38)
+  const cardWidth = freeNodeWidth(node)
+  const mediaHeight = Math.max(120, freeNodeHeight(node, height) - 8)
   const resultUnit = node.kind === "gen_video" ? "个" : "张"
 
   return (
@@ -142,9 +143,9 @@ export function VariantStackOverlay({
       ref={rootRef}
       className="absolute z-40"
       style={{
-        left: node.x + 6,
-        top: node.y + 34,
-        width: FREE_NODE_W - 12,
+        left: node.x,
+        top: node.y + 4,
+        width: cardWidth,
       }}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
@@ -202,7 +203,7 @@ export function VariantStackOverlay({
           id={panelId}
           aria-label={`${variants.length} 个候选结果`}
           className="absolute top-[-2px] flex gap-2"
-          style={{ left: FREE_NODE_W - 4 }}
+          style={{ left: cardWidth + 8 }}
         >
           {otherVariants.map(({ variant, url }, displayIndex) => {
             const originalIndex = variants.findIndex(
@@ -212,9 +213,9 @@ export function VariantStackOverlay({
             return (
               <article
                 key={variant.id}
-                className="variant-spread-item group/item relative shrink-0 overflow-hidden rounded-md border border-white/16 bg-black/65 shadow-[0_4px_8px_oklch(0_0_0/0.34)]"
+                className="variant-spread-item group/item relative shrink-0 overflow-hidden rounded-xl border border-white/14 bg-black/70 shadow-[var(--shadow-node)]"
                 style={{
-                  width: FREE_NODE_W - 12,
+                  width: cardWidth,
                   height: mediaHeight,
                   animationDelay: `${Math.min(displayIndex, 4) * 24}ms`,
                 }}
