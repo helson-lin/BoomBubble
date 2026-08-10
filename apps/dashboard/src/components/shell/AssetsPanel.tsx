@@ -451,9 +451,17 @@ export function AssetsPanel({
   )
 }
 
+/** Avoid t=0 — many generated MP4s open on a black (or empty) frame. */
+const ASSET_VIDEO_COVER_T = 0.15
+
+function assetVideoSrcWithCover(url: string): string {
+  const base = url.split("#")[0] || url
+  return `${base}#t=${ASSET_VIDEO_COVER_T}`
+}
+
 /**
- * Asset grid video cover: decode a first frame (not metadata-only), then
- * hover-play from the card surface (not nested interactive video-in-button).
+ * Asset grid video cover: land on a non-zero frame, force one decode via a
+ * short muted play, then hover-play from the card surface.
  */
 function AssetVideoCover({
   src,
@@ -461,68 +469,127 @@ function AssetVideoCover({
   onFailed,
 }: {
   src: string
-  /** When true, play muted loop; when false, pause and rewind to cover frame. */
+  /** When true, play muted loop; when false, pause on the cover frame. */
   active: boolean
   onFailed: () => void
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const onFailedRef = useRef(onFailed)
+  const coverTimeRef = useRef(ASSET_VIDEO_COVER_T)
+  const revealTokenRef = useRef(0)
+  const revealStartedForTokenRef = useRef(-1)
   const [ready, setReady] = useState(false)
   onFailedRef.current = onFailed
 
-  /** Seek a hair past 0 so progressive MP4s paint a real poster frame. */
-  const captureCoverFrame = (
-    video: HTMLVideoElement,
-    alive: () => boolean = () => true,
-  ) => {
-    const done = () => {
-      if (alive()) setReady(true)
+  const resolveCoverTime = (video: HTMLVideoElement) => {
+    const duration = Number.isFinite(video.duration) ? video.duration : 0
+    if (duration > 0) {
+      coverTimeRef.current = Math.min(
+        Math.max(ASSET_VIDEO_COVER_T, duration * 0.08),
+        Math.min(1.2, Math.max(0.05, duration * 0.5)),
+      )
+    } else {
+      coverTimeRef.current = ASSET_VIDEO_COVER_T
     }
-    if (video.readyState >= 2) {
-      done()
-      return
-    }
+    return coverTimeRef.current
+  }
+
+  /**
+   * Decode a real painted frame:
+   * 1) seek off zero  2) short muted play  3) pause parked on cover time.
+   * Never leave currentTime at 0 after "ready" — that is the black-thumb bug.
+   */
+  const revealCover = (video: HTMLVideoElement, token: number) => {
     if (video.readyState < 1) return
-    const onSeeked = () => {
-      video.removeEventListener("seeked", onSeeked)
-      done()
-    }
-    video.addEventListener("seeked", onSeeked)
-    try {
-      const duration = Number.isFinite(video.duration) ? video.duration : 0
-      const t =
-        duration > 0 ? Math.min(0.08, Math.max(0.001, duration * 0.02)) : 0.001
-      if (Math.abs(video.currentTime - t) < 0.0005) {
-        video.removeEventListener("seeked", onSeeked)
-        done()
-        return
+    if (token !== revealTokenRef.current) return
+    // metadata / loadeddata / canplay all fire — only reveal once per src.
+    if (revealStartedForTokenRef.current === token) return
+    revealStartedForTokenRef.current = token
+
+    const target = resolveCoverTime(video)
+    let finished = false
+    const finish = () => {
+      if (finished || token !== revealTokenRef.current) return
+      finished = true
+      try {
+        video.pause()
+      } catch {
+        /* ignore */
       }
-      video.currentTime = t
-    } catch {
-      video.removeEventListener("seeked", onSeeked)
-      done()
+      if (Math.abs(video.currentTime - target) > 0.08) {
+        try {
+          video.currentTime = target
+        } catch {
+          /* ignore */
+        }
+      }
+      setReady(true)
     }
+
+    const run = async () => {
+      try {
+        if (Math.abs(video.currentTime - target) > 0.05) {
+          await new Promise<void>((resolve) => {
+            const onSeeked = () => {
+              video.removeEventListener("seeked", onSeeked)
+              resolve()
+            }
+            video.addEventListener("seeked", onSeeked)
+            try {
+              video.currentTime = target
+            } catch {
+              video.removeEventListener("seeked", onSeeked)
+              resolve()
+            }
+            // Range/proxy edge cases: don't hang the grid on seeked.
+            window.setTimeout(() => {
+              video.removeEventListener("seeked", onSeeked)
+              resolve()
+            }, 700)
+          })
+        }
+        if (token !== revealTokenRef.current) return
+        // Force at least one decoded frame even when still-frame seek paints black.
+        await video.play()
+        if (token !== revealTokenRef.current) {
+          video.pause()
+          return
+        }
+        // One rAF is enough for the compositor to present the frame.
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve())
+        })
+      } catch {
+        /* autoplay / decode — still show whatever we have */
+      } finally {
+        finish()
+      }
+    }
+
+    void run()
   }
 
   useLayoutEffect(() => {
-    let alive = true
+    const token = ++revealTokenRef.current
     setReady(false)
+    coverTimeRef.current = ASSET_VIDEO_COVER_T
     const video = videoRef.current
-    if (!video) {
-      return () => {
-        alive = false
-      }
-    }
+    if (!video) return
     const cached = videoLoadPhaseFromElement(video)
-    if (cached === "ready") {
-      setReady(true)
-    } else if (cached === "error") {
+    if (cached === "error") {
       onFailedRef.current()
-    } else {
-      captureCoverFrame(video, () => alive)
+      return
+    }
+    if (video.readyState >= 1) {
+      revealCover(video, token)
     }
     return () => {
-      alive = false
+      revealTokenRef.current += 1
+      try {
+        video.pause()
+      } catch {
+        /* unmount */
+      }
     }
   }, [src])
 
@@ -531,15 +598,18 @@ function AssetVideoCover({
     if (!video || !ready) return
     if (active) {
       void video.play().catch(() => {
-        /* autoplay policies — cover still visible */
+        /* keep cover */
       })
       return
     }
     video.pause()
-    try {
-      video.currentTime = 0
-    } catch {
-      /* ignore seek races while reloading */
+    const target = coverTimeRef.current
+    if (Math.abs(video.currentTime - target) > 0.08) {
+      try {
+        video.currentTime = target
+      } catch {
+        /* ignore */
+      }
     }
   }, [active, ready, src])
 
@@ -548,17 +618,22 @@ function AssetVideoCover({
       <MediaLoadOverlay visible={!ready} label="视频加载中" />
       <video
         ref={videoRef}
-        src={src}
+        src={assetVideoSrcWithCover(src)}
         className="media-load-media absolute inset-0 size-full object-cover"
         data-ready={ready ? "true" : "false"}
         muted
         loop
         playsInline
-        // metadata alone often never paints a frame; auto loads enough for cover + hover.
         preload="auto"
-        onLoadedMetadata={(event) => captureCoverFrame(event.currentTarget)}
-        onLoadedData={() => setReady(true)}
-        onCanPlay={() => setReady(true)}
+        onLoadedMetadata={(event) =>
+          revealCover(event.currentTarget, revealTokenRef.current)
+        }
+        onLoadedData={(event) =>
+          revealCover(event.currentTarget, revealTokenRef.current)
+        }
+        onCanPlay={(event) =>
+          revealCover(event.currentTarget, revealTokenRef.current)
+        }
         onError={() => onFailedRef.current()}
       />
     </div>
