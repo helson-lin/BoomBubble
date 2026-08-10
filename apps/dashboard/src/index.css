@@ -991,13 +991,7 @@ body {
 }
 
 .node-empty-surface {
-  background:
-    radial-gradient(
-      120% 90% at 50% 20%,
-      color-mix(in oklch, var(--foreground) 8%, transparent) 0%,
-      transparent 55%
-    ),
-    var(--node-empty);
+  background: var(--node-empty);
 }
 
 /* Media / chrome helpers — theme-aware replacements for hardcoded black */
