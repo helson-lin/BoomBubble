@@ -451,6 +451,120 @@ export function AssetsPanel({
   )
 }
 
+/**
+ * Asset grid video cover: decode a first frame (not metadata-only), then
+ * hover-play from the card surface (not nested interactive video-in-button).
+ */
+function AssetVideoCover({
+  src,
+  active,
+  onFailed,
+}: {
+  src: string
+  /** When true, play muted loop; when false, pause and rewind to cover frame. */
+  active: boolean
+  onFailed: () => void
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const onFailedRef = useRef(onFailed)
+  const [ready, setReady] = useState(false)
+  onFailedRef.current = onFailed
+
+  /** Seek a hair past 0 so progressive MP4s paint a real poster frame. */
+  const captureCoverFrame = (
+    video: HTMLVideoElement,
+    alive: () => boolean = () => true,
+  ) => {
+    const done = () => {
+      if (alive()) setReady(true)
+    }
+    if (video.readyState >= 2) {
+      done()
+      return
+    }
+    if (video.readyState < 1) return
+    const onSeeked = () => {
+      video.removeEventListener("seeked", onSeeked)
+      done()
+    }
+    video.addEventListener("seeked", onSeeked)
+    try {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0
+      const t =
+        duration > 0 ? Math.min(0.08, Math.max(0.001, duration * 0.02)) : 0.001
+      if (Math.abs(video.currentTime - t) < 0.0005) {
+        video.removeEventListener("seeked", onSeeked)
+        done()
+        return
+      }
+      video.currentTime = t
+    } catch {
+      video.removeEventListener("seeked", onSeeked)
+      done()
+    }
+  }
+
+  useLayoutEffect(() => {
+    let alive = true
+    setReady(false)
+    const video = videoRef.current
+    if (!video) {
+      return () => {
+        alive = false
+      }
+    }
+    const cached = videoLoadPhaseFromElement(video)
+    if (cached === "ready") {
+      setReady(true)
+    } else if (cached === "error") {
+      onFailedRef.current()
+    } else {
+      captureCoverFrame(video, () => alive)
+    }
+    return () => {
+      alive = false
+    }
+  }, [src])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || !ready) return
+    if (active) {
+      void video.play().catch(() => {
+        /* autoplay policies — cover still visible */
+      })
+      return
+    }
+    video.pause()
+    try {
+      video.currentTime = 0
+    } catch {
+      /* ignore seek races while reloading */
+    }
+  }, [active, ready, src])
+
+  return (
+    <div className="media-load-frame absolute inset-0">
+      <MediaLoadOverlay visible={!ready} label="视频加载中" />
+      <video
+        ref={videoRef}
+        src={src}
+        className="media-load-media absolute inset-0 size-full object-cover"
+        data-ready={ready ? "true" : "false"}
+        muted
+        loop
+        playsInline
+        // metadata alone often never paints a frame; auto loads enough for cover + hover.
+        preload="auto"
+        onLoadedMetadata={(event) => captureCoverFrame(event.currentTarget)}
+        onLoadedData={() => setReady(true)}
+        onCanPlay={() => setReady(true)}
+        onError={() => onFailedRef.current()}
+      />
+    </div>
+  )
+}
+
 function AssetCard({
   asset: a,
   selected,
@@ -468,15 +582,12 @@ function AssetCard({
 }) {
   const isVideo = a.kind === "video"
   const hasProject = Boolean(a.job_id)
-  const videoRef = useRef<HTMLVideoElement | null>(null)
   const [mediaFailed, setMediaFailed] = useState(false)
-  const [videoReady, setVideoReady] = useState(false)
+  const [hoverPlay, setHoverPlay] = useState(false)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     setMediaFailed(false)
-    // Cached videos may already have a frame; don't force-loading forever.
-    const cached = videoLoadPhaseFromElement(videoRef.current)
-    setVideoReady(cached === "ready")
+    setHoverPlay(false)
   }, [a.url])
 
   return (
@@ -488,45 +599,22 @@ function AssetCard({
           "border-primary ring-2 ring-primary ring-offset-2 ring-offset-background shadow-[0_10px_28px_oklch(0_0_0/0.45)]",
       )}
     >
-      <div className="relative aspect-square overflow-hidden bg-black/50">
-        <button
-          type="button"
-          onClick={(event) => {
-            if ((event.metaKey || event.ctrlKey) && onToggleSelected) {
-              onToggleSelected()
-              return
-            }
-            onPreview()
-          }}
-          aria-pressed={selected}
-          title={`${isVideo ? "全屏预览播放" : "放大查看"}；⌘/Ctrl 点击多选`}
-          className="absolute inset-0 size-full cursor-zoom-in text-left"
-        >
+      <div
+        className="relative aspect-square overflow-hidden bg-black/50"
+        onMouseEnter={() => {
+          if (isVideo && !mediaFailed) setHoverPlay(true)
+        }}
+        onMouseLeave={() => setHoverPlay(false)}
+      >
+        {/* Media layer — not nested inside the hit-target button (invalid + breaks hover). */}
         {mediaFailed ? (
           <MediaPlaceholder />
         ) : isVideo ? (
-          <div className="media-load-frame absolute inset-0">
-            <MediaLoadOverlay visible={!videoReady} label="视频加载中" />
-            <video
-              ref={videoRef}
-              src={a.url}
-              className="media-load-media absolute inset-0 size-full object-cover"
-              data-ready={videoReady ? "true" : "false"}
-              muted
-              playsInline
-              preload="metadata"
-              onLoadedData={() => setVideoReady(true)}
-              onCanPlay={() => setVideoReady(true)}
-              onError={() => setMediaFailed(true)}
-              onMouseEnter={(e) => {
-                void e.currentTarget.play().catch(() => {})
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.pause()
-                e.currentTarget.currentTime = 0
-              }}
-            />
-          </div>
+          <AssetVideoCover
+            src={a.url}
+            active={hoverPlay}
+            onFailed={() => setMediaFailed(true)}
+          />
         ) : (
           <MediaImage
             src={a.url}
@@ -538,16 +626,34 @@ function AssetCard({
           />
         )}
 
+        <button
+          type="button"
+          onClick={(event) => {
+            if ((event.metaKey || event.ctrlKey) && onToggleSelected) {
+              onToggleSelected()
+              return
+            }
+            onPreview()
+          }}
+          aria-pressed={selected}
+          title={`${isVideo ? "全屏预览播放" : "放大查看"}；⌘/Ctrl 点击多选`}
+          className="absolute inset-0 z-[2] size-full cursor-zoom-in bg-transparent text-left"
+        >
+          <span className="sr-only">
+            {isVideo ? `预览视频 ${a.name}` : `预览图片 ${a.name}`}
+          </span>
+        </button>
+
         {selected && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[5] rounded-[7px] border-2 border-primary bg-primary/10 shadow-[inset_0_0_0_1px_oklch(0_0_0/0.35)]"
+            className="pointer-events-none absolute inset-0 z-[3] rounded-[7px] border-2 border-primary bg-primary/10 shadow-[inset_0_0_0_1px_oklch(0_0_0/0.35)]"
           />
         )}
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/75 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[3] h-2/5 bg-gradient-to-t from-black/75 to-transparent" />
 
-        <div className="absolute left-1.5 top-1.5">
+        <div className="pointer-events-none absolute left-1.5 top-1.5 z-[4]">
           <Badge
             variant={isVideo ? "warning" : "secondary"}
             className="px-1.5 py-0 text-[9px] leading-4 backdrop-blur-md"
@@ -564,8 +670,9 @@ function AssetCard({
         </div>
 
         <span
+          aria-hidden
           className={cn(
-            "absolute right-1.5 top-1.5 z-10 flex size-6 items-center justify-center rounded-full backdrop-blur transition",
+            "pointer-events-none absolute right-1.5 top-1.5 z-[4] flex size-6 items-center justify-center rounded-full backdrop-blur transition",
             selected
               ? "bg-primary text-primary-foreground shadow-[0_2px_8px_oklch(0_0_0/0.45)]"
               : "bg-black/50 text-white opacity-0 group-hover:opacity-100",
@@ -580,12 +687,11 @@ function AssetCard({
           )}
         </span>
 
-        <div className="absolute inset-x-0 bottom-0 px-1.5 pb-1.5 pt-4">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] px-1.5 pb-1.5 pt-4">
           <p className="truncate text-[10px] font-medium leading-tight text-white drop-shadow">
             {a.name}
           </p>
         </div>
-        </button>
       </div>
 
       <div className="flex h-7 shrink-0 items-center border-t border-white/8 px-1.5">
