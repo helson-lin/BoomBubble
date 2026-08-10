@@ -246,7 +246,6 @@ export function PipelineNodeCard({
         "touch-none select-none",
         selected && "border-primary ring-2 ring-primary/35 z-10",
         running && "border-[color:var(--warning)]/70",
-        ok && "border-[color:var(--success)]/50",
         bad && "border-destructive/70",
       )}
     >

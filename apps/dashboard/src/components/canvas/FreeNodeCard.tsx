@@ -492,7 +492,8 @@ export function FreeNodeCard({
           "glass-node relative flex size-full min-h-0 flex-col overflow-hidden rounded-xl",
           isMediaFrame && "glass-node-media",
           isTimeline && "rounded-md",
-          // Border color for run states is owned by .glass-node[data-run=*]
+          // Running/failed borders are owned by .glass-node[data-run=*].
+          // Success stays neutral and is communicated by the check mark.
           selected
             ? "border border-primary/60"
             : "border border-border hover:border-primary/35",
@@ -500,7 +501,7 @@ export function FreeNodeCard({
             !selected &&
             "outline-2 outline-offset-2 outline-primary/70",
           wireHighlight === "valid" &&
-            "border-emerald-400/70 ring-2 ring-emerald-400/45",
+            "border-primary/70 ring-2 ring-primary/40",
           wireHighlight === "invalid" &&
             "border-destructive/70 ring-2 ring-destructive/40",
         )}
@@ -689,7 +690,7 @@ export function FreeNodeCard({
               </span>
               {showSuccessMark && (
                 <span
-                  className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-emerald-300/40 bg-[var(--scrim)] text-[color:var(--success)] backdrop-blur-sm"
+                  className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-white/15 bg-[var(--scrim)] text-[color:var(--success)] backdrop-blur-sm"
                   title="已完成"
                 >
                   <CheckCircle2 className="size-3" strokeWidth={2.2} />

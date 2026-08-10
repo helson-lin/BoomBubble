@@ -198,7 +198,6 @@ function FreeNodeCard({
   const videoRef = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const running = node.status === "running"
-  const ok = node.status === "success"
   const bad = node.status === "failed"
   const Icon = node.kind === "gen_image" ? ImageIcon : Film
   const models = node.kind === "gen_image" ? imageModels : videoModels
@@ -237,7 +236,6 @@ function FreeNodeCard({
         selected && "z-20 border-primary ring-2 ring-primary/35",
         wireActive && "ring-2 ring-primary/50",
         running && "border-[color:var(--warning)]/70",
-        ok && "border-[color:var(--success)]/50",
         bad && "border-destructive/70",
       )}
       onPointerDown={(e) => {
