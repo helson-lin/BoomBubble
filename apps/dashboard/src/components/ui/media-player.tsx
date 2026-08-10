@@ -161,6 +161,7 @@ export function MediaLoadOverlay({
   label = "加载中",
 }: {
   visible: boolean;
+  /** Screen-reader only; no visible caption. */
   label?: string;
 }) {
   return (
@@ -173,9 +174,6 @@ export function MediaLoadOverlay({
     >
       <span className="media-load-grid" />
       <span className="media-load-sheen" />
-      <span className="relative z-[1] rounded-full border border-white/10 bg-black/35 px-2.5 py-1 text-[10px] font-medium tracking-wide text-white/55 backdrop-blur-sm">
-        {label}
-      </span>
     </div>
   );
 }

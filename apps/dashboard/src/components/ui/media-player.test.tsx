@@ -21,7 +21,8 @@ describe("MediaPlayer", () => {
     expect(html).toContain("object-contain");
     expect(html).toContain('src="/api/v1/media/demo.mp4"');
     expect(html).toContain("media-load-overlay");
-    expect(html).toContain("视频加载中");
+    expect(html).toContain('aria-label="视频加载中"');
+    expect(html).not.toContain(">视频加载中<");
   });
 
   it("shows empty state when src is missing", () => {
