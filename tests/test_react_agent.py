@@ -202,12 +202,44 @@ async def test_attachment_without_explicit_goal_asks_before_canvas_mutation(monk
         "type": "question",
         "question_kind": "clarification",
         "message": "我已收到《第一集剧本.md》。你希望我先怎么处理？",
-        "options": ["先分析剧本", "生成角色图", "生成场景/分镜图", "制作视频"],
+        "options": ["阅读并总结", "提取关键信息", "基于内容创作", "作为后续参考"],
     } in events
     assert events[-1]["type"] == "done"
     assert events[-1]["status"] == "waiting"
     assert "usage" in events[-1]
     assert not any(event.get("type") == "tool.call" for event in events)
+    chat.assert_not_awaited()
+
+
+async def test_visual_attachment_without_goal_asks_neutral_image_question(monkeypatch):
+    chat = AsyncMock()
+    monkeypatch.setattr(react_agent, "chat_structured", chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-visual-attachment-intent",
+        product_brief={},
+        conversation=[{"role": "user", "content": "参考图"}],
+        job_meta={},
+        turn_attachments=[
+            {
+                "uri": "file:///coffee-cup.png",
+                "name": "咖啡杯.png",
+                "mime_type": "image/png",
+                "kind": "image",
+            }
+        ],
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert {
+        "type": "question",
+        "question_kind": "clarification",
+        "message": "我已收到《咖啡杯.png》。你希望我怎么使用这张图片？",
+        "options": ["分析图片", "基于图片生成新图", "编辑图片", "作为生成参考"],
+    } in events
+    assert events[-1]["status"] == "waiting"
     chat.assert_not_awaited()
 
 

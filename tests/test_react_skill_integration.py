@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -210,6 +211,62 @@ async def test_active_skill_is_injected_into_decide_payload(monkeypatch):
     assert runtime.input_tokens == 12
     assert runtime.output_tokens == 4
     assert runtime.llm_ledger.usage_missing is False
+
+
+@pytest.mark.asyncio
+async def test_explicit_ugc_image_goal_is_not_replaced_by_script_skill(monkeypatch):
+    snapshot = _skill_snapshot(
+        name="电商竖屏短剧",
+        instructions="先追问剧情与剧本，再设计逐镜头分镜和配音。",
+        allowed_node_kinds=["gen_image", "gen_video", "text"],
+    )
+    captured: dict = {}
+
+    async def fake_chat(**kwargs):
+        captured["payload"] = json.loads(kwargs["user"])
+        return (
+            ReactDecision(
+                action="respond",
+                message="已识别为商品 UGC 人物图任务。",
+                summary="按明确的 UGC 图片目标继续",
+            ),
+            {},
+        )
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-skill-ugc-image",
+        product_brief={},
+        conversation=[
+            {
+                "role": "user",
+                "content": "生成手持或使用该咖啡杯的 UGC 人物图",
+            }
+        ],
+        job_meta={"free_graph": {"nodes": [], "edges": []}},
+        session=SimpleNamespace(),
+        skill_snapshot=snapshot,
+        execution_mode="execute",
+        turn_assets=[
+            {
+                "uri": "file:///coffee-cup.png",
+                "name": "咖啡杯.png",
+                "mime_type": "image/png",
+                "kind": "image",
+            }
+        ],
+        max_steps=1,
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert runtime.attachment_intent == "creation"
+    assert captured["payload"]["current_attachment_intent"] == "creation"
+    assert "当前用户请求决定任务类型" in captured["payload"]["skill_notice"]
+    assert not any(event.get("type") == "question" for event in events)
+    assert events[-1]["status"] == "complete"
 
 
 @pytest.mark.asyncio
