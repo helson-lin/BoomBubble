@@ -20,6 +20,9 @@ const state = {
   agentSessions: [],
   agentSessionCounter: 0,
   agentLlmSelection: null,
+  skills: [],
+  skillCounter: 0,
+  assets: [],
   generation: 0,
 }
 
@@ -39,6 +42,179 @@ function resetState() {
   state.agentSessions = []
   state.agentSessionCounter = 0
   state.agentLlmSelection = null
+  state.skills = []
+  state.skillCounter = 0
+  state.assets = []
+}
+
+function defaultManifest(name = "未命名 Skill") {
+  return {
+    schema_version: 1,
+    name,
+    description: "",
+    triggers: [],
+    example_requests: [],
+    instructions: "描述你的创作方法、镜头语言与禁用规则。",
+    allowed_capabilities: [
+      "canvas.graph.inspect",
+      "canvas.node.create",
+      "canvas.node.update",
+      "canvas.edge.connect",
+      "canvas.node.execute",
+      "canvas.media.inspect",
+    ],
+    allowed_node_kinds: ["gen_image", "gen_video", "text", "tts"],
+    defaults: {},
+    style: {
+      mode: "none",
+      style_bible: "",
+      prompt_rules: [],
+      negative_rules: [],
+    },
+    shot_rules: [],
+    reference_asset_ids: [],
+    cost_policy: { max_media_tasks: 1, confirmation_cny: 0 },
+  }
+}
+
+function skillSummary(skill) {
+  return {
+    id: skill.id,
+    name: skill.draft_manifest.name || skill.name,
+    description: skill.draft_manifest.description || "",
+    status: skill.status,
+    visibility: "private",
+    current_version: skill.current_version,
+    draft_revision: skill.draft_revision,
+    cover_asset_id: skill.cover_asset_id,
+    reference_asset_count: (skill.draft_manifest.reference_asset_ids || []).length,
+    created_at: skill.created_at,
+    updated_at: skill.updated_at,
+  }
+}
+
+function skillDetail(skill) {
+  return {
+    ...skillSummary(skill),
+    draft_manifest: structuredClone(skill.draft_manifest),
+    versions: skill.versions.map((version) => ({
+      version: version.version,
+      content_hash: version.content_hash,
+      manifest: structuredClone(version.manifest),
+      created_at: version.created_at,
+    })),
+  }
+}
+
+function createSkill(manifest, coverAssetId = null) {
+  state.skillCounter += 1
+  const suffix = String(state.skillCounter).padStart(12, "0")
+  const timestamp = now()
+  const draft = structuredClone(manifest || defaultManifest())
+  const skill = {
+    id: `20000000-0000-4000-8000-${suffix}`,
+    name: draft.name || "未命名 Skill",
+    status: "draft",
+    current_version: 0,
+    draft_revision: 1,
+    cover_asset_id: coverAssetId,
+    draft_manifest: draft,
+    versions: [],
+    deleted: false,
+    created_at: timestamp,
+    updated_at: timestamp,
+  }
+  state.skills.unshift(skill)
+  return skill
+}
+
+function findSkill(skillId) {
+  return state.skills.find((item) => item.id === skillId && !item.deleted)
+}
+
+function contentHash(manifest) {
+  const raw = JSON.stringify(manifest)
+  let hash = 0
+  for (let index = 0; index < raw.length; index += 1) {
+    hash = (hash * 31 + raw.charCodeAt(index)) >>> 0
+  }
+  return `e2e${hash.toString(16).padStart(8, "0")}`
+}
+
+function validateSkill(skill) {
+  const issues = []
+  const manifest = skill.draft_manifest
+  if (!manifest.name || !String(manifest.name).trim()) {
+    issues.push({
+      level: "error",
+      code: "name_required",
+      path: "name",
+      message: "名称不能为空",
+    })
+  }
+  if (!manifest.instructions || !String(manifest.instructions).trim()) {
+    issues.push({
+      level: "error",
+      code: "instructions_required",
+      path: "instructions",
+      message: "创作方法不能为空",
+    })
+  }
+  if (!(manifest.allowed_node_kinds || []).length) {
+    issues.push({
+      level: "warning",
+      code: "no_node_kinds",
+      path: "allowed_node_kinds",
+      message: "未允许任何节点类型",
+    })
+  }
+  const summary = [
+    `Skill: ${manifest.name || "(unnamed)"}`,
+    manifest.description || "",
+    manifest.instructions || "",
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 3000)
+  return {
+    valid: !issues.some((issue) => issue.level === "error"),
+    issues,
+    context_summary: summary,
+    context_character_count: summary.length,
+    estimated_context_tokens: Math.ceil(summary.length / 4),
+    allowed_capabilities: manifest.allowed_capabilities || [],
+    allowed_node_kinds: manifest.allowed_node_kinds || [],
+    reference_asset_count: (manifest.reference_asset_ids || []).length,
+    will_execute: false,
+    media_tasks_created: 0,
+  }
+}
+
+function bindingSummary(session) {
+  if (!session?.skill_binding) return null
+  const skill = findSkill(session.skill_binding.skill_id)
+  if (!skill) {
+    return {
+      ...session.skill_binding,
+      availability: "deleted",
+      name: session.skill_binding.name || null,
+    }
+  }
+  const availability =
+    skill.status === "active"
+      ? "active"
+      : skill.status === "disabled"
+        ? "disabled"
+        : "invalid_configuration"
+  return {
+    skill_id: skill.id,
+    version: session.skill_binding.version,
+    name: skill.draft_manifest.name || skill.name,
+    content_hash: session.skill_binding.content_hash,
+    availability,
+    bound_at: session.skill_binding.bound_at,
+    updated_at: session.skill_binding.updated_at,
+  }
 }
 
 function agentSessionSummary(session) {
@@ -63,6 +239,7 @@ function createSession() {
     created_at: timestamp,
     updated_at: timestamp,
     messages: [],
+    skill_binding: null,
   }
   state.agentSessions.unshift(session)
   return session
@@ -271,6 +448,116 @@ const server = http.createServer(async (request, response) => {
     if (request.method === "GET" && path === "/api/v1/video-jobs") {
       return json(response, 200, { projects: [], total: 0 })
     }
+    if (request.method === "GET" && path === "/api/v1/assets") {
+      return json(response, 200, {
+        assets: state.assets,
+        total: state.assets.length,
+        image_count: state.assets.filter((item) => item.kind === "image").length,
+        video_count: state.assets.filter((item) => item.kind === "video").length,
+      })
+    }
+    // ---- Creative Skills (P2-E) ----
+    if (request.method === "GET" && path === "/api/v1/skills") {
+      const q = (url.searchParams.get("q") || "").trim().toLowerCase()
+      const status = url.searchParams.get("status")
+      let skills = state.skills.filter((item) => !item.deleted)
+      if (status) skills = skills.filter((item) => item.status === status)
+      if (q) {
+        skills = skills.filter((item) => {
+          const name = String(item.draft_manifest.name || "").toLowerCase()
+          const description = String(item.draft_manifest.description || "").toLowerCase()
+          return name.includes(q) || description.includes(q)
+        })
+      }
+      return json(response, 200, {
+        skills: skills.map(skillSummary),
+        total: skills.length,
+      })
+    }
+    if (request.method === "POST" && path === "/api/v1/skills") {
+      const body = await readJson(request)
+      const skill = createSkill(body.manifest, body.cover_asset_id ?? null)
+      return json(response, 201, skillDetail(skill))
+    }
+    const skillMatch = path.match(/^\/api\/v1\/skills\/([^/]+)(?:\/(validate|publish|duplicate|disable))?$/)
+    if (skillMatch) {
+      const skillId = skillMatch[1]
+      const action = skillMatch[2] || null
+      const skill = findSkill(skillId)
+      if (!skill) return json(response, 404, { detail: "Skill not found" })
+
+      if (request.method === "GET" && !action) {
+        return json(response, 200, skillDetail(skill))
+      }
+      if (request.method === "PATCH" && !action) {
+        const body = await readJson(request)
+        if (
+          body.expected_draft_revision != null &&
+          body.expected_draft_revision !== skill.draft_revision
+        ) {
+          return json(response, 409, { detail: "draft_revision conflict" })
+        }
+        if (body.manifest) {
+          skill.draft_manifest = structuredClone(body.manifest)
+          skill.name = skill.draft_manifest.name || skill.name
+        }
+        if (body.cover_asset_id !== undefined) {
+          skill.cover_asset_id = body.cover_asset_id
+        }
+        skill.draft_revision += 1
+        skill.updated_at = now()
+        return json(response, 200, skillDetail(skill))
+      }
+      if (request.method === "DELETE" && !action) {
+        skill.deleted = true
+        skill.updated_at = now()
+        response.writeHead(204)
+        response.end()
+        return
+      }
+      if (request.method === "POST" && action === "validate") {
+        return json(response, 200, validateSkill(skill))
+      }
+      if (request.method === "POST" && action === "publish") {
+        const body = await readJson(request)
+        if (
+          body.expected_draft_revision != null &&
+          body.expected_draft_revision !== skill.draft_revision
+        ) {
+          return json(response, 409, { detail: "draft_revision conflict" })
+        }
+        const validation = validateSkill(skill)
+        if (!validation.valid) {
+          return json(response, 400, { detail: "Skill validation failed", issues: validation.issues })
+        }
+        const version = skill.current_version + 1
+        const timestamp = now()
+        const versionOut = {
+          version,
+          content_hash: contentHash(skill.draft_manifest),
+          manifest: structuredClone(skill.draft_manifest),
+          created_at: timestamp,
+        }
+        skill.versions.unshift(versionOut)
+        skill.current_version = version
+        skill.status = "active"
+        skill.updated_at = timestamp
+        return json(response, 200, versionOut)
+      }
+      if (request.method === "POST" && action === "duplicate") {
+        const body = await readJson(request)
+        const copyManifest = structuredClone(skill.draft_manifest)
+        if (body.name) copyManifest.name = body.name
+        else copyManifest.name = `${skill.draft_manifest.name || skill.name} 副本`
+        const copy = createSkill(copyManifest, skill.cover_asset_id)
+        return json(response, 201, skillDetail(copy))
+      }
+      if (request.method === "POST" && action === "disable") {
+        skill.status = "disabled"
+        skill.updated_at = now()
+        return json(response, 200, skillSummary(skill))
+      }
+    }
     if (request.method === "POST" && path === "/api/v1/uploads/attachments") {
       const body = await readBuffer(request)
       const text = body.toString("latin1")
@@ -366,8 +653,43 @@ const server = http.createServer(async (request, response) => {
       const session = createSession()
       return json(response, 201, {
         session: agentSessionSummary(session),
+        active_skill: bindingSummary(session),
         messages: [],
+        runs: [],
       })
+    }
+    const agentSessionSkillMatch = path.match(
+      new RegExp(`^/api/v1/video-jobs/${jobId}/agent-sessions/([^/]+)/skill$`),
+    )
+    if (agentSessionSkillMatch) {
+      const session = state.agentSessions.find((item) => item.id === agentSessionSkillMatch[1])
+      if (!session) return json(response, 404, { detail: "Agent session not found" })
+      if (request.method === "PUT") {
+        const body = await readJson(request)
+        const skill = findSkill(body.skill_id)
+        if (!skill) return json(response, 404, { detail: "Skill not found" })
+        if (skill.status !== "active" || skill.current_version < 1) {
+          return json(response, 400, { detail: "Skill is not published" })
+        }
+        const published = skill.versions.find((item) => item.version === skill.current_version)
+        const timestamp = now()
+        session.skill_binding = {
+          skill_id: skill.id,
+          version: skill.current_version,
+          name: skill.draft_manifest.name || skill.name,
+          content_hash: published?.content_hash || contentHash(skill.draft_manifest),
+          availability: "active",
+          bound_at: timestamp,
+          updated_at: timestamp,
+        }
+        touchSession(session)
+        return json(response, 200, { binding: bindingSummary(session) })
+      }
+      if (request.method === "DELETE") {
+        session.skill_binding = null
+        touchSession(session)
+        return json(response, 200, { binding: null })
+      }
     }
     const agentSessionMatch = path.match(
       new RegExp(`^/api/v1/video-jobs/${jobId}/agent-sessions/([^/]+)$`),
@@ -377,7 +699,9 @@ const server = http.createServer(async (request, response) => {
       if (!session) return json(response, 404, { detail: "Agent session not found" })
       return json(response, 200, {
         session: agentSessionSummary(session),
+        active_skill: bindingSummary(session),
         messages: session.messages,
+        runs: [],
       })
     }
     if (request.method === "POST" && path === `/api/v1/video-jobs/${jobId}/agent-stream`) {
@@ -396,13 +720,33 @@ const server = http.createServer(async (request, response) => {
         state.agentSessions[0] ||
         createSession()
       appendSessionMessage(session, "user", body.message)
-      const reply = "我会继续使用当前画布。"
+      const bound = bindingSummary(session)
+      const reply = bound?.name
+        ? `已按 Skill「${bound.name}」v${bound.version} 继续使用当前画布。`
+        : "我会继续使用当前画布。"
       const frame = (event) => `data: ${JSON.stringify(event)}\n\n`
       response.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
       })
       response.write(frame({ type: "session", session_id: session.id }))
+      if (bound?.skill_id) {
+        response.write(
+          frame({
+            type: "trace",
+            stage: "observe",
+            status: "success",
+            summary: `已加载 active_skill ${bound.name} v${bound.version}`,
+            skill: {
+              skill_id: bound.skill_id,
+              version: bound.version,
+              name: bound.name,
+              content_hash: bound.content_hash,
+              private: true,
+            },
+          }),
+        )
+      }
       response.write(
         frame({
           type: "trace",
@@ -415,18 +759,25 @@ const server = http.createServer(async (request, response) => {
       setTimeout(() => {
         // Intentionally coalesce multiple SSE frames into one network write.
         // The dashboard must preserve every delta even when React batches state.
+        const first = bound?.name ? "已按 Skill" : "我会继续"
+        const second = bound?.name ? `「${bound.name}」` : "使用"
         response.write(
           [
             { type: "message.start" },
-            { type: "message.delta", delta: "我会继续" },
-            { type: "message.delta", delta: "使用" },
+            { type: "message.delta", delta: first },
+            { type: "message.delta", delta: second },
           ]
             .map(frame)
             .join(""),
         )
       }, 100)
       setTimeout(() => {
-        response.write(frame({ type: "message.delta", delta: "当前画布。" }))
+        response.write(
+          frame({
+            type: "message.delta",
+            delta: bound?.name ? `v${bound.version} 继续使用当前画布。` : "当前画布。",
+          }),
+        )
       }, 750)
       setTimeout(() => {
         response.write(frame({ type: "message.done", message: reply }))

@@ -1,9 +1,15 @@
 import { useState } from "react"
-import { FolderKanban, Images, Settings2, type LucideIcon } from "lucide-react"
+import {
+  FolderKanban,
+  Images,
+  Settings2,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
-export type NavKey = "projects" | "assets" | "settings" | "canvas"
+export type NavKey = "projects" | "assets" | "skills" | "settings" | "canvas"
 
 const ITEMS: {
   key: NavKey
@@ -22,6 +28,12 @@ const ITEMS: {
     label: "资产",
     icon: Images,
     description: "上传的参考图",
+  },
+  {
+    key: "skills",
+    label: "Skill",
+    icon: Sparkles,
+    description: "私有创作方法",
   },
   {
     key: "settings",

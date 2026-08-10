@@ -307,6 +307,233 @@ export interface CreativeSkillBindingResponse {
   binding: CreativeSkillBindingSummary | null
 }
 
+export type CreativeSkillStatus = "draft" | "active" | "disabled"
+export type CreativeSkillCapabilityId =
+  | "canvas.graph.initialize"
+  | "canvas.node.create"
+  | "canvas.node.update"
+  | "canvas.edge.connect"
+  | "canvas.node.delete"
+  | "canvas.edge.disconnect"
+  | "canvas.revision.restore"
+  | "canvas.node.execute"
+  | "canvas.graph.inspect"
+  | "canvas.media.inspect"
+export type CreativeSkillNodeKind =
+  | "gen_image"
+  | "gen_video"
+  | "tts"
+  | "text"
+  | "subtitle"
+  | "bgm"
+  | "timeline"
+  | "remove_background"
+  | "outpaint"
+  | "upscale"
+  | "inpaint"
+
+export interface CreativeSkillModelDefault {
+  provider: "volcengine" | "tencent" | "minimax" | "newapi" | "apimart"
+  model: string
+}
+
+export interface CreativeSkillDefaults {
+  image?: CreativeSkillModelDefault | null
+  video?: CreativeSkillModelDefault | null
+  aspect_ratio?: string | null
+  video_resolution?: "720p" | "1080p" | null
+  duration_sec?: number | null
+}
+
+export interface CreativeSkillStyle {
+  mode: "none" | "suggested" | "locked"
+  style_bible?: string
+  prompt_rules?: string[]
+  negative_rules?: string[]
+}
+
+export interface CreativeSkillCostPolicy {
+  max_media_tasks: number
+  confirmation_cny: number
+}
+
+export interface CreativeSkillManifestV1 {
+  schema_version: 1
+  name: string
+  description?: string
+  triggers?: string[]
+  example_requests?: string[]
+  instructions: string
+  allowed_capabilities: CreativeSkillCapabilityId[]
+  allowed_node_kinds: CreativeSkillNodeKind[]
+  defaults?: CreativeSkillDefaults
+  style?: CreativeSkillStyle
+  shot_rules?: string[]
+  reference_asset_ids?: string[]
+  cost_policy?: CreativeSkillCostPolicy
+}
+
+export interface CreativeSkillSummary {
+  id: string
+  name: string
+  description: string
+  status: CreativeSkillStatus
+  visibility: "private"
+  current_version: number
+  draft_revision: number
+  cover_asset_id?: string | null
+  reference_asset_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface CreativeSkillVersionOut {
+  version: number
+  content_hash: string
+  manifest: CreativeSkillManifestV1
+  created_at: string
+}
+
+export interface CreativeSkillDetail extends CreativeSkillSummary {
+  draft_manifest: CreativeSkillManifestV1
+  versions: CreativeSkillVersionOut[]
+}
+
+export interface CreativeSkillListResponse {
+  skills: CreativeSkillSummary[]
+  total: number
+}
+
+export interface CreativeSkillValidationIssue {
+  level: "error" | "warning"
+  code: string
+  path: string
+  message: string
+}
+
+export interface CreativeSkillValidationResponse {
+  valid: boolean
+  issues: CreativeSkillValidationIssue[]
+  context_summary: string
+  context_character_count: number
+  estimated_context_tokens: number
+  allowed_capabilities: CreativeSkillCapabilityId[]
+  allowed_node_kinds: CreativeSkillNodeKind[]
+  reference_asset_count: number
+  will_execute: false
+  media_tasks_created: 0
+}
+
+/** Sensible draft for “new Skill” forms. */
+export function emptyCreativeSkillManifest(
+  name = "未命名 Skill",
+): CreativeSkillManifestV1 {
+  return {
+    schema_version: 1,
+    name,
+    description: "",
+    triggers: [],
+    example_requests: [],
+    instructions: "描述你的创作方法、镜头语言与禁用规则。",
+    allowed_capabilities: [
+      "canvas.graph.inspect",
+      "canvas.node.create",
+      "canvas.node.update",
+      "canvas.edge.connect",
+      "canvas.node.execute",
+      "canvas.media.inspect",
+    ],
+    allowed_node_kinds: ["gen_image", "gen_video", "text", "tts"],
+    defaults: {},
+    style: {
+      mode: "none",
+      style_bible: "",
+      prompt_rules: [],
+      negative_rules: [],
+    },
+    shot_rules: [],
+    reference_asset_ids: [],
+    cost_policy: { max_media_tasks: 1, confirmation_cny: 0 },
+  }
+}
+
+export function listCreativeSkills(params?: {
+  q?: string
+  status?: CreativeSkillStatus
+  limit?: number
+  offset?: number
+}) {
+  const query = new URLSearchParams()
+  if (params?.q) query.set("q", params.q)
+  if (params?.status) query.set("status", params.status)
+  if (params?.limit != null) query.set("limit", String(params.limit))
+  if (params?.offset != null) query.set("offset", String(params.offset))
+  const suffix = query.toString() ? `?${query}` : ""
+  return request<CreativeSkillListResponse>(`/api/v1/skills${suffix}`)
+}
+
+export function createCreativeSkill(body: {
+  manifest: CreativeSkillManifestV1
+  cover_asset_id?: string | null
+}) {
+  return request<CreativeSkillDetail>("/api/v1/skills", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export function getCreativeSkill(skillId: string) {
+  return request<CreativeSkillDetail>(`/api/v1/skills/${skillId}`)
+}
+
+export function updateCreativeSkillDraft(
+  skillId: string,
+  body: {
+    expected_draft_revision: number
+    manifest: CreativeSkillManifestV1
+    cover_asset_id?: string | null
+  },
+) {
+  return request<CreativeSkillDetail>(`/api/v1/skills/${skillId}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  })
+}
+
+export function validateCreativeSkill(skillId: string) {
+  return request<CreativeSkillValidationResponse>(
+    `/api/v1/skills/${skillId}/validate`,
+    { method: "POST" },
+  )
+}
+
+export function publishCreativeSkill(
+  skillId: string,
+  expected_draft_revision: number,
+) {
+  return request<CreativeSkillVersionOut>(`/api/v1/skills/${skillId}/publish`, {
+    method: "POST",
+    body: JSON.stringify({ expected_draft_revision }),
+  })
+}
+
+export function duplicateCreativeSkill(skillId: string, name?: string) {
+  return request<CreativeSkillDetail>(`/api/v1/skills/${skillId}/duplicate`, {
+    method: "POST",
+    body: JSON.stringify(name ? { name } : {}),
+  })
+}
+
+export function disableCreativeSkill(skillId: string) {
+  return request<CreativeSkillSummary>(`/api/v1/skills/${skillId}/disable`, {
+    method: "POST",
+  })
+}
+
+export function deleteCreativeSkill(skillId: string) {
+  return request<void>(`/api/v1/skills/${skillId}`, { method: "DELETE" })
+}
+
 export interface TemplateItem {
   id: string
   label: string

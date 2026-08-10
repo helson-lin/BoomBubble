@@ -112,12 +112,22 @@
 
 ## P2-E：Dashboard 与端到端
 
-- [ ] **P2-19 输入框 Skill 选择器**
+- [x] **P2-19 输入框 Skill 选择器**
   - 选择、取消、固定版本标签、刷新恢复和明确错误状态。
-- [ ] **P2-20 我的 Skill 管理页**
+- [x] **P2-20 我的 Skill 管理页**
   - 列表、搜索、创建、编辑、校验、发布、复制、禁用和删除。
-- [ ] **P2-21 参考素材与校验面板**
+- [x] **P2-21 参考素材与校验面板**
   - 只从当前有权资产中选择；显示上下文和费用覆盖，不伪造执行结果。
-- [ ] **P2-22 E2E 与零回归**
+- [x] **P2-22 E2E 与零回归**
   - 创建→发布→绑定→执行→来源追踪完整闭环。
   - 无 Skill Agent 与手动画布保持原行为。
+
+### P2-E 验收记录（2026-08-10）
+
+- Dashboard 侧栏增加「Skill」页：`SkillsPanel` 支持列表/搜索/新建/编辑/校验/发布/复制/禁用/软删除。
+- 编辑器含能力与节点 kind 开关、风格模式、参考素材多选（仅当前有权资产）、成本策略与校验面板（`will_execute=false`）。
+- Composer 输入栏左侧 Skill 选择器：绑定已发布版本、展示 `name · vN`、取消绑定；会话详情恢复 `active_skill`；不可用状态明确报错。
+- API 客户端补齐 `/api/v1/skills*` 与会话 bind/unbind；单测覆盖列表/创建/绑定序列化。
+- Playwright E2E（`e2e/creative-skills.spec.ts` + fake-api skills 路由）：创建草稿 → 校验（`will_execute=false`）→ 发布 v1 → 手动画布仍可运行 → 新建会话绑定 → Agent 流式回复 → 取消绑定。
+- 无 Skill 时 Agent/手动画布路径保持可选；后端既有 P2-A～D 契约不变。
+- Dashboard 全量单测 98 passed；`tsc -b` 通过；creative-skills e2e 1 passed。

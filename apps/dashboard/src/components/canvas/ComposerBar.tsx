@@ -18,6 +18,7 @@ import {
   Square,
   Sparkles,
   Video,
+  X,
   XCircle,
 } from "lucide-react";
 
@@ -36,6 +37,8 @@ import type {
   AgentSessionMessage,
   AgentSessionSummary,
   AgentStreamEvent,
+  CreativeSkillBindingSummary,
+  CreativeSkillSummary,
   LlmChannelItem,
   TaskStatus,
 } from "@/lib/api";
@@ -278,6 +281,13 @@ export function ComposerBar({
   onLlmSelectionChange,
   streamEvents = [],
   toolCalls = [],
+  skillBinding = null,
+  skillOptions = [],
+  skillLoading = false,
+  skillError = null,
+  skillBusy = false,
+  onSelectSkill,
+  onClearSkill,
 }: {
   form: ComposerForm;
   onChange: <K extends keyof ComposerForm>(
@@ -327,6 +337,14 @@ export function ComposerBar({
   onLlmSelectionChange?: (selection: AgentLlmSelection) => void;
   streamEvents?: AgentStreamEnvelope[];
   toolCalls?: AgentToolCall[];
+  /** Session-bound Creative Skill (fixed published version). */
+  skillBinding?: CreativeSkillBindingSummary | null;
+  skillOptions?: CreativeSkillSummary[];
+  skillLoading?: boolean;
+  skillError?: string | null;
+  skillBusy?: boolean;
+  onSelectSkill?: (skillId: string) => void;
+  onClearSkill?: () => void;
 }) {
   const [open, setOpen] = useState(() => {
     try {
@@ -363,6 +381,7 @@ export function ComposerBar({
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const answerRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -1081,6 +1100,127 @@ export function ComposerBar({
                       e.target.value = "";
                     }}
                   />
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setSkillMenuOpen((open) => !open)}
+                      disabled={busy || skillBusy || !activeSessionId}
+                      className={cn(
+                        "flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
+                        skillBinding?.name
+                          ? "text-primary"
+                          : "text-foreground/90",
+                      )}
+                      title={
+                        !activeSessionId
+                          ? "请先打开 Agent 会话再绑定 Skill"
+                          : skillBinding?.name
+                            ? `当前 Skill：${skillBinding.name} v${skillBinding.version ?? "?"}`
+                            : "选择 Creative Skill"
+                      }
+                      aria-label="选择 Skill"
+                      aria-expanded={skillMenuOpen}
+                    >
+                      <Sparkles className="size-3.5 text-primary" />
+                      {skillBinding?.name ? (
+                        <span className="max-w-24 truncate">
+                          {skillBinding.name}
+                          {skillBinding.version != null
+                            ? ` · v${skillBinding.version}`
+                            : ""}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">Skill</span>
+                      )}
+                      {skillBusy && (
+                        <Loader2 className="size-3 animate-spin opacity-70" />
+                      )}
+                    </button>
+                    {skillMenuOpen && (
+                      <div className="absolute bottom-full left-0 z-50 mb-1 w-64 overflow-hidden rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
+                        <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
+                          <span className="text-[11px] font-medium">
+                            我的 Skill
+                          </span>
+                          <button
+                            type="button"
+                            className="rounded p-0.5 text-muted-foreground hover:bg-white/10"
+                            onClick={() => setSkillMenuOpen(false)}
+                            aria-label="关闭"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        </div>
+                        <div className="max-h-52 overflow-y-auto p-1">
+                          {skillLoading ? (
+                            <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+                              <Loader2 className="mr-1 inline size-3 animate-spin" />
+                              加载中…
+                            </p>
+                          ) : skillOptions.filter((s) => s.status === "active")
+                              .length === 0 ? (
+                            <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+                              暂无已发布 Skill。请到「Skill」页创建并发布。
+                            </p>
+                          ) : (
+                            skillOptions
+                              .filter((skill) => skill.status === "active")
+                              .map((skill) => (
+                                <button
+                                  key={skill.id}
+                                  type="button"
+                                  className="flex w-full flex-col rounded-md px-2 py-1.5 text-left transition hover:bg-white/8"
+                                  onClick={() => {
+                                    onSelectSkill?.(skill.id);
+                                    setSkillMenuOpen(false);
+                                  }}
+                                >
+                                  <span className="truncate text-[12px] font-medium">
+                                    {skill.name}
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground">
+                                    v{skill.current_version}
+                                    {skill.description
+                                      ? ` · ${skill.description.slice(0, 40)}`
+                                      : ""}
+                                  </span>
+                                </button>
+                              ))
+                          )}
+                        </div>
+                        {skillBinding?.skill_id && (
+                          <button
+                            type="button"
+                            className="w-full border-t border-white/8 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-white/6 hover:text-foreground"
+                            onClick={() => {
+                              onClearSkill?.();
+                              setSkillMenuOpen(false);
+                            }}
+                          >
+                            取消绑定
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {skillBinding &&
+                    skillBinding.availability &&
+                    skillBinding.availability !== "active" && (
+                      <span
+                        className="max-w-28 truncate text-[10px] text-destructive"
+                        title={`Skill 不可用：${skillBinding.availability}`}
+                      >
+                        Skill {skillBinding.availability}
+                      </span>
+                    )}
+                  {skillError && (
+                    <span
+                      className="max-w-32 truncate text-[10px] text-destructive"
+                      title={skillError}
+                    >
+                      {skillError}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}

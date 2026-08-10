@@ -98,6 +98,7 @@ import { resolveCanvasPorts } from "@/lib/canvasPorts";
 import { AppSidebar, type NavKey } from "@/components/shell/AppSidebar";
 import { AssetsPanel } from "@/components/shell/AssetsPanel";
 import { ProjectsPanel } from "@/components/shell/ProjectsPanel";
+import { SkillsPanel } from "@/components/shell/SkillsPanel";
 import { ProviderSettingsPanel } from "@/components/shell/ProviderSettingsPanel";
 import type { ReferenceStackItem } from "@/components/ui/reference-stack";
 import {
@@ -108,6 +109,7 @@ import {
   deleteAsset,
   deleteVideoJob,
   getJobArtifacts,
+  bindAgentSessionSkill,
   getAgentSession,
   getFreeGraph,
   getVideoJob,
@@ -118,12 +120,14 @@ import {
   listAssets,
   listAgentSessions,
   listCanvasTasks,
+  listCreativeSkills,
   listProjects,
   listMediaModels,
   listFreeGraphVersions,
   listProviderConfigs,
   listTemplates,
   mediaUriUrl,
+  unbindAgentSessionSkill,
   renameVideoJob,
   restoreFreeGraphVersion,
   rerunVideoJob,
@@ -158,6 +162,8 @@ import {
   type TemplateItem,
   type CanvasGraphVersion,
   type CanvasTaskActivity,
+  type CreativeSkillBindingSummary,
+  type CreativeSkillSummary,
 } from "@/lib/api";
 import { nextAgentRunPollDelay } from "@/lib/agentPolling";
 import { message } from "@/lib/message";
@@ -374,6 +380,7 @@ function resolveNodeStatus(
 
 function navFromPath(pathname: string): NavKey {
   if (pathname.startsWith("/assets")) return "assets";
+  if (pathname.startsWith("/skills")) return "skills";
   if (pathname.startsWith("/settings")) return "settings";
   // /projects/:id or /projects/new → smart canvas
   if (/^\/projects\/[^/]+/.test(pathname)) return "canvas";
@@ -411,6 +418,14 @@ export default function App() {
       />
       <Route
         path="/assets"
+        element={
+          <AuthGate>
+            <DashboardShell />
+          </AuthGate>
+        }
+      />
+      <Route
+        path="/skills"
         element={
           <AuthGate>
             <DashboardShell />
@@ -498,6 +513,12 @@ function DashboardShell() {
   const [agentSessionHistoryVersion, setAgentSessionHistoryVersion] =
     useState(0);
   const [agentSessionsLoading, setAgentSessionsLoading] = useState(false);
+  const [skillBinding, setSkillBinding] =
+    useState<CreativeSkillBindingSummary | null>(null);
+  const [skillOptions, setSkillOptions] = useState<CreativeSkillSummary[]>([]);
+  const [skillOptionsLoading, setSkillOptionsLoading] = useState(false);
+  const [skillError, setSkillError] = useState<string | null>(null);
+  const [skillBusy, setSkillBusy] = useState(false);
   const [agentLlmChannels, setAgentLlmChannels] = useState<LlmChannelItem[]>([]);
   const [agentLlmSelection, setAgentLlmSelection] =
     useState<AgentLlmSelection | null>(null);
@@ -2832,6 +2853,15 @@ function DashboardShell() {
         setAgentSessionMessages(detail.messages);
         setAgentSessionRuns(detail.runs || []);
         setAgentSessionHistoryVersion((value) => value + 1);
+        setSkillBinding(detail.active_skill || null);
+        setSkillError(
+          detail.active_skill &&
+            detail.active_skill.availability &&
+            detail.active_skill.availability !== "active" &&
+            detail.active_skill.availability !== "private"
+            ? `Skill 不可用：${detail.active_skill.availability}`
+            : null,
+        );
         const latestAssistant = [...detail.messages]
           .reverse()
           .find((message) => message.role === "assistant");
@@ -2921,6 +2951,59 @@ function DashboardShell() {
     await loadAgentSessions(jobId, sessionId);
   }
 
+  async function refreshSkillOptions() {
+    setSkillOptionsLoading(true);
+    try {
+      const result = await listCreativeSkills({ limit: 100 });
+      setSkillOptions(result.skills);
+    } catch {
+      setSkillOptions([]);
+    } finally {
+      setSkillOptionsLoading(false);
+    }
+  }
+
+  async function selectSkillForSession(skillId: string) {
+    if (!jobId || !activeAgentSessionIdRef.current) {
+      setSkillError("请先打开 Agent 会话");
+      return;
+    }
+    setSkillBusy(true);
+    setSkillError(null);
+    try {
+      const result = await bindAgentSessionSkill(
+        jobId,
+        activeAgentSessionIdRef.current,
+        skillId,
+      );
+      setSkillBinding(result.binding);
+      if (result.binding && result.binding.availability !== "active") {
+        setSkillError(`Skill 不可用：${result.binding.availability}`);
+      }
+    } catch (err) {
+      setSkillError(err instanceof Error ? err.message : "绑定 Skill 失败");
+    } finally {
+      setSkillBusy(false);
+    }
+  }
+
+  async function clearSkillForSession() {
+    if (!jobId || !activeAgentSessionIdRef.current) return;
+    setSkillBusy(true);
+    setSkillError(null);
+    try {
+      const result = await unbindAgentSessionSkill(
+        jobId,
+        activeAgentSessionIdRef.current,
+      );
+      setSkillBinding(result.binding);
+    } catch (err) {
+      setSkillError(err instanceof Error ? err.message : "取消绑定失败");
+    } finally {
+      setSkillBusy(false);
+    }
+  }
+
   async function startAgentSession() {
     if (!jobId) {
       setActiveAgentSessionId(null);
@@ -2932,6 +3015,8 @@ function DashboardShell() {
       setAgentPendingApproval(null);
       setAgentReply(null);
       setAgentStatus(null);
+      setSkillBinding(null);
+      setSkillError(null);
       return;
     }
     const targetJobId = jobId;
@@ -2947,6 +3032,8 @@ function DashboardShell() {
       setActiveAgentSessionId(detail.session.id);
       setAgentSessionMessages([]);
       setAgentSessionRuns([]);
+      setSkillBinding(detail.active_skill || null);
+      setSkillError(null);
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentSessions((current) => [
         detail.session,
@@ -3081,6 +3168,8 @@ function DashboardShell() {
   useEffect(() => {
     if (nav === "projects") void refreshProjects();
     if (nav === "assets") void refreshAssets();
+    if (nav === "skills") void refreshAssets();
+    if (nav === "canvas") void refreshSkillOptions();
     if (nav === "settings" && currentUserRole === "admin") {
       void refreshProviderConfigs();
     }
@@ -3129,9 +3218,12 @@ function DashboardShell() {
       setAgentSessionRuns([]);
       setAgentSessionHistoryVersion((value) => value + 1);
       setAgentSessionsLoading(false);
+      setSkillBinding(null);
+      setSkillError(null);
       return;
     }
     void loadAgentSessions(routeJobId);
+    void refreshSkillOptions();
   }, [routeJobId, isNewProject, loadAgentSessions]);
 
   useEffect(() => {
@@ -3749,6 +3841,8 @@ function DashboardShell() {
     setAgentSessionMessages([]);
     setAgentSessionRuns([]);
     setAgentSessionHistoryVersion((value) => value + 1);
+    setSkillBinding(null);
+    setSkillError(null);
     setAutoRefresh(true);
     setSelectedNode(null);
     navigate(`/projects/${id}`);
@@ -3776,6 +3870,8 @@ function DashboardShell() {
     setAgentSessionMessages([]);
     setAgentSessionRuns([]);
     setAgentSessionHistoryVersion((value) => value + 1);
+    setSkillBinding(null);
+    setSkillError(null);
     navigate("/projects/new");
   }
 
@@ -3966,6 +4062,8 @@ function DashboardShell() {
             navigate("/projects");
           } else if (key === "assets") {
             navigate("/assets");
+          } else if (key === "skills") {
+            navigate("/skills");
           } else if (key === "settings") {
             navigate("/settings/providers");
           }
@@ -4043,9 +4141,11 @@ function DashboardShell() {
                   ? "项目"
                   : nav === "assets"
                     ? "资产"
-                    : nav === "settings"
-                      ? "设置"
-                      : "智能画布"}
+                    : nav === "skills"
+                      ? "Skill"
+                      : nav === "settings"
+                        ? "设置"
+                        : "智能画布"}
               </h1>
             )}
             <p className="text-[11px] text-muted-foreground">
@@ -4053,9 +4153,11 @@ function DashboardShell() {
                 ? "管理全部成片任务"
                 : nav === "assets"
                   ? "浏览上传的参考素材"
-                  : nav === "settings"
-                    ? "管理模型渠道与服务凭据"
-                  : ""}
+                  : nav === "skills"
+                    ? "管理私有创作方法"
+                    : nav === "settings"
+                      ? "管理模型渠道与服务凭据"
+                      : ""}
             </p>
           </div>
         </div>
@@ -4122,6 +4224,13 @@ function DashboardShell() {
               onDelete={handleDeleteAsset}
               onDeleteMany={handleDeleteAssets}
             />
+          </div>
+        </div>
+      )}
+      {nav === "skills" && (
+        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
+          <div className="glass h-full overflow-hidden rounded-lg">
+            <SkillsPanel assets={assets} />
           </div>
         </div>
       )}
@@ -5126,6 +5235,13 @@ function DashboardShell() {
           agentReleaseBusy={agentReleaseBusy}
           agentUsage={agentUsage}
           agentFailureStage={agentFailureStage}
+          skillBinding={skillBinding}
+          skillOptions={skillOptions}
+          skillLoading={skillOptionsLoading}
+          skillError={skillError}
+          skillBusy={skillBusy}
+          onSelectSkill={(skillId) => void selectSkillForSession(skillId)}
+          onClearSkill={() => void clearSkillForSession()}
           onUpload={(f) => void onUpload(f)}
           busy={busy}
           uploading={uploading}

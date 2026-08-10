@@ -4,6 +4,9 @@ import {
   apiErrorMessageFromText,
   bindAgentSessionSkill,
   buildAgentMessagePayload,
+  createCreativeSkill,
+  emptyCreativeSkillManifest,
+  listCreativeSkills,
   streamAgentMessage,
   unbindAgentSessionSkill,
 } from "@/lib/api"
@@ -141,5 +144,53 @@ describe("Agent session Skill binding", () => {
       "/api/v1/video-jobs/job-1/agent-sessions/session-1/skill",
       expect.objectContaining({ method: "DELETE" }),
     )
+  })
+})
+
+describe("Creative Skill registry API", () => {
+  it("lists and creates private skills with strict manifest payload", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("/api/v1/skills?") || url === "/api/v1/skills") {
+        if (init?.method === "POST") {
+          return new Response(
+            JSON.stringify({
+              id: "skill-new",
+              name: "测试",
+              description: "",
+              status: "draft",
+              visibility: "private",
+              current_version: 0,
+              draft_revision: 1,
+              reference_asset_count: 0,
+              created_at: "2026-08-10T00:00:00Z",
+              updated_at: "2026-08-10T00:00:00Z",
+              draft_manifest: emptyCreativeSkillManifest("测试"),
+              versions: [],
+            }),
+            { status: 201, headers: { "Content-Type": "application/json" } },
+          )
+        }
+        return new Response(JSON.stringify({ skills: [], total: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response("{}", { status: 404 })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const listed = await listCreativeSkills({ q: "广告", status: "active" })
+    expect(listed.total).toBe(0)
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/skills?q=%E5%B9%BF%E5%91%8A&status=active",
+      expect.any(Object),
+    )
+
+    const created = await createCreativeSkill({
+      manifest: emptyCreativeSkillManifest("测试"),
+    })
+    expect(created.id).toBe("skill-new")
+    expect(created.draft_manifest.schema_version).toBe(1)
+    expect(created.draft_manifest.allowed_node_kinds).toContain("gen_image")
   })
 })
