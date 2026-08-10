@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import mimetypes
+import re
 import uuid
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, RedirectResponse, Response
@@ -21,6 +22,8 @@ from boombuble.orchestrator.service import OrchestratorService
 from boombuble.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["media"])
+
+_SAFE_DOWNLOAD_NAME = re.compile(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+")
 
 
 def _guess_media_type(path: Path) -> str:
@@ -56,32 +59,77 @@ def _media_type_for_uri(uri: str) -> str:
     return _guess_media_type(Path(uri.split("?")[0]))
 
 
-async def _serve_uri(uri: str) -> Response:
-    """Serve a storage URI: local file, public CDN redirect, or backend stream."""
+def _safe_download_name(name: str | None, *, fallback: str) -> str:
+    raw = (name or "").strip() or fallback
+    cleaned = _SAFE_DOWNLOAD_NAME.sub("-", raw).strip(".-") or fallback
+    return cleaned[:180]
+
+
+def _content_disposition(filename: str, *, attachment: bool) -> str:
+    disposition = "attachment" if attachment else "inline"
+    # ASCII fallback + RFC 5987 for non-ASCII titles (Chinese node names, etc.).
+    path = Path(filename)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", path.stem).strip("._") or "download"
+    suffix = path.suffix if re.fullmatch(r"\.[A-Za-z0-9]{1,8}", path.suffix or "") else ""
+    ascii_name = f"{stem}{suffix}"
+    encoded = quote(filename, safe="")
+    return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
+
+
+async def _serve_uri(
+    uri: str,
+    *,
+    as_download: bool = False,
+    download_name: str | None = None,
+) -> Response:
+    """Serve a storage URI: local file, public CDN redirect, or backend stream.
+
+    When ``as_download`` is true, always stream through the API with
+    ``Content-Disposition: attachment`` so the browser saves a file instead of
+    following a CDN redirect that often opens a new media tab.
+    """
     public = public_url(uri)
-    if public:
+    if public and not as_download:
         return RedirectResponse(public, status_code=302)
+
+    fallback_name = Path(uri.split("?")[0]).name or ("download.bin" if as_download else "media")
+    filename = _safe_download_name(download_name, fallback=fallback_name)
 
     try:
         path = _resolve_safe_path(uri)
+        headers = {"Cache-Control": "private, max-age=60"}
+        if as_download:
+            # Starlette sets Content-Disposition from filename + type; keep
+            # headers free of a second disposition field.
+            return FileResponse(
+                path,
+                media_type=_guess_media_type(path),
+                filename=filename,
+                content_disposition_type="attachment",
+                headers=headers,
+            )
         return FileResponse(
             path,
             media_type=_guess_media_type(path),
             filename=path.name,
-            headers={"Cache-Control": "private, max-age=60"},
+            headers=headers,
         )
     except (HTTPException, OSError, ValueError):
         pass
 
-    # object storage (s3/r2) without a public domain: stream from the backend
+    # Object storage (s3/r2) or download mode: stream from the backend so the
+    # client can always form a same-origin blob download.
     try:
         data = await get_storage().get_bytes(uri)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=404, detail=f"media not found: {exc}") from exc
+    headers = {"Cache-Control": "private, max-age=60"}
+    if as_download:
+        headers["Content-Disposition"] = _content_disposition(filename, attachment=True)
     return Response(
         content=data,
         media_type=_media_type_for_uri(uri),
-        headers={"Cache-Control": "private, max-age=60"},
+        headers=headers,
     )
 
 
@@ -129,6 +177,14 @@ async def get_artifact_content(
     artifact_id: str,
     session: Annotated[AsyncSession, Depends(session_dep)],
     user: Annotated[UserOut, Depends(current_user)],
+    download: Annotated[
+        bool,
+        Query(description="为 true 时强制本地下载（attachment，不 302 到 CDN）"),
+    ] = False,
+    filename: Annotated[
+        str | None,
+        Query(description="下载时使用的文件名（可选）"),
+    ] = None,
 ) -> Response:
     """Stream an artifact file for in-browser image/video/audio preview."""
     try:
@@ -146,7 +202,7 @@ async def get_artifact_content(
         raise HTTPException(status_code=404, detail="artifact not found")
 
     await ensure_uri_access(session, art.uri, user)
-    return await _serve_uri(art.uri)
+    return await _serve_uri(art.uri, as_download=download, download_name=filename)
 
 
 @router.get(
@@ -169,10 +225,18 @@ async def get_media_by_uri(
     uri: Annotated[str, Query(description="file:// URI or storage-relative key")],
     session: Annotated[AsyncSession, Depends(session_dep)],
     user: Annotated[UserOut, Depends(current_user)],
+    download: Annotated[
+        bool,
+        Query(description="为 true 时强制本地下载（attachment，不 302 到 CDN）"),
+    ] = False,
+    filename: Annotated[
+        str | None,
+        Query(description="下载时使用的文件名（可选）"),
+    ] = None,
 ) -> Response:
     """Serve a storage file by URI (dashboard fallback)."""
     raw = unquote(uri or "").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="uri required")
     await ensure_uri_access(session, raw, user)
-    return await _serve_uri(raw)
+    return await _serve_uri(raw, as_download=download, download_name=filename)

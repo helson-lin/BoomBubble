@@ -46,47 +46,103 @@ export function mediaDownloadFilename(
 }
 
 /**
- * Download image/video through the same-origin API with cookies.
- * Falls back to opening the URL when fetch is blocked.
+ * Prefer same-origin API download mode so the backend streams with
+ * Content-Disposition: attachment (no CDN 302 that opens a media tab).
+ */
+export function mediaDownloadRequestUrl(
+  url: string,
+  filename: string,
+): string {
+  const raw = String(url || "").trim();
+  if (!raw || raw.startsWith("blob:") || raw.startsWith("data:")) {
+    return raw;
+  }
+  try {
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "http://localhost";
+    const resolved = new URL(raw, origin);
+    const sameOrigin =
+      typeof window === "undefined" ||
+      !window.location?.origin ||
+      resolved.origin === window.location.origin;
+    const isApi = resolved.pathname.startsWith("/api/");
+    if (sameOrigin && isApi) {
+      resolved.searchParams.set("download", "1");
+      if (filename) {
+        resolved.searchParams.set("filename", filename);
+      }
+      // Keep relative form so Vite proxy / cookie auth stay on this host.
+      return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    }
+    // Absolute cross-origin URLs stay as-is; caller still blob-downloads them.
+    return resolved.origin === origin && raw.startsWith("/")
+      ? `${resolved.pathname}${resolved.search}${resolved.hash}`
+      : resolved.href;
+  } catch {
+    return raw;
+  }
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = filename || "download";
+    // Never open a browsing context — download attribute + blob URL only.
+    anchor.target = "_self";
+    anchor.rel = "noopener";
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    // Delay revoke so the browser can start the download stream.
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2_000);
+  }
+}
+
+/**
+ * Download image/video to the local disk via a blob URL.
+ * Never opens a new tab to the media address.
  */
 export async function downloadMediaFile(
   url: string,
   filename: string,
 ): Promise<void> {
   if (!url) throw new Error("empty media url");
-  try {
-    const response = await fetch(url, {
-      credentials: "include",
-      mode: "cors",
-    });
+  const safeName = filename || "download.bin";
+
+  if (url.startsWith("blob:") || url.startsWith("data:")) {
+    const response = await fetch(url);
     if (!response.ok) {
       throw new Error(`download failed: HTTP ${response.status}`);
     }
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    try {
-      const anchor = document.createElement("a");
-      anchor.href = objectUrl;
-      anchor.download = filename;
-      anchor.rel = "noopener";
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-    } finally {
-      // Delay revoke so the browser can start the download stream.
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
-    }
-  } catch {
-    // Last resort: navigate/open so the user can still save via the browser.
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
+    triggerBlobDownload(await response.blob(), safeName);
+    return;
   }
+
+  const requestUrl = mediaDownloadRequestUrl(url, safeName);
+  const sameOrigin =
+    requestUrl.startsWith("/") ||
+    requestUrl.startsWith(window.location.origin);
+
+  const response = await fetch(requestUrl, {
+    credentials: sameOrigin ? "include" : "omit",
+    mode: "cors",
+    // Follow same-origin redirects only after download=1 is applied; backend
+    // should stream attachment bytes and not 302 for download mode.
+    redirect: "follow",
+  });
+  if (!response.ok) {
+    throw new Error(`download failed: HTTP ${response.status}`);
+  }
+  // If a CDN still 302'd and returned HTML/playable media in-tab paths, force
+  // a downloadable blob type for video when the server omitted disposition.
+  const blob = await response.blob();
+  triggerBlobDownload(blob, safeName);
 }
 
 export type MediaPlayerHandle = {

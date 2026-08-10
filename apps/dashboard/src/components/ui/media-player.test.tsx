@@ -6,6 +6,7 @@ import {
   MediaLightbox,
   MediaPlayer,
   mediaDownloadFilename,
+  mediaDownloadRequestUrl,
   type MediaPlayerHandle,
 } from "./media-player";
 
@@ -80,5 +81,15 @@ describe("MediaLightbox download", () => {
       />,
     );
     expect(html).not.toContain("下载图片");
+  });
+
+  it("marks same-origin API urls for attachment download mode", () => {
+    const next = mediaDownloadRequestUrl(
+      "/api/v1/media?uri=s3%3A%2F%2Fbucket%2Fclip.mp4",
+      "成片.mp4",
+    );
+    expect(next).toContain("download=1");
+    expect(next).toContain("filename=");
+    expect(next.startsWith("/api/v1/media")).toBe(true);
   });
 });
