@@ -16,9 +16,7 @@ import {
   Minus,
   MoreHorizontal,
   Paperclip,
-  ImageIcon,
   Square,
-  Video,
   X,
   XCircle,
 } from "lucide-react";
@@ -201,34 +199,6 @@ function formatSessionTime(value: string) {
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
-}
-
-function QuickChip({
-  icon,
-  label,
-  onClick,
-  active = false,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onClick?: () => void;
-  active?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11px] transition",
-        active
-          ? "border-primary/35 bg-primary/10 text-foreground"
-          : "border-white/8 bg-white/[0.035] text-muted-foreground hover:border-white/15 hover:bg-white/[0.07] hover:text-foreground",
-      )}
-    >
-      {icon}
-      {label}
-    </button>
-  );
 }
 
 const FAILURE_STAGE_LABELS: Record<string, string> = {
@@ -499,7 +469,6 @@ export function ComposerBar({
   const hasConversation = Boolean(
     messages.length || agentReply || agentQuestions.length || toolCalls.length,
   );
-  const showStarters = expanded || !hasConversation;
   // Progress belongs to stream mechanics. Toolbar keeps one caption row max.
   const statusText = error || "";
   const activeSession =
@@ -604,11 +573,6 @@ export function ComposerBar({
         decision,
       },
     });
-  }
-
-  function applyStarter(text: string) {
-    setDraft((current) => current.trim() || text);
-    requestAnimationFrame(() => answerRef.current?.focus());
   }
 
   function rootRect() {
@@ -882,29 +846,6 @@ export function ComposerBar({
                   })
                 )}
               </div>
-            </div>
-          )}
-
-          {/* Starters disappear after the first turn; history and input take priority. */}
-          {showStarters && (
-            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/8 px-3 py-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden">
-              <QuickChip
-                icon={<ImageIcon className="size-4 text-primary" />}
-                label="生成图片"
-                onClick={() => applyStarter("生成一张图片：")}
-              />
-              <QuickChip
-                icon={<Video className="size-4" />}
-                label="生成视频"
-                onClick={() => applyStarter("生成一段视频：")}
-              />
-              <QuickChip
-                icon={<Bot className="size-4" />}
-                label="分析素材"
-                onClick={() =>
-                  applyStarter("分析这些素材，并告诉我适合怎么创作：")
-                }
-              />
             </div>
           )}
 
