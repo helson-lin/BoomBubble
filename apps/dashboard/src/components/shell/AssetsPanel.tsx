@@ -19,7 +19,6 @@ import {
 import { Badge } from "@/components/ui/badge"
 import {
   MediaImage,
-  MediaLoadOverlay,
   MediaPlayer,
   downloadMediaFile,
   mediaDownloadFilename,
@@ -458,10 +457,13 @@ function assetVideoPosterUrl(uri: string): string {
 /**
  * Asset grid video cover.
  *
- * - Idle: server JPEG poster (only requested when the card is near the
- *   viewport — avoids stampeding the API with dozens of FFmpeg jobs).
- * - Hover: muted looping <video> over the poster.
- * - Poster failure: fall back to a simple video element (still visible).
+ * Uses a single always-visible <video> with a server poster. Do NOT use the
+ * media-load `data-ready` opacity hide here — cached posters often skip
+ * `onLoad`, which left every card pure black after the previous approach.
+ *
+ * - Idle: browser paints `poster` (non-black mid-clip still from the API).
+ * - Hover: muted loop playback.
+ * - Lazy: only set src/poster once the card is near the viewport.
  */
 function AssetVideoCover({
   src,
@@ -477,11 +479,7 @@ function AssetVideoCover({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const [inView, setInView] = useState(false)
-  const [posterReady, setPosterReady] = useState(false)
-  const [posterFailed, setPosterFailed] = useState(false)
-  const [videoReady, setVideoReady] = useState(false)
-
-  const posterSrc = uri && inView ? assetVideoPosterUrl(uri) : ""
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     const el = rootRef.current
@@ -496,76 +494,64 @@ function AssetVideoCover({
           io.disconnect()
         }
       },
-      { rootMargin: "200px 0px", threshold: 0.01 },
+      { rootMargin: "240px 0px", threshold: 0.01 },
     )
     io.observe(el)
     return () => io.disconnect()
   }, [])
 
   useEffect(() => {
-    setPosterReady(false)
-    setPosterFailed(!uri)
-    setVideoReady(false)
-  }, [uri, src])
+    setFailed(false)
+  }, [src, uri])
 
   useEffect(() => {
     const video = videoRef.current
-    if (!video) return
+    if (!video || !inView || failed) return
+    video.muted = true
     if (active) {
-      video.muted = true
-      void video.play().catch(() => {})
+      void video.play().catch(() => {
+        /* keep poster frame */
+      })
       return
     }
     video.pause()
-  }, [active, src])
+    // Park near the start of real content after hover so idle isn't t=0 black.
+    try {
+      if (Number.isFinite(video.duration) && video.duration > 0.5) {
+        const park = Math.min(0.8, video.duration * 0.15)
+        if (video.currentTime < 0.05 || video.currentTime > park + 0.5) {
+          video.currentTime = park
+        }
+      }
+    } catch {
+      /* ignore seek errors before metadata */
+    }
+  }, [active, inView, failed, src])
 
-  const showPoster = Boolean(posterSrc) && !posterFailed
-  // Mount video on hover, or as fallback when poster is unavailable.
-  const showVideo = active || posterFailed || (inView && !uri)
-  const overlayVisible =
-    inView &&
-    ((showPoster && !posterReady && !active) ||
-      (showVideo && !showPoster && !videoReady))
+  const poster = uri && inView ? assetVideoPosterUrl(uri) : undefined
+  const mediaSrc = inView && !failed ? src : undefined
 
   return (
-    <div ref={rootRef} className="media-load-frame absolute inset-0">
-      <MediaLoadOverlay visible={overlayVisible} label="视频加载中" />
-      {showPoster && (
-        <img
-          src={posterSrc}
-          alt=""
-          draggable={false}
-          className="media-load-media absolute inset-0 size-full object-cover"
-          data-ready={posterReady ? "true" : "false"}
-          onLoad={() => setPosterReady(true)}
-          onError={() => {
-            setPosterFailed(true)
-            setPosterReady(false)
-          }}
-        />
-      )}
-      {showVideo && (
+    <div ref={rootRef} className="absolute inset-0 bg-black/40">
+      {failed ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-muted-foreground/70">
+          <Film className="size-6 opacity-50" />
+          <span className="text-[10px]">视频不可用</span>
+        </div>
+      ) : (
         <video
           ref={videoRef}
-          src={src}
-          className="media-load-media absolute inset-0 size-full object-cover"
-          data-ready={videoReady || active ? "true" : "false"}
+          // Native poster stays visible without opacity hacks; src loads lazily.
+          src={mediaSrc}
+          poster={poster}
+          className="absolute inset-0 size-full object-cover"
           muted
           loop
           playsInline
           preload={active ? "auto" : "metadata"}
-          autoPlay={active}
-          onLoadedData={(event) => {
-            setVideoReady(true)
-            if (active) {
-              event.currentTarget.muted = true
-              void event.currentTarget.play().catch(() => {})
-            }
-          }}
-          onCanPlay={() => setVideoReady(true)}
           onError={() => {
-            // Only hard-fail when we have nothing left to show.
-            if (posterFailed || !uri) onFailed()
+            setFailed(true)
+            onFailed()
           }}
         />
       )}
@@ -929,10 +915,12 @@ function AssetLightbox({
           <MediaPlayer
             ref={playerRef}
             src={asset.url}
+            poster={asset.uri ? assetVideoPosterUrl(asset.uri) : undefined}
             aspectRatio="16/9"
             fit="contain"
             controls
             autoPlay
+            muted
             playsInline
             preload="auto"
             className="max-h-full max-w-full rounded-lg shadow-2xl"
