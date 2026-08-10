@@ -240,8 +240,8 @@ export function ProjectsPanel({
           <div
             className={cn(
               "grid gap-3 sm:gap-4",
-              /* Portrait covers — media leads (DESIGN: 3:4) */
-              "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6",
+              /* Portrait covers — media leads (DESIGN: 3:4); default density 8 cols on xl+ */
+              "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8",
             )}
           >
             <button
