@@ -683,7 +683,7 @@ function AssetCard({
         </span>
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] px-1.5 pb-1.5 pt-4">
-          <p className="truncate text-[10px] font-medium leading-tight text-white drop-shadow">
+          <p className="chrome-on-media truncate text-[10px] font-medium leading-tight">
             {a.name}
           </p>
         </div>
@@ -814,14 +814,14 @@ function AssetLightbox({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-white">{asset.name}</p>
-          <p className="truncate text-[11px] text-white/55">
+          <p className="chrome-on-media truncate text-sm font-medium">{asset.name}</p>
+          <p className="chrome-on-media-muted truncate text-[11px]">
             {asset.label || asset.kind}
             {asset.project_name ? ` · ${asset.project_name}` : ""}
             {asset.size_bytes
               ? ` · ${formatBytes(asset.size_bytes)}`
               : ""}
-            <span className="text-white/35"> · Esc 关闭</span>
+            <span className="opacity-70"> · Esc 关闭</span>
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">

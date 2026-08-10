@@ -318,11 +318,11 @@ function FreeNodeCard({
                 className={cn(
                   "pointer-events-none absolute inset-0 flex items-center justify-center transition",
                   playing
-                    ? "opacity-0 group-hover/prev:bg-black/25 group-hover/prev:opacity-100"
-                    : "bg-black/30 opacity-100",
+                    ? "opacity-0 group-hover/prev:bg-[var(--scrim)] group-hover/prev:opacity-100"
+                    : "bg-[var(--scrim)] opacity-100",
                 )}
               >
-                <span className="flex size-8 items-center justify-center rounded-full border border-white/20 bg-black/55 text-white">
+                <span className="chrome-on-media flex size-8 items-center justify-center rounded-full border border-border bg-[var(--scrim)]">
                   {playing ? (
                     <Pause className="size-3.5 fill-current" />
                   ) : (
