@@ -1657,6 +1657,13 @@ async def stream_agent_message(
             ),
             None,
         )
+        # Snapshot before commit: expire_on_commit=True makes later ORM attribute
+        # access trigger async lazy loads and MissingGreenlet in this stream.
+        previous_assistant_message_id = (
+            previous_assistant_message.id
+            if previous_assistant_message is not None
+            else None
+        )
         previous_assistant_meta = (
             dict(previous_assistant_message.meta or {})
             if previous_assistant_message is not None
@@ -1760,8 +1767,8 @@ async def stream_agent_message(
                 and approval_row.status == "pending"
                 and approval_row.project_id == project_id
                 and approval_row.conversation_id == conversation_id
-                and previous_assistant_message is not None
-                and approval_row.source_message_id == previous_assistant_message.id
+                and previous_assistant_message_id is not None
+                and approval_row.source_message_id == previous_assistant_message_id
                 and pending_approval
                 and str(pending_approval.get("id") or "") == approval_id
                 and approval_row.expires_at >= datetime.now(UTC)
@@ -1817,9 +1824,23 @@ async def stream_agent_message(
                 approval_row.decision = "reject"
                 approval_row.decided_by_user_id = uuid.UUID(user.id)
                 approval_row.decided_at = rejected_at
-                source_meta = dict(previous_assistant_message.meta or {})
-                source_meta["pending_approval"] = None
-                previous_assistant_message.meta = source_meta
+                if previous_assistant_message_id is not None:
+                    # Prefer SQL update so we never *read* an expired ORM identity
+                    # after the turn-start commit (MissingGreenlet under async).
+                    cleared_source_meta = dict(previous_assistant_meta)
+                    cleared_source_meta["pending_approval"] = None
+                    await session.execute(
+                        update(Message)
+                        .where(Message.id == previous_assistant_message_id)
+                        .values(meta=cleared_source_meta)
+                    )
+                    # Best-effort local write for unexpired test doubles; never
+                    # re-read attributes from the possibly-expired instance.
+                    if previous_assistant_message is not None:
+                        try:
+                            previous_assistant_message.meta = cleared_source_meta
+                        except Exception:  # noqa: BLE001
+                            pass
                 pending_approval = None
                 acknowledgement = "已取消该操作，画布和媒体任务均未执行。"
                 history.append({"role": "assistant", "content": acknowledgement})
@@ -1962,13 +1983,21 @@ async def stream_agent_message(
             )
             llm_provider_configs: dict[tuple[str, str], dict[str, Any]] = {}
             try:
-                provider_rows = list(
-                    (await session.scalars(select(ProviderConfig))).all()
-                )
+                # Column projection returns plain values, not expired ORM instances.
+                provider_rows = (
+                    await session.execute(
+                        select(
+                            ProviderConfig.provider,
+                            ProviderConfig.capability,
+                            ProviderConfig.enabled,
+                            ProviderConfig.config_json,
+                        )
+                    )
+                ).all()
                 llm_provider_configs = {
-                    (row.provider, row.capability): dict(row.config_json or {})
-                    for row in provider_rows
-                    if row.enabled
+                    (str(provider), str(capability)): dict(config_json or {})
+                    for provider, capability, enabled, config_json in provider_rows
+                    if enabled
                 }
             except Exception:  # noqa: BLE001
                 llm_provider_configs = {}
@@ -2009,11 +2038,7 @@ async def stream_agent_message(
                     if body.approval is not None
                     else None
                 ),
-                approval_source_message_id=(
-                    previous_assistant_message.id
-                    if previous_assistant_message is not None
-                    else None
-                ),
+                approval_source_message_id=previous_assistant_message_id,
                 approval_project_id=project_id,
                 approval_conversation_id=conversation_id,
                 persistent_approvals=True,

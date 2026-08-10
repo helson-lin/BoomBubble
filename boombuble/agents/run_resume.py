@@ -116,6 +116,8 @@ async def resume_agent_run_from_checkpoint(
                 or dict(run.skill_snapshot or {}) != claimed_skill_snapshot
             ):
                 raise RuntimeError("Agent 恢复时 Creative Skill 快照已发生变化")
+            # Snapshot all run fields up front. Later canvas/provider queries
+            # may commit and expire the AgentRun identity under expire_on_commit.
             prior_input_tokens = int(run.input_tokens or 0)
             prior_output_tokens = int(run.output_tokens or 0)
             prior_media_cost = float(run.media_cost_cny or 0.0)
@@ -125,6 +127,15 @@ async def resume_agent_run_from_checkpoint(
             prior_media_unknown = bool(run.media_cost_unknown)
             prior_unknown_sources = list(run.unknown_cost_sources or [])
             prior_rate_snapshot = dict(run.rate_snapshot or {})
+            prior_llm_cost = float(run.llm_estimated_cost_cny or 0)
+            prior_llm_cost_unknown = bool(run.llm_cost_unknown)
+            prior_run_provider = run.provider
+            prior_run_model = run.model
+            prior_run_config_version = int(run.config_version or 0)
+            prior_product_brief = dict(job.product_brief or {})
+            prior_job_meta = dict(job.meta or {})
+            prior_job_version = int(job.current_version or 1)
+            prior_trace_id = str(job.trace_id or "")
 
             messages = list(
                 (
@@ -155,7 +166,7 @@ async def resume_agent_run_from_checkpoint(
             checkpoint = dict(run.checkpoint_json or {})
             graph = await CanvasService(session).get_graph(job_id)
             job_meta = {
-                **dict(job.meta or {}),
+                **prior_job_meta,
                 "free_graph": graph,
                 "agent_continuation": True,
                 "agent_turn_scope": checkpoint.get("turn_scope") or {},
@@ -172,28 +183,34 @@ async def resume_agent_run_from_checkpoint(
             )
             llm_provider_configs: dict[tuple[str, str], dict[str, Any]] = {}
             try:
-                provider_rows = list(
-                    (await session.scalars(select(ProviderConfig))).all()
-                )
+                provider_rows = (
+                    await session.execute(
+                        select(
+                            ProviderConfig.provider,
+                            ProviderConfig.capability,
+                            ProviderConfig.enabled,
+                            ProviderConfig.config_json,
+                        )
+                    )
+                ).all()
                 llm_provider_configs = {
-                    (row.provider, row.capability): dict(row.config_json or {})
-                    for row in provider_rows
-                    if row.enabled
+                    (str(provider), str(capability)): dict(config_json or {})
+                    for provider, capability, enabled, config_json in provider_rows
+                    if enabled
                 }
             except Exception:  # noqa: BLE001
                 llm_provider_configs = {}
             # Seed ledger with prior usage so joint budgets continue correctly.
-            prior_llm_cost = float(getattr(run, "llm_estimated_cost_cny", 0) or 0.0)
             runtime = ReactAgentRuntime(
                 job_id=job_id,
-                version=int(job.current_version or 1),
-                trace_id=str(job.trace_id or ""),
-                product_brief=dict(job.product_brief or {}),
+                version=prior_job_version,
+                trace_id=prior_trace_id,
+                product_brief=prior_product_brief,
                 conversation=history,
                 job_meta={
                     **job_meta,
-                    "llm_provider": run.provider,
-                    "llm_model": run.model,
+                    "llm_provider": prior_run_provider,
+                    "llm_model": prior_run_model,
                 },
                 session=session,
                 max_steps=settings.react_max_steps,
@@ -211,7 +228,7 @@ async def resume_agent_run_from_checkpoint(
                 approval_conversation_id=conversation_id,
                 persistent_approvals=True,
                 skill_snapshot=claimed_skill_snapshot,
-                llm_config_version=int(run.config_version or 0),
+                llm_config_version=prior_run_config_version,
                 llm_provider_configs=llm_provider_configs,
             )
             runtime.input_tokens = prior_input_tokens
@@ -219,7 +236,7 @@ async def resume_agent_run_from_checkpoint(
             runtime.llm_ledger.input_tokens = prior_input_tokens
             runtime.llm_ledger.output_tokens = prior_output_tokens
             runtime.llm_ledger.known_cost_cny = prior_llm_cost
-            runtime.llm_ledger.rate_unknown = bool(getattr(run, "llm_cost_unknown", False))
+            runtime.llm_ledger.rate_unknown = prior_llm_cost_unknown
             runtime.llm_ledger.usage_missing = any(
                 str(item).startswith("llm:usage") for item in prior_unknown_sources
             )
@@ -404,7 +421,7 @@ async def resume_agent_run_from_checkpoint(
                 and not any(str(item).startswith("llm:") for item in unknown_sources)
             ):
                 unknown_sources.append(
-                    f"llm:{run.provider or 'unknown'}/{run.model or 'unknown'}"
+                    f"llm:{prior_run_provider or 'unknown'}/{prior_run_model or 'unknown'}"
                 )
             next_rate_snapshot = {
                 **prior_rate_snapshot,

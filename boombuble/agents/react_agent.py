@@ -2803,19 +2803,30 @@ class ReactAgentRuntime:
         )
 
     async def _estimate_media_node(self, node: dict[str, Any]) -> dict[str, Any]:
-        if not hasattr(self.session, "scalars"):
+        if not hasattr(self.session, "execute") and not hasattr(self.session, "scalars"):
             return estimate_nodes([node], {})
         try:
-            rows = list((await self.session.scalars(select(ProviderConfig))).all())
+            # Prefer column projection so pricing reads never depend on
+            # expire_on_commit ORM identity state after earlier tool commits.
+            rows = (
+                await self.session.execute(
+                    select(
+                        ProviderConfig.provider,
+                        ProviderConfig.capability,
+                        ProviderConfig.enabled,
+                        ProviderConfig.config_json,
+                    )
+                )
+            ).all()
+            configs = {
+                (str(provider), str(capability)): dict(config_json or {})
+                for provider, capability, enabled, config_json in rows
+                if enabled
+            }
         except Exception:  # noqa: BLE001
             # Pricing metadata is advisory. Execution safety still has the
             # hard media-call ceiling when an admin rate is unavailable.
             return estimate_nodes([node], {})
-        configs = {
-            (row.provider, row.capability): dict(row.config_json or {})
-            for row in rows
-            if row.enabled
-        }
         return estimate_nodes([node], configs)
 
     async def _media_budget_rejection(
