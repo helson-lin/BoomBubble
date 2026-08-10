@@ -85,4 +85,56 @@ describe("CanvasP0Controls server activity", () => {
     ], true)
     expect(html).toContain("运行队列（离线）")
   })
+
+  it("marks conflict on the save chip without embedding resolve actions", () => {
+    const noop = vi.fn()
+    const html = renderToStaticMarkup(
+      <CanvasP0Controls
+        canUndo={false}
+        canRedo={false}
+        selectedCount={0}
+        tasks={[]}
+        taskTitles={{}}
+        activityConnection="online"
+        activityLoaded
+        paused={false}
+        versions={[]}
+        saveStatus="conflict"
+        onUndo={noop}
+        onRedo={noop}
+        onRunAll={noop}
+        onRunDownstream={noop}
+        onRunSelected={noop}
+        onTogglePause={noop}
+        onCancelTask={noop}
+        onRetryTask={noop}
+        onToggleLock={noop}
+        onRestoreRun={noop}
+        onRerunFromHistory={noop}
+        onRestoreVersion={noop}
+        onRefreshVersions={noop}
+        onRetrySave={noop}
+        onKeepLocal={noop}
+        onLoadServer={noop}
+      />,
+    )
+    expect(html).toContain("版本冲突")
+    // Resolve actions live in CanvasConflictBanner, not as toolbar buttons.
+    expect(html).not.toMatch(/<button[^>]*>保留本地<\/button>/)
+    expect(html).not.toMatch(/<button[^>]*>加载服务器<\/button>/)
+  })
+})
+
+describe("CanvasConflictBanner", () => {
+  it("offers keep-local and load-server actions", async () => {
+    const { CanvasConflictBanner } = await import("./CanvasP0Controls")
+    const keep = vi.fn()
+    const load = vi.fn()
+    const html = renderToStaticMarkup(
+      <CanvasConflictBanner onKeepLocal={keep} onLoadServer={load} />,
+    )
+    expect(html).toContain("画布存在版本冲突")
+    expect(html).toContain("保留本地")
+    expect(html).toContain("加载服务器")
+  })
 })

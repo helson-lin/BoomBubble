@@ -62,8 +62,8 @@ export function CanvasP0Controls({
   onRestoreVersion,
   onRefreshVersions,
   onRetrySave,
-  onKeepLocal,
-  onLoadServer,
+  onKeepLocal: _onKeepLocal,
+  onLoadServer: _onLoadServer,
 }: {
   canUndo: boolean
   canRedo: boolean
@@ -90,9 +90,12 @@ export function CanvasP0Controls({
   onRestoreVersion: (version: number) => void
   onRefreshVersions: () => void
   onRetrySave: () => void
+  /** Kept for call-site stability; resolve actions render in CanvasConflictBanner. */
   onKeepLocal: () => void
   onLoadServer: () => void
 }) {
+  void _onKeepLocal
+  void _onLoadServer
   const [runOpen, setRunOpen] = useState(false)
   const [activityOpen, setActivityOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -114,15 +117,44 @@ export function CanvasP0Controls({
 
   return (
     <div className={CANVAS_P0_CONTROLS_CLASSNAME}>
-      <div className="glass-deep flex min-h-10 items-center gap-2 rounded-lg border border-white/12 px-2.5 text-[10px] text-muted-foreground shadow-xl shadow-black/25">
-        {saveStatus === "saving" ? <Clock3 className="size-3 animate-pulse" /> : saveStatus === "saved" ? <Check className="size-3 text-emerald-400" /> : <CloudAlert className={cn("size-3", saveStatus === "conflict" || saveStatus === "failed" ? "text-amber-400" : "text-muted-foreground")} />}
+      {/*
+        Save status is a compact indicator only. Conflict resolution lives in the
+        top-center CanvasConflictBanner — not in this toolbar or the bottom dock.
+      */}
+      <div
+        className={cn(
+          "glass-deep flex min-h-10 items-center gap-2 rounded-lg border px-2.5 text-[10px] shadow-xl shadow-black/25",
+          saveStatus === "conflict"
+            ? "border-warning/35 text-warning"
+            : saveStatus === "failed"
+              ? "border-destructive/30 text-destructive"
+              : "border-white/12 text-muted-foreground",
+        )}
+        title={
+          saveStatus === "conflict"
+            ? "版本冲突：请使用画布顶部的横幅选择保留本地或加载服务器"
+            : undefined
+        }
+      >
+        {saveStatus === "saving" ? (
+          <Clock3 className="size-3 animate-pulse" />
+        ) : saveStatus === "saved" ? (
+          <Check className="size-3 text-emerald-400" />
+        ) : (
+          <CloudAlert
+            className={cn(
+              "size-3",
+              saveStatus === "conflict" || saveStatus === "failed"
+                ? "text-amber-400"
+                : "text-muted-foreground",
+            )}
+          />
+        )}
         <span>{saveStatusLabel(saveStatus)}</span>
-        {saveStatus === "failed" && <button type="button" className="text-primary" onClick={onRetrySave}>重试</button>}
-        {saveStatus === "conflict" && (
-          <>
-            <button type="button" className="text-primary" onClick={onKeepLocal}>保留本地</button>
-            <button type="button" className="text-foreground/75" onClick={onLoadServer}>加载服务器</button>
-          </>
+        {saveStatus === "failed" && (
+          <button type="button" className="text-primary" onClick={onRetrySave}>
+            重试
+          </button>
         )}
       </div>
       <div className="glass-deep flex items-center gap-0.5 rounded-lg border border-white/12 p-1 shadow-xl shadow-black/25">
@@ -296,8 +328,59 @@ function saveStatusLabel(status: CanvasPersistenceStatus) {
     saving: "保存中…",
     saved: "已保存",
     failed: "保存失败",
-    conflict: "存在冲突",
+    conflict: "版本冲突",
   }[status]
+}
+
+/** Top-of-canvas resolution UI for revision conflicts (not bottom dock). */
+export function CanvasConflictBanner({
+  onKeepLocal,
+  onLoadServer,
+}: {
+  onKeepLocal: () => void
+  onLoadServer: () => void
+}) {
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="false"
+      aria-label="画布版本冲突"
+      className="pointer-events-auto absolute left-1/2 top-16 z-[92] w-[min(28rem,calc(100vw-1.5rem))] -translate-x-1/2"
+    >
+      <div className="glass-deep rounded-xl border border-warning/40 bg-[oklch(0.16_0.02_85/0.96)] px-4 py-3 shadow-2xl shadow-black/45">
+        <div className="flex items-start gap-3">
+          <CloudAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+          <div className="min-w-0 flex-1">
+            <p className="text-[12px] font-semibold text-foreground">
+              画布存在版本冲突
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+              服务器上的画布已更新。请选择保留你的本地修改，或加载服务器版本（将放弃本地冲突草稿）。
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={onKeepLocal}
+                className="h-8"
+              >
+                保留本地
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onLoadServer}
+                className="h-8"
+              >
+                加载服务器
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function RunAction({ label, disabled, onClick }: { label: string; disabled?: boolean; onClick: () => void }) {

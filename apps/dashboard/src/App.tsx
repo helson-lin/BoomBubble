@@ -65,6 +65,7 @@ import {
 import { NodeGenerationOverlay } from "@/components/canvas/NodeGenerationOverlay";
 import { VariantStackOverlay } from "@/components/canvas/VariantStackOverlay";
 import {
+  CanvasConflictBanner,
   CanvasExecutionConfirm,
   CanvasP0Controls,
 } from "@/components/canvas/CanvasP0Controls";
@@ -783,7 +784,9 @@ function DashboardShell() {
           message.error(`画布保存失败：${snapshot.error || "请稍后重试"}`);
         }
         if (snapshot.status === "conflict" && previous !== "conflict") {
-          message.warning("服务器画布已有更新，请选择保留本地或加载服务器版本");
+          message.warning(
+            "服务器画布已有更新：请在画布顶部横幅中选择保留本地或加载服务器版本",
+          );
         }
       }),
     [canvasPersistence],
@@ -2196,10 +2199,16 @@ function DashboardShell() {
         await canvasPersistence.retry();
         const latest = canvasPersistence.getSnapshot();
         if (latest.status === "conflict") {
-          throw new Error("画布存在版本冲突，请先处理后再运行节点");
+          message.warning(
+            "画布存在版本冲突：请先在顶部横幅选择保留本地或加载服务器，再运行节点",
+          );
+          return;
         }
         if (latest.status !== "saved") {
-          throw new Error(`画布尚未保存，节点未入队：${latest.error || "请稍后重试"}`);
+          message.error(
+            `画布尚未保存，节点未入队：${latest.error || "请稍后重试"}`,
+          );
+          return;
         }
       }
       const response = await enqueueCanvasTasks(targetJobId, {
@@ -3630,10 +3639,10 @@ function DashboardShell() {
       executionMode: agentExecutionMode,
     },
   ) {
-    const message =
+    const userMessage =
       agentMessage.trim() ||
       "请根据当前项目上下文继续处理；缺少关键信息时只问一个问题。";
-    if (!message) return;
+    if (!userMessage) return;
     setBusy(true);
     setAgentRunLifecycleStatus("running");
     setAgentSessionsLoading(true);
@@ -3708,7 +3717,7 @@ function DashboardShell() {
           duration_sec: Number(form.duration_sec) || undefined,
           variant_count: Number(form.variant_count) || 1,
           tts_enabled: Boolean(form.tts_enabled),
-          agent_message: message,
+          agent_message: userMessage,
           agent_runtime: "react",
           work_mode: "agent",
         });
@@ -3744,21 +3753,23 @@ function DashboardShell() {
         await canvasPersistence.retry();
         const latest = canvasPersistence.getSnapshot();
         if (latest.status === "conflict") {
-          throw new Error(
-            "画布存在版本冲突，请先选择保留本地或加载服务器版本，再让 Agent 继续。",
+          message.warning(
+            "画布存在版本冲突：请先在顶部横幅选择保留本地或加载服务器，再发送 Agent",
           );
+          return;
         }
         if (latest.status === "failed") {
-          throw new Error(
+          message.error(
             `画布尚未保存，Agent 未启动：${latest.error || "请稍后重试"}`,
           );
+          return;
         }
       }
 
       let streamedSessionId = activeAgentSessionIdRef.current;
       await streamAgentMessage(
         targetJobId,
-        message,
+        userMessage,
         streamedSessionId,
         (event) => {
           agentStreamSequence.current += 1;
@@ -4423,6 +4434,12 @@ function DashboardShell() {
             <Loader2 className="size-3.5 animate-spin text-primary" />
             正在导入画布素材…
           </div>
+        )}
+        {canvasPersistenceState.status === "conflict" && (
+          <CanvasConflictBanner
+            onKeepLocal={keepLocalCanvas}
+            onLoadServer={loadServerCanvas}
+          />
         )}
         <CanvasP0Controls
           canUndo={historyTick >= 0 && undoStackRef.current.length > 0}
