@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
   Download,
@@ -23,7 +23,6 @@ import {
   MediaPlayer,
   downloadMediaFile,
   mediaDownloadFilename,
-  videoLoadPhaseFromElement,
   type MediaPlayerHandle,
 } from "@/components/ui/media-player"
 import { type AssetItem } from "@/lib/api"
@@ -451,375 +450,113 @@ export function AssetsPanel({
   )
 }
 
-/**
- * Avoid parking on t=0 — many generated MP4s open on a black (or empty) frame.
- * Prefer a mid-intro sample rather than a hair past zero.
- */
-const ASSET_VIDEO_COVER_T = 0.35
-
-function stripMediaFragment(url: string): string {
-  return url.split("#")[0] || url
-}
-
-function coverCandidateTimes(duration: number): number[] {
-  if (!(duration > 0) || !Number.isFinite(duration)) {
-    // Prefer mid-intro samples before a hair-past-zero.
-    return [0.8, ASSET_VIDEO_COVER_T, 1.5]
-  }
-  const mid = Math.min(Math.max(duration * 0.2, ASSET_VIDEO_COVER_T), duration * 0.45)
-  const late = Math.min(Math.max(duration * 0.4, 0.8), Math.max(duration - 0.05, 0.05))
-  const early = Math.min(ASSET_VIDEO_COVER_T, Math.max(duration * 0.08, 0.05))
-  const half = Math.min(1.0, duration * 0.5)
-  // Prefer mid first (least likely pure-black lead-in on generated MP4s).
-  const ordered = [mid, half, late, early]
-  const seen = new Set<number>()
-  const out: number[] = []
-  for (const t of ordered) {
-    const key = Math.round(t * 1000) / 1000
-    if (t < 0 || t >= duration || seen.has(key)) continue
-    seen.add(key)
-    out.push(t)
-  }
-  return out
-}
-
-function seekVideo(video: HTMLVideoElement, time: number, timeoutMs = 900): Promise<void> {
-  return new Promise((resolve) => {
-    if (!Number.isFinite(time)) {
-      resolve()
-      return
-    }
-    if (Math.abs(video.currentTime - time) <= 0.04 && video.readyState >= 2) {
-      resolve()
-      return
-    }
-    let settled = false
-    const done = () => {
-      if (settled) return
-      settled = true
-      video.removeEventListener("seeked", onSeeked)
-      window.clearTimeout(timer)
-      resolve()
-    }
-    const onSeeked = () => done()
-    video.addEventListener("seeked", onSeeked)
-    const timer = window.setTimeout(done, timeoutMs)
-    try {
-      video.currentTime = time
-    } catch {
-      done()
-    }
-  })
-}
-
-/** Wait until the browser has presented at least one decoded frame. */
-function waitForPaintedFrame(video: HTMLVideoElement, timeoutMs = 500): Promise<void> {
-  return new Promise((resolve) => {
-    let settled = false
-    const done = () => {
-      if (settled) return
-      settled = true
-      window.clearTimeout(timer)
-      resolve()
-    }
-    const timer = window.setTimeout(done, timeoutMs)
-    const anyVideo = video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (
-        cb: (now: number, meta: { mediaTime: number }) => void,
-      ) => number
-    }
-    if (typeof anyVideo.requestVideoFrameCallback === "function") {
-      anyVideo.requestVideoFrameCallback(() => done())
-      return
-    }
-    // Fallback: two rAFs + a short wall-clock gap so the decoder can paint.
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        window.setTimeout(done, 120)
-      })
-    })
-  })
+/** Same-origin poster API — FFmpeg still, cached per storage URI. */
+function assetVideoPosterUrl(uri: string): string {
+  return `/api/v1/media/poster?uri=${encodeURIComponent(uri)}`
 }
 
 /**
- * Sample mean luma of the current video frame (0–255).
- * Returns null when canvas is tainted / unavailable (cross-origin CDN, etc.).
- */
-function sampleFrameLuma(video: HTMLVideoElement): number | null {
-  const w = video.videoWidth
-  const h = video.videoHeight
-  if (!(w > 0 && h > 0)) return null
-  try {
-    const canvas = document.createElement("canvas")
-    // Tiny sample is enough for "is this pure black?"
-    canvas.width = 24
-    canvas.height = 24
-    const ctx = canvas.getContext("2d", { willReadFrequently: true })
-    if (!ctx) return null
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    let sum = 0
-    const pixels = data.length / 4
-    for (let i = 0; i < data.length; i += 4) {
-      // Rec. 601 luma
-      sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
-    }
-    return sum / pixels
-  } catch {
-    return null
-  }
-}
-
-/**
- * Asset grid video cover: land on a non-black frame, force a real decode,
- * snapshot a poster so idle cards never depend on paused <video> paint,
- * then hover-play from the card surface.
+ * Asset grid video cover.
+ *
+ * Idle: server JPEG poster (avoids black lead-in frames and cross-origin CDN
+ * canvas taint). Hover: mount a muted looping <video> over the poster.
+ * Never opacity-hide a video while awaiting a client-side seek/play pipeline —
+ * that left every card pure black when play() stalled on many concurrent loads.
  */
 function AssetVideoCover({
   src,
+  uri,
   active,
   onFailed,
 }: {
   src: string
-  /** When true, play muted loop; when false, show poster / parked cover. */
+  uri: string
+  /** When true, play muted loop over the poster. */
   active: boolean
   onFailed: () => void
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const onFailedRef = useRef(onFailed)
-  const coverTimeRef = useRef(ASSET_VIDEO_COVER_T)
-  const revealTokenRef = useRef(0)
-  const revealStartedForTokenRef = useRef(-1)
-  const posterUrlRef = useRef<string | null>(null)
-  const [ready, setReady] = useState(false)
-  const [posterUrl, setPosterUrl] = useState<string | null>(null)
-  onFailedRef.current = onFailed
+  const [posterReady, setPosterReady] = useState(false)
+  const [posterFailed, setPosterFailed] = useState(false)
+  const [videoReady, setVideoReady] = useState(false)
 
-  const revokePoster = () => {
-    if (posterUrlRef.current?.startsWith("blob:")) {
-      URL.revokeObjectURL(posterUrlRef.current)
-    }
-    posterUrlRef.current = null
-  }
+  const posterSrc = uri ? assetVideoPosterUrl(uri) : ""
 
-  const capturePoster = (video: HTMLVideoElement): string | null => {
-    const w = video.videoWidth
-    const h = video.videoHeight
-    if (!(w > 0 && h > 0)) return null
-    try {
-      const canvas = document.createElement("canvas")
-      // Cap poster resolution for grid thumbs — keeps memory in check.
-      const maxEdge = 480
-      const scale = Math.min(1, maxEdge / Math.max(w, h))
-      canvas.width = Math.max(1, Math.round(w * scale))
-      canvas.height = Math.max(1, Math.round(h * scale))
-      const ctx = canvas.getContext("2d")
-      if (!ctx) return null
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-      return canvas.toDataURL("image/jpeg", 0.82)
-    } catch {
-      return null
-    }
-  }
-
-  /**
-   * Decode a real painted frame:
-   * 1) try cover candidates off zero  2) short muted play + frame callback
-   * 3) skip pure-black samples when canvas is readable  4) freeze poster.
-   */
-  const revealCover = (video: HTMLVideoElement, token: number) => {
-    if (video.readyState < 1) return
-    if (token !== revealTokenRef.current) return
-    // metadata / loadeddata / canplay all fire — only reveal once per src.
-    if (revealStartedForTokenRef.current === token) return
-    revealStartedForTokenRef.current = token
-
-    let finished = false
-    const finish = (poster: string | null) => {
-      if (finished || token !== revealTokenRef.current) return
-      finished = true
-      try {
-        video.pause()
-      } catch {
-        /* ignore */
-      }
-      const target = coverTimeRef.current
-      if (Math.abs(video.currentTime - target) > 0.08) {
-        try {
-          video.currentTime = target
-        } catch {
-          /* ignore */
-        }
-      }
-      if (poster) {
-        revokePoster()
-        posterUrlRef.current = poster
-        setPosterUrl(poster)
-      }
-      setReady(true)
-    }
-
-    const run = async () => {
-      let bestPoster: string | null = null
-      try {
-        // Property mute (not only attribute) — required for autoplay policies.
-        video.muted = true
-        video.playsInline = true
-
-        const duration = Number.isFinite(video.duration) ? video.duration : 0
-        const candidates = coverCandidateTimes(duration)
-
-        for (const candidate of candidates) {
-          if (token !== revealTokenRef.current) return
-          coverTimeRef.current = candidate
-          await seekVideo(video, candidate)
-          if (token !== revealTokenRef.current) return
-
-          // Force decode even when a still seek paints black.
-          try {
-            await video.play()
-          } catch {
-            /* autoplay blocked — still try to sample paused frame */
-          }
-          if (token !== revealTokenRef.current) {
-            try {
-              video.pause()
-            } catch {
-              /* ignore */
-            }
-            return
-          }
-          await waitForPaintedFrame(video)
-          if (token !== revealTokenRef.current) {
-            try {
-              video.pause()
-            } catch {
-              /* ignore */
-            }
-            return
-          }
-
-          try {
-            video.pause()
-          } catch {
-            /* ignore */
-          }
-
-          const luma = sampleFrameLuma(video)
-          const poster = capturePoster(video)
-          if (poster) bestPoster = poster
-
-          // Luma unreadable (tainted / no size): accept first painted candidate.
-          // Luma readable: skip near-black lead-ins common in gen MP4s.
-          if (luma === null || luma >= 12) {
-            coverTimeRef.current = candidate
-            finish(bestPoster)
-            return
-          }
-        }
-
-        // All candidates black — still show the last capture / parked frame.
-        if (candidates.length > 0) {
-          coverTimeRef.current = candidates[candidates.length - 1]
-        }
-      } catch {
-        /* decode errors — show whatever we captured */
-      } finally {
-        finish(bestPoster)
-      }
-    }
-
-    void run()
-  }
-
-  useLayoutEffect(() => {
-    const token = ++revealTokenRef.current
-    setReady(false)
-    setPosterUrl(null)
-    revokePoster()
-    coverTimeRef.current = ASSET_VIDEO_COVER_T
-    const video = videoRef.current
-    if (!video) return
-    const cached = videoLoadPhaseFromElement(video)
-    if (cached === "error") {
-      onFailedRef.current()
-      return
-    }
-    if (video.readyState >= 1) {
-      revealCover(video, token)
-    }
-    return () => {
-      revealTokenRef.current += 1
-      try {
-        video.pause()
-      } catch {
-        /* unmount */
-      }
-      revokePoster()
-    }
-    // revealCover closes over latest token helpers; src is the real reset key.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src])
+  useEffect(() => {
+    setPosterReady(false)
+    setPosterFailed(!uri)
+    setVideoReady(false)
+  }, [uri, src])
 
   useEffect(() => {
     const video = videoRef.current
-    if (!video || !ready) return
+    if (!video) return
     if (active) {
       video.muted = true
       void video.play().catch(() => {
-        /* keep poster */
+        /* keep poster underneath */
       })
       return
     }
     video.pause()
-    const target = coverTimeRef.current
-    if (Math.abs(video.currentTime - target) > 0.08) {
-      try {
-        video.currentTime = target
-      } catch {
-        /* ignore */
-      }
-    }
-  }, [active, ready, src])
+  }, [active, src])
 
-  const cleanSrc = stripMediaFragment(src)
-  // Media fragment hints progressive demuxers to start away from t=0 before JS runs.
-  const videoSrc = `${cleanSrc}#t=${ASSET_VIDEO_COVER_T}`
+  // Both poster and video failed → parent placeholder.
+  useEffect(() => {
+    if (posterFailed && !active) {
+      // Wait until hover tries the real video before declaring total failure,
+      // unless there is no playable src either.
+      if (!src) onFailed()
+    }
+  }, [posterFailed, active, src, onFailed])
+
+  const showVideo = active || posterFailed
+  const showPoster = Boolean(posterSrc) && !posterFailed
+  const overlayVisible =
+    (showPoster && !posterReady && !active) ||
+    (posterFailed && showVideo && !videoReady)
 
   return (
     <div className="media-load-frame absolute inset-0">
-      <MediaLoadOverlay visible={!ready} label="视频加载中" />
-      {/* Poster image is the idle surface — paused <video> paint is unreliable. */}
-      {posterUrl && !active && (
+      <MediaLoadOverlay visible={overlayVisible} label="视频加载中" />
+      {showPoster && (
         <img
-          src={posterUrl}
+          src={posterSrc}
           alt=""
           draggable={false}
           className="media-load-media absolute inset-0 size-full object-cover"
-          data-ready={ready ? "true" : "false"}
+          data-ready={posterReady ? "true" : "false"}
+          onLoad={() => setPosterReady(true)}
+          onError={() => {
+            setPosterFailed(true)
+            setPosterReady(false)
+          }}
         />
       )}
-      <video
-        ref={videoRef}
-        src={videoSrc}
-        className="media-load-media absolute inset-0 size-full object-cover"
-        // Hide under the poster until hover; when no poster, this is the cover.
-        data-ready={ready && (active || !posterUrl) ? "true" : "false"}
-        muted
-        loop
-        playsInline
-        preload="auto"
-        onLoadedMetadata={(event) =>
-          revealCover(event.currentTarget, revealTokenRef.current)
-        }
-        onLoadedData={(event) =>
-          revealCover(event.currentTarget, revealTokenRef.current)
-        }
-        onCanPlay={(event) =>
-          revealCover(event.currentTarget, revealTokenRef.current)
-        }
-        onError={() => onFailedRef.current()}
-      />
+      {showVideo && (
+        <video
+          ref={videoRef}
+          src={src}
+          className="media-load-media absolute inset-0 size-full object-cover"
+          data-ready={videoReady ? "true" : "false"}
+          muted
+          loop
+          playsInline
+          preload={active ? "auto" : "metadata"}
+          autoPlay={active}
+          onLoadedData={(event) => {
+            setVideoReady(true)
+            if (active) {
+              event.currentTarget.muted = true
+              void event.currentTarget.play().catch(() => {})
+            }
+          }}
+          onCanPlay={() => setVideoReady(true)}
+          onError={() => {
+            if (posterFailed) onFailed()
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -871,6 +608,7 @@ function AssetCard({
         ) : isVideo ? (
           <AssetVideoCover
             src={a.url}
+            uri={a.uri}
             active={hoverPlay}
             onFailed={() => setMediaFailed(true)}
           />

@@ -17,6 +17,7 @@ from boombuble.api.auth import UserOut, current_user
 from boombuble.api.authorization import ensure_uri_access, get_authorized_job
 from boombuble.api.deps import session_dep
 from boombuble.config import get_settings
+from boombuble.media.posters import ensure_video_poster
 from boombuble.media.uri_resolver import public_url
 from boombuble.orchestrator.service import OrchestratorService
 from boombuble.storage import get_storage
@@ -248,3 +249,47 @@ async def get_media_by_uri(
         raise HTTPException(status_code=400, detail="uri required")
     await ensure_uri_access(session, raw, user)
     return await _serve_uri(raw, as_download=download, download_name=filename)
+
+
+@router.get(
+    "/media/poster",
+    summary="视频封面帧",
+    description=(
+        "从视频中抽取一帧 JPEG 用作资产列表封面。"
+        "结果按 URI 缓存到本地 storage；避免浏览器在跨域 CDN 上抓帧失败。"
+    ),
+    response_class=Response,
+    responses={
+        200: {
+            "description": "JPEG 封面",
+            "content": {"image/jpeg": {}},
+        },
+        400: {"description": "URI 为空"},
+        404: {"description": "视频不存在或无法抽帧"},
+    },
+)
+async def get_media_poster(
+    uri: Annotated[str, Query(description="file:// / s3:// URI or storage-relative key")],
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> Response:
+    """Return a cached JPEG still for a video URI (asset-grid covers)."""
+    raw = unquote(uri or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="uri required")
+    await ensure_uri_access(session, raw, user)
+    try:
+        path = await ensure_video_poster(raw)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=404, detail=f"poster unavailable: {exc}"
+        ) from exc
+    return FileResponse(
+        path,
+        media_type="image/jpeg",
+        filename=f"{path.stem}.jpg",
+        content_disposition_type="inline",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
