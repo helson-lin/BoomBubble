@@ -310,7 +310,7 @@ export function SkillsPanel({
             uploaded.urls?.some((url) => url === item.url),
         )
       if (!matched?.id) {
-        throw new Error("封面已上传，但未找到资产 ID，请刷新后从资产库选择")
+        throw new Error("封面已上传，但未找到资产 ID，请重试上传")
       }
       setCoverAssetId(String(matched.id))
       setEditorNotice("封面已上传，请保存草稿。")
@@ -325,7 +325,7 @@ export function SkillsPanel({
   async function handleSaveDraft(): Promise<boolean> {
     if (!editor || !draft) return false
     if (!coverAssetId) {
-      setEditorError("请先上传或选择封面图（必填）")
+      setEditorError("请先上传封面图（必填）")
       return false
     }
     setEditorBusy(true)
@@ -706,7 +706,7 @@ export function SkillsPanel({
                         ) : (
                           <Upload className="size-3.5" />
                         )}
-                        上传封面
+                        {coverAssetId ? "重新上传" : "上传封面"}
                       </Button>
                       {coverAssetId && (
                         <Button
@@ -723,48 +723,9 @@ export function SkillsPanel({
                         </Button>
                       )}
                     </div>
-                    {imageAssets.length > 0 && (
-                      <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">
-                          或从资产库选择
-                        </p>
-                        <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
-                          {imageAssets.slice(0, 24).map((asset) => {
-                            const id = String(asset.id)
-                            const selected = coverAssetId === id
-                            return (
-                              <button
-                                key={id}
-                                type="button"
-                                title={asset.name}
-                                onClick={() => setCoverAssetId(id)}
-                                className={cn(
-                                  "size-12 overflow-hidden rounded border transition",
-                                  selected
-                                    ? "border-primary ring-1 ring-primary/50"
-                                    : "border-white/10 hover:border-white/25",
-                                )}
-                              >
-                                {asset.url ? (
-                                  <img
-                                    src={asset.url}
-                                    alt=""
-                                    className="size-full object-cover"
-                                  />
-                                ) : (
-                                  <span className="flex size-full items-center justify-center text-[9px] text-muted-foreground">
-                                    img
-                                  </span>
-                                )}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    )}
                     {!coverAssetId && (
                       <p className="text-[11px] text-destructive">
-                        未设置封面时无法保存校验与发布。
+                        请上传封面图后再保存校验与发布。
                       </p>
                     )}
                   </div>

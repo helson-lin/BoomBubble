@@ -23,14 +23,20 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
     .getByRole("textbox")
   await instructions.fill("先锁定主体，再出三镜短片；禁用文字水印。")
 
-  // Cover is required: pick seeded library image (or upload).
+  // Cover is required: upload an image (library pick is not offered).
   await expect(page.getByRole("heading", { name: /封面图/ })).toBeVisible()
-  await page.getByText("或从资产库选择").waitFor({ state: "visible" })
-  await page
-    .locator('button[title="e2e-skill-cover.png"]')
-    .or(page.locator("section").filter({ hasText: "封面图" }).locator("button").filter({ has: page.locator("img") }).first())
-    .first()
-    .click()
+  const coverSection = page.locator("section").filter({ hasText: "封面图" })
+  await coverSection.locator('input[type="file"]').setInputFiles({
+    name: "e2e-skill-cover.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO5W2XQAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  })
+  await expect(coverSection.getByRole("button", { name: "重新上传" })).toBeVisible({
+    timeout: 8_000,
+  })
 
   await page.getByRole("button", { name: "校验预览" }).click()
   await expect(page.getByText("校验通过", { exact: false })).toBeVisible()
