@@ -76,15 +76,89 @@ describe("buildAgentHistoryMessages", () => {
     expect(history.map((item) => item.role)).toEqual([
       "user",
       "trace",
-      "trace",
       "assistant",
       "user",
     ]);
-    expect(history[1]).toMatchObject({ status: "running" });
-    expect(history[2]).toMatchObject({
+    expect(history[1]).toMatchObject({
       status: "failed",
       text: "供应商失败",
     });
+  });
+
+  it("closes an unmatched tool call once its run is terminal", () => {
+    const messages: AgentSessionMessage[] = [
+      {
+        id: "user-1",
+        role: "user",
+        content: "连接节点",
+        sequence: 0,
+        status: "completed",
+        created_at: "2026-08-09T00:00:00Z",
+        completed_at: null,
+      },
+    ];
+    const runs = [
+      {
+        id: "run-1",
+        trigger_message_id: "user-1",
+        execution_mode: "execute",
+        status: "completed",
+        started_at: "2026-08-09T00:00:01Z",
+        media_task_count: 0,
+        media_output_count: 0,
+        media_cost_unknown: false,
+        llm_cost_unknown: false,
+        unknown_cost_sources: [],
+        events: [
+          {
+            sequence: 0,
+            event_type: "tool.call",
+            tool_name: "canvas_connect",
+            input: {},
+            output: {},
+            created_at: "2026-08-09T00:00:01Z",
+          },
+        ],
+      },
+    ] satisfies AgentRunHistory[];
+
+    const history = buildAgentHistoryMessages(messages, runs);
+
+    expect(history[1]).toMatchObject({
+      role: "trace",
+      status: "skipped",
+      text: "本轮已结束，未收到该调用的结果记录",
+    });
+  });
+
+  it("keeps an unmatched tool call running while its run is active", () => {
+    const runs = [
+      {
+        id: "run-1",
+        execution_mode: "execute",
+        status: "waiting_task",
+        started_at: "2026-08-09T00:00:01Z",
+        media_task_count: 1,
+        media_output_count: 0,
+        media_cost_unknown: true,
+        llm_cost_unknown: false,
+        unknown_cost_sources: [],
+        events: [
+          {
+            sequence: 0,
+            event_type: "tool.call",
+            tool_name: "canvas_run_node",
+            input: {},
+            output: {},
+            created_at: "2026-08-09T00:00:01Z",
+          },
+        ],
+      },
+    ] satisfies AgentRunHistory[];
+
+    const history = buildAgentHistoryMessages([], runs);
+
+    expect(history[0]).toMatchObject({ role: "trace", status: "running" });
   });
 });
 

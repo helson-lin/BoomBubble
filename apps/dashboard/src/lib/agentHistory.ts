@@ -97,6 +97,69 @@ function eventMessage(run: AgentRunHistory, event: AgentEventSummary) {
   };
 }
 
+const ACTIVE_RUN_STATUSES = new Set(["running", "waiting_task", "resume_pending"]);
+
+/**
+ * Persisted Agent events do not expose their live stream call id. Pair each
+ * result with the oldest unmatched call to the same tool so history restores
+ * the single status row users saw while the turn was streaming.
+ */
+function buildRunEventMessages(run: AgentRunHistory): AgentHistoryMessage[] {
+  const result: AgentHistoryMessage[] = [];
+  const pendingCalls = new Map<
+    string,
+    Array<{ index: number; event: AgentEventSummary }>
+  >();
+
+  for (const event of [...run.events].sort(
+    (left, right) => left.sequence - right.sequence,
+  )) {
+    const message = eventMessage(run, event);
+    if (event.event_type === "tool.call") {
+      const toolName = event.tool_name || "";
+      const calls = pendingCalls.get(toolName) || [];
+      calls.push({ index: result.length, event });
+      pendingCalls.set(toolName, calls);
+      result.push(message);
+      continue;
+    }
+    if (event.event_type === "tool.result") {
+      const toolName = event.tool_name || "";
+      const call = pendingCalls.get(toolName)?.shift();
+      if (call) {
+        const callMessage = result[call.index];
+        result[call.index] = {
+          ...message,
+          id: callMessage.role === "trace" ? callMessage.id : message.id,
+          details: JSON.stringify(
+            { input: call.event.input, output: event.output },
+            null,
+            2,
+          ),
+        };
+        continue;
+      }
+    }
+    result.push(message);
+  }
+
+  if (!ACTIVE_RUN_STATUSES.has(run.status)) {
+    for (const calls of pendingCalls.values()) {
+      for (const call of calls) {
+        const message = result[call.index];
+        if (message?.role !== "trace" || message.status !== "running") continue;
+        result[call.index] = {
+          ...message,
+          status: "skipped",
+          text: "本轮已结束，未收到该调用的结果记录",
+        };
+      }
+    }
+  }
+
+  return result;
+}
+
 /** Place persisted tool events inside the turn that produced them. */
 export function buildAgentHistoryMessages(
   messages: AgentSessionMessage[],
@@ -107,9 +170,7 @@ export function buildAgentHistoryMessages(
   const orphans: AgentHistoryMessage[] = [];
 
   for (const run of runs) {
-    const events = [...run.events]
-      .sort((left, right) => left.sequence - right.sequence)
-      .map((event) => eventMessage(run, event));
+    const events = buildRunEventMessages(run);
     if (run.trigger_message_id) afterTrigger.set(run.trigger_message_id, events);
     else if (run.assistant_message_id)
       beforeAssistant.set(run.assistant_message_id, events);
