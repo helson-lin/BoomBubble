@@ -347,9 +347,6 @@ export function MediaLightbox({
               下载
             </button>
           ) : null}
-          <span className="hidden text-[11px] text-white/40 sm:inline">
-            Esc 或点击空白关闭
-          </span>
           <button
             type="button"
             className="flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
