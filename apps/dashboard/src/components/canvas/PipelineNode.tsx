@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 
 import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
+import { MediaImage, MediaLoadFallback } from "@/components/ui/media-player"
 import { cn } from "@/lib/utils"
 import type { TaskStatus } from "@/lib/api"
 import { isMediaNode, nodeSize } from "@/lib/pipeline"
@@ -63,6 +64,7 @@ function VideoPreview({ src }: { src: string }) {
   const ref = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   function toggle(e: React.SyntheticEvent) {
     e.stopPropagation()
@@ -105,13 +107,19 @@ function VideoPreview({ src }: { src: string }) {
         muted
         loop
         playsInline
-        preload="metadata"
+        preload="auto"
         draggable={false}
+        onError={() => setFailed(true)}
         onLoadedData={() => setReady(true)}
+        onCanPlay={() => setReady(true)}
+        onLoadedMetadata={(e) => {
+          if (e.currentTarget.readyState >= 2) setReady(true)
+        }}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
       />
+      {failed && <MediaLoadFallback kind="video" label="视频预览不可用" />}
       {/* Dim + play affordance when paused */}
       <div
         className={cn(
@@ -156,11 +164,13 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
   if (urls.length === 1) {
     return (
       <div className="media-void relative min-h-0 flex-1">
-        <img
+        <MediaImage
           src={urls[0]}
           alt=""
-          className="pointer-events-none absolute inset-0 size-full object-cover"
-          draggable={false}
+          fit="cover"
+          loading="eager"
+          className="pointer-events-none absolute inset-0 size-full"
+          mediaClassName="pointer-events-none"
         />
       </div>
     )
@@ -175,11 +185,13 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
     >
       {urls.map((u) => (
         <div key={u} className="media-void relative min-h-0 overflow-hidden">
-          <img
+          <MediaImage
             src={u}
             alt=""
-            className="pointer-events-none absolute inset-0 size-full object-cover"
-            draggable={false}
+            fit="cover"
+            loading="eager"
+            className="pointer-events-none absolute inset-0 size-full"
+            mediaClassName="pointer-events-none"
           />
         </div>
       ))}

@@ -23,6 +23,7 @@ import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { InlineTitle } from "@/components/ui/inline-title"
 import {
   MediaImage,
+  MediaLoadFallback,
   MediaLoadOverlay,
   videoLoadPhaseFromElement,
 } from "@/components/ui/media-player"
@@ -129,29 +130,33 @@ function NodeVideoPreview({
   onDuration: (duration: number) => void
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const [ready, setReady] = useState(false)
+  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading")
 
   useLayoutEffect(() => {
     const cached = videoLoadPhaseFromElement(videoRef.current)
-    setReady(cached === "ready")
+    setPhase(cached ?? "loading")
   }, [src])
 
   return (
     <div className="media-load-frame size-full">
-      <MediaLoadOverlay visible={!ready} label="视频加载中" />
+      <MediaLoadOverlay visible={phase === "loading"} label="视频加载中" />
+      {phase === "error" && (
+        <MediaLoadFallback kind="video" label="视频预览不可用" />
+      )}
       <video
         ref={videoRef}
         src={src}
         className="media-load-media size-full object-contain"
-        data-ready={ready ? "true" : "false"}
+        data-ready={phase === "ready" ? "true" : "false"}
         muted
         loop
         playsInline
-        preload="metadata"
-        onLoadedData={() => setReady(true)}
-        onCanPlay={() => setReady(true)}
+        preload="auto"
+        onLoadedData={() => setPhase("ready")}
+        onCanPlay={() => setPhase("ready")}
+        onError={() => setPhase("error")}
         onLoadedMetadata={(event) => {
-          if (event.currentTarget.readyState >= 2) setReady(true)
+          if (event.currentTarget.readyState >= 2) setPhase("ready")
           onDuration(event.currentTarget.duration)
         }}
       />
@@ -679,6 +684,7 @@ export function FreeNodeCard({
                   src={node.previewUrl}
                   alt=""
                   fit="cover"
+                  loading="eager"
                   className="size-full"
                   mediaClassName="transition duration-500 group-hover:scale-[1.03]"
                 />

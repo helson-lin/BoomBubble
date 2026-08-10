@@ -12,7 +12,7 @@ import {
   type VideoHTMLAttributes,
 } from "react";
 import { createPortal } from "react-dom";
-import { Download, Film, Loader2, X } from "lucide-react";
+import { Download, Film, ImageOff, Loader2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -205,6 +205,26 @@ export function MediaLoadOverlay({
   );
 }
 
+/** A visible terminal state for media that cannot be decoded or fetched. */
+export function MediaLoadFallback({
+  kind = "image",
+  label,
+}: {
+  kind?: "image" | "video";
+  label?: string;
+}) {
+  return (
+    <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-1.5 bg-[var(--media-void)] px-2 text-center text-muted-foreground">
+      {kind === "video" ? (
+        <Film className="size-5 opacity-55" aria-hidden />
+      ) : (
+        <ImageOff className="size-5 opacity-55" aria-hidden />
+      )}
+      <span className="text-[10px]">{label || "预览不可用"}</span>
+    </div>
+  );
+}
+
 export type MediaPlayerProps = {
   src?: string | null;
   /** Fixed frame — prevents the native video "tiny then jump" resize. */
@@ -277,6 +297,7 @@ export function MediaImage({
         visible={phase === "loading"}
         label="图片加载中"
       />
+      {phase === "error" && <MediaLoadFallback label="图片预览不可用" />}
       <img
         ref={imgRef}
         src={src}
@@ -408,6 +429,9 @@ export const MediaPlayer = forwardRef<MediaPlayerHandle, MediaPlayerProps>(
               visible={phase === "loading"}
               label="视频加载中"
             />
+            {phase === "error" && (
+              <MediaLoadFallback kind="video" label="视频预览不可用" />
+            )}
             <video
               ref={videoRef}
               src={src}

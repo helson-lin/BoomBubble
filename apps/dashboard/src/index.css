@@ -1197,7 +1197,10 @@ body {
 }
 
 .media-load-media[data-ready="false"] {
-  opacity: 0;
+  /* Keep the media paintable while the overlay is up. Browsers can finish a
+     cached decode without dispatching the event that updates data-ready; a
+     fully transparent element turns that harmless race into a black preview. */
+  opacity: 1;
   filter: blur(6px) saturate(0.85);
 }
 
@@ -1220,7 +1223,7 @@ body {
   }
   .media-load-media[data-ready="false"] {
     filter: none;
-    opacity: 0.2;
+    opacity: 1;
   }
 }
 

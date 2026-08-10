@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   MediaLightbox,
+  MediaLoadFallback,
   MediaPlayer,
   imageLoadPhaseFromElement,
   mediaDownloadFilename,
@@ -82,6 +83,20 @@ describe("MediaPlayer", () => {
     );
     // SSR path does not attach refs; presence of the component is enough here.
     expect(ref.current).toBeNull();
+  });
+
+  it("renders a visible fallback instead of a transparent media surface", () => {
+    const imageHtml = renderToStaticMarkup(
+      <MediaLoadFallback label="图片预览不可用" />,
+    );
+    const videoHtml = renderToStaticMarkup(
+      <MediaLoadFallback kind="video" label="视频预览不可用" />,
+    );
+
+    expect(imageHtml).toContain("图片预览不可用");
+    expect(videoHtml).toContain("视频预览不可用");
+    expect(imageHtml).toContain("absolute inset-0");
+    expect(videoHtml).toContain("absolute inset-0");
   });
 });
 
