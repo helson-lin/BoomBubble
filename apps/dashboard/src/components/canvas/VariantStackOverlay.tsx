@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef } from "react"
-import { Download, Layers3, Minimize2 } from "lucide-react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { Download, Layers3, Loader2, Minimize2 } from "lucide-react"
 
 import {
   FREE_NODE_H,
@@ -8,6 +8,11 @@ import {
   type FreeNodeVariant,
 } from "@/lib/freeCanvas"
 import { mediaUriUrl } from "@/lib/api"
+import {
+  downloadMediaFile,
+  mediaDownloadFilename,
+  safeDownloadBasename,
+} from "@/components/ui/media-player"
 import { cn } from "@/lib/utils"
 
 function variantUrl(variant: FreeNodeVariant): string | null {
@@ -22,9 +27,43 @@ function downloadName(
   index: number,
   kind: string | null | undefined,
 ) {
-  const safeTitle = node.title.replace(/[\\/:*?"<>|]/g, "-").trim() || "result"
-  const extension = kind === "video" ? "mp4" : "png"
-  return `${safeTitle}-${index + 1}.${extension}`
+  const mediaKind = kind === "video" ? "video" : "image"
+  return mediaDownloadFilename(mediaKind, {
+    title: `${safeDownloadBasename(node.title || "result")}-${index + 1}`,
+  })
+}
+
+function VariantDownloadButton({
+  url,
+  filename,
+  label,
+}: {
+  url: string
+  filename: string
+  label: string
+}) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={busy}
+      className="flex h-7 items-center gap-1 rounded-md border border-white/20 bg-[oklch(0.18_0.014_280/0.94)] px-2 text-[9px] font-medium text-white transition duration-200 hover:border-white/35 hover:bg-[oklch(0.22_0.014_280/0.96)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55 disabled:opacity-60"
+      onClick={() => {
+        if (busy) return
+        setBusy(true)
+        void downloadMediaFile(url, filename).finally(() => setBusy(false))
+      }}
+    >
+      {busy ? (
+        <Loader2 className="size-3 animate-spin" strokeWidth={1.8} />
+      ) : (
+        <Download className="size-3" strokeWidth={1.8} />
+      )}
+      下载
+    </button>
+  )
 }
 
 /**
@@ -124,22 +163,16 @@ export function VariantStackOverlay({
       `}</style>
 
       <div className="relative z-10 ml-auto flex w-fit items-center gap-1">
-        {open && (
-          <a
-            href={selectedVariant.url}
-            download={downloadName(
+        {open && selectedVariant.url && (
+          <VariantDownloadButton
+            url={selectedVariant.url}
+            filename={downloadName(
               node,
               variants.indexOf(selectedVariant),
               selectedVariant.variant.previewKind || node.previewKind,
             )}
-            target="_blank"
-            rel="noreferrer"
-            aria-label="下载当前主结果"
-            className="flex h-7 items-center gap-1 rounded-md border border-white/20 bg-[oklch(0.18_0.014_280/0.94)] px-2 text-[9px] font-medium text-white transition duration-200 hover:border-white/35 hover:bg-[oklch(0.22_0.014_280/0.96)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-          >
-            <Download className="size-3" strokeWidth={1.8} />
-            下载
-          </a>
+            label="下载当前主结果"
+          />
         )}
         <button
           type="button"
@@ -208,17 +241,13 @@ export function VariantStackOverlay({
                   候选 {originalIndex + 1}
                 </span>
                 <div className="absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition duration-150 group-hover/item:opacity-100 group-focus-within/item:opacity-100">
-                  <a
-                    href={url}
-                    download={downloadName(node, originalIndex, kind)}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label={`下载候选结果 ${originalIndex + 1}`}
-                    className="flex h-7 items-center gap-1 rounded-md border border-white/15 bg-black/70 px-2 text-[9px] font-medium text-white transition hover:border-white/30 hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-                  >
-                    <Download className="size-3" strokeWidth={1.8} />
-                    下载
-                  </a>
+                  {url && (
+                    <VariantDownloadButton
+                      url={url}
+                      filename={downloadName(node, originalIndex, kind)}
+                      label={`下载候选结果 ${originalIndex + 1}`}
+                    />
+                  )}
                   <button
                     type="button"
                     className="h-7 rounded-md border border-white/15 bg-black/70 px-2 text-[9px] font-medium text-white transition hover:border-primary/45 hover:bg-primary hover:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"

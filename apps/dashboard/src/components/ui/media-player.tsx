@@ -1,15 +1,93 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
+  type MouseEvent,
   type ReactNode,
   type VideoHTMLAttributes,
 } from "react";
 import { createPortal } from "react-dom";
-import { Film, X } from "lucide-react";
+import { Download, Film, Loader2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+
+/** Strip path-unsafe characters for a local download filename. */
+export function safeDownloadBasename(value: string | undefined | null): string {
+  const cleaned = String(value || "")
+    .replace(/[\\/:*?"<>|]+/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || "media";
+}
+
+/**
+ * Guess a download filename from kind + optional title/url.
+ * Prefer an explicit title, then the URL path basename, then a kind default.
+ */
+export function mediaDownloadFilename(
+  kind: "video" | "image",
+  opts?: { title?: string | null; url?: string | null },
+): string {
+  const defaultExt = kind === "video" ? "mp4" : "png";
+  const fromTitle = String(opts?.title || "").trim();
+  if (fromTitle) {
+    const hasExt = /\.[a-z0-9]{2,5}$/i.test(fromTitle);
+    return safeDownloadBasename(hasExt ? fromTitle : `${fromTitle}.${defaultExt}`);
+  }
+  const raw = String(opts?.url || "").split("?")[0] || "";
+  const base = raw.split("/").pop() || "";
+  if (base && /\.[a-z0-9]{2,5}$/i.test(base) && !base.includes("%")) {
+    return safeDownloadBasename(decodeURIComponent(base));
+  }
+  return kind === "video" ? "video.mp4" : "image.png";
+}
+
+/**
+ * Download image/video through the same-origin API with cookies.
+ * Falls back to opening the URL when fetch is blocked.
+ */
+export async function downloadMediaFile(
+  url: string,
+  filename: string,
+): Promise<void> {
+  if (!url) throw new Error("empty media url");
+  try {
+    const response = await fetch(url, {
+      credentials: "include",
+      mode: "cors",
+    });
+    if (!response.ok) {
+      throw new Error(`download failed: HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      anchor.rel = "noopener";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } finally {
+      // Delay revoke so the browser can start the download stream.
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+    }
+  } catch {
+    // Last resort: navigate/open so the user can still save via the browser.
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+}
 
 export type MediaPlayerHandle = {
   video: HTMLVideoElement | null;
@@ -177,21 +255,30 @@ export type MediaLightboxProps = {
   kind: "video" | "image";
   title?: string;
   onClose: () => void;
-  /** Optional toolbar trailing actions (download, open project, …). */
+  /** Show the built-in download control. Default true. */
+  showDownload?: boolean;
+  /** Override the download filename; otherwise derived from title/url/kind. */
+  downloadFilename?: string;
+  /** Optional toolbar trailing actions (open project, …). Rendered before download. */
   actions?: ReactNode;
 };
 
 /**
  * Full-screen media preview. Video always sits in a stable 16:9 stage so it
- * never pops from a tiny native size to full resolution.
+ * never pops from a tiny native size to full resolution. Image and video both
+ * expose a download action by default.
  */
 export function MediaLightbox({
   url,
   kind,
   title,
   onClose,
+  showDownload = true,
+  downloadFilename,
   actions,
 }: MediaLightboxProps) {
+  const [downloading, setDownloading] = useState(false);
+
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -208,6 +295,23 @@ export function MediaLightbox({
       window.removeEventListener("keydown", onKey, true);
     };
   }, [onClose]);
+
+  const handleDownload = useCallback(
+    async (event: MouseEvent) => {
+      event.stopPropagation();
+      if (!url || downloading) return;
+      setDownloading(true);
+      try {
+        await downloadMediaFile(
+          url,
+          downloadFilename || mediaDownloadFilename(kind, { title, url }),
+        );
+      } finally {
+        setDownloading(false);
+      }
+    },
+    [url, downloading, downloadFilename, kind, title],
+  );
 
   const node = (
     <div
@@ -226,6 +330,23 @@ export function MediaLightbox({
         <p className="min-w-0 truncate text-sm text-white/90">{title}</p>
         <div className="flex shrink-0 items-center gap-2">
           {actions}
+          {showDownload && url ? (
+            <button
+              type="button"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/20 disabled:opacity-50"
+              onClick={(event) => void handleDownload(event)}
+              disabled={downloading}
+              aria-label={kind === "video" ? "下载视频" : "下载图片"}
+              title={kind === "video" ? "下载视频" : "下载图片"}
+            >
+              {downloading ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+              ) : (
+                <Download className="size-3.5" aria-hidden />
+              )}
+              下载
+            </button>
+          ) : null}
           <span className="hidden text-[11px] text-white/40 sm:inline">
             Esc 或点击空白关闭
           </span>

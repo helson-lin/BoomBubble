@@ -2,7 +2,12 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { MediaPlayer, type MediaPlayerHandle } from "./media-player";
+import {
+  MediaLightbox,
+  MediaPlayer,
+  mediaDownloadFilename,
+  type MediaPlayerHandle,
+} from "./media-player";
 
 describe("MediaPlayer", () => {
   it("renders a fixed aspect frame so native video cannot jump size", () => {
@@ -28,5 +33,52 @@ describe("MediaPlayer", () => {
     );
     // SSR path does not attach refs; presence of the component is enough here.
     expect(ref.current).toBeNull();
+  });
+});
+
+describe("MediaLightbox download", () => {
+  it("derives image and video filenames from title", () => {
+    expect(
+      mediaDownloadFilename("image", { title: "角色设定", url: "/x" }),
+    ).toBe("角色设定.png");
+    expect(
+      mediaDownloadFilename("video", { title: "成片预览.mp4", url: "/x" }),
+    ).toBe("成片预览.mp4");
+  });
+
+  it("renders a download control for image and video previews", () => {
+    const imageHtml = renderToStaticMarkup(
+      <MediaLightbox
+        url="/api/v1/media/demo.png"
+        kind="image"
+        title="产品图"
+        onClose={() => {}}
+      />,
+    );
+    expect(imageHtml).toContain("下载图片");
+    expect(imageHtml).toContain("下载");
+
+    const videoHtml = renderToStaticMarkup(
+      <MediaLightbox
+        url="/api/v1/media/demo.mp4"
+        kind="video"
+        title="成片"
+        onClose={() => {}}
+      />,
+    );
+    expect(videoHtml).toContain("下载视频");
+    expect(videoHtml).toContain("下载");
+  });
+
+  it("can hide the download control", () => {
+    const html = renderToStaticMarkup(
+      <MediaLightbox
+        url="/api/v1/media/demo.png"
+        kind="image"
+        showDownload={false}
+        onClose={() => {}}
+      />,
+    );
+    expect(html).not.toContain("下载图片");
   });
 });

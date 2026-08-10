@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
+  Download,
   ExternalLink,
   Film,
   FolderOpen,
@@ -18,6 +19,8 @@ import {
 import { Badge } from "@/components/ui/badge"
 import {
   MediaPlayer,
+  downloadMediaFile,
+  mediaDownloadFilename,
   type MediaPlayerHandle,
 } from "@/components/ui/media-player"
 import { type AssetItem } from "@/lib/api"
@@ -633,6 +636,7 @@ function AssetLightbox({
 }) {
   const isVideo = asset.kind === "video"
   const [mediaFailed, setMediaFailed] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const playerRef = useRef<MediaPlayerHandle>(null)
   const stageRef = useRef<HTMLDivElement>(null)
 
@@ -733,6 +737,31 @@ function AssetLightbox({
               <Trash2 className="size-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            title={isVideo ? "下载视频" : "下载图片"}
+            aria-label={isVideo ? "下载视频" : "下载图片"}
+            disabled={downloading || !asset.url}
+            onClick={() => {
+              if (!asset.url || downloading) return
+              setDownloading(true)
+              void downloadMediaFile(
+                asset.url,
+                mediaDownloadFilename(isVideo ? "video" : "image", {
+                  title: asset.name,
+                  url: asset.url,
+                }),
+              ).finally(() => setDownloading(false))
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/15 disabled:opacity-50"
+          >
+            {downloading ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Download className="size-3.5" />
+            )}
+            下载
+          </button>
           <a
             href={asset.url}
             target="_blank"
