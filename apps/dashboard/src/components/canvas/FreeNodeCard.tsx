@@ -386,8 +386,6 @@ export function FreeNodeCard({
     <div
       ref={cardRef}
       data-free-node={node.id}
-      data-selected={selected ? "true" : "false"}
-      data-run={runState}
       role="group"
       tabIndex={0}
       aria-label={
@@ -398,23 +396,18 @@ export function FreeNodeCard({
             : `${node.title}节点，按 Enter 打开配置`
       }
       className={cn(
-        "group/node glass-node absolute flex flex-col overflow-visible rounded-xl transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-        isMediaFrame && "glass-node-media aspect-[3/4]",
+        // Outer shell stays overflow-visible so connection ports can sit outside
+        // the plate. The border + media clip live on the inner plate below —
+        // otherwise full-bleed previews square off the rounded border.
+        "group/node absolute overflow-visible transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+        isMediaFrame && "aspect-[3/4]",
         !isMediaFrame && !isTask && !isTimeline && !isText && "aspect-[3/4]",
-        isTimeline && "min-h-0 rounded-md",
+        isTimeline && "min-h-0",
         isText && "min-h-0",
-        // Border color for run states is owned by .glass-node[data-run=*] so
-        // full-bleed media cannot paint over a half-covered 1px edge.
-        selected
-          ? "z-10 border border-primary/60"
-          : "border border-white/[0.14] hover:border-white/24",
-        marqueeSelected &&
-          !selected &&
-          "outline-2 outline-offset-2 outline-primary/70",
-        wireHighlight === "valid" &&
-          "z-20 border-emerald-400/70 ring-2 ring-emerald-400/45",
-        wireHighlight === "invalid" &&
-          "z-20 border-destructive/70 ring-2 ring-destructive/40",
+        selected && "z-10",
+        marqueeSelected && !selected && "z-10",
+        wireHighlight === "valid" && "z-20",
+        wireHighlight === "invalid" && "z-20",
       )}
       style={{
         left: node.x,
@@ -488,6 +481,30 @@ export function FreeNodeCard({
         </button>
       )}
 
+      {/*
+        Inner plate owns border + overflow clip. Media previews fill this box and
+        must be clipped to rounded corners so they never square-off the border.
+      */}
+      <div
+        data-selected={selected ? "true" : "false"}
+        data-run={runState}
+        className={cn(
+          "glass-node relative flex size-full min-h-0 flex-col overflow-hidden rounded-xl",
+          isMediaFrame && "glass-node-media",
+          isTimeline && "rounded-md",
+          // Border color for run states is owned by .glass-node[data-run=*]
+          selected
+            ? "border border-primary/60"
+            : "border border-white/[0.14] hover:border-white/24",
+          marqueeSelected &&
+            !selected &&
+            "outline-2 outline-offset-2 outline-primary/70",
+          wireHighlight === "valid" &&
+            "border-emerald-400/70 ring-2 ring-emerald-400/45",
+          wireHighlight === "invalid" &&
+            "border-destructive/70 ring-2 ring-destructive/40",
+        )}
+      >
       {/* Header — overlay on media frames; solid bar for text/timeline/task */}
       <div
         className={cn(
@@ -551,8 +568,8 @@ export function FreeNodeCard({
           isTimeline
             ? "px-2 pb-2 pt-0.5"
             : overlayChrome
-              ? // Inset so full-bleed media sits inside the ::after status ring
-                "m-[2px] min-h-0 overflow-hidden rounded-[10px] p-0"
+              ? // Full-bleed; plate overflow-hidden keeps corners under the border
+                "min-h-0 overflow-hidden p-0"
               : "px-1.5 pb-1.5 pt-0.5",
         )}
       >
@@ -823,6 +840,7 @@ export function FreeNodeCard({
           />
         </button>
       )}
+      </div>
     </div>
   )
 }

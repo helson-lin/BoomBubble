@@ -754,10 +754,14 @@ body {
    (FreeNodeCard) so both surfaces render the same glass language. */
 /* Media-first node: solid studio plate, no exterior shadow on the void canvas. */
 .glass-node {
+  position: relative;
   background: var(--node-surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: var(--shadow-node);
+  /* Clip media/chrome to the rounded border — do not leave overflow visible
+     on the bordered plate or full-bleed previews will square the corners. */
+  overflow: hidden;
 }
 
 .glass-node[data-selected="true"] {
