@@ -45,6 +45,7 @@ function resetState() {
   state.skills = []
   state.skillCounter = 0
   state.assets = []
+  ensureDefaultCoverAsset()
 }
 
 function defaultManifest(name = "未命名 Skill") {
@@ -86,7 +87,7 @@ function skillSummary(skill) {
     visibility: "private",
     current_version: skill.current_version,
     draft_revision: skill.draft_revision,
-    cover_asset_id: skill.cover_asset_id,
+    cover_asset_id: skill.cover_asset_id || null,
     reference_asset_count: (skill.draft_manifest.reference_asset_ids || []).length,
     created_at: skill.created_at,
     updated_at: skill.updated_at,
@@ -117,7 +118,7 @@ function createSkill(manifest, coverAssetId = null) {
     status: "draft",
     current_version: 0,
     draft_revision: 1,
-    cover_asset_id: coverAssetId,
+    cover_asset_id: coverAssetId || null,
     draft_manifest: draft,
     versions: [],
     deleted: false,
@@ -126,6 +127,24 @@ function createSkill(manifest, coverAssetId = null) {
   }
   state.skills.unshift(skill)
   return skill
+}
+
+function ensureDefaultCoverAsset() {
+  if (state.assets.some((item) => item.id === "30000000-0000-4000-8000-000000000001")) {
+    return state.assets.find((item) => item.id === "30000000-0000-4000-8000-000000000001")
+  }
+  const asset = {
+    id: "30000000-0000-4000-8000-000000000001",
+    uri: "file:///uploads/e2e-skill-cover.png",
+    url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    name: "e2e-skill-cover.png",
+    kind: "image",
+    size_bytes: 68,
+    created_at: now(),
+    source: "upload",
+  }
+  state.assets.unshift(asset)
+  return asset
 }
 
 function findSkill(skillId) {
@@ -144,6 +163,14 @@ function contentHash(manifest) {
 function validateSkill(skill) {
   const issues = []
   const manifest = skill.draft_manifest
+  if (!skill.cover_asset_id) {
+    issues.push({
+      level: "error",
+      code: "cover_required",
+      path: "cover_asset_id",
+      message: "必须设置一张封面图后才能校验通过并发布",
+    })
+  }
   if (!manifest.name || !String(manifest.name).trim()) {
     issues.push({
       level: "error",
@@ -449,11 +476,35 @@ const server = http.createServer(async (request, response) => {
       return json(response, 200, { projects: [], total: 0 })
     }
     if (request.method === "GET" && path === "/api/v1/assets") {
+      ensureDefaultCoverAsset()
       return json(response, 200, {
         assets: state.assets,
         total: state.assets.length,
         image_count: state.assets.filter((item) => item.kind === "image").length,
         video_count: state.assets.filter((item) => item.kind === "video").length,
+      })
+    }
+    if (request.method === "POST" && path === "/api/v1/uploads/images") {
+      const body = await readBuffer(request)
+      const timestamp = now()
+      const id = `30000000-0000-4000-8000-${String(state.assets.length + 1).padStart(12, "0")}`
+      const uri = `file:///uploads/e2e-cover-${state.assets.length + 1}.png`
+      const asset = {
+        id,
+        uri,
+        url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+Wn0YAAAAAElFTkSuQmCC",
+        name: /filename="([^"]+)"/i.exec(body.toString("latin1"))?.[1] || "cover.png",
+        kind: "image",
+        size_bytes: body.length,
+        created_at: timestamp,
+        source: "upload",
+      }
+      state.assets.unshift(asset)
+      return json(response, 200, {
+        uris: [uri],
+        urls: [asset.url],
+        count: 1,
+        storage: "local",
       })
     }
     // ---- Creative Skills (P2-E) ----
@@ -479,6 +530,7 @@ const server = http.createServer(async (request, response) => {
       const skill = createSkill(body.manifest, body.cover_asset_id ?? null)
       return json(response, 201, skillDetail(skill))
     }
+    // cover helper for e2e already handled via uploads/images + assets
     const skillMatch = path.match(/^\/api\/v1\/skills\/([^/]+)(?:\/(validate|publish|duplicate|disable))?$/)
     if (skillMatch) {
       const skillId = skillMatch[1]
@@ -501,7 +553,7 @@ const server = http.createServer(async (request, response) => {
           skill.draft_manifest = structuredClone(body.manifest)
           skill.name = skill.draft_manifest.name || skill.name
         }
-        if (body.cover_asset_id !== undefined) {
+        if (Object.prototype.hasOwnProperty.call(body, "cover_asset_id")) {
           skill.cover_asset_id = body.cover_asset_id
         }
         skill.draft_revision += 1

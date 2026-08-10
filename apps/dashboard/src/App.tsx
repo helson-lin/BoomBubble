@@ -4230,7 +4230,10 @@ function DashboardShell() {
       {nav === "skills" && (
         <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
           <div className="glass h-full overflow-hidden rounded-lg">
-            <SkillsPanel assets={assets} />
+            <SkillsPanel
+              assets={assets}
+              onAssetsChanged={() => void refreshAssets()}
+            />
           </div>
         </div>
       )}

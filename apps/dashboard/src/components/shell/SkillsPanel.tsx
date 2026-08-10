@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
   Copy,
+  ImagePlus,
   Loader2,
   Plus,
   Power,
@@ -11,6 +12,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from "lucide-react"
 
@@ -25,9 +27,11 @@ import {
   duplicateCreativeSkill,
   emptyCreativeSkillManifest,
   getCreativeSkill,
+  listAssets,
   listCreativeSkills,
   publishCreativeSkill,
   updateCreativeSkillDraft,
+  uploadProductImages,
   validateCreativeSkill,
   type AssetItem,
   type CreativeSkillCapabilityId,
@@ -103,9 +107,12 @@ function toggleListItem<T extends string>(list: T[], item: T): T[] {
 
 export function SkillsPanel({
   assets = [],
+  onAssetsChanged,
 }: {
   /** Current user's authorized assets for reference selection. */
   assets?: AssetItem[]
+  /** Refresh parent asset library after cover upload. */
+  onAssetsChanged?: () => void | Promise<void>
 }) {
   const [skills, setSkills] = useState<CreativeSkillSummary[]>([])
   const [total, setTotal] = useState(0)
@@ -115,16 +122,34 @@ export function SkillsPanel({
   const [busyId, setBusyId] = useState<string | null>(null)
   const [editor, setEditor] = useState<CreativeSkillDetail | null>(null)
   const [draft, setDraft] = useState<CreativeSkillManifestV1 | null>(null)
+  const [coverAssetId, setCoverAssetId] = useState<string | null>(null)
+  const [localAssets, setLocalAssets] = useState<AssetItem[]>(assets)
   const [validation, setValidation] =
     useState<CreativeSkillValidationResponse | null>(null)
   const [editorBusy, setEditorBusy] = useState(false)
   const [editorError, setEditorError] = useState<string | null>(null)
   const [editorNotice, setEditorNotice] = useState<string | null>(null)
+  const [coverUploading, setCoverUploading] = useState(false)
+  const coverInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    setLocalAssets(assets)
+  }, [assets])
 
   const imageAssets = useMemo(
-    () => assets.filter((item) => item.kind === "image" && item.id),
-    [assets],
+    () => localAssets.filter((item) => item.kind === "image" && item.id),
+    [localAssets],
   )
+
+  const assetById = useMemo(() => {
+    const map = new Map<string, AssetItem>()
+    for (const item of localAssets) {
+      if (item.id) map.set(String(item.id), item)
+    }
+    return map
+  }, [localAssets])
+
+  const coverAsset = coverAssetId ? assetById.get(coverAssetId) : undefined
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -156,6 +181,10 @@ export function SkillsPanel({
       const detail = await getCreativeSkill(skillId)
       setEditor(detail)
       setDraft(structuredClone(detail.draft_manifest))
+      setCoverAssetId(detail.cover_asset_id || null)
+      if (!detail.cover_asset_id) {
+        setEditorNotice("请先上传封面图，校验与发布前封面为必填。")
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "读取 Skill 失败")
     } finally {
@@ -174,9 +203,11 @@ export function SkillsPanel({
       await refresh()
       setEditor(detail)
       setDraft(structuredClone(detail.draft_manifest))
+      setCoverAssetId(detail.cover_asset_id || null)
       setValidation(null)
       setEditorNotice(
-        notice || "已创建草稿。可参考示例改写，保存后校验并发布。",
+        notice ||
+          "已创建草稿。请先上传封面图，再完善内容并校验发布。",
       )
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建失败")
@@ -188,7 +219,7 @@ export function SkillsPanel({
   async function handleCreateFromExample(example: SkillExample) {
     await handleCreate(
       cloneSkillExampleManifest(example),
-      `已从示例「${example.title}」创建草稿。请按你的品牌/素材改写后校验并发布。`,
+      `已从示例「${example.title}」创建草稿。请上传封面图后改写并发布。`,
     )
   }
 
@@ -200,7 +231,7 @@ export function SkillsPanel({
         (draft.name && !draft.name.startsWith("Skill ")))
     ) {
       const ok = window.confirm(
-        `用示例「${example.title}」覆盖当前草稿内容？未保存的修改会丢失。`,
+        `用示例「${example.title}」覆盖当前草稿内容？未保存的修改会丢失（封面保留）。`,
       )
       if (!ok) return
     }
@@ -210,12 +241,57 @@ export function SkillsPanel({
     setDraft(next)
     setValidation(null)
     setEditorNotice(
-      `已套用示例「${example.title}」。修改后请保存草稿并校验。`,
+      `已套用示例「${example.title}」。封面需单独设置；修改后请保存并校验。`,
     )
   }
 
-  async function handleSaveDraft() {
-    if (!editor || !draft) return
+  async function refreshImageAssets() {
+    try {
+      const listed = await listAssets(150, "image")
+      setLocalAssets(listed.assets)
+      await onAssetsChanged?.()
+      return listed.assets
+    } catch {
+      await onAssetsChanged?.()
+      return localAssets
+    }
+  }
+
+  async function handleCoverUpload(files: FileList | null) {
+    if (!files?.length || !editor) return
+    setCoverUploading(true)
+    setEditorError(null)
+    try {
+      const uploaded = await uploadProductImages(files)
+      const refreshed = await refreshImageAssets()
+      const uri = uploaded.uris?.[0]
+      const matched =
+        (uri && refreshed.find((item) => item.uri === uri && item.id)) ||
+        refreshed.find(
+          (item) =>
+            item.id &&
+            item.kind === "image" &&
+            uploaded.urls?.some((url) => url === item.url),
+        )
+      if (!matched?.id) {
+        throw new Error("封面已上传，但未找到资产 ID，请刷新后从资产库选择")
+      }
+      setCoverAssetId(String(matched.id))
+      setEditorNotice("封面已上传，请保存草稿。")
+    } catch (err) {
+      setEditorError(err instanceof Error ? err.message : "封面上传失败")
+    } finally {
+      setCoverUploading(false)
+      if (coverInputRef.current) coverInputRef.current.value = ""
+    }
+  }
+
+  async function handleSaveDraft(): Promise<boolean> {
+    if (!editor || !draft) return false
+    if (!coverAssetId) {
+      setEditorError("请先上传或选择封面图（必填）")
+      return false
+    }
     setEditorBusy(true)
     setEditorError(null)
     setEditorNotice(null)
@@ -235,14 +311,17 @@ export function SkillsPanel({
             confirmation_cny: 0,
           },
         },
-        cover_asset_id: editor.cover_asset_id,
+        cover_asset_id: coverAssetId,
       })
       setEditor(detail)
       setDraft(structuredClone(detail.draft_manifest))
+      setCoverAssetId(detail.cover_asset_id || coverAssetId)
       setEditorNotice("草稿已保存。")
       await refresh()
+      return true
     } catch (err) {
       setEditorError(err instanceof Error ? err.message : "保存失败")
+      return false
     } finally {
       setEditorBusy(false)
     }
@@ -251,7 +330,8 @@ export function SkillsPanel({
   async function handleValidate() {
     if (!editor) return
     // Persist latest edits before server-side validation.
-    await handleSaveDraft()
+    const saved = await handleSaveDraft()
+    if (!saved) return
     setEditorBusy(true)
     setEditorError(null)
     try {
@@ -269,7 +349,8 @@ export function SkillsPanel({
 
   async function handlePublish() {
     if (!editor) return
-    await handleSaveDraft()
+    const saved = await handleSaveDraft()
+    if (!saved) return
     setEditorBusy(true)
     setEditorError(null)
     try {
@@ -281,6 +362,7 @@ export function SkillsPanel({
       const detail = await getCreativeSkill(editor.id)
       setEditor(detail)
       setDraft(structuredClone(detail.draft_manifest))
+      setCoverAssetId(detail.cover_asset_id || coverAssetId)
       setEditorNotice(`已发布 v${version.version}。`)
       await refresh()
     } catch (err) {
@@ -297,7 +379,12 @@ export function SkillsPanel({
       await refresh()
       setEditor(detail)
       setDraft(structuredClone(detail.draft_manifest))
-      setEditorNotice("已复制为新草稿。")
+      setCoverAssetId(detail.cover_asset_id || null)
+      setEditorNotice(
+        detail.cover_asset_id
+          ? "已复制为新草稿。"
+          : "已复制为新草稿。请确认封面图后发布。",
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : "复制失败")
     } finally {
@@ -350,7 +437,7 @@ export function SkillsPanel({
             我的 Skill
           </h2>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            私有创作方法 · 声明式约束 · 共 {total} 个
+            列表管理 · 封面必填 · 共 {total} 个
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -404,7 +491,7 @@ export function SkillsPanel({
                 <Sparkles className="size-6 text-muted-foreground/50" />
                 <p className="text-sm font-medium">还没有 Skill</p>
                 <p className="text-[11px] text-muted-foreground">
-                  从右侧示例一键创建，或从空白草稿开始写你的创作方法。
+                  从右侧示例创建，并上传封面图后发布。
                 </p>
                 <Button size="sm" onClick={() => void handleCreate()}>
                   <Plus className="size-3.5" />
@@ -412,77 +499,122 @@ export function SkillsPanel({
                 </Button>
               </div>
             ) : (
-              <ul className="space-y-1.5">
-                {skills.map((skill) => {
-                  const active = editor?.id === skill.id
-                  return (
-                    <li key={skill.id}>
-                      <button
-                        type="button"
-                        onClick={() => void openEditor(skill.id)}
-                        className={cn(
-                          "w-full rounded-lg border px-3 py-2.5 text-left transition",
-                          active
-                            ? "border-primary/45 bg-primary/10"
-                            : "border-white/8 bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.04]",
-                        )}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="truncate text-[13px] font-medium">
-                            {skill.name}
-                          </span>
-                          <Badge
-                            variant={statusVariant(skill.status)}
-                            className="shrink-0 px-1.5 py-0 text-[9px]"
-                          >
-                            {statusLabel(skill.status)}
-                          </Badge>
-                        </div>
-                        <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
-                          {skill.description || "无描述"}
-                        </p>
-                        <p className="mt-1.5 text-[10px] text-muted-foreground/80">
-                          v{skill.current_version} · 草稿 r{skill.draft_revision}
-                          {skill.reference_asset_count > 0
-                            ? ` · 素材 ${skill.reference_asset_count}`
-                            : ""}
-                        </p>
-                      </button>
-                      <div className="mt-1 flex flex-wrap gap-1 px-1">
-                        <button
-                          type="button"
-                          className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-white/8 hover:text-foreground"
-                          disabled={busyId === skill.id}
-                          onClick={() => void handleDuplicate(skill.id)}
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[320px] border-collapse text-left">
+                  <thead className="sticky top-0 z-10 bg-[oklch(0.16_0.012_280/0.96)] backdrop-blur">
+                    <tr className="border-b border-white/8 text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <th className="px-2 py-2 font-medium">封面</th>
+                      <th className="px-2 py-2 font-medium">名称</th>
+                      <th className="px-2 py-2 font-medium">状态</th>
+                      <th className="px-2 py-2 font-medium">版本</th>
+                      <th className="px-2 py-2 font-medium">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {skills.map((skill) => {
+                      const active = editor?.id === skill.id
+                      const cover = skill.cover_asset_id
+                        ? assetById.get(String(skill.cover_asset_id))
+                        : undefined
+                      return (
+                        <tr
+                          key={skill.id}
+                          className={cn(
+                            "border-b border-white/6 transition",
+                            active
+                              ? "bg-primary/12"
+                              : "hover:bg-white/[0.04]",
+                          )}
                         >
-                          <Copy className="mr-0.5 inline size-3" />
-                          复制
-                        </button>
-                        {skill.status === "active" && (
-                          <button
-                            type="button"
-                            className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-white/8 hover:text-foreground"
-                            disabled={busyId === skill.id}
-                            onClick={() => void handleDisable(skill.id)}
-                          >
-                            <Power className="mr-0.5 inline size-3" />
-                            禁用
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="rounded px-1.5 py-0.5 text-[10px] text-destructive/80 hover:bg-destructive/10"
-                          disabled={busyId === skill.id}
-                          onClick={() => void handleDelete(skill.id)}
-                        >
-                          <Trash2 className="mr-0.5 inline size-3" />
-                          删除
-                        </button>
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
+                          <td className="px-2 py-2 align-middle">
+                            <button
+                              type="button"
+                              onClick={() => void openEditor(skill.id)}
+                              className="block size-11 overflow-hidden rounded-md border border-white/10 bg-black/30"
+                              title="编辑"
+                            >
+                              {cover?.url ? (
+                                <img
+                                  src={cover.url}
+                                  alt=""
+                                  className="size-full object-cover"
+                                />
+                              ) : (
+                                <span className="flex size-full items-center justify-center text-muted-foreground/50">
+                                  <ImagePlus className="size-4" />
+                                </span>
+                              )}
+                            </button>
+                          </td>
+                          <td className="max-w-[140px] px-2 py-2 align-middle">
+                            <button
+                              type="button"
+                              onClick={() => void openEditor(skill.id)}
+                              className="w-full text-left"
+                            >
+                              <span className="block truncate text-[13px] font-medium">
+                                {skill.name}
+                              </span>
+                              <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                                {skill.description || "无描述"}
+                                {!skill.cover_asset_id ? " · 缺封面" : ""}
+                              </span>
+                            </button>
+                          </td>
+                          <td className="px-2 py-2 align-middle">
+                            <Badge
+                              variant={statusVariant(skill.status)}
+                              className="px-1.5 py-0 text-[9px]"
+                            >
+                              {statusLabel(skill.status)}
+                            </Badge>
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-2 align-middle text-[10px] tabular-nums text-muted-foreground">
+                            v{skill.current_version}
+                            <span className="text-muted-foreground/60">
+                              {" "}
+                              · r{skill.draft_revision}
+                            </span>
+                          </td>
+                          <td className="px-2 py-2 align-middle">
+                            <div className="flex flex-wrap gap-0.5">
+                              <button
+                                type="button"
+                                className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-white/8 hover:text-foreground"
+                                disabled={busyId === skill.id}
+                                onClick={() => void handleDuplicate(skill.id)}
+                              >
+                                <Copy className="mr-0.5 inline size-3" />
+                                复制
+                              </button>
+                              {skill.status === "active" && (
+                                <button
+                                  type="button"
+                                  className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-white/8 hover:text-foreground"
+                                  disabled={busyId === skill.id}
+                                  onClick={() => void handleDisable(skill.id)}
+                                >
+                                  <Power className="mr-0.5 inline size-3" />
+                                  禁用
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="rounded px-1.5 py-0.5 text-[10px] text-destructive/80 hover:bg-destructive/10"
+                                disabled={busyId === skill.id}
+                                onClick={() => void handleDelete(skill.id)}
+                              >
+                                <Trash2 className="mr-0.5 inline size-3" />
+                                删除
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
           {error && (
@@ -543,6 +675,7 @@ export function SkillsPanel({
                     onClick={() => {
                       setEditor(null)
                       setDraft(null)
+                      setCoverAssetId(null)
                       setValidation(null)
                     }}
                   >
@@ -556,6 +689,127 @@ export function SkillsPanel({
                 disabled={editorBusy || busyId === "create"}
                 onApply={applyExampleToDraft}
               />
+
+              <section
+                className={cn(
+                  "space-y-2 rounded-lg border p-3",
+                  coverAssetId
+                    ? "border-white/8"
+                    : "border-destructive/35 bg-destructive/[0.06]",
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-[12px] font-medium">
+                    封面图
+                    <span className="ml-1 text-[10px] font-normal text-destructive">
+                      必填
+                    </span>
+                  </h4>
+                  <p className="text-[10px] text-muted-foreground">
+                    列表缩略图与 Skill 识别用；JPEG / PNG / WebP
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-start gap-3">
+                  <div className="relative size-24 shrink-0 overflow-hidden rounded-lg border border-white/12 bg-black/30">
+                    {coverAsset?.url ? (
+                      <img
+                        src={coverAsset.url}
+                        alt="Skill 封面"
+                        className="size-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex size-full flex-col items-center justify-center gap-1 text-muted-foreground">
+                        <ImagePlus className="size-6 opacity-60" />
+                        <span className="text-[10px]">未设置</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <input
+                      ref={coverInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                      className="hidden"
+                      onChange={(event) =>
+                        void handleCoverUpload(event.target.files)
+                      }
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={coverUploading || editorBusy}
+                        onClick={() => coverInputRef.current?.click()}
+                      >
+                        {coverUploading ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="size-3.5" />
+                        )}
+                        上传封面
+                      </Button>
+                      {coverAssetId && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={editorBusy}
+                          onClick={() => {
+                            setCoverAssetId(null)
+                            setEditorNotice("已清除封面，保存前需重新上传。")
+                          }}
+                        >
+                          清除
+                        </Button>
+                      )}
+                    </div>
+                    {imageAssets.length > 0 && (
+                      <div>
+                        <p className="mb-1 text-[10px] text-muted-foreground">
+                          或从资产库选择
+                        </p>
+                        <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+                          {imageAssets.slice(0, 24).map((asset) => {
+                            const id = String(asset.id)
+                            const selected = coverAssetId === id
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                title={asset.name}
+                                onClick={() => setCoverAssetId(id)}
+                                className={cn(
+                                  "size-12 overflow-hidden rounded border transition",
+                                  selected
+                                    ? "border-primary ring-1 ring-primary/50"
+                                    : "border-white/10 hover:border-white/25",
+                                )}
+                              >
+                                {asset.url ? (
+                                  <img
+                                    src={asset.url}
+                                    alt=""
+                                    className="size-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="flex size-full items-center justify-center text-[9px] text-muted-foreground">
+                                    img
+                                  </span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {!coverAssetId && (
+                      <p className="text-[11px] text-destructive">
+                        未设置封面时无法保存校验与发布。
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </section>
 
               {(editorError || editorNotice) && (
                 <p
@@ -1076,7 +1330,7 @@ function SkillOnboarding({
 
       <div className="rounded-lg border border-dashed border-white/12 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
         <span className="font-medium text-foreground/80">推荐流程：</span>
-        选示例 → 改名称/说明/参考素材 → 校验预览（确认 will_execute=false）→
+        选示例 → 上传封面 → 改名称/说明/参考素材 → 校验预览（确认 will_execute=false）→
         发布 → 在画布 Agent 输入栏选择绑定 → 发送创作请求。
       </div>
     </div>

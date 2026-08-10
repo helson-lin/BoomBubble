@@ -107,6 +107,15 @@ def validate_creative_skill(
     catalog = model_catalog if model_catalog is not None else catalog_payload()
     issues: list[CreativeSkillValidationIssue] = []
     authorized = set(authorized_asset_ids)
+    if cover_asset_id is None:
+        issues.append(
+            CreativeSkillValidationIssue(
+                level="error",
+                code="cover_required",
+                path="cover_asset_id",
+                message="必须设置一张封面图后才能校验通过并发布",
+            )
+        )
     requested_assets = set(manifest.reference_asset_ids)
     if cover_asset_id is not None:
         requested_assets.add(cover_asset_id)
@@ -116,7 +125,7 @@ def validate_creative_skill(
             CreativeSkillValidationIssue(
                 level="error",
                 code="asset_unavailable",
-                path="reference_asset_ids",
+                path="cover_asset_id" if cover_asset_id in unavailable else "reference_asset_ids",
                 message="部分封面或参考素材不存在、已删除或当前用户无权访问",
             )
         )

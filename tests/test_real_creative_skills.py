@@ -86,7 +86,12 @@ async def test_real_private_versions_concurrent_publish_and_soft_delete():
         owner_out = UserOut(id=str(owner.id), username=owner.username, role=owner.role)
         created = await routes_skills.create_creative_skill(
             CreativeSkillCreate.model_validate(
-                {"manifest": _manifest(f"skill-{suffix}", asset.id, "第一版不可变创作说明")}
+                {
+                    "manifest": _manifest(
+                        f"skill-{suffix}", asset.id, "第一版不可变创作说明"
+                    ),
+                    "cover_asset_id": str(asset.id),
+                }
             ),
             db,
             owner_out,
@@ -133,7 +138,10 @@ async def test_real_private_versions_concurrent_publish_and_soft_delete():
             CreativeSkillDraftPatch.model_validate(
                 {
                     "expected_draft_revision": 2,
-                    "manifest": _manifest(f"skill-{suffix}", asset_id, "第二版不同的创作说明"),
+                    "manifest": _manifest(
+                        f"skill-{suffix}", asset_id, "第二版不同的创作说明"
+                    ),
+                    "cover_asset_id": str(asset_id),
                 }
             ),
             db,

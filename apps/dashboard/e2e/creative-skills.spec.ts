@@ -21,6 +21,15 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
     .getByRole("textbox")
   await instructions.fill("先锁定主体，再出三镜短片；禁用文字水印。")
 
+  // Cover is required: pick seeded library image (or upload).
+  await expect(page.getByRole("heading", { name: /封面图/ })).toBeVisible()
+  await page.getByText("或从资产库选择").waitFor({ state: "visible" })
+  await page
+    .locator('button[title="e2e-skill-cover.png"]')
+    .or(page.locator("section").filter({ hasText: "封面图" }).locator("button").filter({ has: page.locator("img") }).first())
+    .first()
+    .click()
+
   await page.getByRole("button", { name: "校验预览" }).click()
   await expect(page.getByText("校验通过", { exact: false })).toBeVisible()
   await expect(page.getByText("will_execute=false")).toBeVisible()
@@ -29,6 +38,10 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
   await page.getByRole("button", { name: "发布版本" }).click()
   await expect(page.getByText(/已发布 v1/)).toBeVisible()
   await expect(page.getByText("已发布", { exact: true }).first()).toBeVisible()
+  // List view shows cover column
+  await page.getByRole("button", { name: "关闭" }).click()
+  await expect(page.getByRole("columnheader", { name: "封面" })).toBeVisible()
+  await expect(page.getByRole("cell", { name: skillName })).toBeVisible()
 
   // Manual canvas still works without Agent / Skill.
   await page.goto("/projects/new")

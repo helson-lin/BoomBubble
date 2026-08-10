@@ -129,7 +129,10 @@ async def test_real_fixed_binding_turn_snapshot_privacy_and_invalid_state():
         owner_out = UserOut(id=str(owner.id), username=owner.username, role="user")
         skill = await routes_skills.create_creative_skill(
             CreativeSkillCreate.model_validate(
-                {"manifest": _manifest(f"skill-{suffix}", asset.id, "版本一规则")}
+                {
+                    "manifest": _manifest(f"skill-{suffix}", asset.id, "版本一规则"),
+                    "cover_asset_id": str(asset.id),
+                }
             ),
             db,
             owner_out,
