@@ -107,6 +107,16 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("border-dashed")
   })
 
+  it("marks successful media nodes with success run state", () => {
+    const html = renderNode("gen_image", {
+      previewUrl: "/api/v1/media/result.png",
+      previewKind: "image",
+      status: "success",
+    })
+    expect(html).toContain('data-run="success"')
+    expect(html).toContain("已完成")
+  })
+
   it("exposes a resize handle for text nodes when onResize is provided", () => {
     const node: FreeNode = {
       id: "text-1",

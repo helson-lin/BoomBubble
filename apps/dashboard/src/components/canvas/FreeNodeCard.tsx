@@ -369,12 +369,21 @@ export function FreeNodeCard({
     node.kind !== "subtitle"
   const hasMediaPreview = Boolean(node.previewUrl) && !isTimeline
   const overlayChrome = isMediaFrame || hasMediaPreview
+  const runState =
+    node.status === "running" ||
+    node.status === "success" ||
+    node.status === "failed"
+      ? node.status
+      : undefined
+  const showSuccessMark =
+    node.status === "success" && Boolean(node.previewUrl || isTask)
 
   return (
     <div
       ref={cardRef}
       data-free-node={node.id}
       data-selected={selected ? "true" : "false"}
+      data-run={runState}
       role="group"
       tabIndex={0}
       aria-label={
@@ -392,7 +401,13 @@ export function FreeNodeCard({
         isText && "min-h-0",
         selected
           ? "z-10 border border-primary/55"
-          : "border border-white/[0.08] hover:border-white/16",
+          : node.status === "success" && hasMediaPreview
+            ? "border border-emerald-400/25 hover:border-emerald-400/40"
+            : node.status === "running"
+              ? "border border-amber-400/30"
+              : node.status === "failed"
+                ? "border border-destructive/35"
+                : "border border-white/[0.08] hover:border-white/16",
         marqueeSelected &&
           !selected &&
           "outline-2 outline-offset-2 outline-primary/70",
@@ -650,10 +665,21 @@ export function FreeNodeCard({
                   mediaClassName="transition duration-500 group-hover:scale-[1.03]"
                 />
               )}
-              <span className="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-80" />
+              <span className="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-90" />
+              {node.status === "success" && (
+                <span className="pointer-events-none absolute inset-0 z-[2] shadow-[inset_0_0_0_1px_oklch(0.72_0.12_155/0.22)]" />
+              )}
               <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-black/20 opacity-0 transition group-hover:opacity-100">
                 <Maximize2 className="size-4 text-white drop-shadow" />
               </span>
+              {showSuccessMark && (
+                <span
+                  className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-emerald-300/40 bg-black/55 text-[color:var(--success)] shadow-md backdrop-blur-sm"
+                  title="已完成"
+                >
+                  <CheckCircle2 className="size-3" strokeWidth={2.2} />
+                </span>
+              )}
               {node.previewKind === "video" && videoDurationLabel && (
                 <time
                   dateTime={`PT${actualVideoDuration}S`}

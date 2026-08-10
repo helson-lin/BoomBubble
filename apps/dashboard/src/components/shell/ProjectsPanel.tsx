@@ -14,23 +14,24 @@ import { Badge } from "@/components/ui/badge";
 import type { ProjectSummary } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-/** Centered icon when no cover / image fails */
+/** Quiet studio plate when no cover / image fails */
 function CoverPlaceholder({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        "flex size-full flex-col items-center justify-center gap-2",
-        "bg-[linear-gradient(160deg,oklch(0.22_0.015_280),oklch(0.16_0.01_280))]",
+        "node-empty-surface flex size-full flex-col items-center justify-center gap-2.5",
         className,
       )}
     >
-      <span className="flex size-14 items-center justify-center rounded-full border border-white/10 bg-white/5">
+      <span className="flex size-12 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04]">
         <ImageOff
-          className="size-6 text-muted-foreground/70"
-          strokeWidth={1.5}
+          className="size-5 text-muted-foreground/55"
+          strokeWidth={1.4}
         />
       </span>
-      <span className="text-[10px] text-muted-foreground/80">暂无参考图</span>
+      <span className="text-[10px] tracking-wide text-muted-foreground/65">
+        等待封面
+      </span>
     </div>
   );
 }
@@ -54,11 +55,12 @@ function ProjectCover({
       <img
         src={url!}
         alt={name}
-        className="size-full object-cover transition duration-500 group-hover:scale-[1.04]"
+        className="size-full object-cover transition duration-700 ease-out group-hover:scale-[1.045]"
         loading="lazy"
         onError={() => setFailed(true)}
       />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/20" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/45 to-transparent" />
     </>
   );
 }
@@ -217,42 +219,48 @@ export function ProjectsPanel({
             加载项目…
           </div>
         ) : projects.length === 0 ? (
-          <div className="glass-soft mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl px-8 py-14 text-center">
-            <Package className="size-9 text-muted-foreground/60" />
-            <p className="mt-4 text-sm font-medium">还没有项目</p>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              点击右上角圆形 + 新建，告诉 Agent 你想创作什么
+          <div className="canvas-empty-hint mx-auto flex max-w-sm flex-col items-center justify-center rounded-2xl px-8 py-14 text-center">
+            <Package className="size-8 text-muted-foreground/50" strokeWidth={1.4} />
+            <p className="mt-4 text-[15px] font-semibold tracking-tight">
+              空白工作室
             </p>
-            <CircleBtn title="新建项目" onClick={onNew} primary>
-              <FolderPlus className="size-4" />
-            </CircleBtn>
-            <span className="mt-3 text-[10px] text-muted-foreground">
+            <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+              新建一个项目，在画布上直接创作；需要时再让 Agent 协助。
+            </p>
+            <button
+              type="button"
+              onClick={onNew}
+              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-[12px] font-semibold text-primary-foreground shadow-[0_8px_24px_oklch(0.86_0.04_95/0.22)] transition hover:opacity-95"
+            >
+              <FolderPlus className="size-3.5" />
               新建项目
-            </span>
+            </button>
           </div>
         ) : (
           <div
             className={cn(
               "grid gap-3 sm:gap-4",
+              /* Portrait covers — media leads (DESIGN: 3:4) */
               "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6",
             )}
           >
-            {/* New project — compact card so the workspace fits more rows */}
             <button
               type="button"
               onClick={onNew}
               className={cn(
-                "group relative aspect-[4/3] w-full overflow-hidden rounded-lg",
-                "glass-soft border border-dashed border-white/15",
+                "project-cover-card group relative aspect-[3/4] w-full overflow-hidden rounded-xl",
+                "border border-dashed border-white/12",
                 "flex flex-col items-center justify-center gap-3",
-                "text-muted-foreground transition",
-                "hover:border-primary/45 hover:text-primary",
+                "text-muted-foreground",
+                "hover:border-primary/40 hover:text-primary",
               )}
             >
-              <span className="flex size-12 items-center justify-center rounded-full border border-white/15 bg-white/5 transition group-hover:border-primary/40 group-hover:bg-primary/15">
-                <Plus className="size-5" strokeWidth={2} />
+              <span className="flex size-12 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] transition group-hover:border-primary/40 group-hover:bg-primary/12">
+                <Plus className="size-5" strokeWidth={1.75} />
               </span>
-              <span className="text-sm font-medium">新建项目</span>
+              <span className="text-[13px] font-medium tracking-tight">
+                新建项目
+              </span>
             </button>
 
             {projects.map((p) => {
@@ -260,19 +268,18 @@ export function ProjectsPanel({
               return (
                 <div
                   key={p.job_id}
+                  data-active={active ? "true" : "false"}
                   className={cn(
-                    "group relative aspect-[4/3] w-full overflow-hidden rounded-lg text-left",
-                    "glass-soft transition",
-                    "hover:border-primary/40 hover:shadow-[0_12px_40px_oklch(0_0_0/0.45)]",
-                    active && "border-primary ring-2 ring-primary/35",
+                    "project-cover-card group relative aspect-[3/4] w-full overflow-hidden rounded-xl text-left",
+                    "border border-white/[0.08]",
+                    active && "border-primary/55",
                   )}
                 >
                   <button
                     type="button"
                     onClick={() => onOpen(p.job_id)}
-                    className="absolute inset-0 overflow-hidden rounded-lg text-left"
+                    className="absolute inset-0 overflow-hidden rounded-xl text-left"
                   >
-                    {/* Full-bleed 3:4 cover; icon placeholder when missing / broken */}
                     <div className="absolute inset-0">
                       <ProjectCover url={p.cover_url} name={p.name} />
                     </div>
@@ -289,15 +296,20 @@ export function ProjectsPanel({
                       </Badge>
                     </div>
 
-                    <div className="absolute inset-x-0 bottom-0 z-10 space-y-0.5 p-3">
-                      <p className="truncate text-[13px] font-semibold leading-tight text-white drop-shadow">
+                    <div className="absolute inset-x-0 bottom-0 z-10 space-y-1 p-3.5">
+                      <p className="line-clamp-2 text-[13px] font-semibold leading-snug tracking-tight text-white drop-shadow">
                         {p.name}
                       </p>
-                      <p className="truncate text-[10px] text-white/70">
-                        {p.platform} · {p.duration_sec}s · {p.image_count} 图
-                      </p>
-                      <p className="truncate font-mono text-[9px] text-white/45">
-                        {formatTime(p.updated_at)}
+                      <p className="truncate text-[10px] text-white/65">
+                        {[
+                          p.platform && p.platform !== "general"
+                            ? p.platform
+                            : null,
+                          p.image_count > 0 ? `${p.image_count} 图` : null,
+                          formatTime(p.updated_at),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </p>
                     </div>
                   </button>
@@ -309,7 +321,7 @@ export function ProjectsPanel({
                       setDeleteError(null);
                       setDeleteTarget(p);
                     }}
-                    className="absolute right-2.5 top-2.5 z-20 flex size-8 items-center justify-center rounded-md border border-white/15 bg-black/55 text-white/75 opacity-100 backdrop-blur transition hover:border-destructive/70 hover:bg-destructive/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:opacity-0 sm:group-hover:opacity-100"
+                    className="absolute right-2.5 top-2.5 z-20 flex size-8 items-center justify-center rounded-lg border border-white/12 bg-black/55 text-white/75 opacity-100 backdrop-blur-sm transition hover:border-destructive/70 hover:bg-destructive/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:opacity-0 sm:group-hover:opacity-100"
                   >
                     <Trash2 className="size-3.5" />
                   </button>
