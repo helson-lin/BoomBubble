@@ -91,6 +91,12 @@ export type FreeNode = {
   title: string
   x: number
   y: number
+  /**
+   * Optional rendered size. Currently used by text nodes so long copy can be
+   * read without opening the inspector; other kinds keep fixed card metrics.
+   */
+  width?: number
+  height?: number
   prompt: string
   /** Text-node body; unlike prompt, this is the actual readable content. */
   content?: string
@@ -184,22 +190,88 @@ export const FREE_NODE_W = 208
 export const FREE_NODE_H = 277
 /** Timeline/edit nodes are wide filmstrip editors embedded on the canvas. */
 export const FREE_TIMELINE_NODE_W = 720
+/** Text nodes default slightly shorter; users can resize for long copy. */
+export const FREE_TEXT_NODE_DEFAULT_H = 200
+export const FREE_TEXT_NODE_MIN_W = 160
+export const FREE_TEXT_NODE_MIN_H = 120
+export const FREE_TEXT_NODE_MAX_W = 560
+export const FREE_TEXT_NODE_MAX_H = 720
 
-export function freeNodeWidth(
-  kind: FreeNodeKind | string | undefined | null,
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+export function clampTextNodeWidth(width: number): number {
+  return clamp(Math.round(width), FREE_TEXT_NODE_MIN_W, FREE_TEXT_NODE_MAX_W)
+}
+
+export function clampTextNodeHeight(height: number): number {
+  return clamp(Math.round(height), FREE_TEXT_NODE_MIN_H, FREE_TEXT_NODE_MAX_H)
+}
+
+type NodeSizeFields = {
+  kind?: FreeNodeKind | string | null
+  width?: number | null
+  height?: number | null
+}
+
+type NodeSizeSource = FreeNodeKind | string | null | undefined | NodeSizeFields
+
+function nodeKindOf(kindOrNode: NodeSizeSource): string {
+  if (kindOrNode && typeof kindOrNode === "object") {
+    return String(kindOrNode.kind || "")
+  }
+  return String(kindOrNode || "")
+}
+
+export function freeNodeWidth(kindOrNode: NodeSizeSource): number {
+  if (kindOrNode && typeof kindOrNode === "object") {
+    const kind = String(kindOrNode.kind || "")
+    if (kind === "timeline") return FREE_TIMELINE_NODE_W
+    if (
+      kind === "text" &&
+      typeof kindOrNode.width === "number" &&
+      Number.isFinite(kindOrNode.width)
+    ) {
+      return clampTextNodeWidth(kindOrNode.width)
+    }
+    return FREE_NODE_W
+  }
+  return kindOrNode === "timeline" ? FREE_TIMELINE_NODE_W : FREE_NODE_W
+}
+
+export function freeNodeHeight(
+  kindOrNode: NodeSizeSource,
+  measuredHeight?: number,
 ): number {
-  return kind === "timeline" ? FREE_TIMELINE_NODE_W : FREE_NODE_W
+  if (kindOrNode && typeof kindOrNode === "object") {
+    const kind = String(kindOrNode.kind || "")
+    if (
+      kind === "text" &&
+      typeof kindOrNode.height === "number" &&
+      Number.isFinite(kindOrNode.height)
+    ) {
+      return clampTextNodeHeight(kindOrNode.height)
+    }
+    if (kind === "text") {
+      return measuredHeight ?? FREE_TEXT_NODE_DEFAULT_H
+    }
+  } else if (nodeKindOf(kindOrNode) === "text") {
+    return measuredHeight ?? FREE_TEXT_NODE_DEFAULT_H
+  }
+  return measuredHeight ?? FREE_NODE_H
 }
 
 export function freeNodePortPosition(
-  node: Pick<FreeNode, "x" | "y"> & { kind?: FreeNodeKind | string },
+  node: Pick<FreeNode, "x" | "y"> & NodeSizeFields,
   measuredHeight: number | undefined,
   side: "in" | "out",
 ) {
-  const width = freeNodeWidth(node.kind)
+  const width = freeNodeWidth(node)
+  const height = freeNodeHeight(node, measuredHeight)
   return {
     x: node.x + (side === "out" ? width : 0),
-    y: node.y + (measuredHeight ?? FREE_NODE_H) / 2,
+    y: node.y + height / 2,
   }
 }
 
@@ -540,8 +612,8 @@ export function freeCanvasSize(graph: FreeGraph) {
   let maxX = 720
   let maxY = 480
   for (const n of graph.nodes) {
-    maxX = Math.max(maxX, n.x + freeNodeWidth(n.kind) + 100)
-    maxY = Math.max(maxY, n.y + FREE_NODE_H + 140)
+    maxX = Math.max(maxX, n.x + freeNodeWidth(n) + 100)
+    maxY = Math.max(maxY, n.y + freeNodeHeight(n) + 140)
   }
   return { width: maxX, height: maxY }
 }

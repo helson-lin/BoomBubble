@@ -1,5 +1,11 @@
 import { artifactContentUrl, mediaUriUrl } from "@/lib/api"
-import type { FreeGraph, FreeNode, FreeNodeKind } from "@/lib/freeCanvas"
+import {
+  clampTextNodeHeight,
+  clampTextNodeWidth,
+  type FreeGraph,
+  type FreeNode,
+  type FreeNodeKind,
+} from "@/lib/freeCanvas"
 
 function durableMediaPreview(
   value: {
@@ -84,18 +90,27 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
       const nodeArtifactIds = Array.isArray(node.artifactIds)
         ? node.artifactIds.map(String)
         : []
+      const kind = String(node.kind) as FreeNodeKind
       return {
         ...node,
         id: String(node.id),
-        kind: String(node.kind) as FreeNodeKind,
+        kind,
         title: String(node.title || "节点"),
         prompt: String(node.prompt || ""),
         content:
           typeof node.content === "string"
             ? node.content
-            : String(node.kind) === "text"
+            : kind === "text"
               ? String(node.prompt || "")
               : undefined,
+        width:
+          kind === "text" && typeof node.width === "number" && node.width > 0
+            ? clampTextNodeWidth(node.width)
+            : undefined,
+        height:
+          kind === "text" && typeof node.height === "number" && node.height > 0
+            ? clampTextNodeHeight(node.height)
+            : undefined,
         variants,
         previewUrl: durableMediaPreview(
           {
@@ -109,11 +124,11 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
         variantCount:
           typeof node.variantCount === "number" && node.variantCount > 0
             ? Math.min(8, node.variantCount)
-            : ["gen_image", "gen_video"].includes(String(node.kind))
+            : ["gen_image", "gen_video"].includes(kind)
               ? 1
               : undefined,
         videoMode:
-          String(node.kind) === "gen_video"
+          kind === "gen_video"
             ? String(node.videoMode || "first_frame")
             : typeof node.videoMode === "string"
               ? node.videoMode

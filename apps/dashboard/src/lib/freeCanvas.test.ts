@@ -4,13 +4,32 @@ import {
   FREE_NODE_H,
   FREE_NODE_W,
   canConnect,
+  clampTextNodeHeight,
+  clampTextNodeWidth,
   connectBlockedReason,
   createContextNode,
   createFreeNode,
   createImportedMediaNode,
   createKeyframeMediaNodes,
+  freeNodeHeight,
+  freeNodeWidth,
   type FreeGraph,
 } from "@/lib/freeCanvas"
+
+describe("text node sizing", () => {
+  it("clamps and applies custom text node dimensions", () => {
+    expect(clampTextNodeWidth(80)).toBe(160)
+    expect(clampTextNodeHeight(2000)).toBe(720)
+    const text = {
+      ...createFreeNode("text", { x: 0, y: 0 }),
+      width: 300,
+      height: 360,
+    }
+    expect(freeNodeWidth(text)).toBe(300)
+    expect(freeNodeHeight(text)).toBe(360)
+    expect(freeNodeWidth("gen_image")).toBe(FREE_NODE_W)
+  })
+})
 
 describe("connectBlockedReason", () => {
   it("explains incompatible port types", () => {

@@ -82,6 +82,7 @@ import {
   createFreeNode,
   createImportedMediaNode,
   createKeyframeMediaNodes,
+  freeNodeHeight,
   freeNodePortPosition,
   freeNodeWidth,
   isMediaAssetNode,
@@ -1027,8 +1028,8 @@ function DashboardShell() {
       kind: node.kind === "task" ? "task" : node.kind,
       x: node.x,
       y: node.y,
-      width: freeNodeWidth(node.kind),
-      height: nodeHeights[node.id] ?? FREE_NODE_H,
+      width: freeNodeWidth(node),
+      height: freeNodeHeight(node, nodeHeights[node.id]),
       selected: selectedFreeNode === node.id,
       status: node.status || "idle",
     })) satisfies MinimapNode[];
@@ -1522,8 +1523,8 @@ function DashboardShell() {
         over(
           n.x,
           n.y,
-          freeNodeWidth(n.kind),
-          nodeHeights[n.id] ?? FREE_NODE_H,
+          freeNodeWidth(n),
+          freeNodeHeight(n, nodeHeights[n.id]),
         )
       )
         hit.push(n.id);
@@ -4634,6 +4635,11 @@ function DashboardShell() {
                   prev[node.id] === h ? prev : { ...prev, [node.id]: h },
                 )
               }
+              onResize={
+                node.kind === "text"
+                  ? (size) => updateFreeNode(node.id, size)
+                  : undefined
+              }
               timelineClips={
                 node.kind === "timeline"
                   ? buildTimelineEditorClips(
@@ -4732,7 +4738,7 @@ function DashboardShell() {
                 aria-label={node.locked ? "节点已锁定" : "已复用缓存结果"}
                 className="pointer-events-none absolute z-20 flex items-center gap-1 rounded-full border border-white/12 bg-[oklch(0.13_0.012_280/0.92)] px-1.5 py-0.5 text-[8px] font-medium text-primary shadow-lg backdrop-blur"
                 style={{
-                  left: node.x + freeNodeWidth(node.kind) - 46,
+                  left: node.x + freeNodeWidth(node) - 46,
                   top: node.y - 8,
                 }}
               >
@@ -4792,7 +4798,7 @@ function DashboardShell() {
                 ...projectReferences,
                 ...wiredReferences,
               ];
-              const nodeCenterX = node.x + freeNodeWidth(node.kind) / 2;
+              const nodeCenterX = node.x + freeNodeWidth(node) / 2;
               const viewportWidth =
                 viewportRef.current?.clientWidth ?? window.innerWidth;
               const margin = 12 / zoom;

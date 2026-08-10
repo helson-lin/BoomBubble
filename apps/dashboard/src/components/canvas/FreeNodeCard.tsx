@@ -26,6 +26,10 @@ import {
   MediaLoadOverlay,
 } from "@/components/ui/media-player"
 import {
+  FREE_TEXT_NODE_DEFAULT_H,
+  clampTextNodeHeight,
+  clampTextNodeWidth,
+  freeNodeHeight,
   freeNodeWidth,
   isMediaAssetNode,
   type FreeNode,
@@ -248,6 +252,7 @@ export function FreeNodeCard({
   onMeasure,
   onPreview,
   onRename,
+  onResize,
   timelineClips,
   onTimelineApply,
   onTimelineApplyAndRun,
@@ -269,6 +274,8 @@ export function FreeNodeCard({
   onPreview?: () => void
   /** Persist a custom node title (e.g. role / card name). */
   onRename: (title: string) => void
+  /** Persist user-resized card metrics (text nodes). */
+  onResize?: (size: { width: number; height: number }) => void
   /** Wired upstream clips for timeline nodes (always rendered inline). */
   timelineClips?: TimelineEditorClip[]
   onTimelineApply?: (config: FreeNodeOperationConfig) => void
@@ -279,6 +286,17 @@ export function FreeNodeCard({
     src: string
     duration: number
   } | null>(null)
+  const [liveSize, setLiveSize] = useState<{
+    width: number
+    height: number
+  } | null>(null)
+  const resizeSession = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    originW: number
+    originH: number
+  } | null>(null)
 
   useEffect(() => {
     const el = cardRef.current
@@ -287,7 +305,12 @@ export function FreeNodeCard({
     ro.observe(el)
     onMeasure(el.offsetHeight)
     return () => ro.disconnect()
-  }, [onMeasure])
+  }, [onMeasure, node.width, node.height, liveSize?.width, liveSize?.height])
+
+  useEffect(() => {
+    // Drop ephemeral drag size once the graph has absorbed the commit.
+    setLiveSize(null)
+  }, [node.width, node.height])
 
   const icon =
     node.kind === "gen_image" || node.kind === "image_asset" ? (
@@ -317,8 +340,12 @@ export function FreeNodeCard({
     )
   const isTask = node.kind === "task"
   const isTimeline = node.kind === "timeline"
+  const isText = node.kind === "text"
   const isAsset = isMediaAssetNode(node.kind)
-  const cardWidth = freeNodeWidth(node.kind)
+  const cardWidth = liveSize?.width ?? freeNodeWidth(node)
+  const cardHeight = isText
+    ? liveSize?.height ?? freeNodeHeight(node)
+    : undefined
   const actualVideoDuration =
     videoMetadata && videoMetadata.src === node.previewUrl
       ? videoMetadata.duration
@@ -349,8 +376,9 @@ export function FreeNodeCard({
       }
       className={cn(
         "group/node glass-node absolute flex flex-col overflow-visible rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55",
-        !isTask && !isTimeline && "aspect-[3/4]",
+        !isTask && !isTimeline && !isText && "aspect-[3/4]",
         isTimeline && "min-h-0",
+        isText && "min-h-0",
         selected
           ? "border border-primary/50 ring-2 ring-primary/35 z-10"
           : "border border-white/10 hover:border-white/20",
@@ -362,7 +390,12 @@ export function FreeNodeCard({
         wireHighlight === "invalid" &&
           "z-20 border-destructive/70 ring-2 ring-destructive/40",
       )}
-      style={{ left: node.x, top: node.y, width: cardWidth }}
+      style={{
+        left: node.x,
+        top: node.y,
+        width: cardWidth,
+        ...(cardHeight != null ? { height: cardHeight } : null),
+      }}
       onClick={(e) => {
         e.stopPropagation()
         onSelect()
@@ -600,8 +633,15 @@ export function FreeNodeCard({
         ) : node.kind === "text" ||
           (node.kind === "subtitle" && Boolean(node.content)) ? (
           /* Text and completed subtitle nodes render their readable content. */
-          <div className="flex size-full items-start justify-start overflow-hidden rounded-md border border-dashed border-white/12 bg-black/25 p-1.5">
-            <p className="line-clamp-6 w-full whitespace-pre-wrap text-[10px] leading-snug text-muted-foreground">
+          <div className="flex size-full min-h-0 items-start justify-start overflow-hidden rounded-md border border-dashed border-white/12 bg-black/25 p-1.5">
+            <p
+              className={cn(
+                "w-full whitespace-pre-wrap text-[10px] leading-snug text-muted-foreground",
+                isText
+                  ? "max-h-full overflow-y-auto"
+                  : "line-clamp-6 overflow-hidden",
+              )}
+            >
               {(node.content ?? node.prompt) ||
                 (node.kind === "subtitle"
                   ? "等待生成字幕"
@@ -640,6 +680,78 @@ export function FreeNodeCard({
           </div>
         )}
       </div>
+
+      {isText && onResize && (
+        <button
+          type="button"
+          data-no-drag
+          title="拖动调整文本节点大小"
+          aria-label="拖动调整文本节点大小"
+          className={cn(
+            "absolute bottom-0.5 right-0.5 z-40 flex size-4 cursor-nwse-resize items-center justify-center rounded-sm border border-white/15 bg-black/45 text-white/55 transition",
+            "hover:border-primary/50 hover:bg-primary/20 hover:text-primary",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+            selected ? "opacity-100" : "opacity-0 group-hover/node:opacity-100",
+          )}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return
+            event.stopPropagation()
+            event.preventDefault()
+            const originW = cardWidth
+            const originH = cardHeight ?? FREE_TEXT_NODE_DEFAULT_H
+            resizeSession.current = {
+              pointerId: event.pointerId,
+              startX: event.clientX,
+              startY: event.clientY,
+              originW,
+              originH,
+            }
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={(event) => {
+            const session = resizeSession.current
+            if (!session || session.pointerId !== event.pointerId) return
+            event.stopPropagation()
+            const nextW = clampTextNodeWidth(
+              session.originW + (event.clientX - session.startX),
+            )
+            const nextH = clampTextNodeHeight(
+              session.originH + (event.clientY - session.startY),
+            )
+            setLiveSize({ width: nextW, height: nextH })
+          }}
+          onPointerUp={(event) => {
+            const session = resizeSession.current
+            if (!session || session.pointerId !== event.pointerId) return
+            event.stopPropagation()
+            resizeSession.current = null
+            try {
+              event.currentTarget.releasePointerCapture(event.pointerId)
+            } catch {
+              /* already released */
+            }
+            const nextW = clampTextNodeWidth(
+              session.originW + (event.clientX - session.startX),
+            )
+            const nextH = clampTextNodeHeight(
+              session.originH + (event.clientY - session.startY),
+            )
+            setLiveSize({ width: nextW, height: nextH })
+            onResize({ width: nextW, height: nextH })
+          }}
+          onPointerCancel={(event) => {
+            if (resizeSession.current?.pointerId === event.pointerId) {
+              resizeSession.current = null
+              setLiveSize(null)
+            }
+          }}
+        >
+          <span
+            aria-hidden
+            className="block size-2 border-b-2 border-r-2 border-current opacity-80"
+          />
+        </button>
+      )}
     </div>
   )
 }

@@ -99,4 +99,33 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain("00:00:01 你好，世界")
     expect(html).not.toContain("待生成图片")
   })
+
+  it("exposes a resize handle for text nodes when onResize is provided", () => {
+    const node: FreeNode = {
+      id: "text-1",
+      kind: "text",
+      title: "剧本",
+      x: 0,
+      y: 0,
+      prompt: "",
+      content: "第一场",
+      width: 260,
+      height: 240,
+    }
+    const html = renderToStaticMarkup(
+      <FreeNodeCard
+        node={node}
+        selected
+        onSelect={vi.fn()}
+        onDragStart={vi.fn()}
+        onDelete={vi.fn()}
+        onWireStart={vi.fn()}
+        onRename={vi.fn()}
+        onResize={vi.fn()}
+      />,
+    )
+    expect(html).toContain('aria-label="拖动调整文本节点大小"')
+    expect(html).toContain("width:260px")
+    expect(html).toContain("height:240px")
+  })
 })

@@ -77,7 +77,7 @@ export function NodeContextToolbar({
       role="toolbar"
       aria-label={`${node.title}快捷工具`}
       className="absolute z-[75] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-xl border border-white/12 bg-[oklch(0.155_0.012_280/0.96)] p-1.5 shadow-[0_16px_42px_oklch(0_0_0/0.52),inset_0_1px_0_oklch(1_0_0/0.06)] backdrop-blur-xl"
-      style={{ left: node.x + freeNodeWidth(node.kind) / 2, top: node.y - 10 }}
+      style={{ left: node.x + freeNodeWidth(node) / 2, top: node.y - 10 }}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >

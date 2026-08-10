@@ -98,6 +98,17 @@ def _canonical_node(node: dict[str, Any]) -> dict[str, Any]:
         out["x"] = float(node.get("x") or 0)
     if "y" in node:
         out["y"] = float(node.get("y") or 0)
+    # Optional card size (text nodes); keep sparse so patches don't wipe dims.
+    if node.get("width") is not None:
+        try:
+            out["width"] = max(80.0, float(node.get("width") or 0))
+        except (TypeError, ValueError):
+            pass
+    if node.get("height") is not None:
+        try:
+            out["height"] = max(80.0, float(node.get("height") or 0))
+        except (TypeError, ValueError):
+            pass
     if "prompt" in node:
         out["prompt"] = str(node.get("prompt") or "")
     if "content" in node:
