@@ -23,6 +23,8 @@ export function Select({
   title,
   ariaLabel,
   variant = "default",
+  /** Prefer `top` when the control sits near the bottom edge (e.g. Composer). */
+  menuPlacement = "bottom",
 }: {
   value: string | undefined
   onChange: (value: string) => void
@@ -33,6 +35,7 @@ export function Select({
   title?: string
   ariaLabel?: string
   variant?: "default" | "toolbar" | "form"
+  menuPlacement?: "bottom" | "top"
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -90,7 +93,12 @@ export function Select({
       {open && (
         <div
           role="listbox"
-          className="animate-spawn-pop absolute left-0 right-0 top-full z-50 mt-1 max-h-44 overflow-y-auto rounded-md border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] py-0.5 shadow-xl shadow-black/40 backdrop-blur-xl"
+          className={cn(
+            "animate-spawn-pop absolute left-0 right-0 z-50 max-h-44 overflow-y-auto rounded-md border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] py-0.5 shadow-xl shadow-black/40 backdrop-blur-xl",
+            menuPlacement === "top"
+              ? "bottom-full mb-1"
+              : "top-full mt-1",
+          )}
         >
           {options.map((o) => (
             <button

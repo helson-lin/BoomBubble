@@ -27,6 +27,7 @@ import { AutoTextarea } from "@/components/ui/auto-textarea";
 import { Button } from "@/components/ui/button";
 import { MarkdownText } from "@/components/ui/markdown";
 import { ReferenceStack } from "@/components/ui/reference-stack";
+import { Select } from "@/components/ui/select";
 import { SkillIcon } from "@/components/ui/skill-icon";
 import { mediaUriUrl } from "@/lib/api";
 import type {
@@ -1340,47 +1341,37 @@ export function ComposerBar({
                   </button>
                 </div>
 
-                {/* Settings cluster: mode + model share one surface */}
-                <div className="glass-soft flex h-8 min-w-0 shrink items-center rounded-lg p-0.5">
-                  <label className="sr-only" htmlFor="agent-execution-mode">
-                    执行模式
-                  </label>
-                  <select
-                    id="agent-execution-mode"
-                    aria-label="选择 Agent 执行模式"
-                    title="控制本轮 Agent 可以产生的最大影响"
+                {/* Settings cluster: shared Select (mode + model) */}
+                <div className="glass-soft flex h-8 min-w-0 max-w-[14rem] shrink items-center rounded-lg p-0.5">
+                  <Select
+                    variant="toolbar"
+                    menuPlacement="top"
+                    className="w-[4.75rem] shrink-0"
                     value={executionMode}
-                    onChange={(event) =>
-                      onExecutionModeChange?.(
-                        event.target.value as AgentExecutionMode,
-                      )
+                    onChange={(value) =>
+                      onExecutionModeChange?.(value as AgentExecutionMode)
                     }
                     disabled={busy}
-                    className="h-7 max-w-[4.75rem] shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-1.5 text-[11px] font-medium text-foreground/90 outline-none transition hover:bg-white/8 focus-visible:bg-white/10 focus-visible:ring-1 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    <option value="analyze">分析</option>
-                    <option value="draft">起草</option>
-                    <option value="execute">执行</option>
-                  </select>
+                    title="控制本轮 Agent 可以产生的最大影响"
+                    ariaLabel="选择 Agent 执行模式"
+                    options={[
+                      { value: "analyze", label: "分析" },
+                      { value: "draft", label: "起草" },
+                      { value: "execute", label: "执行" },
+                    ]}
+                  />
                   <span
                     className="mx-0.5 h-3.5 w-px shrink-0 bg-white/12"
                     aria-hidden
                   />
-                  <label className="sr-only" htmlFor="agent-model">
-                    模型
-                  </label>
-                  <select
-                    id="agent-model"
-                    aria-label="选择 Agent 模型"
-                    title={
-                      selectedAgentModel
-                        ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
-                        : "没有已配置并可用的 LLM 模型"
-                    }
+                  <Select
+                    variant="toolbar"
+                    menuPlacement="top"
+                    className="min-w-0 flex-1"
                     value={selectedAgentModel?.value || ""}
-                    onChange={(event) => {
+                    onChange={(value) => {
                       const selected = agentModelOptions.find(
-                        (option) => option.value === event.target.value,
+                        (option) => option.value === value,
                       );
                       if (selected) {
                         onLlmSelectionChange?.({
@@ -1390,17 +1381,22 @@ export function ComposerBar({
                       }
                     }}
                     disabled={busy || agentModelOptions.length === 0}
-                    className="h-7 min-w-0 max-w-[7.5rem] flex-1 cursor-pointer truncate rounded-md border-0 bg-transparent px-1.5 text-[11px] text-foreground/80 outline-none transition hover:bg-white/8 focus-visible:bg-white/10 focus-visible:ring-1 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    {agentModelOptions.length === 0 && (
-                      <option value="">无模型</option>
-                    )}
-                    {agentModelOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.model}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="无模型"
+                    title={
+                      selectedAgentModel
+                        ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
+                        : "没有已配置并可用的 LLM 模型"
+                    }
+                    ariaLabel="选择 Agent 模型"
+                    options={
+                      agentModelOptions.length === 0
+                        ? [{ value: "", label: "无模型", disabled: true }]
+                        : agentModelOptions.map((option) => ({
+                            value: option.value,
+                            label: option.model,
+                          }))
+                    }
+                  />
                 </div>
 
                 {/* One caption for status / failure / usage */}
