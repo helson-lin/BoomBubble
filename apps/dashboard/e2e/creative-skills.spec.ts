@@ -10,7 +10,9 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
   const skillName = "E2E 广告短片 Skill"
 
   await page.goto("/skills")
-  await expect(page.getByRole("heading", { name: "我的 Skill" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Skill", exact: true }),
+  ).toBeVisible()
   await page.getByRole("button", { name: "新建" }).click()
   await expect(page.getByText("已创建草稿", { exact: false })).toBeVisible()
 
@@ -36,12 +38,15 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
   await expect(page.getByText("media_tasks=0")).toBeVisible()
 
   await page.getByRole("button", { name: "发布版本" }).click()
-  await expect(page.getByText(/已发布 v1/)).toBeVisible()
-  await expect(page.getByText("已发布", { exact: true }).first()).toBeVisible()
-  // List view shows cover column
-  await page.getByRole("button", { name: "关闭" }).click()
-  await expect(page.getByRole("columnheader", { name: "封面" })).toBeVisible()
-  await expect(page.getByRole("cell", { name: skillName })).toBeVisible()
+  await expect(page.getByText("已发布 v1。", { exact: true })).toBeVisible()
+  // Back to asset-style grid list
+  await page.getByRole("button", { name: "关闭编辑" }).click()
+  await expect(
+    page.getByRole("heading", { name: "Skill", exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: `编辑 ${skillName}` }),
+  ).toBeVisible()
 
   // Manual canvas still works without Agent / Skill.
   await page.goto("/projects/new")

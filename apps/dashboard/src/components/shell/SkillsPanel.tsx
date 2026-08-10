@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
+  ArrowLeft,
   BookOpen,
   CheckCircle2,
   Copy,
   ImagePlus,
+  LayoutGrid,
   Loader2,
   Plus,
   Power,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -105,6 +106,50 @@ function toggleListItem<T extends string>(list: T[], item: T): T[] {
   return list.includes(item) ? list.filter((value) => value !== item) : [...list, item]
 }
 
+/** Columns-per-row options; aligned with AssetsPanel. */
+const COL_OPTIONS = [4, 5, 6, 7, 8] as const
+const DEFAULT_COLS = 6
+const COLS_STORAGE_KEY = "boombuble.skills.cols"
+const COL_CLASS: Record<(typeof COL_OPTIONS)[number], string> = {
+  4: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
+  5: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5",
+  6: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6",
+  7: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7",
+  8: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8",
+}
+
+type StatusFilter = "all" | "draft" | "active" | "disabled"
+
+function CircleBtn({
+  onClick,
+  disabled,
+  title,
+  children,
+}: {
+  onClick: () => void
+  disabled?: boolean
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "glass-soft inline-flex size-9 items-center justify-center rounded-md transition",
+        "text-foreground hover:bg-white/10",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "disabled:pointer-events-none disabled:opacity-40",
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
 export function SkillsPanel({
   assets = [],
   onAssetsChanged,
@@ -118,6 +163,8 @@ export function SkillsPanel({
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState("")
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
+  const [showGuide, setShowGuide] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [editor, setEditor] = useState<CreativeSkillDetail | null>(null)
@@ -131,6 +178,26 @@ export function SkillsPanel({
   const [editorNotice, setEditorNotice] = useState<string | null>(null)
   const [coverUploading, setCoverUploading] = useState(false)
   const coverInputRef = useRef<HTMLInputElement>(null)
+  const [cols, setCols] = useState<(typeof COL_OPTIONS)[number]>(() => {
+    try {
+      const raw = localStorage.getItem(COLS_STORAGE_KEY)
+      const n = Number(raw)
+      if (COL_OPTIONS.includes(n as (typeof COL_OPTIONS)[number])) {
+        return n as (typeof COL_OPTIONS)[number]
+      }
+    } catch {
+      /* ignore */
+    }
+    return DEFAULT_COLS
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLS_STORAGE_KEY, String(cols))
+    } catch {
+      /* ignore */
+    }
+  }, [cols])
 
   useEffect(() => {
     setLocalAssets(assets)
@@ -157,6 +224,7 @@ export function SkillsPanel({
     try {
       const result = await listCreativeSkills({
         q: query.trim() || undefined,
+        status: statusFilter === "all" ? undefined : statusFilter,
         limit: 100,
       })
       setSkills(result.skills)
@@ -166,7 +234,16 @@ export function SkillsPanel({
     } finally {
       setLoading(false)
     }
-  }, [query])
+  }, [query, statusFilter])
+
+  function closeEditor() {
+    setEditor(null)
+    setDraft(null)
+    setCoverAssetId(null)
+    setValidation(null)
+    setEditorError(null)
+    setEditorNotice(null)
+  }
 
   useEffect(() => {
     void refresh()
@@ -205,6 +282,7 @@ export function SkillsPanel({
       setDraft(structuredClone(detail.draft_manifest))
       setCoverAssetId(detail.cover_asset_id || null)
       setValidation(null)
+      setShowGuide(false)
       setEditorNotice(
         notice ||
           "已创建草稿。请先上传封面图，再完善内容并校验发布。",
@@ -416,9 +494,7 @@ export function SkillsPanel({
     try {
       await deleteCreativeSkill(skillId)
       if (editor?.id === skillId) {
-        setEditor(null)
-        setDraft(null)
-        setValidation(null)
+        closeEditor()
       }
       await refresh()
     } catch (err) {
@@ -429,262 +505,207 @@ export function SkillsPanel({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/8 px-4 py-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <Sparkles className="size-4 text-primary" />
-            我的 Skill
-          </h2>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            列表管理 · 封面必填 · 共 {total} 个
-          </p>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => void refresh()}
-            disabled={loading}
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-            刷新
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => void handleCreate()}
-            disabled={busyId === "create"}
-          >
-            {busyId === "create" ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Plus className="size-3.5" />
-            )}
-            新建
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex min-h-0 flex-1">
-        <div className="flex w-[min(360px,40%)] shrink-0 flex-col border-r border-white/8">
-          <div className="border-b border-white/8 p-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索名称或描述"
-                className="h-8 pl-8 text-xs"
-              />
-            </div>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            {loading && skills.length === 0 ? (
-              <div className="flex h-28 items-center justify-center text-xs text-muted-foreground">
-                <Loader2 className="mr-2 size-3.5 animate-spin" />
-                加载中…
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/8 px-4 py-3 sm:px-6">
+        <div className="min-w-0">
+          {editor && draft ? (
+            <>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={closeEditor}
+                  className="glass-soft inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
+                  title="返回列表"
+                  aria-label="返回列表"
+                >
+                  <ArrowLeft className="size-3.5" />
+                </button>
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-semibold tracking-tight">
+                    {draft.name || "未命名 Skill"}
+                  </h2>
+                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    草稿 r{editor.draft_revision}
+                    {editor.current_version > 0
+                      ? ` · 已发布 v${editor.current_version}`
+                      : " · 尚未发布"}
+                    {" · 封面必填"}
+                  </p>
+                </div>
               </div>
-            ) : skills.length === 0 ? (
-              <div className="flex min-h-40 flex-col items-center justify-center gap-2 px-4 text-center">
-                <Sparkles className="size-6 text-muted-foreground/50" />
-                <p className="text-sm font-medium">还没有 Skill</p>
-                <p className="text-[11px] text-muted-foreground">
-                  从右侧示例创建，并上传封面图后发布。
-                </p>
-                <Button size="sm" onClick={() => void handleCreate()}>
-                  <Plus className="size-3.5" />
-                  空白草稿
-                </Button>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[320px] border-collapse text-left">
-                  <thead className="sticky top-0 z-10 bg-[oklch(0.16_0.012_280/0.96)] backdrop-blur">
-                    <tr className="border-b border-white/8 text-[10px] uppercase tracking-wide text-muted-foreground">
-                      <th className="px-2 py-2 font-medium">封面</th>
-                      <th className="px-2 py-2 font-medium">名称</th>
-                      <th className="px-2 py-2 font-medium">状态</th>
-                      <th className="px-2 py-2 font-medium">版本</th>
-                      <th className="px-2 py-2 font-medium">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {skills.map((skill) => {
-                      const active = editor?.id === skill.id
-                      const cover = skill.cover_asset_id
-                        ? assetById.get(String(skill.cover_asset_id))
-                        : undefined
-                      return (
-                        <tr
-                          key={skill.id}
-                          className={cn(
-                            "border-b border-white/6 transition",
-                            active
-                              ? "bg-primary/12"
-                              : "hover:bg-white/[0.04]",
-                          )}
-                        >
-                          <td className="px-2 py-2 align-middle">
-                            <button
-                              type="button"
-                              onClick={() => void openEditor(skill.id)}
-                              className="block size-11 overflow-hidden rounded-md border border-white/10 bg-black/30"
-                              title="编辑"
-                            >
-                              {cover?.url ? (
-                                <img
-                                  src={cover.url}
-                                  alt=""
-                                  className="size-full object-cover"
-                                />
-                              ) : (
-                                <span className="flex size-full items-center justify-center text-muted-foreground/50">
-                                  <ImagePlus className="size-4" />
-                                </span>
-                              )}
-                            </button>
-                          </td>
-                          <td className="max-w-[140px] px-2 py-2 align-middle">
-                            <button
-                              type="button"
-                              onClick={() => void openEditor(skill.id)}
-                              className="w-full text-left"
-                            >
-                              <span className="block truncate text-[13px] font-medium">
-                                {skill.name}
-                              </span>
-                              <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
-                                {skill.description || "无描述"}
-                                {!skill.cover_asset_id ? " · 缺封面" : ""}
-                              </span>
-                            </button>
-                          </td>
-                          <td className="px-2 py-2 align-middle">
-                            <Badge
-                              variant={statusVariant(skill.status)}
-                              className="px-1.5 py-0 text-[9px]"
-                            >
-                              {statusLabel(skill.status)}
-                            </Badge>
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2 align-middle text-[10px] tabular-nums text-muted-foreground">
-                            v{skill.current_version}
-                            <span className="text-muted-foreground/60">
-                              {" "}
-                              · r{skill.draft_revision}
-                            </span>
-                          </td>
-                          <td className="px-2 py-2 align-middle">
-                            <div className="flex flex-wrap gap-0.5">
-                              <button
-                                type="button"
-                                className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-white/8 hover:text-foreground"
-                                disabled={busyId === skill.id}
-                                onClick={() => void handleDuplicate(skill.id)}
-                              >
-                                <Copy className="mr-0.5 inline size-3" />
-                                复制
-                              </button>
-                              {skill.status === "active" && (
-                                <button
-                                  type="button"
-                                  className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-white/8 hover:text-foreground"
-                                  disabled={busyId === skill.id}
-                                  onClick={() => void handleDisable(skill.id)}
-                                >
-                                  <Power className="mr-0.5 inline size-3" />
-                                  禁用
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="rounded px-1.5 py-0.5 text-[10px] text-destructive/80 hover:bg-destructive/10"
-                                disabled={busyId === skill.id}
-                                onClick={() => void handleDelete(skill.id)}
-                              >
-                                <Trash2 className="mr-0.5 inline size-3" />
-                                删除
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-          {error && (
-            <p className="border-t border-white/8 px-3 py-2 text-[11px] text-destructive">
-              {error}
-            </p>
+            </>
+          ) : (
+            <>
+              <h2 className="text-sm font-semibold tracking-tight">Skill</h2>
+              <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                共 {total}
+                <span className="text-muted-foreground/70">
+                  {" "}
+                  · 封面卡片 · 点击编辑 · 封面必填后可发布
+                </span>
+              </p>
+            </>
           )}
         </div>
 
-        <div className="min-w-0 flex-1 overflow-y-auto">
-          {!draft || !editor ? (
-            <SkillOnboarding
-              creating={busyId === "create"}
-              onCreateBlank={() => void handleCreate()}
-              onCreateFromExample={(example) =>
-                void handleCreateFromExample(example)
-              }
-            />
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {editor && draft ? (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={editorBusy}
+                onClick={() => void handleSaveDraft()}
+              >
+                保存草稿
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={editorBusy}
+                onClick={() => void handleValidate()}
+              >
+                校验预览
+              </Button>
+              <Button
+                size="sm"
+                disabled={editorBusy}
+                onClick={() => void handlePublish()}
+              >
+                发布版本
+              </Button>
+              <CircleBtn title="关闭编辑" onClick={closeEditor}>
+                <X className="size-3.5" />
+              </CircleBtn>
+            </>
           ) : (
-            <div className="space-y-4 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold">{draft.name || "未命名"}</h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    草稿修订 r{editor.draft_revision}
-                    {editor.current_version > 0
-                      ? ` · 当前发布 v${editor.current_version}`
-                      : " · 尚未发布"}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={editorBusy}
-                    onClick={() => void handleSaveDraft()}
-                  >
-                    保存草稿
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={editorBusy}
-                    onClick={() => void handleValidate()}
-                  >
-                    校验预览
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={editorBusy}
-                    onClick={() => void handlePublish()}
-                  >
-                    发布版本
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setEditor(null)
-                      setDraft(null)
-                      setCoverAssetId(null)
-                      setValidation(null)
-                    }}
-                  >
-                    <X className="size-3.5" />
-                    关闭
-                  </Button>
-                </div>
+            <>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="搜索名称或描述"
+                  className="h-9 w-40 pl-8 text-xs sm:w-52"
+                />
               </div>
 
+              <div className="glass-soft flex rounded-lg p-0.5">
+                {(
+                  [
+                    ["all", "全部"],
+                    ["active", "已发布"],
+                    ["draft", "草稿"],
+                    ["disabled", "已禁用"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStatusFilter(key)}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-[11px] font-medium transition",
+                      statusFilter === key
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className="glass-soft flex items-center gap-0.5 rounded-lg p-0.5"
+                title="每行显示数量"
+              >
+                <span className="flex size-7 items-center justify-center text-muted-foreground">
+                  <LayoutGrid className="size-3.5" />
+                </span>
+                {COL_OPTIONS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    title={`每行 ${n} 个`}
+                    aria-label={`每行 ${n} 个`}
+                    aria-pressed={cols === n}
+                    onClick={() => setCols(n)}
+                    className={cn(
+                      "flex size-7 items-center justify-center rounded-md text-[11px] font-semibold transition",
+                      cols === n
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
+                    )}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowGuide((v) => !v)}
+                className={cn(
+                  "glass-soft rounded-md px-2.5 py-2 text-[11px] font-medium transition",
+                  showGuide
+                    ? "bg-primary/20 text-foreground"
+                    : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
+                )}
+              >
+                <BookOpen className="mr-1 inline size-3.5" />
+                写法与示例
+              </button>
+
+              <Button
+                size="sm"
+                onClick={() => void handleCreate()}
+                disabled={busyId === "create"}
+              >
+                {busyId === "create" ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Plus className="size-3.5" />
+                )}
+                新建
+              </Button>
+
+              <CircleBtn
+                title="刷新 Skill"
+                onClick={() => void refresh()}
+                disabled={loading}
+              >
+                {loading ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3.5" />
+                )}
+              </CircleBtn>
+            </>
+          )}
+        </div>
+      </div>
+
+      {error && !editor && (
+        <p className="shrink-0 border-b border-white/8 px-4 py-2 text-[11px] text-destructive sm:px-6">
+          {error}
+        </p>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {editor && draft ? (
+          <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
+            {(editorError || editorNotice) && (
+              <p
+                className={cn(
+                  "rounded-md border px-3 py-2 text-[12px]",
+                  editorError
+                    ? "border-destructive/30 bg-destructive/10 text-destructive"
+                    : "border-primary/25 bg-primary/10 text-foreground/90",
+                )}
+              >
+                {editorError || editorNotice}
+              </p>
+            )}
               <SkillExampleStrip
                 disabled={editorBusy || busyId === "create"}
                 onApply={applyExampleToDraft}
@@ -810,19 +831,6 @@ export function SkillsPanel({
                   </div>
                 </div>
               </section>
-
-              {(editorError || editorNotice) && (
-                <p
-                  className={cn(
-                    "rounded-md border px-3 py-2 text-[12px]",
-                    editorError
-                      ? "border-destructive/30 bg-destructive/10 text-destructive"
-                      : "border-primary/25 bg-primary/10 text-foreground/90",
-                  )}
-                >
-                  {editorError || editorNotice}
-                </p>
-              )}
 
               <section className="space-y-2 rounded-lg border border-white/8 p-3">
                 <h4 className="text-[12px] font-medium">基础信息</h4>
@@ -1243,9 +1251,162 @@ export function SkillsPanel({
                   </ul>
                 </section>
               )}
+
+          </div>
+        ) : showGuide || skills.length === 0 ? (
+          <SkillOnboarding
+            creating={busyId === "create"}
+            empty={skills.length === 0}
+            onCreateBlank={() => void handleCreate()}
+            onCreateFromExample={(example) =>
+              void handleCreateFromExample(example)
+            }
+            onDismissGuide={
+              skills.length > 0 ? () => setShowGuide(false) : undefined
+            }
+          />
+        ) : (
+          <div className="px-4 py-3 sm:px-6">
+            {loading && skills.length === 0 ? (
+              <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
+                <Loader2 className="mr-2 size-4 animate-spin" />
+                加载 Skill…
+              </div>
+            ) : (
+              <div className={cn("grid gap-2.5", COL_CLASS[cols])}>
+                {skills.map((skill) => {
+                  const cover = skill.cover_asset_id
+                    ? assetById.get(String(skill.cover_asset_id))
+                    : undefined
+                  return (
+                    <SkillCard
+                      key={skill.id}
+                      skill={skill}
+                      coverUrl={cover?.url}
+                      busy={busyId === skill.id}
+                      onOpen={() => void openEditor(skill.id)}
+                      onDuplicate={() => void handleDuplicate(skill.id)}
+                      onDisable={
+                        skill.status === "active"
+                          ? () => void handleDisable(skill.id)
+                          : undefined
+                      }
+                      onDelete={() => void handleDelete(skill.id)}
+                    />
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function SkillCard({
+  skill,
+  coverUrl,
+  busy,
+  onOpen,
+  onDuplicate,
+  onDisable,
+  onDelete,
+}: {
+  skill: CreativeSkillSummary
+  coverUrl?: string
+  busy?: boolean
+  onOpen: () => void
+  onDuplicate: () => void
+  onDisable?: () => void
+  onDelete: () => void
+}) {
+  return (
+    <div
+      className={cn(
+        "group flex flex-col overflow-hidden rounded-lg transition",
+        "glass-soft hover:border-primary/40",
+      )}
+    >
+      <div className="relative aspect-square overflow-hidden bg-black/50">
+        <button
+          type="button"
+          onClick={onOpen}
+          title={`编辑 ${skill.name}`}
+          aria-label={`编辑 ${skill.name}`}
+          className="absolute inset-0 size-full text-left"
+        >
+          {coverUrl ? (
+            <img
+              src={coverUrl}
+              alt=""
+              className="absolute inset-0 size-full object-cover transition duration-300 group-hover:scale-[1.04]"
+            />
+          ) : (
+            <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/40 text-muted-foreground">
+              <ImagePlus className="size-7 opacity-50" />
+              <span className="text-[10px]">缺封面</span>
+            </span>
+          )}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/75 to-transparent" />
+          <div className="absolute left-1.5 top-1.5">
+            <Badge
+              variant={statusVariant(skill.status)}
+              className="px-1.5 py-0 text-[9px] leading-4 backdrop-blur-md"
+            >
+              {statusLabel(skill.status)}
+            </Badge>
+          </div>
+          {!skill.cover_asset_id && (
+            <div className="absolute right-1.5 top-1.5">
+              <Badge
+                variant="warning"
+                className="px-1.5 py-0 text-[9px] leading-4 backdrop-blur-md"
+              >
+                需封面
+              </Badge>
             </div>
           )}
-        </div>
+          <div className="absolute inset-x-0 bottom-0 px-1.5 pb-1.5 pt-4">
+            <p className="truncate text-[10px] font-medium leading-tight text-white drop-shadow">
+              {skill.name}
+            </p>
+            <p className="truncate text-[9px] text-white/75">
+              v{skill.current_version} · r{skill.draft_revision}
+            </p>
+          </div>
+        </button>
+      </div>
+      <div className="flex h-7 shrink-0 items-center gap-0.5 border-t border-white/8 px-1">
+        <button
+          type="button"
+          title="复制"
+          disabled={busy}
+          onClick={onDuplicate}
+          className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition hover:bg-white/8 hover:text-foreground disabled:opacity-40"
+        >
+          <Copy className="size-3" />
+        </button>
+        {onDisable && (
+          <button
+            type="button"
+            title="禁用"
+            disabled={busy}
+            onClick={onDisable}
+            className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition hover:bg-white/8 hover:text-foreground disabled:opacity-40"
+          >
+            <Power className="size-3" />
+          </button>
+        )}
+        <button
+          type="button"
+          title="删除"
+          disabled={busy}
+          onClick={onDelete}
+          className="ml-auto rounded px-1.5 py-0.5 text-[10px] text-destructive/80 transition hover:bg-destructive/10 disabled:opacity-40"
+        >
+          <Trash2 className="size-3" />
+        </button>
       </div>
     </div>
   )
@@ -1253,25 +1414,40 @@ export function SkillsPanel({
 
 function SkillOnboarding({
   creating,
+  empty,
   onCreateBlank,
   onCreateFromExample,
+  onDismissGuide,
 }: {
   creating: boolean
+  empty?: boolean
   onCreateBlank: () => void
   onCreateFromExample: (example: SkillExample) => void
+  onDismissGuide?: () => void
 }) {
   return (
     <div className="space-y-5 p-4 sm:p-6">
-      <div className="max-w-2xl">
-        <div className="flex items-center gap-2 text-foreground">
-          <BookOpen className="size-4 text-primary" />
-          <h3 className="text-sm font-semibold">如何编写 Skill</h3>
+      <div className="mx-auto max-w-3xl">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="max-w-2xl">
+          <div className="flex items-center gap-2 text-foreground">
+            <BookOpen className="size-4 text-primary" />
+            <h3 className="text-sm font-semibold">
+              {empty ? "创建你的第一个 Skill" : "如何编写 Skill"}
+            </h3>
+          </div>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+            Skill
+            是你的私有创作方法包：方法说明、允许的节点、风格与成本上限。它不会执行代码，也不会替代手动画布——只有在
+            Agent 会话中绑定并发送请求后才会影响 Agent 行为。布局与资产库相同：封面卡片网格，点击进入编辑。
+          </p>
         </div>
-        <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-          Skill
-          是你的私有创作方法包：方法说明、允许的节点、风格与成本上限。它不会执行代码，也不会替代手动画布——只有在
-          Agent 会话中绑定并发送请求后才会影响 Agent 行为。
-        </p>
+        {onDismissGuide && (
+          <Button size="sm" variant="ghost" onClick={onDismissGuide}>
+            <X className="size-3.5" />
+            返回列表
+          </Button>
+        )}
       </div>
 
       <ol className="grid gap-2 sm:grid-cols-2">
@@ -1332,6 +1508,7 @@ function SkillOnboarding({
         <span className="font-medium text-foreground/80">推荐流程：</span>
         选示例 → 上传封面 → 改名称/说明/参考素材 → 校验预览（确认 will_execute=false）→
         发布 → 在画布 Agent 输入栏选择绑定 → 发送创作请求。
+      </div>
       </div>
     </div>
   )
