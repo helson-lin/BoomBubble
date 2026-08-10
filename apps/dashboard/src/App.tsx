@@ -5206,14 +5206,51 @@ function DashboardShell() {
           );
         })()}
 
-        {/* Node palette — add free nodes (gen image / gen video / TTS) */}
+        {/* Empty studio — media C-bit invitation, not a settings wall */}
+        {showCanvas && freeNodes.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center px-6">
+            <div className="canvas-empty-hint pointer-events-auto max-w-sm rounded-2xl px-6 py-5 text-center">
+              <p className="text-[15px] font-semibold tracking-tight text-foreground">
+                空白工作室
+              </p>
+              <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+                从底部添加工具，或直接拖入图片 / 视频。媒体是主角，节点只是工作台。
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => addFreeNode("gen_image")}
+                  className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                >
+                  生图
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addFreeNode("gen_video")}
+                  className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                >
+                  生视频
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addFreeNode("text")}
+                  className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                >
+                  文本
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Node palette — quiet dock, not a second control plane */}
         {showCanvas && (
           <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
-            <div className="glass-soft flex items-center gap-0.5 rounded-lg p-1">
+            <div className="canvas-palette-dock flex items-center gap-0.5 rounded-2xl p-1.5">
               <button
                 type="button"
                 onClick={() => addFreeNode("gen_image")}
-                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
                 title="添加生图节点"
                 aria-label="添加生图节点"
               >
@@ -5223,7 +5260,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("gen_video")}
-                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
                 title="添加生视频节点"
                 aria-label="添加生视频节点"
               >
@@ -5233,7 +5270,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("tts")}
-                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
                 title="添加 TTS 配音节点"
                 aria-label="添加 TTS 配音节点"
               >
@@ -5243,7 +5280,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("text")}
-                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
                 title="添加文本节点"
                 aria-label="添加文本节点"
               >
@@ -5253,7 +5290,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("timeline")}
-                className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
                 title="添加时间线成片节点"
                 aria-label="添加时间线成片节点"
               >
@@ -5273,13 +5310,13 @@ function DashboardShell() {
                       current === "processing" ? null : "processing",
                     )
                   }
-                  className="flex h-9 items-center gap-1.5 rounded-md px-3 text-[11px] font-medium text-foreground transition hover:bg-white/10"
+                  className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
                 >
                   <Layers3 className="size-3.5 text-primary" />
                   <span className="hidden sm:inline">素材处理</span>
                 </button>
                 {nodePaletteMenu === "processing" && (
-                  <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-lg border border-white/12 p-1 shadow-xl">
+                  <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-xl border border-white/12 p-1 shadow-xl">
                   {(
                     [
                       ["remove_background", "抠图", "本地处理"],

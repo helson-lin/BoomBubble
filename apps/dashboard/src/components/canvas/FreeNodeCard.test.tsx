@@ -71,7 +71,7 @@ describe("FreeNodeCard empty states", () => {
   ] as const)("renders a semantic %s placeholder", (kind, expected) => {
     const html = renderNode(kind)
     expect(html).toContain(expected)
-    expect(html).not.toContain("待生成图片")
+    expect(html).not.toContain("等待画面")
   })
 
   it("embeds the timeline filmstrip editor on the node body", () => {
@@ -80,7 +80,7 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain('aria-label="画布视频剪辑台"')
     expect(html).toContain("连接一个或多个视频节点后，可直接在这里裁剪")
     expect(html).not.toContain("等待合成视频")
-    expect(html).not.toContain("待生成图片")
+    expect(html).not.toContain("等待画面")
   })
 
   it.each([
@@ -91,13 +91,20 @@ describe("FreeNodeCard empty states", () => {
   ] as const)("labels the %s node as image processing", (kind) => {
     const html = renderNode(kind)
     expect(html).toContain("等待处理图片")
-    expect(html).not.toContain("待生成图片")
+    expect(html).not.toContain("等待画面")
   })
 
   it("renders generated subtitle content instead of an image placeholder", () => {
     const html = renderNode("subtitle", { content: "00:00:01 你好，世界" })
     expect(html).toContain("00:00:01 你好，世界")
-    expect(html).not.toContain("待生成图片")
+    expect(html).not.toContain("等待画面")
+  })
+
+  it("uses a quiet studio empty plate for idle image nodes", () => {
+    const html = renderNode("gen_image")
+    expect(html).toContain("等待画面")
+    expect(html).toContain("node-empty-surface")
+    expect(html).not.toContain("border-dashed")
   })
 
   it("exposes a resize handle for text nodes when onResize is provided", () => {

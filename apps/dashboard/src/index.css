@@ -75,14 +75,21 @@
   --success: oklch(0.72 0.12 155);
   --warning: oklch(0.78 0.12 85);
 
-  --canvas-bg: oklch(0.11 0.01 280);
-  --canvas-dot: oklch(1 0 0 / 0.055);
+  --canvas-bg: oklch(0.1 0.01 280);
+  --canvas-dot: oklch(1 0 0 / 0.04);
+  --node-surface: oklch(0.16 0.01 280);
+  --node-surface-elevated: oklch(0.18 0.012 280);
+  --node-empty: oklch(0.13 0.01 280);
 
   --glass-blur: 20px;
   --glass-blur-soft: 14px;
   --glass-blur-deep: 32px;
   --shadow-elevated: 0 1px 0 oklch(1 0 0 / 0.06) inset,
     0 12px 40px oklch(0 0 0 / 0.4);
+  --shadow-node: 0 1px 0 oklch(1 0 0 / 0.05) inset,
+    0 12px 32px oklch(0 0 0 / 0.42), 0 2px 8px oklch(0 0 0 / 0.28);
+  --shadow-node-selected: 0 1px 0 oklch(1 0 0 / 0.08) inset,
+    0 0 0 1px oklch(0.86 0.04 95 / 0.35), 0 16px 40px oklch(0 0 0 / 0.5);
 }
 
 * {
@@ -646,20 +653,67 @@ body {
 
 /* Canvas node cards — shared by Agent-planned (PipelineNode) and free nodes
    (FreeNodeCard) so both surfaces render the same glass language. */
+/* Media-first node: solid studio plate, not mushy full-glass */
 .glass-node {
-  background: oklch(0.2 0.012 280 / 0.82);
-  backdrop-filter: blur(var(--glass-blur-soft)) saturate(1.15);
-  -webkit-backdrop-filter: blur(var(--glass-blur-soft)) saturate(1.15);
+  background: var(--node-surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--shadow-node);
+}
+
+.glass-node[data-selected="true"] {
+  box-shadow: var(--shadow-node-selected);
+}
+
+.glass-node-media {
+  background: oklch(0.08 0.008 280);
+}
+
+.node-empty-surface {
+  background:
+    radial-gradient(
+      120% 90% at 50% 20%,
+      oklch(0.2 0.015 280 / 0.55) 0%,
+      transparent 55%
+    ),
+    var(--node-empty);
+}
+
+.canvas-empty-hint {
+  background: oklch(0.14 0.01 280 / 0.72);
+  border: 1px solid oklch(1 0 0 / 0.08);
+  box-shadow: 0 20px 56px oklch(0 0 0 / 0.45);
+  backdrop-filter: blur(18px) saturate(1.1);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1);
+}
+
+.canvas-palette-dock {
+  background: oklch(0.15 0.01 280 / 0.88);
+  border: 1px solid oklch(1 0 0 / 0.1);
   box-shadow:
     0 1px 0 oklch(1 0 0 / 0.06) inset,
-    0 8px 24px oklch(0 0 0 / 0.28);
+    0 16px 48px oklch(0 0 0 / 0.45);
+  backdrop-filter: blur(20px) saturate(1.15);
+  -webkit-backdrop-filter: blur(20px) saturate(1.15);
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .glass,
   .glass-soft,
-  .glass-deep,
+  .glass-deep {
+    background: var(--card);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
   .glass-node {
+    background: var(--node-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .canvas-empty-hint,
+  .canvas-palette-dock {
     background: var(--card);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -919,13 +973,13 @@ body {
 
 /* —— Canvas —— */
 .canvas-dot-grid {
-  background-color: transparent;
+  background-color: var(--canvas-bg);
   background-image: radial-gradient(
     circle at 1px 1px,
     var(--canvas-dot) 1px,
     transparent 0
   );
-  background-size: 22px 22px;
+  background-size: 24px 24px;
 }
 
 /* Selection / focus polish for dark */

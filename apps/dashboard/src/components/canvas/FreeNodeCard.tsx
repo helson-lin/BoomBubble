@@ -74,9 +74,9 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
   if (kind === "gen_video") {
     return {
       Icon: Film,
-      idle: "待生成视频",
-      running: "视频生成中…",
-      failed: "视频生成失败",
+      idle: "等待画面",
+      running: "生成中…",
+      failed: "生成失败",
     }
   }
   if (kind === "subtitle") {
@@ -113,9 +113,9 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
   }
   return {
     Icon: ImageIcon,
-    idle: "待生成图片",
-    running: "图片生成中…",
-    failed: "图片生成失败",
+    idle: "等待画面",
+    running: "生成中…",
+    failed: "生成失败",
   }
 }
 
@@ -360,11 +360,21 @@ export function FreeNodeCard({
           ).padStart(2, "0")}`
   const emptyState = nodeEmptyState(node.kind)
   const EmptyStateIcon = emptyState.Icon
+  const isMediaFrame =
+    !isTask &&
+    !isTimeline &&
+    !isText &&
+    node.kind !== "tts" &&
+    node.kind !== "bgm" &&
+    node.kind !== "subtitle"
+  const hasMediaPreview = Boolean(node.previewUrl) && !isTimeline
+  const overlayChrome = isMediaFrame || hasMediaPreview
 
   return (
     <div
       ref={cardRef}
       data-free-node={node.id}
+      data-selected={selected ? "true" : "false"}
       role="group"
       tabIndex={0}
       aria-label={
@@ -375,13 +385,14 @@ export function FreeNodeCard({
             : `${node.title}节点，按 Enter 打开配置`
       }
       className={cn(
-        "group/node glass-node absolute flex flex-col overflow-visible rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55",
-        !isTask && !isTimeline && !isText && "aspect-[3/4]",
-        isTimeline && "min-h-0",
+        "group/node glass-node absolute flex flex-col overflow-visible rounded-xl transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+        isMediaFrame && "glass-node-media aspect-[3/4]",
+        !isMediaFrame && !isTask && !isTimeline && !isText && "aspect-[3/4]",
+        isTimeline && "min-h-0 rounded-md",
         isText && "min-h-0",
         selected
-          ? "border border-primary/50 ring-2 ring-primary/35 z-10"
-          : "border border-white/10 hover:border-white/20",
+          ? "z-10 border border-primary/55"
+          : "border border-white/[0.08] hover:border-white/16",
         marqueeSelected &&
           !selected &&
           "outline-2 outline-offset-2 outline-primary/70",
@@ -462,19 +473,34 @@ export function FreeNodeCard({
         </button>
       )}
 
-      {/* Header / drag handle */}
+      {/* Header — overlay on media frames; solid bar for text/timeline/task */}
       <div
-        className="flex shrink-0 cursor-grab items-center gap-1.5 px-2 pb-1.5 pt-2 active:cursor-grabbing"
+        className={cn(
+          "flex shrink-0 cursor-grab items-center gap-1.5 active:cursor-grabbing",
+          overlayChrome
+            ? "absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-2.5 pb-6 pt-2"
+            : "px-2.5 pb-1.5 pt-2",
+        )}
         onPointerDown={(e) => {
           e.stopPropagation()
           onDragStart(e)
         }}
       >
-        <span className="flex size-4 shrink-0 items-center justify-center text-primary/80">
+        <span
+          className={cn(
+            "flex size-4 shrink-0 items-center justify-center",
+            overlayChrome ? "text-white/85" : "text-primary/85",
+          )}
+        >
           {icon}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[11px] font-medium">
+          <span
+            className={cn(
+              "block truncate text-[11px] font-medium tracking-tight",
+              overlayChrome && "text-white drop-shadow",
+            )}
+          >
             <InlineTitle value={node.title} onRename={onRename} />
           </span>
           {isTask && node.subtitle && (
@@ -488,7 +514,10 @@ export function FreeNodeCard({
           title="删除节点"
           aria-label="删除节点"
           className={cn(
-            "flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition hover:bg-white/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
+            "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
+            overlayChrome
+              ? "text-white/70 hover:bg-white/15 hover:text-white"
+              : "text-muted-foreground hover:bg-white/10 hover:text-destructive",
             selected && "opacity-100",
           )}
           onClick={(e) => {
@@ -500,11 +529,15 @@ export function FreeNodeCard({
         </button>
       </div>
 
-      {/* Body — media result / task status / placeholder / inline timeline editor */}
+      {/* Body — media fills the plate; chrome stays thin */}
       <div
         className={cn(
-          "min-h-0 flex-1 pt-0.5",
-          isTimeline ? "px-2 pb-2" : "px-1.5 pb-1.5",
+          "min-h-0 flex-1",
+          isTimeline
+            ? "px-2 pb-2 pt-0.5"
+            : overlayChrome
+              ? "overflow-hidden rounded-xl p-0"
+              : "px-1.5 pb-1.5 pt-0.5",
         )}
       >
         {isTimeline ? (
@@ -550,12 +583,12 @@ export function FreeNodeCard({
           /* Agent task node without media: status message body */
           <div
             className={cn(
-              "flex size-full flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-black/25 text-center",
+              "node-empty-surface flex size-full flex-col items-center justify-center gap-1.5 rounded-lg text-center",
               node.status === "failed"
-                ? "border-destructive/40 text-destructive"
+                ? "text-destructive"
                 : node.status === "success"
-                  ? "border-[color:oklch(0.72_0.12_155/0.35)] text-[color:var(--success)]"
-                  : "border-white/12 text-muted-foreground",
+                  ? "text-[color:var(--success)]"
+                  : "text-muted-foreground",
             )}
           >
             {node.status === "running" ? (
@@ -565,7 +598,7 @@ export function FreeNodeCard({
             ) : node.status === "failed" ? (
               <X className="size-4" />
             ) : (
-              <Bot className="size-4 opacity-40" />
+              <Bot className="size-4 opacity-35" />
             )}
             <span className="line-clamp-2 px-2 text-[10px] leading-snug">
               {node.message ||
@@ -581,14 +614,14 @@ export function FreeNodeCard({
         ) : node.previewUrl ? (
           node.previewKind === "audio" ? (
             /* TTS result: WeChat-style voice player */
-            <div className="flex size-full items-center justify-center rounded-md border border-white/10 bg-black/40 px-2">
+            <div className="flex size-full items-center justify-center bg-black/50 px-2">
               <VoiceWavePlayer src={node.previewUrl} />
             </div>
           ) : (
             <button
               type="button"
               title="查看大图"
-              className="group relative block size-full overflow-hidden rounded-md bg-black/40"
+              className="group relative block size-full overflow-hidden bg-black"
               onClick={(e) => {
                 e.stopPropagation()
                 onPreview?.()
@@ -612,18 +645,20 @@ export function FreeNodeCard({
                 <MediaImage
                   src={node.previewUrl}
                   alt=""
-                  fit="contain"
+                  fit="cover"
                   className="size-full"
+                  mediaClassName="transition duration-500 group-hover:scale-[1.03]"
                 />
               )}
-              <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-black/25 opacity-0 transition group-hover:opacity-100">
-                <Maximize2 className="size-4 text-white" />
+              <span className="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-80" />
+              <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-black/20 opacity-0 transition group-hover:opacity-100">
+                <Maximize2 className="size-4 text-white drop-shadow" />
               </span>
               {node.previewKind === "video" && videoDurationLabel && (
                 <time
                   dateTime={`PT${actualVideoDuration}S`}
                   title={`实际时长 ${videoDurationLabel}`}
-                  className="pointer-events-none absolute right-1.5 top-1.5 z-[2] rounded-sm bg-black/65 px-1.5 py-0.5 text-[8px] tabular-nums text-white/80 backdrop-blur-sm"
+                  className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] tabular-nums text-white/90 backdrop-blur-sm"
                 >
                   {videoDurationLabel}
                 </time>
@@ -633,10 +668,10 @@ export function FreeNodeCard({
         ) : node.kind === "text" ||
           (node.kind === "subtitle" && Boolean(node.content)) ? (
           /* Text and completed subtitle nodes render their readable content. */
-          <div className="flex size-full min-h-0 items-start justify-start overflow-hidden rounded-md border border-dashed border-white/12 bg-black/25 p-1.5">
+          <div className="node-empty-surface flex size-full min-h-0 items-start justify-start overflow-hidden rounded-lg p-2.5">
             <p
               className={cn(
-                "w-full whitespace-pre-wrap text-[10px] leading-snug text-muted-foreground",
+                "w-full whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/75",
                 isText
                   ? "max-h-full overflow-y-auto"
                   : "line-clamp-6 overflow-hidden",
@@ -645,25 +680,25 @@ export function FreeNodeCard({
               {(node.content ?? node.prompt) ||
                 (node.kind === "subtitle"
                   ? "等待生成字幕"
-                  : "点击下方输入文本内容")}
+                  : "点击输入文本")}
             </p>
           </div>
         ) : node.kind !== "tts" ? (
-          /* Type-aware placeholder: never mislabel editing/audio nodes as image generation. */
+          /* Quiet studio plate — no dashed “placeholder tax” */
           <div
             className={cn(
-              "flex size-full flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-black/25",
+              "node-empty-surface flex size-full flex-col items-center justify-center gap-2",
               node.status === "failed"
-                ? "border-destructive/40 text-destructive"
-                : "border-white/12 text-muted-foreground",
+                ? "text-destructive"
+                : "text-muted-foreground",
             )}
           >
             {node.status === "running" ? (
-              <DotMatrixLoader size={4} className="text-[color:var(--warning)]" />
+              <DotMatrixLoader size={5} className="text-[color:var(--warning)]" />
             ) : (
-              <EmptyStateIcon className="size-5 opacity-40" />
+              <EmptyStateIcon className="size-6 opacity-30" strokeWidth={1.5} />
             )}
-            <span className="text-[10px]">
+            <span className="text-[10px] tracking-wide">
               {node.status === "running"
                 ? emptyState.running
                 : node.status === "failed"
@@ -673,8 +708,8 @@ export function FreeNodeCard({
           </div>
         ) : (
           /* TTS keeps a compact centered summary */
-          <div className="flex size-full items-center justify-center rounded-md border border-dashed border-white/12 bg-black/25 text-center">
-            <p className="line-clamp-3 px-1 text-[10px] leading-snug text-muted-foreground">
+          <div className="node-empty-surface flex size-full items-center justify-center text-center">
+            <p className="line-clamp-3 px-2 text-[10px] leading-snug text-muted-foreground">
               {node.prompt || "点击配置配音文案"}
             </p>
           </div>
