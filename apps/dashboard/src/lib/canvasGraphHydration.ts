@@ -46,6 +46,61 @@ function durableMediaPreview(
   return null
 }
 
+type PreviewKind = NonNullable<FreeNode["previewKind"]>
+
+/**
+ * Older canvas graphs did not persist previewKind on every node. Keep the
+ * explicit value when it is valid, then fall back to the node's operation so
+ * a historical video URL is never rendered through an <img> element.
+ */
+export function inferPreviewKind(
+  kind: unknown,
+  explicitValue?: unknown,
+): FreeNode["previewKind"] {
+  const explicit = String(explicitValue || "").toLowerCase()
+  if (explicit === "image" || explicit === "video" || explicit === "audio") {
+    return explicit as PreviewKind
+  }
+
+  switch (String(kind)) {
+    case "gen_video":
+    case "video_asset":
+    case "timeline":
+      return "video"
+    case "tts":
+    case "bgm":
+      return "audio"
+    case "gen_image":
+    case "image_asset":
+    case "remove_background":
+    case "outpaint":
+    case "upscale":
+    case "inpaint":
+      return "image"
+    case "text":
+    case "subtitle":
+      return null
+    default:
+      return null
+  }
+}
+
+function firstDefined(
+  value: Record<string, unknown>,
+  ...keys: string[]
+): unknown {
+  for (const key of keys) {
+    if (value[key] !== undefined) return value[key]
+  }
+  return undefined
+}
+
+function stringOrNull(value: unknown): string | null {
+  const result =
+    typeof value === "string" ? value.trim() : String(value || "").trim()
+  return result || null
+}
+
 /** Validate a server/local graph and repair old Agent nodes stacked at 0,0. */
 export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGraph {
   if (!raw || typeof raw !== "object") return { nodes: [], edges: [] }
@@ -86,28 +141,73 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
       const y = typeof node.y === "number" ? node.y : 56
       while (occupied.has(`${x}:${y}`)) x += 256
       occupied.add(`${x}:${y}`)
-      const variants = Array.isArray(node.variants)
-        ? (node.variants as Array<Record<string, unknown>>).map((variant) => ({
-            id: String(variant.id || ""),
-            status: String(variant.status || "success") as FreeNode["status"],
-            previewUrl: durableMediaPreview(variant, projectJobId),
-            previewKind: variant.previewKind === "video" ? "video" : "image",
-            outputUri: variant.outputUri ? String(variant.outputUri) : null,
-            remoteUrl: variant.remoteUrl ? String(variant.remoteUrl) : null,
-            artifactId: variant.artifactId ? String(variant.artifactId) : null,
-          }))
-        : undefined
-      const selectedVariant = variants?.find(
-        (variant) => variant.id === String(node.selectedVariantId || ""),
+      const kind = String(node.kind) as FreeNodeKind
+      const nodePreviewKind = inferPreviewKind(
+        kind,
+        firstDefined(node, "previewKind", "preview_kind"),
       )
+      const selectedVariantId = stringOrNull(
+        firstDefined(node, "selectedVariantId", "selected_variant_id"),
+      )
+      const rawArtifactIds = firstDefined(node, "artifactIds", "artifact_ids")
+      const nodeArtifactIds = Array.isArray(rawArtifactIds)
+        ? rawArtifactIds.map(stringOrNull).filter((id): id is string => Boolean(id))
+        : []
+      const nodeArtifactId = stringOrNull(
+        firstDefined(node, "artifactId", "artifact_id"),
+      )
+      if (nodeArtifactId && !nodeArtifactIds.includes(nodeArtifactId)) {
+        nodeArtifactIds.push(nodeArtifactId)
+      }
+      const nodePreviewUrl = firstDefined(node, "previewUrl", "preview_url")
+      const nodeOutputUri = stringOrNull(
+        firstDefined(node, "outputUri", "output_uri"),
+      )
+      const nodeRemoteUrl = stringOrNull(
+        firstDefined(node, "remoteUrl", "remote_url"),
+      )
+      const variants = Array.isArray(node.variants)
+        ? (node.variants as Array<Record<string, unknown>>)
+            .filter((variant) => Boolean(variant) && typeof variant === "object")
+            .map((variant) => {
+              const variantOutputUri = stringOrNull(
+                firstDefined(variant, "outputUri", "output_uri"),
+              )
+              const variantRemoteUrl = stringOrNull(
+                firstDefined(variant, "remoteUrl", "remote_url"),
+              )
+              const variantArtifactId = stringOrNull(
+                firstDefined(variant, "artifactId", "artifact_id"),
+              )
+              return {
+                id: String(variant.id || ""),
+                status: String(variant.status || "success") as FreeNode["status"],
+                previewUrl: durableMediaPreview(
+                  {
+                    previewUrl: firstDefined(variant, "previewUrl", "preview_url"),
+                    remoteUrl: variantRemoteUrl,
+                    outputUri: variantOutputUri,
+                    artifactId: variantArtifactId,
+                  },
+                  projectJobId,
+                ),
+                previewKind: inferPreviewKind(
+                  kind,
+                  firstDefined(variant, "previewKind", "preview_kind"),
+                ),
+                outputUri: variantOutputUri,
+                remoteUrl: variantRemoteUrl,
+                artifactId: variantArtifactId,
+              }
+            })
+        : undefined
+      const selectedVariant =
+        variants?.find((variant) => variant.id === selectedVariantId) ||
+        variants?.[0]
       const selectedIndex = Math.max(
         0,
         variants?.findIndex((variant) => variant.id === selectedVariant?.id) ?? 0,
       )
-      const nodeArtifactIds = Array.isArray(node.artifactIds)
-        ? node.artifactIds.map(String)
-        : []
-      const kind = String(node.kind) as FreeNodeKind
       return {
         ...node,
         id: String(node.id),
@@ -129,15 +229,20 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
             ? clampTextNodeHeight(node.height)
             : undefined,
         variants,
+        selectedVariantId: selectedVariant?.id || selectedVariantId || undefined,
+        artifactIds: nodeArtifactIds.length ? nodeArtifactIds : undefined,
+        previewKind: nodePreviewKind,
         previewUrl: durableMediaPreview(
           {
-            previewUrl: node.previewUrl,
-            remoteUrl: node.remoteUrl,
-            outputUri: selectedVariant?.outputUri || node.outputUri,
+            previewUrl: selectedVariant?.previewUrl || nodePreviewUrl,
+            remoteUrl: selectedVariant?.remoteUrl || nodeRemoteUrl,
+            outputUri: selectedVariant?.outputUri || nodeOutputUri,
             artifactId: selectedVariant?.artifactId || nodeArtifactIds[selectedIndex],
           },
           projectJobId,
         ),
+        outputUri: selectedVariant?.outputUri || nodeOutputUri,
+        remoteUrl: selectedVariant?.remoteUrl || nodeRemoteUrl,
         variantCount:
           typeof node.variantCount === "number" && node.variantCount > 0
             ? Math.min(8, node.variantCount)

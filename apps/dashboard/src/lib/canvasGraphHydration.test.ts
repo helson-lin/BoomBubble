@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   canvasGraphRevision,
+  inferPreviewKind,
   normalizeFreeGraph,
 } from "@/lib/canvasGraphHydration"
 
@@ -17,6 +18,83 @@ describe("canvasGraphRevision", () => {
 })
 
 describe("normalizeFreeGraph", () => {
+  it.each([
+    ["gen_video", "video"],
+    ["video_asset", "video"],
+    ["timeline", "video"],
+    ["tts", "audio"],
+    ["bgm", "audio"],
+    ["gen_image", "image"],
+    ["image_asset", "image"],
+    ["remove_background", "image"],
+    ["outpaint", "image"],
+    ["upscale", "image"],
+    ["inpaint", "image"],
+    ["text", null],
+    ["subtitle", null],
+  ] as const)("infers %s preview as %s", (kind, previewKind) => {
+    expect(inferPreviewKind(kind)).toBe(previewKind)
+  })
+
+  it("keeps an explicit preview kind and hydrates legacy snake_case media fields", () => {
+    const graph = normalizeFreeGraph(
+      {
+        nodes: [
+          {
+            id: "video",
+            kind: "gen_video",
+            preview_kind: "video",
+            artifact_ids: ["artifact-video"],
+            variants: [
+              {
+                id: "v1",
+                preview_kind: "video",
+                artifact_id: "artifact-video",
+                output_uri: "jobs/video.mp4",
+              },
+            ],
+            selected_variant_id: "v1",
+          },
+        ],
+        edges: [],
+      },
+      "job-video",
+    )
+
+    expect(graph.nodes[0]).toMatchObject({
+      previewKind: "video",
+      previewUrl:
+        "/api/v1/video-jobs/job-video/artifacts/artifact-video/content",
+      selectedVariantId: "v1",
+      artifactIds: ["artifact-video"],
+    })
+    expect(graph.nodes[0].variants?.[0]).toMatchObject({
+      previewKind: "video",
+      previewUrl:
+        "/api/v1/video-jobs/job-video/artifacts/artifact-video/content",
+    })
+  })
+
+  it("inherits the node media type for variants from old graphs", () => {
+    const graph = normalizeFreeGraph({
+      nodes: [
+        {
+          id: "video",
+          kind: "video_asset",
+          variants: [{ id: "v1", outputUri: "jobs/video.mp4" }],
+        },
+      ],
+      edges: [],
+    })
+
+    expect(graph.nodes[0].previewKind).toBe("video")
+    expect(graph.nodes[0].previewUrl).toBe(
+      "/api/v1/media?uri=jobs%2Fvideo.mp4",
+    )
+    expect(graph.nodes[0].selectedVariantId).toBe("v1")
+    expect(graph.nodes[0].variants?.[0].previewKind).toBe("video")
+  })
+
   it("rejects invalid graphs and filters invalid nodes and dangling edges", () => {
     expect(normalizeFreeGraph(null)).toEqual({ nodes: [], edges: [] })
     const graph = normalizeFreeGraph({

@@ -89,9 +89,15 @@ async def _serve_uri(
     ``Content-Disposition: attachment`` so the browser saves a file instead of
     following a CDN redirect that often opens a new media tab.
     """
-    public = public_url(uri)
-    if public and not as_download:
-        return RedirectResponse(public, status_code=302)
+    # A configured object-storage custom domain may still point at a private
+    # bucket (or lose its public access later). Browser previews must therefore
+    # keep authenticated s3:// / R2 objects on this same-origin route and read
+    # them with the configured storage credentials. Only already-public remote
+    # HTTPS URIs are safe to redirect directly.
+    if not as_download and uri.startswith(("http://", "https://")):
+        public = public_url(uri)
+        if public:
+            return RedirectResponse(public, status_code=302)
 
     fallback_name = Path(uri.split("?")[0]).name or ("download.bin" if as_download else "media")
     filename = _safe_download_name(download_name, fallback=fallback_name)

@@ -301,12 +301,28 @@ function loadFreeGraph(projectKey: string): {
   try {
     const raw = localStorage.getItem(FREE_KEY(projectKey));
     if (raw) {
-      return normalizeFreeGraph(JSON.parse(raw));
+      return normalizeFreeGraph(JSON.parse(raw), projectKey);
     }
   } catch {
     /* ignore */
   }
   return { nodes: [], edges: [] };
+}
+
+function loadRecoveredFreeGraph(projectKey: string): {
+  graph: FreeGraph;
+  revision: number;
+  dirty: boolean;
+} {
+  const recovery = readLocalSnapshot(projectKey);
+  if (recovery) {
+    return {
+      graph: normalizeFreeGraph(recovery.graph, projectKey),
+      revision: recovery.revision || 1,
+      dirty: Boolean(recovery.dirty),
+    };
+  }
+  return { graph: loadFreeGraph(projectKey), revision: 1, dirty: false };
 }
 
 function loadHiddenNodes(projectKey: string): string[] {
@@ -682,6 +698,7 @@ function DashboardShell() {
   const [pan, setPan] = useState({ x: 24, y: 16 });
   const [zoom, setZoom] = useState(loadZoom);
   const layoutKey = routeJobId || jobId || draftKey;
+  const [initialFreeCanvas] = useState(() => loadRecoveredFreeGraph(layoutKey));
   // Deliberately advances only after the project-switch effect has loaded the
   // incoming canvas. Effects above that boundary must not write using a new
   // key while they still hold the outgoing project's graph.
@@ -700,13 +717,13 @@ function DashboardShell() {
   );
   // Free canvas nodes + wiring, restored after layoutKey (persisted per project).
   const [freeNodes, setFreeNodes] = useState<CanvasP0Node[]>(
-    () => (readLocalSnapshot(layoutKey)?.graph || loadFreeGraph(layoutKey)).nodes,
+    () => initialFreeCanvas.graph.nodes,
   );
   const [freeEdges, setFreeEdges] = useState<FreeEdge[]>(
-    () => (readLocalSnapshot(layoutKey)?.graph || loadFreeGraph(layoutKey)).edges,
+    () => initialFreeCanvas.graph.edges,
   );
   const [canvasRevision, setCanvasRevision] = useState(
-    () => readLocalSnapshot(layoutKey)?.revision || 1,
+    () => initialFreeCanvas.revision,
   );
   const canvasRevisionRef = useRef(1);
   canvasRevisionRef.current = canvasRevision;
@@ -1197,13 +1214,12 @@ function DashboardShell() {
     } catch {
       /* ignore */
     }
-    const recovery = readLocalSnapshot(layoutKey);
-    const g = recovery?.graph || loadFreeGraph(layoutKey);
-    userEditedCanvasRef.current = Boolean(recovery?.dirty);
-    canvasEditSeqRef.current = recovery?.dirty ? 1 : 0;
-    setFreeNodes(g.nodes);
-    setFreeEdges(g.edges);
-    setCanvasRevision(recovery?.revision || 1);
+    const recovery = loadRecoveredFreeGraph(layoutKey);
+    userEditedCanvasRef.current = recovery.dirty;
+    canvasEditSeqRef.current = recovery.dirty ? 1 : 0;
+    setFreeNodes(recovery.graph.nodes);
+    setFreeEdges(recovery.graph.edges);
+    setCanvasRevision(recovery.revision);
     undoStackRef.current = [];
     redoStackRef.current = [];
     setHistoryTick((value) => value + 1);

@@ -138,6 +138,43 @@ async def test_serve_uri_streamed_preview_is_inline(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_serve_uri_private_object_ignores_configured_public_domain(monkeypatch):
+    """A private R2 bucket must still preview through the authenticated API."""
+    storage = Mock()
+    storage.resolve_local_path.return_value = None
+    storage.get_bytes = AsyncMock(return_value=b"image-bytes")
+    monkeypatch.setattr(routes_media, "get_storage", lambda: storage)
+    public_url_mock = Mock(
+        return_value="https://media.example.com/jobs/demo/image.png",
+    )
+    monkeypatch.setattr(routes_media, "public_url", public_url_mock)
+
+    response = await routes_media._serve_uri("s3://bucket/jobs/demo/image.png")
+
+    assert response.status_code == 200
+    assert response.media_type == "image/png"
+    assert response.body == b"image-bytes"
+    storage.get_bytes.assert_awaited_once_with(
+        "s3://bucket/jobs/demo/image.png",
+    )
+    public_url_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_redirects_already_public_remote_media(monkeypatch):
+    monkeypatch.setattr(
+        routes_media,
+        "public_url",
+        lambda uri: uri,
+    )
+
+    response = await routes_media._serve_uri("https://cdn.example/image.png")
+
+    assert response.status_code == 302
+    assert response.headers["location"] == "https://cdn.example/image.png"
+
+
+@pytest.mark.asyncio
 async def test_provider_image_input_reads_private_storage_as_data_url(monkeypatch):
     png = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
