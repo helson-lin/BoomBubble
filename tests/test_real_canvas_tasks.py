@@ -9,6 +9,7 @@ from sqlalchemy import delete, func, select
 from boombuble.db.base import get_engine, get_session_factory
 from boombuble.db.models import (
     AgentRun,
+    CanvasTaskFence,
     Conversation,
     Message,
     OutboxEvent,
@@ -69,6 +70,21 @@ async def test_real_canvas_task_idempotency_claim_cancel_and_retry():
             await db.flush()
             job_id = job.id
             await db.commit()
+            # Durable execution validates the requested scope against the
+            # authoritative canvas. Create the manual node exactly as the API
+            # does before enqueueing it; an empty graph is not an executable
+            # text node.
+            await CanvasService(db).upsert_node(
+                job_id,
+                {
+                    "id": "text",
+                    "kind": "text",
+                    "title": "正文",
+                    "content": "正文",
+                    "prompt": "",
+                },
+                created_by_user_id=admin_id,
+            )
             request = NodeExecutionRequest(
                 job_id=str(job_id), node_id="text", kind="text", content="正文"
             )
@@ -97,6 +113,15 @@ async def test_real_canvas_task_idempotency_claim_cancel_and_retry():
             cancelled = await service.cancel(job_id, first_id)
             assert cancelled.status == "cancelled"
             assert cancelled.cancellation_mode == "logical"
+            assert (cancelled.input_json.get("orchestration") or {}).get("run_fenced") is True
+            assert (
+                await db.scalar(
+                    select(func.count(CanvasTaskFence.task_id)).where(
+                        CanvasTaskFence.task_id == first_id
+                    )
+                )
+                == 0
+            )
             retried = await service.retry(
                 job_id,
                 first_id,
@@ -110,7 +135,12 @@ async def test_real_canvas_task_idempotency_claim_cancel_and_retry():
             # Text needs no Provider credentials, and no Agent conversation,
             # message, or run is created as a hidden prerequisite.
             claimed_retry = await service.claim(retried.id, worker_id="real-test")
-            assert claimed_retry is not None and claimed_retry.lease_token
+            assert claimed_retry is not None, (
+                retried.status,
+                retried.stage,
+                retried.error_message,
+            )
+            assert claimed_retry.lease_token
             result = await execute_node(request)
             assert await service.complete(
                 retried.id,

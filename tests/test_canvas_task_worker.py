@@ -159,6 +159,9 @@ async def test_worker_reauthorizes_private_media_before_provider_execution(monke
     assert authorize.await_args.args[1] == ["file:///private/reference.png"]
     assert authorize.await_args.args[2].id == actor_id
     service.fail.assert_awaited_once()
+    diagnostics = service.fail.await_args.kwargs["diagnostics"]
+    assert diagnostics["provider_invoked"] is False
+    assert diagnostics["cost_cny"] == 0.0
     execute.assert_not_awaited()
 
 
@@ -188,6 +191,9 @@ async def test_worker_fails_closed_when_user_task_actor_was_deleted(monkeypatch)
 
     assert result == {"ok": False, "error": "task_actor_missing"}
     service.fail.assert_awaited_once()
+    diagnostics = service.fail.await_args.kwargs["diagnostics"]
+    assert diagnostics["provider_invoked"] is False
+    assert diagnostics["cost_cny"] == 0.0
     execute.assert_not_awaited()
 
 

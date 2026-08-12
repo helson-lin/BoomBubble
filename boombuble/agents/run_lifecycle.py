@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from boombuble.agents.event_security import sanitize_agent_payload
+from boombuble.agents.llm_budget import decimal_or_none
+from boombuble.agents.media_usage import (
+    MEDIA_RESERVATION_KEY,
+    PAID_MEDIA_KINDS,
+    AgentMediaUsageSnapshot,
+    aggregate_agent_media_usage,
+)
 from boombuble.db.models import AgentRun, AgentRunTask, JobTask
 from boombuble.outbox import record_agent_resume_dispatch
 
@@ -83,6 +92,126 @@ async def link_agent_run_task(
         )
 
 
+def _merge_rate_snapshots(
+    prior: list[dict[str, Any]], current: tuple[dict[str, Any], ...]
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    signatures: set[str] = set()
+    for item in [*prior, *current]:
+        if not isinstance(item, dict):
+            continue
+        signature = json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)
+        if signature in signatures:
+            continue
+        signatures.add(signature)
+        merged.append(dict(item))
+    return merged[-20:]
+
+
+async def reconcile_agent_run_media_usage(
+    session: AsyncSession,
+    run: AgentRun,
+    *,
+    dependencies: list[JobTask] | None = None,
+) -> AgentMediaUsageSnapshot:
+    """Rebuild every media field from linked task reservations and evidence."""
+
+    if dependencies is None:
+        dependencies = list(
+            (
+                await session.scalars(
+                    select(JobTask)
+                    .join(AgentRunTask, AgentRunTask.task_id == JobTask.id)
+                    .where(AgentRunTask.agent_run_id == run.id)
+                )
+            ).all()
+        )
+    snapshot = aggregate_agent_media_usage(dependencies)
+    paid_dependencies = [
+        task
+        for task in dependencies
+        if str(getattr(task, "kind", "") or "") in PAID_MEDIA_KINDS
+    ]
+    has_legacy_unknown = any(
+        MEDIA_RESERVATION_KEY
+        not in (
+            getattr(task, "input_json", {})
+            if isinstance(getattr(task, "input_json", {}), dict)
+            else {}
+        )
+        for task in paid_dependencies
+    )
+    # Pre-reservation runs cannot reconstruct the per-task estimate. Preserve
+    # their prior conservative amount only while a linked task is unresolved.
+    if has_legacy_unknown:
+        prior_estimate = float(getattr(run, "media_estimated_cost_cny", None) or 0.0)
+        estimated = max(snapshot.estimated_cost_cny, prior_estimate)
+        known = snapshot.known_cost_cny
+        if snapshot.cost_unknown:
+            known = max(known, float(getattr(run, "media_cost_cny", None) or 0.0))
+        snapshot = replace(
+            snapshot,
+            known_cost_cny=round(known, 6),
+            estimated_cost_cny=round(estimated, 6),
+        )
+
+    run.media_cost_cny = snapshot.known_cost_cny if paid_dependencies else None
+    run.media_estimated_cost_cny = (
+        decimal_or_none(snapshot.estimated_cost_cny) if paid_dependencies else None
+    )
+    settled_cost = decimal_or_none(snapshot.settled_cost_cny)
+    run.media_settled_cost_cny = (
+        settled_cost.quantize(Decimal("0.000001")) if settled_cost is not None else None
+    )
+    run.media_cost_unknown = snapshot.cost_unknown
+    run.media_task_count = snapshot.task_count
+    run.media_output_count = snapshot.output_count
+
+    prior_sources = [
+        str(source)
+        for source in (getattr(run, "unknown_cost_sources", []) or [])
+        if not str(source).startswith("media_task:")
+        and str(source) != "media:provider_rate_or_settlement"
+    ]
+    run.unknown_cost_sources = [*prior_sources, *snapshot.unknown_task_sources]
+    rate_snapshot = dict(getattr(run, "rate_snapshot", {}) or {})
+    prior_media_rates = (
+        list(rate_snapshot.get("media") or [])
+        if isinstance(rate_snapshot.get("media"), list)
+        else []
+    )
+    merged_media_rates = _merge_rate_snapshots(prior_media_rates, snapshot.rate_snapshots)
+    if merged_media_rates or "media" in rate_snapshot:
+        rate_snapshot["media"] = merged_media_rates
+    run.rate_snapshot = rate_snapshot
+    return snapshot
+
+
+async def lock_agent_run_for_finalization(
+    session: AsyncSession,
+    run_id: uuid.UUID,
+    *,
+    resume_generation: int | None = None,
+) -> AgentRun | None:
+    """Fence a running run before reading task facts for a terminal write.
+
+    Task completion reconciliation uses the same row lock. Taking it before
+    aggregating linked tasks prevents a finalizer from overwriting a newer
+    actual or explicit-zero settlement with an earlier pending estimate.
+    Callers that also touch project state must acquire the Project lock first.
+    """
+
+    filters = [AgentRun.id == run_id, AgentRun.status == "running"]
+    if resume_generation is not None:
+        filters.append(AgentRun.resume_generation == resume_generation)
+    return await session.scalar(
+        select(AgentRun)
+        .where(*filters)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 async def schedule_agent_resumes_for_task(
     session: AsyncSession,
     task_id: uuid.UUID,
@@ -115,48 +244,11 @@ async def schedule_agent_resumes_for_task(
         all_dependencies_terminal = bool(dependencies) and all(
             str(task.status) in TASK_TERMINAL_STATUSES for task in dependencies
         )
-        settled = Decimal("0")
-        has_settlement = False
-        unknown_task_sources: list[str] = []
-        for dependency in dependencies:
-            if str(dependency.status) not in TASK_TERMINAL_STATUSES:
-                continue
-            output_json = getattr(dependency, "output_json", {})
-            raw_cost = (
-                output_json.get("cost_cny")
-                if isinstance(output_json, dict)
-                else None
-            )
-            if raw_cost is not None:
-                try:
-                    settled += Decimal(str(raw_cost))
-                    has_settlement = True
-                    continue
-                except (InvalidOperation, ValueError):
-                    pass
-            if str(getattr(dependency, "kind", "") or "") in {
-                "gen_image",
-                "gen_video",
-                "tts",
-                "bgm",
-                "remove_background",
-                "outpaint",
-                "upscale",
-                "inpaint",
-            }:
-                unknown_task_sources.append(
-                    f"media_task:{getattr(dependency, 'id', 'unknown')}"
-                )
-        if all_dependencies_terminal:
-            run.media_settled_cost_cny = settled if has_settlement else None
-            sources = [
-                str(source)
-                for source in (getattr(run, "unknown_cost_sources", []) or [])
-                if not str(source).startswith("media_task:")
-                and str(source) != "media:provider_rate_or_settlement"
-            ]
-            run.unknown_cost_sources = [*sources, *unknown_task_sources]
-            run.media_cost_unknown = bool(unknown_task_sources)
+        await reconcile_agent_run_media_usage(
+            session,
+            run,
+            dependencies=dependencies,
+        )
         if run.status != "waiting_task":
             continue
         if not all_dependencies_terminal:

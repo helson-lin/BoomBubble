@@ -26,6 +26,15 @@ from boombuble.agents.llm_budget import (
     requires_cost_confirmation,
     resolve_llm_rate,
 )
+from boombuble.agents.media_usage import (
+    PAID_MEDIA_KINDS as _PAID_CANVAS_KINDS,
+)
+from boombuble.agents.media_usage import (
+    AgentMediaLedger,
+    AgentMediaReservation,
+    AgentMediaUsageSnapshot,
+    build_media_reservation,
+)
 from boombuble.agents.skill_runtime import (
     apply_skill_defaults,
     build_active_skill_context,
@@ -59,16 +68,6 @@ _CANVAS_MUTATION_TOOLS = {
     name
     for name, capability in CAPABILITY_BY_TOOL.items()
     if capability.effect in {"mutate", "execute"}
-}
-_PAID_CANVAS_KINDS = {
-    "gen_image",
-    "gen_video",
-    "tts",
-    "bgm",
-    "remove_background",
-    "outpaint",
-    "upscale",
-    "inpaint",
 }
 _CONFIRMATION_MARKERS = ("确认", "同意", "批准", "yes", "approve")
 _CONFIRMATION_NEGATIONS = (
@@ -655,12 +654,7 @@ class ReactAgentRuntime:
         self.expected_resume_generation = expected_resume_generation
         self.task_wait_timeout_sec = max(0.01, float(task_wait_timeout_sec))
         self.task_poll_interval_sec = max(0.01, float(task_poll_interval_sec))
-        self.media_runs_started = 0
-        self.media_task_count = 0
-        self.known_media_cost_cny = 0.0
-        self.media_cost_unknown = False
-        self._settled_media_cost_unknown = False
-        self._pending_media_charges: dict[str, dict[str, Any]] = {}
+        self.media_ledger = AgentMediaLedger()
         self.media_rate_snapshots: list[dict[str, Any]] = []
         self.task_wait_timed_out = False
         self.inspection_node_id: str | None = None
@@ -721,6 +715,55 @@ class ReactAgentRuntime:
             str(item) for item in prior_scope.get("task_ids") or [] if str(item)
         )
         self.turn_goal = self._turn_goal()
+
+    @property
+    def media_runs_started(self) -> int:
+        return self.media_ledger.output_count
+
+    @media_runs_started.setter
+    def media_runs_started(self, value: int) -> None:
+        self.media_ledger.output_count = max(0, int(value or 0))
+
+    @property
+    def media_task_count(self) -> int:
+        return self.media_ledger.task_count
+
+    @media_task_count.setter
+    def media_task_count(self, value: int) -> None:
+        self.media_ledger.task_count = max(0, int(value or 0))
+
+    @property
+    def known_media_cost_cny(self) -> float:
+        return self.media_ledger.known_cost_cny
+
+    @known_media_cost_cny.setter
+    def known_media_cost_cny(self, value: float) -> None:
+        self.media_ledger.known_cost_cny = max(0.0, float(value or 0.0))
+
+    @property
+    def media_cost_unknown(self) -> bool:
+        return self.media_ledger.cost_unknown
+
+    @media_cost_unknown.setter
+    def media_cost_unknown(self, value: bool) -> None:
+        marker = "media:provider_rate_or_settlement"
+        if value:
+            self.media_ledger.settled_unknown_sources.add(marker)
+        else:
+            self.media_ledger.settled_unknown_sources.clear()
+
+    @property
+    def _settled_media_cost_unknown(self) -> bool:
+        return bool(self.media_ledger.settled_unknown_sources)
+
+    @_settled_media_cost_unknown.setter
+    def _settled_media_cost_unknown(self, value: bool) -> None:
+        self.media_cost_unknown = value
+
+    def seed_media_usage(self, snapshot: AgentMediaUsageSnapshot) -> None:
+        """Restore the task-derived budget before a background continuation."""
+
+        self.media_ledger.seed(snapshot)
 
     def usage_payload(self) -> dict[str, Any]:
         payload = self.llm_ledger.usage_payload()
@@ -786,6 +829,12 @@ class ReactAgentRuntime:
             "outputs_started": self.media_runs_started,
             "task_count": self.media_task_count,
             "known_cost_cny": round(self.known_media_cost_cny, 4),
+            "estimated_cost_cny": round(self.media_ledger.estimated_cost_cny, 4),
+            "settled_cost_cny": (
+                round(self.media_ledger.settled_cost_cny, 4)
+                if self.media_ledger.settled_cost_cny is not None
+                else None
+            ),
             "has_unknown_cost": self.media_cost_unknown,
             "rate_snapshot": self.media_rate_snapshots[-20:],
             "llm": self.llm_ledger.usage_payload(),
@@ -2904,6 +2953,24 @@ class ReactAgentRuntime:
         approval_consumed = (
             str((budget_result or {}).get("approval_consumed") or "").strip() or None
         )
+        reservation: dict[str, Any] | None = None
+        if kind in _PAID_CANVAS_KINDS:
+            estimated_cost = float(node.pop("_agent_estimated_cost_cny", 0.0))
+            estimated_unknown = bool(node.pop("_agent_cost_unknown", False))
+            rate_snapshot = next(
+                (
+                    item
+                    for item in reversed(self.media_rate_snapshots)
+                    if str(item.get("node_id") or "") == node_id
+                ),
+                None,
+            )
+            reservation = build_media_reservation(
+                outputs=max(1, int(node.get("variantCount") or 1)),
+                estimated_cost_cny=estimated_cost,
+                cost_unknown=estimated_unknown,
+                rate_snapshot=rate_snapshot,
+            )
 
         request = _request_from_canvas_node(
             job=SimpleNamespace(
@@ -2924,18 +2991,21 @@ class ReactAgentRuntime:
             created_by_user_id=self.actor_user_id,
             source="agent",
             agent_run_id=self.agent_run_id,
+            agent_media_reservation=reservation,
         )
         deduplicated = str(getattr(task, "client_request_id", "")) != client_request_id
-        if kind in _PAID_CANVAS_KINDS and not deduplicated:
+        if reservation is not None and not deduplicated:
             self._track_media_charge(
                 str(task.id),
-                outputs=max(1, int(node.get("variantCount") or 1)),
-                known_cost_cny=float(node.pop("_agent_estimated_cost_cny", 0.0)),
-                cost_unknown=bool(node.pop("_agent_cost_unknown", False)),
+                outputs=int(reservation["outputs"]),
+                known_cost_cny=float(reservation["estimated_cost_cny"]),
+                cost_unknown=bool(reservation["cost_unknown"]),
+                rate_snapshot=(
+                    dict(reservation["rate_snapshot"])
+                    if isinstance(reservation.get("rate_snapshot"), dict)
+                    else None
+                ),
             )
-        else:
-            node.pop("_agent_estimated_cost_cny", None)
-            node.pop("_agent_cost_unknown", None)
         task_status = str(getattr(task, "status", "pending") or "pending")
         return {
             "ok": True,
@@ -2965,44 +3035,24 @@ class ReactAgentRuntime:
         outputs: int,
         known_cost_cny: float,
         cost_unknown: bool,
+        rate_snapshot: dict[str, Any] | None = None,
     ) -> None:
         """Reserve a conservative budget until the worker resolves cache reuse."""
 
-        charge = {
-            "outputs": max(1, int(outputs)),
-            "known_cost_cny": max(0.0, float(known_cost_cny)),
-            "cost_unknown": bool(cost_unknown),
-        }
-        self._pending_media_charges[task_id] = charge
-        self.media_runs_started += int(charge["outputs"])
-        self.media_task_count += 1
-        self.known_media_cost_cny += float(charge["known_cost_cny"])
-        self.media_cost_unknown = self._settled_media_cost_unknown or any(
-            bool(item["cost_unknown"]) for item in self._pending_media_charges.values()
+        self.media_ledger.reserve(
+            task_id,
+            AgentMediaReservation(
+                outputs=outputs,
+                estimated_cost_cny=known_cost_cny,
+                cost_unknown=cost_unknown,
+                rate_snapshot=rate_snapshot,
+            ),
         )
 
     def _settle_media_charge(self, task_id: str, *, status: str, task: Any) -> None:
-        """Remove estimates for tasks proven not to have invoked a paid provider."""
+        """Replace one reservation with worker settlement or explicit zero evidence."""
 
-        charge = self._pending_media_charges.pop(task_id, None)
-        if charge is None:
-            return
-        normalized = str(status or "").lower()
-        did_not_run = normalized in {"cached", "skipped"} or (
-            normalized in {"cancelled", "canceled"} and getattr(task, "started_at", None) is None
-        )
-        if did_not_run:
-            self.media_runs_started = max(0, self.media_runs_started - int(charge["outputs"]))
-            self.media_task_count = max(0, self.media_task_count - 1)
-            self.known_media_cost_cny = max(
-                0.0,
-                self.known_media_cost_cny - float(charge["known_cost_cny"]),
-            )
-        elif bool(charge["cost_unknown"]):
-            self._settled_media_cost_unknown = True
-        self.media_cost_unknown = self._settled_media_cost_unknown or any(
-            bool(item["cost_unknown"]) for item in self._pending_media_charges.values()
-        )
+        self.media_ledger.settle(task_id, status=status, task=task)
 
     @staticmethod
     def _node_is_complete(node: dict[str, Any]) -> bool:

@@ -21,14 +21,13 @@ from sqlalchemy.orm import selectinload
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
 from boombuble.agents.run_lifecycle import (
     build_agent_checkpoint,
+    lock_agent_run_for_finalization,
+    reconcile_agent_run_media_usage,
     runtime_status_to_run_status,
     schedule_agent_resumes_for_task,
 )
 from boombuble.agents.skill_runtime import effective_cost_limits, parse_skill_manifest
-from boombuble.agents.usage_persistence import (
-    cumulative_usage_audit_values,
-    cumulative_usage_values,
-)
+from boombuble.agents.usage_persistence import AgentUsageAccumulator
 from boombuble.api.auth import UserOut, current_user
 from boombuble.api.authorization import (
     audit,
@@ -1557,19 +1556,8 @@ async def stream_agent_message(
         final_status = ""
         terminal_event: dict[str, Any] | None = None
         wait_reason: str | None = None
-        run_input_tokens = 0
-        run_output_tokens = 0
-        run_llm_known_cost_cny = 0.0
-        run_llm_cost_unknown = False
-        run_llm_usage_missing = False
+        run_usage = AgentUsageAccumulator()
         run_failure_stage: str | None = None
-        run_media_cost_cny = 0.0
-        run_media_cost_unknown = False
-        run_media_task_count = 0
-        run_media_output_count = 0
-        run_rate_snapshot: list[dict[str, Any]] = []
-        run_llm_rate_snapshot: dict[str, Any] | None = None
-        run_unknown_cost_sources: list[str] = []
         run_turn_scope: dict[str, Any] = {}
         settings = get_settings()
         # The project row lock closes the race between checking for a live run
@@ -2019,30 +2007,20 @@ async def stream_agent_message(
         yield f"data: {json.dumps(session_event, ensure_ascii=False)}\n\n"
 
         def current_usage_persistence() -> dict[str, Any]:
-            return {
-                **cumulative_usage_values(
-                    input_tokens=run_input_tokens,
-                    output_tokens=run_output_tokens,
-                    llm_usage_missing=run_llm_usage_missing,
-                    llm_known_cost=run_llm_known_cost_cny,
-                    llm_cost_unknown=run_llm_cost_unknown,
-                    known_media_cost=run_media_cost_cny,
-                    media_unknown=run_media_cost_unknown,
-                    media_task_count=run_media_task_count,
-                    media_output_count=run_media_output_count,
-                ),
-                **cumulative_usage_audit_values(
-                    prior_unknown_sources=run_unknown_cost_sources,
-                    media_unknown=run_media_cost_unknown,
-                    llm_usage_missing=run_llm_usage_missing,
-                    llm_cost_unknown=run_llm_cost_unknown,
-                    llm_provider=run_provider,
-                    llm_model=run_model,
-                    llm_config_version=run_config_version,
-                    llm_rate_snapshot=run_llm_rate_snapshot,
-                    media_rate_snapshot=run_rate_snapshot,
-                ),
-            }
+            return run_usage.persistence_values(
+                llm_provider=run_provider,
+                llm_model=run_model,
+                llm_config_version=run_config_version,
+            )
+
+        async def locked_usage_persistence() -> dict[str, Any] | None:
+            usage_run = await lock_agent_run_for_finalization(session, agent_run_id)
+            if usage_run is None:
+                return None
+            run_usage.replace_media(
+                await reconcile_agent_run_media_usage(session, usage_run)
+            )
+            return current_usage_persistence()
 
         try:
             attachment_files = [
@@ -2148,77 +2126,7 @@ async def stream_agent_message(
                     artifact_ids.append(str(row.id))
                 if artifact_ids:
                     event["artifact_ids"] = artifact_ids
-                usage = event.get("usage")
-                if isinstance(usage, dict):
-                    try:
-                        run_input_tokens = max(
-                            run_input_tokens,
-                            int(usage.get("input_tokens") or 0),
-                        )
-                        run_output_tokens = max(
-                            run_output_tokens,
-                            int(usage.get("output_tokens") or 0),
-                        )
-                        run_llm_known_cost_cny = max(
-                            run_llm_known_cost_cny,
-                            float(usage.get("known_cost_cny") or 0.0),
-                        )
-                    except (TypeError, ValueError):
-                        pass
-                    run_llm_cost_unknown = run_llm_cost_unknown or bool(usage.get("cost_unknown"))
-                    run_llm_usage_missing = run_llm_usage_missing or bool(
-                        usage.get("usage_missing")
-                    )
-                media_budget = event.get("media_budget")
-                if isinstance(media_budget, dict):
-                    try:
-                        if "known_cost_cny" in media_budget:
-                            run_media_cost_cny = float(media_budget.get("known_cost_cny") or 0.0)
-                        if "task_count" in media_budget or "runs_started" in media_budget:
-                            run_media_task_count = int(
-                                media_budget.get("task_count")
-                                or media_budget.get("runs_started")
-                                or 0
-                            )
-                        if "outputs_started" in media_budget or "runs_started" in media_budget:
-                            run_media_output_count = int(
-                                media_budget.get("outputs_started")
-                                or media_budget.get("runs_started")
-                                or 0
-                            )
-                    except (TypeError, ValueError):
-                        pass
-                    if isinstance(media_budget.get("rate_snapshot"), list):
-                        run_rate_snapshot = [
-                            item
-                            for item in media_budget["rate_snapshot"][-20:]
-                            if isinstance(item, dict)
-                        ]
-                    if isinstance(media_budget.get("llm_rate"), dict):
-                        run_llm_rate_snapshot = dict(media_budget["llm_rate"])
-                    joint = media_budget.get("joint")
-                    if isinstance(joint, dict):
-                        for source in joint.get("unknown_cost_sources") or []:
-                            text = str(source)
-                            if text and text not in run_unknown_cost_sources:
-                                run_unknown_cost_sources.append(text)
-                        try:
-                            run_llm_known_cost_cny = max(
-                                run_llm_known_cost_cny,
-                                float(joint.get("incurred_llm_cny") or 0.0),
-                            )
-                        except (TypeError, ValueError):
-                            pass
-                    if "has_unknown_cost" in media_budget:
-                        run_media_cost_unknown = bool(media_budget.get("has_unknown_cost"))
-                    llm_usage = media_budget.get("llm")
-                    if isinstance(llm_usage, dict):
-                        run_llm_cost_unknown = run_llm_cost_unknown or bool(
-                            llm_usage.get("cost_unknown")
-                        )
-                        run_llm_usage_missing = run_llm_usage_missing or bool(
-                            llm_usage.get("usage_missing")
-                        )
+                run_usage.absorb_event(event)
                 if isinstance(event.get("turn_scope"), dict):
                     run_turn_scope = dict(event["turn_scope"])
                 if event.get("failure_stage"):
@@ -2377,7 +2285,23 @@ async def stream_agent_message(
                 turn_scope=run_turn_scope,
                 pending_approval=pending_approval,
             )
-            usage_persistence = current_usage_persistence()
+            usage_persistence = await locked_usage_persistence()
+            if usage_persistence is None:
+                await session.rollback()
+                current_run = await session.get(AgentRun, agent_run_id)
+                slot_closed = True
+                persisted_terminal = {
+                    **(terminal_event or {"type": "done", "status": final_status}),
+                    "run_id": str(agent_run_id),
+                    "run_status": (
+                        str(current_run.status) if current_run is not None else "cancelled"
+                    ),
+                    "persisted": True,
+                }
+                yield (
+                    f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}\n\n"
+                )
+                return
             run_update = await session.execute(
                 update(AgentRun)
                 .where(
@@ -2445,8 +2369,8 @@ async def stream_agent_message(
                     "agent_limit_reached": final_status == "limit",
                     "agent_continuation": False,
                     "agent_usage": {
-                        "input_tokens": run_input_tokens,
-                        "output_tokens": run_output_tokens,
+                        "input_tokens": run_usage.input_tokens,
+                        "output_tokens": run_usage.output_tokens,
                     },
                     "agent_failure_stage": run_failure_stage,
                 }
@@ -2472,6 +2396,11 @@ async def stream_agent_message(
             await session.execute(
                 select(Project.id).where(Project.id == project_id).with_for_update()
             )
+            usage_persistence = await locked_usage_persistence()
+            if usage_persistence is None:
+                await session.rollback()
+                slot_closed = True
+                raise
             cancelled_run = await session.execute(
                 update(AgentRun)
                 .where(
@@ -2484,7 +2413,7 @@ async def stream_agent_message(
                     failure_stage=run_failure_stage or "cancel.user",
                     finished_at=cancelled_at,
                     last_event_at=cancelled_at,
-                    **current_usage_persistence(),
+                    **usage_persistence,
                 )
             )
             if cancelled_run.rowcount:
@@ -2511,8 +2440,8 @@ async def stream_agent_message(
                     "agent_question_options": [],
                     "agent_continuation": False,
                     "agent_usage": {
-                        "input_tokens": run_input_tokens,
-                        "output_tokens": run_output_tokens,
+                        "input_tokens": run_usage.input_tokens,
+                        "output_tokens": run_usage.output_tokens,
                     },
                 }
 
@@ -2530,6 +2459,22 @@ async def stream_agent_message(
             await session.execute(
                 select(Project.id).where(Project.id == project_id).with_for_update()
             )
+            usage_persistence = await locked_usage_persistence()
+            if usage_persistence is None:
+                await session.rollback()
+                current_run = await session.get(AgentRun, agent_run_id)
+                slot_closed = True
+                terminal = {
+                    "type": "done",
+                    "status": "cancelled",
+                    "run_id": str(agent_run_id),
+                    "run_status": (
+                        str(current_run.status) if current_run is not None else "cancelled"
+                    ),
+                    "persisted": True,
+                }
+                yield f"data: {json.dumps(terminal, ensure_ascii=False)}\n\n"
+                return
             failed_run = await session.execute(
                 update(AgentRun)
                 .where(
@@ -2542,7 +2487,7 @@ async def stream_agent_message(
                     failure_stage=run_failure_stage or "runtime.error",
                     finished_at=failed_at,
                     last_event_at=failed_at,
-                    **current_usage_persistence(),
+                    **usage_persistence,
                 )
             )
             if not failed_run.rowcount:
@@ -2585,8 +2530,8 @@ async def stream_agent_message(
                 "message": safe_error,
                 "failure_stage": run_failure_stage or "runtime.error",
                 "usage": {
-                    "input_tokens": run_input_tokens,
-                    "output_tokens": run_output_tokens,
+                    "input_tokens": run_usage.input_tokens,
+                    "output_tokens": run_usage.output_tokens,
                 },
             }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"

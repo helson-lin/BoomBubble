@@ -79,8 +79,9 @@
 
 ## P1：架构收敛
 
-- [ ] **AR-P1-07 提取统一 AgentRun Finalizer 与 Usage Accumulator**
+- [-] **AR-P1-07 提取统一 AgentRun Finalizer 与 Usage Accumulator**
   - 首次 SSE 和后台 Resume 共用事件聚合、终态映射、费用写入、unknown sources、rate snapshot、消息完成和 run checkpoint 逻辑。
+  - 已完成：任务级媒体费用预约持久化、实际/零费用终态统一结算，以及首次 SSE/后台 Resume 共用 `AgentUsageAccumulator`；消息完成与 checkpoint 的统一 Finalizer 仍待收口。
   - 验收：首次完成、等待任务、恢复完成、失败、取消和超限由同一状态转换表驱动；删除任一入口的重复记账代码。
 
 - [ ] **AR-P1-08 拆分 ReAct Runtime 职责**

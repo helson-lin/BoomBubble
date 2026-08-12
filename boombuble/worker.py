@@ -135,6 +135,8 @@ async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
                     "error_category": "authorization",
                     "retryable": False,
                     "user_message": "任务创建者已不存在，无法重新验证素材访问权。",
+                    "provider_invoked": False,
+                    "cost_cny": 0.0,
                 },
             )
             return {"ok": False, "error": "task_actor_missing"}
@@ -150,6 +152,8 @@ async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
                         "error_category": "authorization",
                         "retryable": False,
                         "user_message": "任务创建者已不存在，无法重新验证素材访问权。",
+                        "provider_invoked": False,
+                        "cost_cny": 0.0,
                     },
                 )
                 return {"ok": False, "error": "task_actor_missing"}
@@ -179,6 +183,8 @@ async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
                         "error_category": "authorization",
                         "retryable": False,
                         "user_message": "引用媒体已删除或当前用户不再具有访问权。",
+                        "provider_invoked": False,
+                        "cost_cny": 0.0,
                     },
                 )
                 return {

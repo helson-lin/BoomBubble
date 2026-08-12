@@ -97,6 +97,7 @@ def test_resume_persists_runtime_cumulative_usage_without_readding_history():
         "output_tokens": 25,
         "media_cost_cny": 1.4,
         "media_estimated_cost_cny": Decimal("1.4"),
+        "media_settled_cost_cny": None,
         "media_cost_unknown": False,
         "media_task_count": 2,
         "media_output_count": 3,
@@ -110,10 +111,9 @@ def test_resume_persists_runtime_cumulative_usage_without_readding_history():
     assert later_resume["media_output_count"] == 5
 
     source = inspect.getsource(run_resume.resume_agent_run_from_checkpoint)
-    assert "input_tokens = prior_input_tokens" in source
-    assert "known_media_cost = prior_media_cost" in source
-    assert "prior_input_tokens + input_tokens" not in source
-    assert "prior_media_cost + known_media_cost" not in source
+    assert "AgentUsageAccumulator.from_run(run)" in source
+    assert "usage_accumulator.seed_runtime(runtime)" in source
+    assert "usage_accumulator.absorb_event(event)" in source
 
 
 def test_resume_preserves_real_zero_usage_and_missing_usage_semantics():
@@ -142,10 +142,31 @@ def test_resume_preserves_real_zero_usage_and_missing_usage_semantics():
 
     assert present["input_tokens"] == 0
     assert present["output_tokens"] == 0
+    assert present["media_cost_cny"] is None
     assert present["llm_cost_unknown"] is False
     assert missing["input_tokens"] is None
     assert missing["output_tokens"] is None
     assert missing["llm_cost_unknown"] is True
+
+
+def test_media_activity_preserves_explicit_zero_cost_settlement():
+    values = cumulative_usage_values(
+        input_tokens=0,
+        output_tokens=0,
+        llm_usage_missing=False,
+        llm_known_cost=0.0,
+        llm_cost_unknown=False,
+        known_media_cost=0.0,
+        media_unknown=False,
+        media_task_count=1,
+        media_output_count=1,
+        media_estimated_cost=1.0,
+        media_settled_cost=0.0,
+    )
+
+    assert values["media_cost_cny"] == 0.0
+    assert values["media_estimated_cost_cny"] == Decimal("1.0")
+    assert values["media_settled_cost_cny"] == Decimal("0.0")
 
 
 def test_every_agent_finalizer_persists_the_complete_usage_snapshot():
@@ -153,9 +174,12 @@ def test_every_agent_finalizer_persists_the_complete_usage_snapshot():
     stream_source = inspect.getsource(routes_jobs.stream_agent_message)
 
     assert "except asyncio.CancelledError" in resume_source
-    assert resume_source.count("cumulative_usage_values(") >= 3
-    assert resume_source.count("cumulative_usage_audit_values(") >= 3
-    assert stream_source.count("**current_usage_persistence()") == 2
+    assert resume_source.count("await locked_usage_values(session)") >= 3
+    assert resume_source.count("usage_accumulator.absorb_event(") == 1
+    assert stream_source.count("run_usage.absorb_event(") == 1
+    assert stream_source.count("await locked_usage_persistence()") >= 3
+    assert "lock_agent_run_for_finalization" in resume_source
+    assert "lock_agent_run_for_finalization" in stream_source
     assert "**usage_persistence" in stream_source
 
 

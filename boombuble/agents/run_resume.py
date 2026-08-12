@@ -13,14 +13,13 @@ from boombuble.agents.event_security import bounded_agent_payload, sanitize_agen
 from boombuble.agents.react_agent import ReactAgentRuntime
 from boombuble.agents.run_lifecycle import (
     build_agent_checkpoint,
+    lock_agent_run_for_finalization,
+    reconcile_agent_run_media_usage,
     runtime_status_to_run_status,
     schedule_agent_resumes_for_task,
 )
 from boombuble.agents.skill_runtime import effective_cost_limits, parse_skill_manifest
-from boombuble.agents.usage_persistence import (
-    cumulative_usage_audit_values,
-    cumulative_usage_values,
-)
+from boombuble.agents.usage_persistence import AgentUsageAccumulator
 from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.base import get_session_factory
@@ -95,16 +94,8 @@ async def resume_agent_run_from_checkpoint(
         execution_mode = run.execution_mode
         claimed_skill_version = run.skill_version
         claimed_skill_snapshot = dict(run.skill_snapshot or {})
-        prior_input_tokens = int(run.input_tokens or 0)
-        prior_output_tokens = int(run.output_tokens or 0)
-        prior_media_cost = float(run.media_cost_cny or 0.0)
-        prior_media_task_count = int(run.media_task_count or 0)
-        prior_media_output_count = int(run.media_output_count or 0)
-        prior_media_unknown = bool(run.media_cost_unknown)
-        prior_unknown_sources = list(run.unknown_cost_sources or [])
-        prior_rate_snapshot = dict(run.rate_snapshot or {})
-        prior_llm_cost = float(run.llm_estimated_cost_cny or 0)
-        prior_llm_cost_unknown = bool(run.llm_cost_unknown)
+        await reconcile_agent_run_media_usage(session, run)
+        usage_accumulator = AgentUsageAccumulator.from_run(run)
         prior_run_provider = run.provider
         prior_run_model = run.model
         prior_run_config_version = int(run.config_version or 0)
@@ -113,17 +104,22 @@ async def resume_agent_run_from_checkpoint(
         run.last_event_at = datetime.now(UTC)
         await session.commit()
 
-    input_tokens = prior_input_tokens
-    output_tokens = prior_output_tokens
-    llm_known_cost = prior_llm_cost
-    llm_cost_unknown = prior_llm_cost_unknown
-    llm_usage_missing = any(str(item).startswith("llm:usage") for item in prior_unknown_sources)
-    llm_rate_snapshot: dict[str, Any] | None = None
-    known_media_cost = prior_media_cost
-    media_unknown = prior_media_unknown
-    media_task_count = prior_media_task_count
-    media_output_count = prior_media_output_count
-    media_rate_snapshot: list[dict[str, Any]] = []
+    async def locked_usage_values(session) -> dict[str, Any] | None:
+        usage_run = await lock_agent_run_for_finalization(
+            session,
+            run_id,
+            resume_generation=generation,
+        )
+        if usage_run is None:
+            return None
+        usage_accumulator.replace_media(
+            await reconcile_agent_run_media_usage(session, usage_run)
+        )
+        return usage_accumulator.persistence_values(
+            llm_provider=prior_run_provider,
+            llm_model=prior_run_model,
+            llm_config_version=prior_run_config_version,
+        )
 
     try:
         async with factory() as session:
@@ -241,23 +237,7 @@ async def resume_agent_run_from_checkpoint(
                 llm_config_version=prior_run_config_version,
                 llm_provider_configs=llm_provider_configs,
             )
-            runtime.input_tokens = prior_input_tokens
-            runtime.output_tokens = prior_output_tokens
-            runtime.llm_ledger.input_tokens = prior_input_tokens
-            runtime.llm_ledger.output_tokens = prior_output_tokens
-            runtime.llm_ledger.known_cost_cny = prior_llm_cost
-            runtime.llm_ledger.rate_unknown = prior_llm_cost_unknown
-            runtime.llm_ledger.usage_missing = any(
-                str(item).startswith("llm:usage") for item in prior_unknown_sources
-            )
-            runtime.llm_ledger.unknown_sources = [
-                str(item) for item in prior_unknown_sources if str(item).startswith("llm:")
-            ]
-            runtime.known_media_cost_cny = prior_media_cost
-            runtime.media_cost_unknown = prior_media_unknown
-            runtime._settled_media_cost_unknown = prior_media_unknown
-            runtime.media_task_count = prior_media_task_count
-            runtime.media_runs_started = prior_media_output_count
+            usage_accumulator.seed_runtime(runtime)
 
             final_message = ""
             final_status = "failed"
@@ -297,47 +277,7 @@ async def resume_agent_run_from_checkpoint(
                     artifact_ids.append(str(row.id))
                 if artifact_ids:
                     event["artifact_ids"] = artifact_ids
-                usage = event.get("usage")
-                if isinstance(usage, dict):
-                    input_tokens = max(input_tokens, int(usage.get("input_tokens") or 0))
-                    output_tokens = max(output_tokens, int(usage.get("output_tokens") or 0))
-                    llm_known_cost = max(llm_known_cost, float(usage.get("known_cost_cny") or 0.0))
-                    llm_cost_unknown = llm_cost_unknown or bool(usage.get("cost_unknown"))
-                    llm_usage_missing = llm_usage_missing or bool(usage.get("usage_missing"))
-                media_budget = event.get("media_budget")
-                if isinstance(media_budget, dict):
-                    if "known_cost_cny" in media_budget:
-                        known_media_cost = float(media_budget.get("known_cost_cny") or 0.0)
-                    if "has_unknown_cost" in media_budget:
-                        media_unknown = bool(media_budget.get("has_unknown_cost"))
-                    if isinstance(media_budget.get("llm_rate"), dict):
-                        llm_rate_snapshot = dict(media_budget["llm_rate"])
-                    llm_usage = media_budget.get("llm")
-                    if isinstance(llm_usage, dict):
-                        llm_cost_unknown = llm_cost_unknown or bool(llm_usage.get("cost_unknown"))
-                        llm_usage_missing = llm_usage_missing or bool(
-                            llm_usage.get("usage_missing")
-                        )
-                        llm_known_cost = max(
-                            llm_known_cost,
-                            float(llm_usage.get("known_cost_cny") or 0.0),
-                        )
-                    if "task_count" in media_budget or "runs_started" in media_budget:
-                        media_task_count = int(
-                            media_budget.get("task_count") or media_budget.get("runs_started") or 0
-                        )
-                    if "outputs_started" in media_budget or "runs_started" in media_budget:
-                        media_output_count = int(
-                            media_budget.get("outputs_started")
-                            or media_budget.get("runs_started")
-                            or 0
-                        )
-                    if isinstance(media_budget.get("rate_snapshot"), list):
-                        media_rate_snapshot = [
-                            item
-                            for item in media_budget["rate_snapshot"][-20:]
-                            if isinstance(item, dict)
-                        ]
+                usage_accumulator.absorb_event(event)
                 if isinstance(event.get("turn_scope"), dict):
                     turn_scope = dict(event["turn_scope"])
                 if event.get("failure_stage"):
@@ -391,18 +331,10 @@ async def resume_agent_run_from_checkpoint(
                 turn_scope=turn_scope,
                 pending_approval=pending_approval,
             )
-            usage_audit = cumulative_usage_audit_values(
-                prior_unknown_sources=prior_unknown_sources,
-                prior_rate_snapshot=prior_rate_snapshot,
-                media_unknown=media_unknown,
-                llm_usage_missing=llm_usage_missing,
-                llm_cost_unknown=llm_cost_unknown,
-                llm_provider=prior_run_provider,
-                llm_model=prior_run_model,
-                llm_config_version=prior_run_config_version,
-                llm_rate_snapshot=llm_rate_snapshot,
-                media_rate_snapshot=media_rate_snapshot,
-            )
+            usage_values = await locked_usage_values(session)
+            if usage_values is None:
+                await session.rollback()
+                return {"ok": True, "skipped": True, "reason": "run_fence_lost"}
             if pending_approval and assistant_message_id is not None:
                 approval_id = str(pending_approval.get("id") or "")
                 if approval_id and await session.get(AgentApproval, approval_id) is None:
@@ -446,17 +378,6 @@ async def resume_agent_run_from_checkpoint(
                 .where(Conversation.id == conversation_id)
                 .values(updated_at=completed_at)
             )
-            cumulative_usage = cumulative_usage_values(
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                llm_usage_missing=llm_usage_missing,
-                llm_known_cost=llm_known_cost,
-                llm_cost_unknown=llm_cost_unknown,
-                known_media_cost=known_media_cost,
-                media_unknown=media_unknown,
-                media_task_count=media_task_count,
-                media_output_count=media_output_count,
-            )
             run_update = await session.execute(
                 update(AgentRun)
                 .where(
@@ -470,8 +391,7 @@ async def resume_agent_run_from_checkpoint(
                     checkpoint_json=next_checkpoint,
                     last_event_at=completed_at,
                     finished_at=None if run_status == "waiting_task" else completed_at,
-                    **cumulative_usage,
-                    **usage_audit,
+                    **usage_values,
                     failure_stage=failure_stage,
                     error_message=final_message if run_status == "failed" else None,
                 )
@@ -502,8 +422,8 @@ async def resume_agent_run_from_checkpoint(
                     "agent_trace": trace[-40:],
                     "agent_continuation": run_status == "waiting_task",
                     "agent_usage": {
-                        "input_tokens": input_tokens,
-                        "output_tokens": output_tokens,
+                        "input_tokens": usage_accumulator.input_tokens,
+                        "output_tokens": usage_accumulator.output_tokens,
                     },
                     "agent_failure_stage": failure_stage,
                 }
@@ -520,44 +440,24 @@ async def resume_agent_run_from_checkpoint(
     except asyncio.CancelledError:
         # Keep the run recoverable, but do not lose usage already emitted by
         # the Runtime before a worker shutdown or cooperative cancellation.
-        usage_values = cumulative_usage_values(
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            llm_usage_missing=llm_usage_missing,
-            llm_known_cost=llm_known_cost,
-            llm_cost_unknown=llm_cost_unknown,
-            known_media_cost=known_media_cost,
-            media_unknown=media_unknown,
-            media_task_count=media_task_count,
-            media_output_count=media_output_count,
-        )
-        usage_audit = cumulative_usage_audit_values(
-            prior_unknown_sources=prior_unknown_sources,
-            prior_rate_snapshot=prior_rate_snapshot,
-            media_unknown=media_unknown,
-            llm_usage_missing=llm_usage_missing,
-            llm_cost_unknown=llm_cost_unknown,
-            llm_provider=prior_run_provider,
-            llm_model=prior_run_model,
-            llm_config_version=prior_run_config_version,
-            llm_rate_snapshot=llm_rate_snapshot,
-            media_rate_snapshot=media_rate_snapshot,
-        )
         async with factory() as session:
-            await session.execute(
-                update(AgentRun)
-                .where(
-                    AgentRun.id == run_id,
-                    AgentRun.status == "running",
-                    AgentRun.resume_generation == generation,
+            usage_values = await locked_usage_values(session)
+            if usage_values is not None:
+                await session.execute(
+                    update(AgentRun)
+                    .where(
+                        AgentRun.id == run_id,
+                        AgentRun.status == "running",
+                        AgentRun.resume_generation == generation,
+                    )
+                    .values(
+                        **usage_values,
+                        last_event_at=datetime.now(UTC),
+                    )
                 )
-                .values(
-                    **usage_values,
-                    **usage_audit,
-                    last_event_at=datetime.now(UTC),
-                )
-            )
-            await session.commit()
+                await session.commit()
+            else:
+                await session.rollback()
         raise
     except Exception as exc:  # noqa: BLE001
         log.exception(
@@ -565,34 +465,15 @@ async def resume_agent_run_from_checkpoint(
             run_id=str(run_id),
             generation=generation,
         )
-        usage_values = cumulative_usage_values(
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            llm_usage_missing=llm_usage_missing,
-            llm_known_cost=llm_known_cost,
-            llm_cost_unknown=llm_cost_unknown,
-            known_media_cost=known_media_cost,
-            media_unknown=media_unknown,
-            media_task_count=media_task_count,
-            media_output_count=media_output_count,
-        )
-        usage_audit = cumulative_usage_audit_values(
-            prior_unknown_sources=prior_unknown_sources,
-            prior_rate_snapshot=prior_rate_snapshot,
-            media_unknown=media_unknown,
-            llm_usage_missing=llm_usage_missing,
-            llm_cost_unknown=llm_cost_unknown,
-            llm_provider=prior_run_provider,
-            llm_model=prior_run_model,
-            llm_config_version=prior_run_config_version,
-            llm_rate_snapshot=llm_rate_snapshot,
-            media_rate_snapshot=media_rate_snapshot,
-        )
         async with factory() as session:
             failed_at = datetime.now(UTC)
             await session.execute(
                 select(Project.id).where(Project.id == project_id).with_for_update()
             )
+            usage_values = await locked_usage_values(session)
+            if usage_values is None:
+                await session.rollback()
+                return {"ok": True, "skipped": True, "reason": "run_fence_lost"}
             failed_run = await session.execute(
                 update(AgentRun)
                 .where(
@@ -607,7 +488,6 @@ async def resume_agent_run_from_checkpoint(
                     finished_at=failed_at,
                     last_event_at=failed_at,
                     **usage_values,
-                    **usage_audit,
                 )
             )
             if failed_run.rowcount and assistant_message_id is not None:

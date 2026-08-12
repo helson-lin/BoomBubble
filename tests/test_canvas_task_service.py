@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.sql.dml import Update
 
+from boombuble.agents.media_usage import MEDIA_RESERVATION_KEY, build_media_reservation
 from boombuble.config import Settings
 from boombuble.db.models import Artifact, JobTask, JobTaskAttempt
 from boombuble.orchestrator import canvas_tasks
@@ -55,6 +56,7 @@ class _Session:
                 task.status = values.get("status", task.status)
                 task.stage = values.get("stage", task.stage)
                 task.error_message = values.get("error_message", task.error_message)
+                task.output_json = values.get("output_json", task.output_json)
                 task.ended_at = values.get("ended_at", task.ended_at)
         return SimpleNamespace()
 
@@ -669,6 +671,29 @@ async def test_ambiguous_timeout_is_not_automatically_replayed(monkeypatch):
     dispatch.assert_not_awaited()
 
 
+async def test_pre_provider_failure_records_explicit_zero_cost():
+    task = _task(status="running", lease_token="lease", retry_count=0)
+    attempt = JobTaskAttempt(task_id=task.id, attempt_no=1, status="running")
+    session = _Session([task, attempt], downstream=[])
+
+    committed = await CanvasTaskService(session).fail(
+        task.id,
+        "lease",
+        "media access revoked",
+        diagnostics={
+            "error_code": "media_access_revoked",
+            "provider_invoked": False,
+            # The service owns this invariant instead of trusting a caller's amount.
+            "cost_cny": 99.0,
+        },
+    )
+
+    assert committed is True
+    assert task.status == "failed"
+    assert task.output_json["provider_invoked"] is False
+    assert task.output_json["cost_cny"] == 0.0
+
+
 async def test_project_lock_enforces_two_running_tasks_for_n_plus_one(monkeypatch):
     monkeypatch.setattr(
         canvas_tasks,
@@ -1101,6 +1126,116 @@ async def test_multi_node_cache_candidates_still_create_contiguous_current_batch
     assert all(task.id not in {candidate.id for candidate in candidates} for task in tasks)
     assert all(task.client_request_id == "mixed-cache-batch" for task in tasks)
     assert dispatch.await_count == 2
+
+
+async def test_agent_enqueue_persists_immutable_media_reservation(monkeypatch):
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        current_version=1,
+        meta={"work_mode": "agent"},
+        product_brief={},
+    )
+    session = _Session()
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", AsyncMock())
+    reservation = build_media_reservation(
+        outputs=2,
+        estimated_cost_cny=3.5,
+        cost_unknown=False,
+        rate_snapshot={"provider": "test", "version": 4},
+    )
+
+    _, tasks = await CanvasTaskService(session).enqueue_requests(
+        job,
+        [
+            NodeExecutionRequest(
+                job_id=str(job.id),
+                node_id="image",
+                kind="gen_image",
+                prompt="portrait",
+                variant_count=2,
+            )
+        ],
+        scope="selected",
+        force=False,
+        client_request_id="agent-media-reservation",
+        created_by_user_id=None,
+        source="agent",
+        agent_media_reservations=[reservation],
+    )
+
+    assert tasks[0].input_json[MEDIA_RESERVATION_KEY] == reservation
+
+
+async def test_dependency_refresh_preserves_agent_media_reservation(monkeypatch):
+    job_id = uuid.uuid4()
+    reservation = build_media_reservation(
+        outputs=2,
+        estimated_cost_cny=3.5,
+        cost_unknown=False,
+    )
+    request = NodeExecutionRequest(
+        job_id=str(job_id),
+        node_id="image",
+        kind="gen_image",
+        prompt="portrait",
+        variant_count=2,
+    )
+    snapshot = build_run_snapshot(request)
+    task = _task(
+        job_id=job_id,
+        node_id="image",
+        kind="gen_image",
+        batch_id=None,
+        input_json={
+            **request.model_dump(mode="json"),
+            "snapshot": snapshot,
+            "input_fingerprint": snapshot["input_fingerprint"],
+            MEDIA_RESERVATION_KEY: reservation,
+            "orchestration": {"dependencies_resolved": False, "incoming": []},
+        },
+    )
+    session = _Session(
+        [task, None, None, 0, 0],
+        job=SimpleNamespace(id=job_id, project_id=uuid.uuid4()),
+    )
+    graph = {
+        "nodes": [{"id": "image", "kind": "gen_image", "prompt": "edited later"}],
+        "edges": [],
+    }
+    canvas = SimpleNamespace(
+        get_graph=AsyncMock(return_value=graph),
+        mark_task_running=AsyncMock(return_value="applied"),
+    )
+    monkeypatch.setattr(canvas_tasks, "CanvasService", lambda _session: canvas)
+    monkeypatch.setattr(
+        canvas_tasks,
+        "get_settings",
+        lambda: SimpleNamespace(canvas_project_concurrency=2),
+    )
+
+    claimed = await CanvasTaskService(session).claim(task.id)
+
+    assert claimed is task
+    assert task.input_json[MEDIA_RESERVATION_KEY] == reservation
+
+
+async def test_skipped_downstream_records_explicit_zero_cost_evidence():
+    batch_id = uuid.uuid4()
+    parent = _task(batch_id=batch_id, batch_sequence=0, status=TaskStatus.FAILED.value)
+    downstream = _task(
+        batch_id=batch_id,
+        batch_sequence=1,
+        kind="gen_image",
+        status=TaskStatus.PENDING.value,
+        output_json={},
+    )
+    session = _Session(downstream=[downstream])
+
+    await CanvasTaskService(session)._skip_downstream(parent, "blocked")
+
+    assert downstream.status == TaskStatus.SKIPPED.value
+    assert downstream.output_json == {"provider_invoked": False, "cost_cny": 0.0}
 
 
 async def test_cache_hit_finalizes_current_batch_row_at_zero_cost_and_advances(monkeypatch):

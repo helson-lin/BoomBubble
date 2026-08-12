@@ -10,6 +10,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from boombuble.agents.media_usage import MEDIA_RESERVATION_KEY, AgentMediaReservation
 from boombuble.agents.run_lifecycle import (
     link_agent_run_task,
     schedule_agent_resumes_for_task,
@@ -708,6 +709,7 @@ class CanvasTaskService:
         created_by_user_id: uuid.UUID | None,
         source: str,
         agent_run_id: uuid.UUID | None = None,
+        agent_media_reservation: dict[str, Any] | None = None,
     ) -> JobTask:
         job = await self._locked_job(job_id)
         existing = await self.session.scalar(
@@ -737,6 +739,7 @@ class CanvasTaskService:
             created_by_user_id=created_by_user_id,
             source=source,
             agent_run_id=agent_run_id,
+            agent_media_reservations=[agent_media_reservation],
             execution_graph=graph,
         )
         return tasks[0]
@@ -755,6 +758,7 @@ class CanvasTaskService:
         agent_run_id: uuid.UUID | None = None,
         dependency_specs: list[dict[str, Any]] | None = None,
         provider_snapshots: list[dict[str, Any] | None] | None = None,
+        agent_media_reservations: list[dict[str, Any] | None] | None = None,
         execution_graph: dict[str, Any] | None = None,
     ) -> tuple[uuid.UUID, list[JobTask]]:
         if isinstance(self.session, AsyncSession):
@@ -781,6 +785,16 @@ class CanvasTaskService:
             )
             input_json["snapshot"] = snapshot
             input_json["input_fingerprint"] = snapshot["input_fingerprint"]
+            reservation = (
+                agent_media_reservations[sequence]
+                if agent_media_reservations and sequence < len(agent_media_reservations)
+                else None
+            )
+            if source == "agent" and isinstance(reservation, dict):
+                input_json[MEDIA_RESERVATION_KEY] = AgentMediaReservation.from_payload(
+                    reservation,
+                    fallback_outputs=request.variant_count,
+                ).to_payload()
             orchestration = dict(
                 dependency_specs[sequence]
                 if dependency_specs and sequence < len(dependency_specs)
@@ -1124,7 +1138,17 @@ class CanvasTaskService:
                 "input_fingerprint": snapshot["input_fingerprint"],
                 "orchestration": orchestration,
             }
-            task.input_json = input_json
+            if isinstance((task.input_json or {}).get(MEDIA_RESERVATION_KEY), dict):
+                input_json[MEDIA_RESERVATION_KEY] = dict(
+                    task.input_json[MEDIA_RESERVATION_KEY]
+                )
+            # Keep the ORM value detached from the local orchestration dict.
+            # Later adding run_fenced must become a new JSON assignment so
+            # SQLAlchemy persists it instead of mutating its history snapshot.
+            task.input_json = {
+                **input_json,
+                "orchestration": dict(orchestration),
+            }
 
         fingerprint = str(input_json.get("input_fingerprint") or "")
         if not force and fingerprint:
@@ -1163,8 +1187,10 @@ class CanvasTaskService:
                     )
                     return None
                 orchestration["run_fenced"] = True
-                input_json["orchestration"] = orchestration
-                task.input_json = input_json
+                task.input_json = {
+                    **input_json,
+                    "orchestration": dict(orchestration),
+                }
                 await self._finish_from_cache(task, reusable, snapshot)
                 return None
             active_reuse = await self._reusable_task(
@@ -1218,8 +1244,10 @@ class CanvasTaskService:
             )
             return None
         orchestration["run_fenced"] = True
-        input_json["orchestration"] = orchestration
-        task.input_json = input_json
+        task.input_json = {
+            **input_json,
+            "orchestration": dict(orchestration),
+        }
         attempt_no = (
             int(
                 await self.session.scalar(
@@ -1292,6 +1320,7 @@ class CanvasTaskService:
                 status=TaskStatus.SKIPPED.value,
                 stage="skipped",
                 error_message=reason[:2000],
+                output_json={"provider_invoked": False, "cost_cny": 0.0},
                 ended_at=now,
             )
         )
@@ -1531,6 +1560,11 @@ class CanvasTaskService:
         safe_diagnostics = dict(diagnostics or {})
         if safe_diagnostics.get("provider_task_id"):
             task.provider_task_id = str(safe_diagnostics["provider_task_id"])
+        no_provider_cost = (
+            {"provider_invoked": False, "cost_cny": 0.0}
+            if safe_diagnostics.get("provider_invoked") is False
+            else {}
+        )
         task.output_json = {
             **dict(task.output_json or {}),
             **{
@@ -1546,6 +1580,7 @@ class CanvasTaskService:
                 )
                 if safe_diagnostics.get(key) is not None
             },
+            **no_provider_cost,
         }
         attempt = await self.session.scalar(
             select(JobTaskAttempt)

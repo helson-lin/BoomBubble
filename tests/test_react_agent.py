@@ -988,6 +988,47 @@ async def test_cached_task_releases_reserved_agent_media_budget(monkeypatch):
     assert events[-1]["media_budget"]["known_cost_cny"] == 0.0
 
 
+async def test_successful_task_replaces_estimate_with_actual_agent_media_cost(monkeypatch):
+    task_id = uuid.uuid4()
+
+    class TaskService:
+        def __init__(self, _session):
+            pass
+
+        async def get(self, _job_id, _task_id):
+            return SimpleNamespace(
+                status="success",
+                started_at=datetime.now(UTC),
+                output_json={"provider_invoked": True, "cost_cny": 1.25},
+            )
+
+    graph = {"nodes": [], "edges": [], "revision": 2}
+    fake_canvas = SimpleNamespace(get_graph=AsyncMock(return_value=graph))
+    monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="actual-budget",
+        product_brief={},
+        conversation=[],
+        job_meta={"free_graph": graph},
+        session=object(),
+    )
+    runtime._track_media_charge(
+        str(task_id), outputs=2, known_cost_cny=3.5, cost_unknown=False
+    )
+
+    events = [event async for event in runtime._wait_for_task(str(task_id), "image")]
+
+    assert runtime.known_media_cost_cny == 1.25
+    assert runtime.media_ledger.estimated_cost_cny == 3.5
+    assert runtime.media_ledger.settled_cost_cny == 1.25
+    assert events[-1]["media_budget"]["known_cost_cny"] == 1.25
+    assert events[-1]["media_budget"]["estimated_cost_cny"] == 3.5
+    assert events[-1]["media_budget"]["settled_cost_cny"] == 1.25
+
+
 async def test_canvas_query_fingerprint_keeps_node_scope_distinct():
     job = _canvas_job(
         [
