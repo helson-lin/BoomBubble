@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 
 from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
-from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
+from boombuble.provider_config import (
+    effective_config,
+    effective_execution_config,
+    ensure_execution_enabled,
+    get_default_provider,
+)
 from boombuble.tts.base import TTSProvider
 from boombuble.tts.tencent import TencentTTSProvider
 
@@ -14,13 +20,25 @@ log = get_logger(__name__)
 
 
 @lru_cache
-def get_tts_provider(requested_provider: str | None = None) -> TTSProvider:
+def get_tts_provider(
+    requested_provider: str | None = None,
+    provider_snapshot_json: str | None = None,
+) -> TTSProvider:
     settings = get_settings()
     provider = (requested_provider or "").strip().lower() or get_default_provider(
         "tts", settings.tts_provider
     )
     config = effective_config(provider, "tts")
-    ensure_enabled(provider, "tts")
+    snapshot = None
+    if provider_snapshot_json:
+        try:
+            snapshot = json.loads(provider_snapshot_json)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("invalid provider execution snapshot") from exc
+        if not isinstance(snapshot, dict):
+            raise RuntimeError("invalid provider execution snapshot")
+        config = effective_execution_config(provider, "tts", snapshot)
+    ensure_execution_enabled(provider, "tts", snapshot)
     log.info("tts_provider_init", provider=provider)
 
     if provider == "tencent":

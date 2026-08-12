@@ -100,6 +100,7 @@ async def test_execute_node_dispatches_every_kind(monkeypatch, kind, runner_name
         required_reference_count=2,
         camera_control={"movement": "push"} if kind == "gen_video" else {"shot": "close"},
         variant_count=2,
+        provider_config_snapshot={"config_version": 7, "base_url": "https://queued.example"},
     )
 
     result = await execute_node(request)
@@ -111,6 +112,8 @@ async def test_execute_node_dispatches_every_kind(monkeypatch, kind, runner_name
     assert kwargs["node_id"] == "node"
     for key, value in expected.items():
         assert kwargs[key] == value
+    if kind != "text":
+        assert kwargs["provider_config_snapshot"] == request.provider_config_snapshot
     assert result.kind == kind
     assert "artifacts" not in result.output
 

@@ -202,6 +202,7 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
             style_lock=request.style_lock,
             camera_control=request.camera_control,
             variant_count=request.variant_count,
+            provider_config_snapshot=request.provider_config_snapshot,
         )
     elif request.kind == "gen_video":
         output = await free_node.run_gen_video(
@@ -219,6 +220,7 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
             required_reference_count=request.required_reference_count,
             camera_control=request.camera_control,
             variant_count=request.variant_count,
+            provider_config_snapshot=request.provider_config_snapshot,
         )
     elif request.kind == "tts":
         output = await free_node.run_gen_tts(
@@ -226,11 +228,12 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
             prompt=request.prompt,
             provider=request.provider,
             voice=request.voice,
+            provider_config_snapshot=request.provider_config_snapshot,
         )
     else:
-        processing_provider = request.provider or str(
-            request.provider_config_snapshot.get("name") or ""
-        ) or None
+        processing_provider = (
+            request.provider or str(request.provider_config_snapshot.get("name") or "") or None
+        )
         output = await free_node.run_canvas_media_operation(
             **common,
             kind=request.kind,

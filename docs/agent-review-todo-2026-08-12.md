@@ -20,27 +20,27 @@
 
 ## P0：任务与画布状态一致性
 
-- [ ] **AR-P0-01 修复混合缓存批次永久等待**
+- [x] **AR-P0-01 修复混合缓存批次永久等待**
   - 当前风险：缓存命中复用旧任务，后续新任务保留原始 `batch_sequence`；新批次缺少前序任务时永远无法 claim。
   - 实现要求：缓存命中时在新批次创建 `cached` 占位任务，或只对本批次实际任务连续重新编号；响应中的所有任务必须具有一致、可解释的批次关系。
   - 验收：覆盖“首节点缓存、后续节点新建”“中间节点缓存”“全部缓存”“无缓存”四种批次；任何 pending 任务都能进入终态，不产生无限 outbox 重投。
 
-- [ ] **AR-P0-02 修复 Agent Resume 用量和费用重复累计**
+- [x] **AR-P0-02 修复 Agent Resume 用量和费用重复累计**
   - 当前风险：Runtime 从历史累计值开始，完成事件仍返回累计值，持久化时再次执行 `prior + collected`。
   - 实现要求：明确用量聚合器只处理本次增量，或将 Runtime 累计值直接覆盖数据库；Token、LLM 成本、媒体成本、任务数和输出数使用同一语义。
   - 验收：同一 AgentRun 连续恢复至少三次，最终累计值等于各阶段真实增量之和；审批阈值、API 返回和历史回放一致。
 
-- [ ] **AR-P0-03 防止异步完成复活已删除节点**
+- [x] **AR-P0-03 防止异步完成复活已删除节点**
   - 当前风险：Provider 运行期间节点可被删除；任务完成后无存在性或运行身份检查，`upsert_node` 会重新创建残缺节点。
   - 实现要求：完成写回前验证目标节点仍存在，并匹配任务启动时的节点身份、revision 或 fingerprint；不匹配时只保留任务和资产历史，不修改当前画布。
   - 验收：覆盖运行中删除、删除后同 ID 重建、运行中恢复旧版本和普通成功写回；旧任务不得覆盖或复活当前节点。
 
-- [ ] **AR-P0-04 保留串行批次后续任务的不可变快照**
+- [x] **AR-P0-04 保留串行批次后续任务的不可变快照**
   - 当前风险：`sequence > 0` 领取时重建 `input_json`，丢失入队时的 snapshot、input fingerprint 和 Provider 配置版本。
   - 实现要求：如需重新解析上游产物，只更新依赖输入，并重建或保留完整快照；用户可编辑配置和 Provider 配置必须保持入队时语义。
   - 验收：批次等待期间修改节点参数或 Provider 配置，后续任务仍按已确认快照运行；runHistory、缓存键、费用和审计记录完整。
 
-- [ ] **AR-P0-05 将 locked 与运行 scope 收口到服务端执行边界**
+- [x] **AR-P0-05 将 locked 与运行 scope 收口到服务端执行边界**
   - 当前风险：Dashboard 会排除 locked 节点，但 durable `/canvas-tasks` 和 Agent 路径可绕过；`all/downstream/selected` 的节点闭包主要由客户端计算。
   - 实现要求：在共享 `CanvasTaskService` 入队边界验证 locked、可执行类型、scope、依赖顺序和授权；旧单节点接口、手动批量和 Agent 复用同一策略。
   - 验收：直接 API、Dashboard 和 Agent 对同一图返回相同节点集合；locked 节点不会入队或产生费用；伪造 scope/node_ids 不会绕过规则。
@@ -104,13 +104,13 @@
 
 ## P1：测试与交付门禁
 
-- [ ] **AR-P1-12 修复当前四项 Dashboard E2E 漂移**
+- [x] **AR-P1-12 修复当前四项 Dashboard E2E 漂移**
   - 修复 Creative Skill “新建”按钮选择器歧义。
   - 更新两处请求 payload 断言，覆盖 `execution_mode` 与 `client_request_id`。
   - 按实际自定义 Select 交互更新模型选择测试。
   - 验收：当前 11 项 Playwright 全绿，失败时保留可诊断截图、trace 和请求记录。
 
-- [ ] **AR-P1-13 修复 opt-in PostgreSQL 安全测试桩**
+- [x] **AR-P1-13 修复 opt-in PostgreSQL 安全测试桩**
   - 让 `fake_serve_uri` 与生产 `serve_media_uri(..., as_download, download_name)` 签名同步。
   - 验收：当前五项真实 PostgreSQL 测试全部通过，且测试继续断言授权边界而非只兼容签名。
 
@@ -181,5 +181,21 @@
 - Playwright：7 passed，4 failed。
 - Opt-in PostgreSQL：4 passed，1 failed。
 - 尚未覆盖真实 PostgreSQL + Redis + Worker + Provider + Agent 自动恢复全链路。
+
+### P0 修复复验（2026-08-12）
+
+- 后端全量：`567 passed, 5 skipped`。
+- P0/Provider 快照定向回归：`179 passed`。
+- Dashboard Vitest：`141 passed`；TypeScript/Vite build 与 oxlint 通过。
+- Ruff：全量通过。
+- Provider 执行快照固定公开配置与模型，凭证从当前安全配置注入；管理员显式停用仍作为紧急停止开关。
+- 排队任务保存服务端节点 incarnation/config binding；首次 claim、自动重试、手动 retry 与完成写回都拒绝已被删除重建或修改语义的目标。
+- 显式非默认 Provider 不再继承默认 Provider 的模型或配置版本；Tencent 执行协议随任务快照固定。
+
+### 交付门禁修复复验（2026-08-12）
+
+- Playwright：`11 passed`；Creative Skill、新请求字段和自定义模型 Select 测试已与当前产品交互对齐。
+- opt-in PostgreSQL 授权冒烟：`1 passed`；媒体测试桩与生产下载参数签名同步。
+- 修复 Skill 菜单打开时在 React state updater 内触发父组件更新的问题；菜单准备回调改为事件阶段调用。
 
 当 P0 全部完成、P1 必需门禁全绿、真实无费用链路和 Agent 恢复链路通过后，才可将当前 Agent 从“Beta/内测”提升为“生产候选”。

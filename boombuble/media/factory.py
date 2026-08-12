@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
+from typing import Any
 
 from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
@@ -16,33 +18,66 @@ from boombuble.media.tencent_image import (
 from boombuble.media.tencent_mps import TencentMpsVideoClient
 from boombuble.media.volc_image import VolcArkImageClient
 from boombuble.media.volc_video import VolcArkVideoClient
-from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
+from boombuble.provider_config import (
+    effective_config,
+    effective_execution_config,
+    ensure_execution_enabled,
+    get_default_provider,
+)
 
 log = get_logger(__name__)
 
 
-def _ark_key_and_base(capability: str) -> tuple[str, str]:
+def _snapshot_config(
+    provider: str,
+    capability: str,
+    snapshot_json: str | None,
+) -> dict[str, Any]:
+    if not snapshot_json:
+        ensure_execution_enabled(provider, capability, None)
+        return effective_config(provider, capability)
+    try:
+        snapshot = json.loads(snapshot_json)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("invalid provider execution snapshot") from exc
+    if not isinstance(snapshot, dict):
+        raise RuntimeError("invalid provider execution snapshot")
+    configured = effective_execution_config(provider, capability, snapshot)
+    ensure_execution_enabled(provider, capability, snapshot)
+    return configured
+
+
+def _ark_key_and_base(
+    capability: str,
+    configured: dict[str, Any] | None = None,
+) -> tuple[str, str]:
     s = get_settings()
     key = s.volc_ark_api_key or s.volc_llm_api_key or ""
     # If LLM is also on ark, llm_api_key may be set via volc resolution
     if not key and s.llm_provider == "volcengine":
         key = s.llm_api_key
-    base = (s.volc_ark_base_url or s.volc_llm_base_url or "https://ark.cn-beijing.volces.com/api/v3").rstrip(
-        "/"
-    )
-    config = effective_config("volcengine", capability)
+    base = (
+        s.volc_ark_base_url or s.volc_llm_base_url or "https://ark.cn-beijing.volces.com/api/v3"
+    ).rstrip("/")
+    config = configured or effective_config("volcengine", capability)
     return config.get("api_key") or key, config.get("base_url") or base
 
 
 @lru_cache
-def get_image_client(provider: str | None = None, model: str | None = None):
+def get_image_client(
+    provider: str | None = None,
+    model: str | None = None,
+    provider_snapshot_json: str | None = None,
+):
     s = get_settings()
     selected = (provider or get_default_provider("image", s.image_provider)).strip().lower()
-    configured = effective_config(selected, "image")
-    ensure_enabled(selected, "image")
+    configured = _snapshot_config(selected, "image", provider_snapshot_json)
     if selected == "tencent":
         selected_model = model or configured.get("default_model") or s.tencent_image_model
-        if configured.get("api_key"):
+        execution_adapter = str(configured.get("execution_adapter") or "")
+        if execution_adapter == "tencent_tokenhub" or (
+            not execution_adapter and configured.get("api_key")
+        ):
             log.info(
                 "image_client_init",
                 provider=selected,
@@ -57,7 +92,9 @@ def get_image_client(provider: str | None = None, model: str | None = None):
                 poll_interval_sec=s.volc_video_poll_interval_sec,
                 poll_timeout_sec=s.volc_video_poll_timeout_sec,
             )
-        if selected_model in {"hy-image-lite", "hy-image-v3.0"}:
+        if execution_adapter == "tencent_aiart" or (
+            not execution_adapter and selected_model in {"hy-image-lite", "hy-image-v3.0"}
+        ):
             configured_base = str(configured.get("base_url") or "")
             aiart_base = (
                 configured_base
@@ -69,17 +106,14 @@ def get_image_client(provider: str | None = None, model: str | None = None):
                 provider=selected,
                 protocol="tencent_aiart",
                 model=selected_model,
-                has_key=bool(
-                    configured.get("secret_id") and configured.get("secret_key")
-                ),
+                has_key=bool(configured.get("secret_id") and configured.get("secret_key")),
             )
             return TencentAiartImageClient(
                 secret_id=configured.get("secret_id") or s.tencent_secret_id,
                 secret_key=configured.get("secret_key") or s.tencent_secret_key,
                 base_url=aiart_base,
                 model=selected_model,
-                region=configured.get("config", {}).get("region")
-                or s.tencent_image_region,
+                region=configured.get("config", {}).get("region") or s.tencent_image_region,
                 version=s.tencent_aiart_version,
                 timeout_sec=s.tencent_image_timeout_sec,
                 poll_interval_sec=s.volc_video_poll_interval_sec,
@@ -119,9 +153,7 @@ def get_image_client(provider: str | None = None, model: str | None = None):
         )
     if selected == "newapi":
         if not configured.get("default_model"):
-            raise RuntimeError(
-                "NEWAPI_IMAGE_MODEL is required for NewAPI image generation"
-            )
+            raise RuntimeError("NEWAPI_IMAGE_MODEL is required for NewAPI image generation")
         log.info(
             "image_client_init",
             provider=selected,
@@ -153,7 +185,7 @@ def get_image_client(provider: str | None = None, model: str | None = None):
         )
     if selected not in ("volcengine", "demo"):
         raise ValueError(f"unsupported image provider: {selected}")
-    key, base = _ark_key_and_base("image")
+    key, base = _ark_key_and_base("image", configured)
     log.info(
         "image_client_init",
         provider="volcengine",
@@ -169,11 +201,13 @@ def get_image_client(provider: str | None = None, model: str | None = None):
 
 
 @lru_cache
-def get_video_client(provider: str | None = None):
+def get_video_client(
+    provider: str | None = None,
+    provider_snapshot_json: str | None = None,
+):
     s = get_settings()
     selected = (provider or get_default_provider("video", s.video_provider)).strip().lower()
-    configured = effective_config(selected, "video")
-    ensure_enabled(selected, "video")
+    configured = _snapshot_config(selected, "video", provider_snapshot_json)
     if selected == "tencent":
         log.info(
             "video_client_init",
@@ -227,7 +261,7 @@ def get_video_client(provider: str | None = None):
         )
     if selected not in ("volcengine", "demo"):
         raise ValueError(f"unsupported video provider: {selected}")
-    key, base = _ark_key_and_base("video")
+    key, base = _ark_key_and_base("video", configured)
     log.info(
         "video_client_init",
         provider="volcengine",

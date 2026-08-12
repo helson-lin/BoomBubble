@@ -7,7 +7,6 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from typing import Annotated, Any
 
 from arq import create_pool
@@ -20,13 +19,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
-from boombuble.agents.llm_budget import decimal_or_none
 from boombuble.agents.run_lifecycle import (
     build_agent_checkpoint,
     runtime_status_to_run_status,
     schedule_agent_resumes_for_task,
 )
 from boombuble.agents.skill_runtime import effective_cost_limits, parse_skill_manifest
+from boombuble.agents.usage_persistence import (
+    cumulative_usage_audit_values,
+    cumulative_usage_values,
+)
 from boombuble.api.auth import UserOut, current_user
 from boombuble.api.authorization import (
     audit,
@@ -160,9 +162,7 @@ async def _resolve_conversation_skill(
         return None
     binding, skill, version = row
     actor_id = uuid.UUID(user.id)
-    visible = bool(
-        skill.owner_user_id == actor_id and binding.bound_by_user_id == actor_id
-    )
+    visible = bool(skill.owner_user_id == actor_id and binding.bound_by_user_id == actor_id)
     if not visible:
         return _ResolvedConversationSkill(
             binding=binding,
@@ -173,9 +173,7 @@ async def _resolve_conversation_skill(
             visible=False,
         )
     try:
-        manifest = CreativeSkillManifestV1.model_validate(
-            dict(version.manifest_json or {})
-        )
+        manifest = CreativeSkillManifestV1.model_validate(dict(version.manifest_json or {}))
     except ValidationError:
         return _ResolvedConversationSkill(
             binding=binding,
@@ -208,9 +206,7 @@ async def _resolve_conversation_skill(
             cover_asset_id=cover_asset_id,
             require_cover=False,
         )
-        error_codes = {
-            issue.code for issue in validation.issues if issue.level == "error"
-        }
+        error_codes = {issue.code for issue in validation.issues if issue.level == "error"}
         if "asset_unavailable" in error_codes:
             availability = "invalid_assets"
         elif error_codes:
@@ -324,9 +320,7 @@ def _agent_event_output(event: dict[str, Any]) -> dict[str, Any]:
     nodes = raw.get("nodes") if isinstance(raw.get("nodes"), list) else None
     edges = raw.get("edges") if isinstance(raw.get("edges"), list) else None
     compact = {
-        key: value
-        for key, value in raw.items()
-        if key not in {"nodes", "edges", "free_graph"}
+        key: value for key, value in raw.items() if key not in {"nodes", "edges", "free_graph"}
     }
     for key in ("status", "summary", "recovered_error_stage"):
         if key not in compact and event.get(key) is not None:
@@ -357,9 +351,7 @@ async def _acquire_agent_run_slot(
       disconnected SSE streams that never hit CancelledError cleanup).
     """
 
-    await session.execute(
-        select(Project.id).where(Project.id == project_id).with_for_update()
-    )
+    await session.execute(select(Project.id).where(Project.id == project_id).with_for_update())
     now = datetime.now(UTC)
     stale_before = now - timedelta(seconds=lease_seconds)
     # Default idle window: generous enough for long media tools, short enough
@@ -384,9 +376,7 @@ async def _acquire_agent_run_slot(
     for running in running_runs:
         started_at = running.started_at
         last_event_at = await session.scalar(
-            select(func.max(AgentEvent.created_at)).where(
-                AgentEvent.agent_run_id == running.id
-            )
+            select(func.max(AgentEvent.created_at)).where(AgentEvent.agent_run_id == running.id)
         )
         heartbeat_at = getattr(running, "last_event_at", None)
         # Resume workers heartbeat AgentRun even while one long model/tool
@@ -676,9 +666,7 @@ def _raise_skill_validation(issues: list[Any]) -> None:
             "code": "skill_binding_invalid",
             "message": first_message or "Creative Skill 当前无法绑定",
             "issues": [
-                issue.model_dump(mode="json")
-                if hasattr(issue, "model_dump")
-                else issue
+                issue.model_dump(mode="json") if hasattr(issue, "model_dump") else issue
                 for issue in issues
             ],
         },
@@ -886,6 +874,7 @@ async def create_video_job(
         status=JobStatus.VALIDATING,
     )
 
+
 @router.get(
     "/{job_id}/agent-sessions",
     response_model=AgentSessionListResponse,
@@ -960,9 +949,7 @@ async def bind_agent_session_skill(
     """Bind the Skill's current published version to one writable session."""
 
     jid = _parse_job_id(job_id)
-    job = await get_authorized_job(
-        session, jid, user, write=True, with_details=False
-    )
+    job = await get_authorized_job(session, jid, user, write=True, with_details=False)
     conversation = await _locked_project_conversation(
         session,
         project_id=job.project_id,
@@ -1002,9 +989,7 @@ async def bind_agent_session_skill(
         )
     await refresh_provider_overrides(session)
     try:
-        manifest = CreativeSkillManifestV1.model_validate(
-            dict(version.manifest_json or {})
-        )
+        manifest = CreativeSkillManifestV1.model_validate(dict(version.manifest_json or {}))
     except ValidationError as exc:
         raise HTTPException(
             status_code=422,
@@ -1095,9 +1080,7 @@ async def unbind_agent_session_skill(
     """Remove the next-turn Skill selection without touching run snapshots."""
 
     jid = _parse_job_id(job_id)
-    job = await get_authorized_job(
-        session, jid, user, write=True, with_details=False
-    )
+    job = await get_authorized_job(session, jid, user, write=True, with_details=False)
     conversation = await _locked_project_conversation(
         session,
         project_id=job.project_id,
@@ -1215,8 +1198,7 @@ async def get_agent_session(
                     if isinstance(item.meta, dict)
                     and isinstance(item.meta.get("pending_approval"), dict)
                     else "clarification"
-                    if isinstance(item.meta, dict)
-                    and item.meta.get("question_options")
+                    if isinstance(item.meta, dict) and item.meta.get("question_options")
                     else None
                 ),
                 question_options=[
@@ -1276,9 +1258,7 @@ async def get_agent_session(
                     else None
                 ),
                 llm_cost_unknown=bool(run.llm_cost_unknown),
-                unknown_cost_sources=[
-                    str(source) for source in (run.unknown_cost_sources or [])
-                ],
+                unknown_cost_sources=[str(source) for source in (run.unknown_cost_sources or [])],
                 skill=_skill_run_summary(run, user=user),
                 events=[
                     AgentEventSummary(
@@ -1304,9 +1284,7 @@ def _agent_run_status_payload(run: AgentRun | None, *, active: bool) -> AgentRun
         active=active,
         run_id=str(run.id),
         conversation_id=(
-            str(run.conversation_id)
-            if getattr(run, "conversation_id", None) is not None
-            else None
+            str(run.conversation_id) if getattr(run, "conversation_id", None) is not None else None
         ),
         status=run.status,
         wait_reason=getattr(run, "wait_reason", None),
@@ -1396,9 +1374,7 @@ async def release_agent_run(
 
     jid = _parse_job_id(job_id)
     job = await get_authorized_job(session, jid, user, write=True, with_details=False)
-    await session.execute(
-        select(Project.id).where(Project.id == job.project_id).with_for_update()
-    )
+    await session.execute(select(Project.id).where(Project.id == job.project_id).with_for_update())
     running_runs = list(
         (
             await session.scalars(
@@ -1484,9 +1460,7 @@ async def release_agent_run(
                 select(func.count(JobTask.id))
                 .join(AgentRunTask, AgentRunTask.task_id == JobTask.id)
                 .where(
-                    AgentRunTask.agent_run_id.in_(
-                        [uuid.UUID(run_id) for run_id in released_ids]
-                    ),
+                    AgentRunTask.agent_run_id.in_([uuid.UUID(run_id) for run_id in released_ids]),
                     JobTask.status.in_(["pending", "running"]),
                 )
             )
@@ -1650,10 +1624,7 @@ async def stream_agent_message(
                 "type": "error",
                 "code": "skill_binding_unavailable",
                 "availability": availability,
-                "message": (
-                    "当前会话绑定的 Creative Skill 已不可用。"
-                    "请移除或重新选择后再发送。"
-                ),
+                "message": ("当前会话绑定的 Creative Skill 已不可用。请移除或重新选择后再发送。"),
             }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
             return
@@ -1689,9 +1660,7 @@ async def stream_agent_message(
         # Snapshot before commit: expire_on_commit=True makes later ORM attribute
         # access trigger async lazy loads and MissingGreenlet in this stream.
         previous_assistant_message_id = (
-            previous_assistant_message.id
-            if previous_assistant_message is not None
-            else None
+            previous_assistant_message.id if previous_assistant_message is not None else None
         )
         previous_assistant_meta = (
             dict(previous_assistant_message.meta or {})
@@ -1704,8 +1673,7 @@ async def stream_agent_message(
             if item.role == "assistant" and isinstance(item.meta, dict)
         }
         assistant_meta_by_id = {
-            item_id: dict(item.meta or {})
-            for item_id, item in assistant_message_by_id.items()
+            item_id: dict(item.meta or {}) for item_id, item in assistant_message_by_id.items()
         }
         pending_approval = (
             dict(previous_assistant_meta.get("pending_approval") or {})
@@ -1767,18 +1735,14 @@ async def stream_agent_message(
             execution_mode=body.execution_mode,
             client_request_id=body.client_request_id,
             skill_id=(resolved_skill.skill.id if resolved_skill is not None else None),
-            skill_version=(
-                resolved_skill.version.version if resolved_skill is not None else None
-            ),
+            skill_version=(resolved_skill.version.version if resolved_skill is not None else None),
             skill_snapshot=run_skill_snapshot,
             status="running",
             checkpoint_json={},
             last_event_at=now,
             provider=str(active_llm_provider or llm_snapshot["provider"]),
             model=(
-                str(active_llm_model or "").strip()
-                or str(llm_snapshot.get("model") or "")
-                or None
+                str(active_llm_model or "").strip() or str(llm_snapshot.get("model") or "") or None
             ),
             config_version=int(llm_snapshot.get("config_version") or 0),
         )
@@ -1796,16 +1760,12 @@ async def stream_agent_message(
         if body.approval is not None:
             approval_id = body.approval.approval_id
             approval_row = await session.scalar(
-                select(AgentApproval)
-                .where(AgentApproval.id == approval_id)
-                .with_for_update()
+                select(AgentApproval).where(AgentApproval.id == approval_id).with_for_update()
             )
             approval_source_message_id = (
                 approval_row.source_message_id if approval_row is not None else None
             )
-            approval_source_meta = dict(
-                assistant_meta_by_id.get(approval_source_message_id) or {}
-            )
+            approval_source_meta = dict(assistant_meta_by_id.get(approval_source_message_id) or {})
             if approval_source_message_id is not None and not approval_source_meta:
                 approval_source_message = await session.scalar(
                     select(Message).where(Message.id == approval_source_message_id)
@@ -1816,9 +1776,7 @@ async def stream_agent_message(
                     and approval_source_message.role == "assistant"
                     and isinstance(approval_source_message.meta, dict)
                 ):
-                    assistant_message_by_id[approval_source_message_id] = (
-                        approval_source_message
-                    )
+                    assistant_message_by_id[approval_source_message_id] = approval_source_message
                     approval_source_meta = dict(approval_source_message.meta or {})
             source_pending_approval = (
                 dict(approval_source_meta.get("pending_approval") or {})
@@ -1899,9 +1857,7 @@ async def stream_agent_message(
             # authorization. A later assistant message must not invalidate it.
             previous_assistant_message_id = approval_source_message_id
             previous_assistant_meta = approval_source_meta
-            previous_assistant_message = assistant_message_by_id.get(
-                approval_source_message_id
-            )
+            previous_assistant_message = assistant_message_by_id.get(approval_source_message_id)
             pending_approval = source_pending_approval
             if body.approval.decision == "reject":
                 rejected_at = datetime.now(UTC)
@@ -1977,27 +1933,41 @@ async def stream_agent_message(
                     )
                     + "\n\n"
                 )
-                yield "data: " + json.dumps(
-                    {"type": "message.start", "message": ""}, ensure_ascii=False
-                ) + "\n\n"
-                yield "data: " + json.dumps(
-                    {"type": "message.delta", "delta": acknowledgement},
-                    ensure_ascii=False,
-                ) + "\n\n"
-                yield "data: " + json.dumps(
-                    {"type": "message.done", "message": acknowledgement},
-                    ensure_ascii=False,
-                ) + "\n\n"
-                yield "data: " + json.dumps(
-                    {
-                        "type": "done",
-                        "status": "complete",
-                        "run_id": str(agent_run_id),
-                        "run_status": "completed",
-                        "persisted": True,
-                    },
-                    ensure_ascii=False,
-                ) + "\n\n"
+                yield (
+                    "data: "
+                    + json.dumps({"type": "message.start", "message": ""}, ensure_ascii=False)
+                    + "\n\n"
+                )
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {"type": "message.delta", "delta": acknowledgement},
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {"type": "message.done", "message": acknowledgement},
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "type": "done",
+                            "status": "complete",
+                            "run_id": str(agent_run_id),
+                            "run_status": "completed",
+                            "persisted": True,
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
                 return
 
         def begin_turn(current: dict[str, Any]) -> dict[str, Any]:
@@ -2024,9 +1994,7 @@ async def stream_agent_message(
                 "agent_questions": [],
                 "agent_question_options": previous_question_options,
                 "agent_limit_reached": False,
-                "agent_continuation": bool(
-                    previous_assistant_meta.get("continuation")
-                ),
+                "agent_continuation": bool(previous_assistant_meta.get("continuation")),
                 "workflow_plan": None,
             }
 
@@ -2049,6 +2017,32 @@ async def stream_agent_message(
         meta = next_meta
         session_event = {"type": "session", "session_id": str(conversation_id)}
         yield f"data: {json.dumps(session_event, ensure_ascii=False)}\n\n"
+
+        def current_usage_persistence() -> dict[str, Any]:
+            return {
+                **cumulative_usage_values(
+                    input_tokens=run_input_tokens,
+                    output_tokens=run_output_tokens,
+                    llm_usage_missing=run_llm_usage_missing,
+                    llm_known_cost=run_llm_known_cost_cny,
+                    llm_cost_unknown=run_llm_cost_unknown,
+                    known_media_cost=run_media_cost_cny,
+                    media_unknown=run_media_cost_unknown,
+                    media_task_count=run_media_task_count,
+                    media_output_count=run_media_output_count,
+                ),
+                **cumulative_usage_audit_values(
+                    prior_unknown_sources=run_unknown_cost_sources,
+                    media_unknown=run_media_cost_unknown,
+                    llm_usage_missing=run_llm_usage_missing,
+                    llm_cost_unknown=run_llm_cost_unknown,
+                    llm_provider=run_provider,
+                    llm_model=run_model,
+                    llm_config_version=run_config_version,
+                    llm_rate_snapshot=run_llm_rate_snapshot,
+                    media_rate_snapshot=run_rate_snapshot,
+                ),
+            }
 
         try:
             attachment_files = [
@@ -2095,17 +2089,11 @@ async def stream_agent_message(
                 # Conversation-scoped state must not leak through project meta.
                 job_meta={
                     **next_meta,
-                    "agent_question_options": previous_assistant_meta.get(
-                        "question_options"
-                    )
-                    or [],
+                    "agent_question_options": previous_assistant_meta.get("question_options") or [],
                     "agent_trace": previous_assistant_meta.get("trace") or [],
-                    "agent_continuation": bool(
-                        previous_assistant_meta.get("continuation")
-                    ),
+                    "agent_continuation": bool(previous_assistant_meta.get("continuation")),
                     "agent_pending_approval": pending_approval,
-                    "agent_turn_scope": previous_assistant_meta.get("turn_scope")
-                    or {},
+                    "agent_turn_scope": previous_assistant_meta.get("turn_scope") or {},
                 },
                 session=session,
                 max_steps=settings.react_max_steps,
@@ -2119,9 +2107,7 @@ async def stream_agent_message(
                 task_poll_interval_sec=settings.react_task_poll_interval_sec,
                 execution_mode=body.execution_mode,
                 approval_response=(
-                    body.approval.model_dump(mode="json")
-                    if body.approval is not None
-                    else None
+                    body.approval.model_dump(mode="json") if body.approval is not None else None
                 ),
                 approval_source_message_id=previous_assistant_message_id,
                 approval_project_id=project_id,
@@ -2140,10 +2126,7 @@ async def stream_agent_message(
                         }
                         for index, uri in enumerate(body.reference_images)
                     ],
-                    *[
-                        attachment.model_dump(mode="json")
-                        for attachment in body.attachments
-                    ],
+                    *[attachment.model_dump(mode="json") for attachment in body.attachments],
                 ],
             )
             async for raw_event in runtime.run():
@@ -2182,35 +2165,27 @@ async def stream_agent_message(
                         )
                     except (TypeError, ValueError):
                         pass
-                    run_llm_cost_unknown = run_llm_cost_unknown or bool(
-                        usage.get("cost_unknown")
-                    )
+                    run_llm_cost_unknown = run_llm_cost_unknown or bool(usage.get("cost_unknown"))
                     run_llm_usage_missing = run_llm_usage_missing or bool(
                         usage.get("usage_missing")
                     )
                 media_budget = event.get("media_budget")
                 if isinstance(media_budget, dict):
                     try:
-                        run_media_cost_cny = max(
-                            run_media_cost_cny,
-                            float(media_budget.get("known_cost_cny") or 0.0),
-                        )
-                        run_media_task_count = max(
-                            run_media_task_count,
-                            int(
+                        if "known_cost_cny" in media_budget:
+                            run_media_cost_cny = float(media_budget.get("known_cost_cny") or 0.0)
+                        if "task_count" in media_budget or "runs_started" in media_budget:
+                            run_media_task_count = int(
                                 media_budget.get("task_count")
                                 or media_budget.get("runs_started")
                                 or 0
-                            ),
-                        )
-                        run_media_output_count = max(
-                            run_media_output_count,
-                            int(
+                            )
+                        if "outputs_started" in media_budget or "runs_started" in media_budget:
+                            run_media_output_count = int(
                                 media_budget.get("outputs_started")
                                 or media_budget.get("runs_started")
                                 or 0
-                            ),
-                        )
+                            )
                     except (TypeError, ValueError):
                         pass
                     if isinstance(media_budget.get("rate_snapshot"), list):
@@ -2234,9 +2209,8 @@ async def stream_agent_message(
                             )
                         except (TypeError, ValueError):
                             pass
-                    run_media_cost_unknown = run_media_cost_unknown or bool(
-                        media_budget.get("has_unknown_cost")
-                    )
+                    if "has_unknown_cost" in media_budget:
+                        run_media_cost_unknown = bool(media_budget.get("has_unknown_cost"))
                     llm_usage = media_budget.get("llm")
                     if isinstance(llm_usage, dict):
                         run_llm_cost_unknown = run_llm_cost_unknown or bool(
@@ -2279,9 +2253,7 @@ async def stream_agent_message(
                     )
                 if event.get("type") == "tool.result":
                     output_payload = event.get("output")
-                    if isinstance(output_payload, dict) and output_payload.get(
-                        "approval_consumed"
-                    ):
+                    if isinstance(output_payload, dict) and output_payload.get("approval_consumed"):
                         pending_approval = None
                 if event.get("type") == "message.done":
                     final_message = str(event.get("message") or "")
@@ -2301,9 +2273,7 @@ async def stream_agent_message(
                     if pending_approval:
                         approval_id = str(pending_approval.get("id") or "")
                         if approval_id:
-                            existing_approval = await session.get(
-                                AgentApproval, approval_id
-                            )
+                            existing_approval = await session.get(AgentApproval, approval_id)
                             if existing_approval is None:
                                 try:
                                     expires_at = datetime.fromtimestamp(
@@ -2319,19 +2289,11 @@ async def stream_agent_message(
                                         conversation_id=conversation_id,
                                         issued_by_run_id=agent_run_id,
                                         source_message_id=assistant_message_id,
-                                        operation=str(
-                                            pending_approval.get("operation") or ""
-                                        ),
+                                        operation=str(pending_approval.get("operation") or ""),
                                         target=str(pending_approval.get("target") or ""),
-                                        canvas_revision=int(
-                                            pending_approval.get("revision") or 0
-                                        ),
-                                        max_cost_cny=pending_approval.get(
-                                            "max_cost_cny"
-                                        ),
-                                        fingerprint=str(
-                                            pending_approval.get("fingerprint") or ""
-                                        ),
+                                        canvas_revision=int(pending_approval.get("revision") or 0),
+                                        max_cost_cny=pending_approval.get("max_cost_cny"),
+                                        fingerprint=str(pending_approval.get("fingerprint") or ""),
                                         expires_at=expires_at,
                                     )
                                 )
@@ -2380,15 +2342,11 @@ async def stream_agent_message(
             # the release/new-turn lock order.
             await session.commit()
             await session.execute(
-                select(Project.id)
-                .where(Project.id == project_id)
-                .with_for_update()
+                select(Project.id).where(Project.id == project_id).with_for_update()
             )
             completed_at = datetime.now(UTC)
             history.append({"role": "assistant", "content": final_message})
-            message_status = (
-                "failed" if final_status == "failed" else "completed"
-            )
+            message_status = "failed" if final_status == "failed" else "completed"
             await session.execute(
                 update(Message)
                 .where(Message.id == assistant_message_id)
@@ -2419,29 +2377,7 @@ async def stream_agent_message(
                 turn_scope=run_turn_scope,
                 pending_approval=pending_approval,
             )
-            unknown_cost_sources = list(run_unknown_cost_sources)
-            if run_media_cost_unknown and (
-                "media:provider_rate_or_settlement" not in unknown_cost_sources
-            ):
-                unknown_cost_sources.append("media:provider_rate_or_settlement")
-            if run_llm_usage_missing and "llm:usage_missing" not in unknown_cost_sources:
-                unknown_cost_sources.append("llm:usage_missing")
-            llm_rate = dict(run_llm_rate_snapshot or {})
-            if not llm_rate:
-                llm_rate = {
-                    "provider": run_provider,
-                    "model": run_model,
-                    "config_version": run_config_version,
-                    "pricing": "unknown",
-                }
-            # Rates known and usage present ⇒ cost is not unknown merely because
-            # tokens were recorded.
-            if run_llm_cost_unknown and not any(
-                str(item).startswith("llm:") for item in unknown_cost_sources
-            ):
-                unknown_cost_sources.append(
-                    f"llm:{run_provider or 'unknown'}/{run_model or 'unknown'}"
-                )
+            usage_persistence = current_usage_persistence()
             run_update = await session.execute(
                 update(AgentRun)
                 .where(
@@ -2453,40 +2389,11 @@ async def stream_agent_message(
                     wait_reason=wait_reason,
                     checkpoint_json=checkpoint,
                     last_event_at=completed_at,
-                    finished_at=(
-                        None if run_status == "waiting_task" else datetime.now(UTC)
-                    ),
-                    input_tokens=(
-                        run_input_tokens
-                        if run_input_tokens or not run_llm_usage_missing
-                        else None
-                    ),
-                    output_tokens=(
-                        run_output_tokens
-                        if run_output_tokens or not run_llm_usage_missing
-                        else None
-                    ),
-                    media_cost_cny=run_media_cost_cny or None,
-                    media_estimated_cost_cny=(
-                        Decimal(str(round(run_media_cost_cny, 6)))
-                        if run_media_cost_cny
-                        else None
-                    ),
-                    media_cost_unknown=run_media_cost_unknown,
-                    media_task_count=run_media_task_count,
-                    media_output_count=run_media_output_count,
-                    llm_estimated_cost_cny=decimal_or_none(run_llm_known_cost_cny),
-                    llm_cost_unknown=bool(run_llm_cost_unknown or run_llm_usage_missing),
-                    unknown_cost_sources=unknown_cost_sources,
-                    rate_snapshot={
-                        "llm": llm_rate,
-                        "media": run_rate_snapshot,
-                    },
+                    finished_at=(None if run_status == "waiting_task" else datetime.now(UTC)),
+                    **usage_persistence,
                     failure_stage=run_failure_stage,
                     error_message=(
-                        final_message
-                        if run_status == "failed" and final_message
-                        else None
+                        final_message if run_status == "failed" and final_message else None
                     ),
                 )
             )
@@ -2503,8 +2410,7 @@ async def stream_agent_message(
                     "persisted": True,
                 }
                 yield (
-                    f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}"
-                    "\n\n"
+                    f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}\n\n"
                 )
                 return
             persisted_run_status = run_status
@@ -2557,19 +2463,14 @@ async def stream_agent_message(
                 "run_status": persisted_run_status,
                 "persisted": True,
             }
-            yield (
-                f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}"
-                "\n\n"
-            )
+            yield (f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}\n\n")
         except asyncio.CancelledError:
             # Browser-side Stop closes the SSE request. Finalize the persisted
             # turn so it does not remain "streaming"/"running" in history.
             await session.rollback()
             cancelled_at = datetime.now(UTC)
             await session.execute(
-                select(Project.id)
-                .where(Project.id == project_id)
-                .with_for_update()
+                select(Project.id).where(Project.id == project_id).with_for_update()
             )
             cancelled_run = await session.execute(
                 update(AgentRun)
@@ -2582,11 +2483,8 @@ async def stream_agent_message(
                     error_message="用户已停止本轮 Agent",
                     failure_stage=run_failure_stage or "cancel.user",
                     finished_at=cancelled_at,
-                    input_tokens=run_input_tokens or None,
-                    output_tokens=run_output_tokens or None,
-                    media_cost_cny=run_media_cost_cny or None,
-                    media_cost_unknown=run_media_cost_unknown,
-                    media_task_count=run_media_task_count,
+                    last_event_at=cancelled_at,
+                    **current_usage_persistence(),
                 )
             )
             if cancelled_run.rowcount:
@@ -2630,9 +2528,7 @@ async def stream_agent_message(
             await session.rollback()
             failed_at = datetime.now(UTC)
             await session.execute(
-                select(Project.id)
-                .where(Project.id == project_id)
-                .with_for_update()
+                select(Project.id).where(Project.id == project_id).with_for_update()
             )
             failed_run = await session.execute(
                 update(AgentRun)
@@ -2644,12 +2540,9 @@ async def stream_agent_message(
                     status="failed",
                     error_message=safe_error,
                     failure_stage=run_failure_stage or "runtime.error",
-                    finished_at=datetime.now(UTC),
-                    input_tokens=run_input_tokens or None,
-                    output_tokens=run_output_tokens or None,
-                    media_cost_cny=run_media_cost_cny or None,
-                    media_cost_unknown=run_media_cost_unknown,
-                    media_task_count=run_media_task_count,
+                    finished_at=failed_at,
+                    last_event_at=failed_at,
+                    **current_usage_persistence(),
                 )
             )
             if not failed_run.rowcount:
@@ -2751,6 +2644,7 @@ async def create_canvas_tasks(
             force=body.force,
             client_request_id=body.client_request_id,
             created_by_user_id=uuid.UUID(user.id),
+            root_node_ids=body.root_node_ids,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

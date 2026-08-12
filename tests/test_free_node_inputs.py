@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -105,10 +106,16 @@ async def test_video_timeout_query_persists_existing_provider_result(monkeypatch
         )
     )
     storage = SimpleNamespace(put_bytes=AsyncMock(return_value="file:///result.mp4"))
+    client_calls: list[tuple[str | None, str | None]] = []
+
+    def fake_video_client(provider: str | None, snapshot_json: str | None = None):
+        client_calls.append((provider, snapshot_json))
+        return SimpleNamespace(get_task=get_task)
+
     monkeypatch.setattr(
         free_node,
         "get_video_client",
-        lambda _provider: SimpleNamespace(get_task=get_task),
+        fake_video_client,
     )
     monkeypatch.setattr(free_node, "get_storage", lambda: storage)
     monkeypatch.setattr(free_node, "download_bytes", AsyncMock(return_value=b"video"))
@@ -121,6 +128,12 @@ async def test_video_timeout_query_persists_existing_provider_result(monkeypatch
             "kind": "gen_video",
             "provider": "volcengine",
             "prompt": "镜头",
+            "provider_config_snapshot": {
+                "name": "volcengine",
+                "capability": "video",
+                "base_url": "https://queued.example/v3",
+                "verified_at_enqueue": True,
+            },
         },
         provider_task_id="task-123",
     )
@@ -129,3 +142,10 @@ async def test_video_timeout_query_persists_existing_provider_result(monkeypatch
     assert output["primary_video_uri"] == "file:///result.mp4"
     get_task.assert_awaited_once_with("task-123")
     storage.put_bytes.assert_awaited_once()
+    assert client_calls[0][0] == "volcengine"
+    assert json.loads(client_calls[0][1] or "{}") == {
+        "name": "volcengine",
+        "capability": "video",
+        "base_url": "https://queued.example/v3",
+        "verified_at_enqueue": True,
+    }

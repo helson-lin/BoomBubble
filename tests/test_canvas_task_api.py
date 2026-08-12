@@ -70,7 +70,11 @@ async def test_canvas_task_write_roles_enqueue_without_agent(monkeypatch, role):
     result = await routes_jobs.create_canvas_tasks(
         str(uuid.uuid4()),
         CanvasTaskCreateRequest(
-            node_ids=["node-a"], scope="selected", force=False, client_request_id="request-1"
+            node_ids=["node-a"],
+            root_node_ids=["node-a"],
+            scope="selected",
+            force=False,
+            client_request_id="request-1",
         ),
         object(),
         _user(role),
@@ -79,6 +83,7 @@ async def test_canvas_task_write_roles_enqueue_without_agent(monkeypatch, role):
     assert result["tasks"][0]["node_id"] == "node-a"
     assert authorize.await_args.kwargs["write"] is True
     assert "agent_message" not in service.enqueue_nodes.await_args.kwargs
+    assert service.enqueue_nodes.await_args.kwargs["root_node_ids"] == ["node-a"]
 
 
 async def test_enqueue_serializes_response_before_outbox_commit_expires_rows(monkeypatch):
@@ -104,9 +109,7 @@ async def test_enqueue_serializes_response_before_outbox_commit_expires_rows(mon
 
 
 @pytest.mark.parametrize("operation", ["cancel", "retry", "rerun"])
-async def test_task_mutations_serialize_before_outbox_commit_expires_rows(
-    monkeypatch, operation
-):
+async def test_task_mutations_serialize_before_outbox_commit_expires_rows(monkeypatch, operation):
     service = _Service()
     result_task = {
         "cancel": service.task,
@@ -162,9 +165,7 @@ async def test_viewer_can_list_and_detail_but_not_write(monkeypatch):
     detail = await routes_jobs.get_canvas_task(job_id, str(service.task.id), object(), user)
     assert listed["tasks"][0]["id"] == detail["id"]
     with pytest.raises(HTTPException) as caught:
-        await routes_jobs.cancel_canvas_task_route(
-            job_id, str(service.task.id), object(), user
-        )
+        await routes_jobs.cancel_canvas_task_route(job_id, str(service.task.id), object(), user)
     assert caught.value.status_code == 404
 
 
@@ -194,9 +195,7 @@ async def test_history_restore_and_rerun_are_write_authorized(monkeypatch):
     task_id = str(service.task.id)
     user = _user("editor")
 
-    restored = await routes_jobs.restore_canvas_task_result(
-        job_id, task_id, object(), user
-    )
+    restored = await routes_jobs.restore_canvas_task_result(job_id, task_id, object(), user)
     rerun = await routes_jobs.rerun_canvas_task_from_history(
         job_id,
         task_id,
@@ -211,9 +210,7 @@ async def test_history_restore_and_rerun_are_write_authorized(monkeypatch):
 
 
 @pytest.mark.parametrize("operation", ["list", "detail", "enqueue", "cancel", "retry"])
-async def test_cross_project_canvas_task_routes_return_404_before_service(
-    monkeypatch, operation
-):
+async def test_cross_project_canvas_task_routes_return_404_before_service(monkeypatch, operation):
     service = _Service()
     monkeypatch.setattr(routes_jobs, "CanvasTaskService", lambda _session: service)
 

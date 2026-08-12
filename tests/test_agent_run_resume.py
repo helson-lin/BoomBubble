@@ -1,8 +1,16 @@
 import inspect
 import uuid
+from decimal import Decimal
 from types import SimpleNamespace
 
 from boombuble.agents import run_resume
+from boombuble.agents.llm_budget import requires_cost_confirmation
+from boombuble.agents.react_agent import ReactAgentRuntime
+from boombuble.agents.usage_persistence import (
+    cumulative_usage_audit_values,
+    cumulative_usage_values,
+)
+from boombuble.api import routes_jobs
 
 
 class _SessionContext:
@@ -46,3 +54,173 @@ def test_resume_uses_agent_run_snapshot_without_following_current_binding():
     assert "run.skill_snapshot" in source
     assert "ConversationSkillBinding" not in source
     assert "CreativeSkillVersion" not in source
+
+
+def test_resume_persists_runtime_cumulative_usage_without_readding_history():
+    first_resume = cumulative_usage_values(
+        input_tokens=130,
+        output_tokens=25,
+        llm_usage_missing=False,
+        llm_known_cost=0.15,
+        llm_cost_unknown=False,
+        known_media_cost=1.4,
+        media_unknown=False,
+        media_task_count=2,
+        media_output_count=3,
+    )
+    unchanged_resume = cumulative_usage_values(
+        input_tokens=130,
+        output_tokens=25,
+        llm_usage_missing=False,
+        llm_known_cost=0.15,
+        llm_cost_unknown=False,
+        known_media_cost=1.4,
+        media_unknown=False,
+        media_task_count=2,
+        media_output_count=3,
+    )
+    later_resume = cumulative_usage_values(
+        input_tokens=140,
+        output_tokens=27,
+        llm_usage_missing=False,
+        llm_known_cost=0.16,
+        llm_cost_unknown=False,
+        known_media_cost=2.0,
+        media_unknown=False,
+        media_task_count=3,
+        media_output_count=5,
+    )
+
+    assert first_resume == unchanged_resume
+    assert first_resume == {
+        "input_tokens": 130,
+        "output_tokens": 25,
+        "media_cost_cny": 1.4,
+        "media_estimated_cost_cny": Decimal("1.4"),
+        "media_cost_unknown": False,
+        "media_task_count": 2,
+        "media_output_count": 3,
+        "llm_estimated_cost_cny": Decimal("0.15"),
+        "llm_cost_unknown": False,
+    }
+    assert later_resume["input_tokens"] == 140
+    assert later_resume["output_tokens"] == 27
+    assert later_resume["media_cost_cny"] == 2.0
+    assert later_resume["media_task_count"] == 3
+    assert later_resume["media_output_count"] == 5
+
+    source = inspect.getsource(run_resume.resume_agent_run_from_checkpoint)
+    assert "input_tokens = prior_input_tokens" in source
+    assert "known_media_cost = prior_media_cost" in source
+    assert "prior_input_tokens + input_tokens" not in source
+    assert "prior_media_cost + known_media_cost" not in source
+
+
+def test_resume_preserves_real_zero_usage_and_missing_usage_semantics():
+    present = cumulative_usage_values(
+        input_tokens=0,
+        output_tokens=0,
+        llm_usage_missing=False,
+        llm_known_cost=0.0,
+        llm_cost_unknown=False,
+        known_media_cost=0.0,
+        media_unknown=False,
+        media_task_count=0,
+        media_output_count=0,
+    )
+    missing = cumulative_usage_values(
+        input_tokens=0,
+        output_tokens=0,
+        llm_usage_missing=True,
+        llm_known_cost=0.0,
+        llm_cost_unknown=False,
+        known_media_cost=0.0,
+        media_unknown=False,
+        media_task_count=0,
+        media_output_count=0,
+    )
+
+    assert present["input_tokens"] == 0
+    assert present["output_tokens"] == 0
+    assert present["llm_cost_unknown"] is False
+    assert missing["input_tokens"] is None
+    assert missing["output_tokens"] is None
+    assert missing["llm_cost_unknown"] is True
+
+
+def test_every_agent_finalizer_persists_the_complete_usage_snapshot():
+    resume_source = inspect.getsource(run_resume.resume_agent_run_from_checkpoint)
+    stream_source = inspect.getsource(routes_jobs.stream_agent_message)
+
+    assert "except asyncio.CancelledError" in resume_source
+    assert resume_source.count("cumulative_usage_values(") >= 3
+    assert resume_source.count("cumulative_usage_audit_values(") >= 3
+    assert stream_source.count("**current_usage_persistence()") == 2
+    assert "**usage_persistence" in stream_source
+
+
+def test_usage_audit_merges_three_resume_generations_without_duplicate_sources_or_rates():
+    first = cumulative_usage_audit_values(
+        media_unknown=True,
+        llm_usage_missing=False,
+        llm_cost_unknown=True,
+        llm_provider="newapi",
+        llm_model="gpt",
+        llm_config_version=7,
+        llm_rate_snapshot={"provider": "newapi", "model": "gpt", "version": 7},
+        media_rate_snapshot=[{"provider": "image-a", "version": 1}],
+    )
+    second = cumulative_usage_audit_values(
+        prior_unknown_sources=first["unknown_cost_sources"],
+        prior_rate_snapshot=first["rate_snapshot"],
+        media_unknown=True,
+        llm_usage_missing=False,
+        llm_cost_unknown=True,
+        llm_provider="newapi",
+        llm_model="gpt",
+        llm_config_version=7,
+    )
+    third = cumulative_usage_audit_values(
+        prior_unknown_sources=second["unknown_cost_sources"],
+        prior_rate_snapshot=second["rate_snapshot"],
+        media_unknown=True,
+        llm_usage_missing=True,
+        llm_cost_unknown=True,
+        llm_provider="newapi",
+        llm_model="gpt",
+        llm_config_version=7,
+        media_rate_snapshot=[{"provider": "video-b", "version": 2}],
+    )
+
+    assert third["unknown_cost_sources"] == [
+        "media:provider_rate_or_settlement",
+        "llm:newapi/gpt",
+        "llm:usage_missing",
+    ]
+    assert third["rate_snapshot"]["media"] == [
+        {"provider": "image-a", "version": 1},
+        {"provider": "video-b", "version": 2},
+    ]
+    assert third["rate_snapshot"]["llm"]["version"] == 7
+
+
+def test_seeded_resume_usage_drives_joint_approval_exactly_once():
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="resume-budget",
+        product_brief={},
+        conversation=[{"role": "user", "content": "继续"}],
+        job_meta={"work_mode": "agent", "free_graph": {"nodes": [], "edges": []}},
+        cost_confirmation_cny=2.0,
+    )
+    runtime.llm_ledger.known_cost_cny = 0.4
+    runtime.known_media_cost_cny = 1.5
+
+    below = runtime._joint_budget_payload(next_media_known=0.05)
+    above = runtime._joint_budget_payload(next_media_known=0.2)
+
+    assert below["incurred_llm_cny"] == 0.4
+    assert below["incurred_media_cny"] == 1.5
+    assert requires_cost_confirmation(below, confirmation_cny=2.0) is False
+    assert requires_cost_confirmation(above, confirmation_cny=2.0) is True

@@ -778,6 +778,7 @@ function DashboardShell() {
   const [canvasVersions, setCanvasVersions] = useState<CanvasGraphVersion[]>([]);
   const [pendingCanvasRun, setPendingCanvasRun] = useState<{
     nodeIds: string[];
+    rootNodeIds: string[];
     scope: "all" | "downstream" | "selected";
     estimate: CanvasEstimate;
   } | null>(null);
@@ -2191,13 +2192,19 @@ function DashboardShell() {
         message.info("渠道未配置估算费率，本次将显示未知费用和耗时");
       }
     }
-    setPendingCanvasRun({ nodeIds: ordered.nodeIds, scope, estimate });
+    setPendingCanvasRun({
+      nodeIds: ordered.nodeIds,
+      rootNodeIds: roots,
+      scope,
+      estimate,
+    });
   }
 
   async function enqueueCanvasRun(
     nodeIds: string[],
     force = false,
     scope: "all" | "downstream" | "selected" = "selected",
+    rootNodeIds: string[] = nodeIds,
   ) {
     if (!canSubmitCanvasTasks({ online: navigator.onLine, paused: queuePaused })) {
       message.info(
@@ -2234,6 +2241,9 @@ function DashboardShell() {
       }
       const response = await enqueueCanvasTasks(targetJobId, {
         node_ids: [...new Set(nodeIds)],
+        ...(scope === "downstream"
+          ? { root_node_ids: [...new Set(rootNodeIds)] }
+          : {}),
         scope,
         force,
         client_request_id: createCanvasClientRequestId("run"),
@@ -5363,9 +5373,10 @@ function DashboardShell() {
           onCancel={() => setPendingCanvasRun(null)}
           onConfirm={() => {
             const nodeIds = pendingCanvasRun.nodeIds;
+            const rootNodeIds = pendingCanvasRun.rootNodeIds;
             const scope = pendingCanvasRun.scope;
             setPendingCanvasRun(null);
-            void enqueueCanvasRun(nodeIds, false, scope);
+            void enqueueCanvasRun(nodeIds, false, scope, rootNodeIds);
           }}
         />
       )}

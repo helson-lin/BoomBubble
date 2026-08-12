@@ -33,26 +33,26 @@ def sanitize_run_message(message: str) -> str:
     return " ".join(redact_sensitive_text(message).split())[:500]
 
 
-def snapshot_reference(value: Any) -> str:
+def snapshot_reference(value: Any, *, bind_credentials: bool = False) -> str:
     """Keep durable reference identity without persisting signed query data."""
 
     raw = str(value or "").strip()
     if not raw or not raw.startswith(("http://", "https://")):
         return raw
     parsed = urlsplit(raw)
-    volatile_query_keys = {
-        "expires",
-        "expires_at",
-        "signature",
-        "token",
-        "access_token",
-    }
-    stable_query = [
-        (key, item)
-        for key, item in parse_qsl(parsed.query, keep_blank_values=True)
-        if key.lower() not in volatile_query_keys
-        and not key.lower().startswith("x-amz-")
-    ]
+    volatile_query_keys = {"expires", "expires_at", "signature"}
+    credential_query_keys = {"token", "access_token"}
+    stable_query: list[tuple[str, str]] = []
+    for key, item in parse_qsl(parsed.query, keep_blank_values=True):
+        normalized = key.lower()
+        if normalized in volatile_query_keys or normalized.startswith("x-amz-"):
+            continue
+        if normalized in credential_query_keys:
+            if bind_credentials:
+                digest = hashlib.sha256(f"{normalized}\0{item}".encode()).hexdigest()
+                stable_query.append((f"{key}_sha256", digest))
+            continue
+        stable_query.append((key, item))
     return urlunsplit(
         (
             parsed.scheme,
@@ -148,9 +148,7 @@ def execution_payload(
         "variantCount": variant_count,
         "parentUris": sorted({snapshot_reference(item) for item in parent_uris if item}),
         "parentArtifactIds": sorted(set(parent_artifact_ids)),
-        "referenceUris": sorted(
-            {snapshot_reference(item) for item in reference_uris if item}
-        ),
+        "referenceUris": sorted({snapshot_reference(item) for item in reference_uris if item}),
         "styleLock": style_lock,
         "settings": settings,
     }

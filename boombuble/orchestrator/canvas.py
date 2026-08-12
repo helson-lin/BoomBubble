@@ -18,7 +18,14 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from boombuble.db.models import CanvasEdge, CanvasGraph, CanvasNode, Project, VideoJob
+from boombuble.db.models import (
+    CanvasEdge,
+    CanvasGraph,
+    CanvasNode,
+    CanvasTaskFence,
+    Project,
+    VideoJob,
+)
 from boombuble.media.visual_style import (
     has_explicit_style_lock,
     looks_like_character_reference,
@@ -27,6 +34,7 @@ from boombuble.orchestrator.canvas_ports import (
     CanvasGraphValidationError,
     validate_and_normalize_graph,
 )
+from boombuble.orchestrator.canvas_runtime import append_run_history
 
 NODE_KINDS = (
     "image_asset",
@@ -242,6 +250,30 @@ _RUNTIME_NODE_FIELDS = {
     "runHistory",
 }
 
+_TASK_RESULT_NODE_FIELDS = {
+    "status",
+    "message",
+    "previewUrl",
+    "previewKind",
+    "remoteUrl",
+    "outputUri",
+    "artifactIds",
+    "variants",
+    "selectedVariantId",
+    "content",
+    "inputFingerprint",
+    "provider",
+    "model",
+    "configVersion",
+    "cacheHit",
+    "cacheSourceTaskId",
+    "runHistory",
+    "restoredFromTaskId",
+}
+
+_TASK_FENCES_META_KEY = "canvas_task_fences"
+_NODE_EXECUTION_ID = "_executionId"
+
 
 def _locked_editable_projection(node: dict[str, Any]) -> dict[str, Any]:
     """Fields that may not change while a node is locked (position is allowed)."""
@@ -249,13 +281,205 @@ def _locked_editable_projection(node: dict[str, Any]) -> dict[str, Any]:
     return {
         key: value
         for key, value in node.items()
-        if key not in _RUNTIME_NODE_FIELDS and key not in {"x", "y", "locked"}
+        if key not in _RUNTIME_NODE_FIELDS and key not in {"x", "y", "locked", _NODE_EXECUTION_ID}
     }
+
+
+def _with_node_execution_ids(
+    previous_nodes: list[dict[str, Any]],
+    next_nodes: list[dict[str, Any]],
+    *,
+    preserve: bool,
+) -> list[dict[str, Any]]:
+    """Assign a server-owned incarnation to every live logical node."""
+
+    previous_ids = {
+        str(node.get("id") or ""): str(node.get(_NODE_EXECUTION_ID) or "")
+        for node in previous_nodes
+        if isinstance(node, dict) and node.get("id")
+    }
+    return [
+        {
+            **node,
+            _NODE_EXECUTION_ID: (previous_ids.get(str(node.get("id") or "")) if preserve else None)
+            or uuid.uuid4().hex,
+        }
+        for node in next_nodes
+        if isinstance(node, dict)
+    ]
+
+
+def node_configuration_binding(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    node_id: str,
+) -> str | None:
+    """Bind a queued task to one node incarnation and stable dependency semantics."""
+
+    by_id = {
+        str(node.get("id") or ""): node
+        for node in nodes
+        if isinstance(node, dict) and node.get("id")
+    }
+    target = by_id.get(node_id)
+    if target is None:
+        return None
+    incoming = sorted(
+        (
+            {
+                "from": str(edge.get("from") or ""),
+                "fromPort": str(edge.get("fromPort") or edge.get("from_port") or ""),
+                "toPort": str(edge.get("toPort") or edge.get("to_port") or ""),
+            }
+            for edge in edges
+            if isinstance(edge, dict) and str(edge.get("to") or "") == node_id
+        ),
+        key=lambda item: (item["from"], item["fromPort"], item["toPort"]),
+    )
+    parent_semantics = []
+    for edge in incoming:
+        parent = by_id.get(edge["from"])
+        if parent is None:
+            continue
+        parent_semantics.append(
+            {
+                "id": edge["from"],
+                "executionId": parent.get(_NODE_EXECUTION_ID),
+                "kind": parent.get("kind"),
+                "title": parent.get("title"),
+                "prompt": parent.get("prompt"),
+                "referenceRole": parent.get("referenceRole"),
+            }
+        )
+    payload = {
+        "executionId": target.get(_NODE_EXECUTION_ID),
+        "target": _locked_editable_projection(target),
+        "incoming": incoming,
+        "parentSemantics": parent_semantics,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _node_execution_binding(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    node_id: str,
+) -> str | None:
+    """Fingerprint the target configuration and every resolved upstream input."""
+
+    by_id = {
+        str(node.get("id") or ""): node
+        for node in nodes
+        if isinstance(node, dict) and node.get("id")
+    }
+    target = by_id.get(node_id)
+    if target is None:
+        return None
+    incoming = sorted(
+        (
+            {
+                "from": str(edge.get("from") or ""),
+                "fromPort": str(edge.get("fromPort") or edge.get("from_port") or ""),
+                "toPort": str(edge.get("toPort") or edge.get("to_port") or ""),
+            }
+            for edge in edges
+            if isinstance(edge, dict) and str(edge.get("to") or "") == node_id
+        ),
+        key=lambda item: (item["from"], item["fromPort"], item["toPort"]),
+    )
+    parents: list[dict[str, Any]] = []
+    for edge in incoming:
+        parent = by_id.get(edge["from"])
+        if parent is None:
+            continue
+        parents.append(
+            {
+                "id": edge["from"],
+                "kind": parent.get("kind"),
+                "status": parent.get("status"),
+                "content": parent.get("content"),
+                "outputUri": parent.get("outputUri"),
+                "remoteUrl": parent.get("remoteUrl"),
+                "artifactIds": parent.get("artifactIds"),
+                "variants": parent.get("variants"),
+                "selectedVariantId": parent.get("selectedVariantId"),
+            }
+        )
+    payload = {
+        "configuration": node_configuration_binding(nodes, edges, node_id),
+        "incoming": incoming,
+        "parents": parents,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 class CanvasService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    def _uses_persistent_task_fences(self) -> bool:
+        """Distinguish a live SQLAlchemy session from lightweight test doubles."""
+
+        return isinstance(self.session, AsyncSession) and hasattr(self.session, "sync_session")
+
+    async def _reconcile_task_fences(
+        self,
+        job: VideoJob,
+        previous_nodes: list[dict[str, Any]],
+        previous_edges: list[dict[str, Any]],
+        next_nodes: list[dict[str, Any]],
+        next_edges: list[dict[str, Any]],
+        *,
+        preserve: bool,
+    ) -> None:
+        """Keep fences only for unchanged logical nodes.
+
+        Fences are transaction state, not canvas content, so they live outside
+        immutable graph revisions. A node deletion/configuration change or an
+        explicit version restore invalidates the associated task writeback.
+        """
+
+        previous_by_id = {
+            str(node.get("id") or ""): node
+            for node in previous_nodes
+            if isinstance(node, dict) and node.get("id")
+        }
+        next_by_id = {
+            str(node.get("id") or ""): node
+            for node in next_nodes
+            if isinstance(node, dict) and node.get("id")
+        }
+        keep_node_ids = {
+            node_id
+            for node_id in previous_by_id
+            if preserve
+            and node_id in next_by_id
+            and _node_execution_binding(previous_nodes, previous_edges, node_id)
+            == _node_execution_binding(next_nodes, next_edges, node_id)
+        }
+        if self._uses_persistent_task_fences():
+            statement = delete(CanvasTaskFence).where(CanvasTaskFence.project_id == job.project_id)
+            if keep_node_ids:
+                statement = statement.where(CanvasTaskFence.node_id.not_in(sorted(keep_node_ids)))
+            await self.session.execute(statement)
+            return
+
+        # Lightweight unit-test/legacy-session fallback. Production uses the
+        # project-scoped table above so different jobs cannot claim one node.
+        meta = dict(job.meta or {})
+        fences = {
+            str(key): dict(value)
+            for key, value in dict(meta.get(_TASK_FENCES_META_KEY) or {}).items()
+            if isinstance(value, dict)
+        }
+        retained = {node_id: fence for node_id, fence in fences.items() if node_id in keep_node_ids}
+        if retained:
+            meta[_TASK_FENCES_META_KEY] = retained
+        else:
+            meta.pop(_TASK_FENCES_META_KEY, None)
+        job.meta = meta
 
     async def _load_job(self, job_id: uuid.UUID, *, for_update: bool = False) -> VideoJob:
         from sqlalchemy import select
@@ -309,6 +533,8 @@ class CanvasService:
                 node["status"] = "idle"
                 if str(node.get("message") or "").strip() in {"等待运行", "运行中…"}:
                     node.pop("message", None)
+            if historical:
+                node.pop("activeTaskId", None)
             nodes.append(node)
         nodes.sort(key=lambda item: str(item.get("id") or ""))
         edges = [
@@ -316,16 +542,8 @@ class CanvasService:
                 "id": item.client_id,
                 "from": item.from_node_id,
                 "to": item.to_node_id,
-                **(
-                    {"fromPort": item.from_port}
-                    if getattr(item, "from_port", None)
-                    else {}
-                ),
-                **(
-                    {"toPort": item.to_port}
-                    if getattr(item, "to_port", None)
-                    else {}
-                ),
+                **({"fromPort": item.from_port} if getattr(item, "from_port", None) else {}),
+                **({"toPort": item.to_port} if getattr(item, "to_port", None) else {}),
             }
             for item in row.edges
         ]
@@ -401,8 +619,10 @@ class CanvasService:
         force_revision: bool = False,
         protected_versions: set[int] | None = None,
         require_base_revision: bool = False,
+        commit: bool = True,
+        preserve_task_fences: bool = True,
+        preserve_node_execution_ids: bool = True,
     ) -> dict[str, Any]:
-        meta = dict(job.meta or {})
         head = await self._normalized_head(job)
         if require_base_revision and base_revision is None and head is not None:
             raise CanvasBaseRevisionRequired("canvas base revision required")
@@ -417,6 +637,11 @@ class CanvasService:
             if has_explicit_style_lock(previous_style_lock)
             else None
         )
+        nodes = _with_node_execution_ids(
+            previous_graph["nodes"],
+            nodes,
+            preserve=preserve_node_execution_ids,
+        )
         nodes, edges = validate_and_normalize_graph(nodes, edges)
         current_revision = await self._project_revision(job)
         if base_revision is not None and base_revision != current_revision:
@@ -424,6 +649,18 @@ class CanvasService:
         graph: dict[str, Any] = {"nodes": nodes, "edges": edges}
         if resolved_style_lock:
             graph["styleLock"] = resolved_style_lock
+        # Fence invalidation is transactional state. Perform every graph and
+        # revision validation first so a rejected mutation cannot detach a
+        # legitimate in-flight result if the caller later reuses the session.
+        await self._reconcile_task_fences(
+            job,
+            previous_graph["nodes"],
+            previous_graph["edges"],
+            nodes,
+            edges,
+            preserve=preserve_task_fences,
+        )
+        meta = dict(job.meta or {})
         if head is None and isinstance(self.session, AsyncSession):
             await self._persist_normalized_graph(
                 job,
@@ -435,7 +672,7 @@ class CanvasService:
                 created_by_user_id=created_by_user_id,
             )
         if not force_revision and _graph_digest(previous_graph) == _graph_digest(graph):
-            if head is None and isinstance(self.session, AsyncSession):
+            if commit and head is None and isinstance(self.session, AsyncSession):
                 await self.session.commit()
             return {**graph, "revision": current_revision}
         next_revision = current_revision + 1
@@ -452,7 +689,8 @@ class CanvasService:
             created_by_user_id=created_by_user_id,
             protected_versions=protected_versions,
         )
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
         return {**graph, "revision": next_revision}
 
     async def _persist_normalized_graph(
@@ -535,6 +773,23 @@ class CanvasService:
         graph["revision"] = await self._project_revision(job)
         return {"job_id": str(job_id), **graph}
 
+    async def ensure_node_execution_ids(self, job_id: uuid.UUID) -> dict[str, Any]:
+        """Backfill server-owned node incarnations before durable task enqueue."""
+
+        job = await self._load_job(job_id, for_update=True)
+        graph = await self._current_graph(job)
+        if all(str(node.get(_NODE_EXECUTION_ID) or "") for node in graph["nodes"]):
+            return {"job_id": str(job_id), **graph}
+        committed = await self._commit_graph(
+            job,
+            graph["nodes"],
+            graph["edges"],
+            graph.get("styleLock"),
+            reason="execution_identity_backfill",
+            commit=False,
+        )
+        return {"job_id": str(job_id), **committed}
+
     async def list_versions(self, job_id: uuid.UUID) -> list[dict[str, Any]]:
         job = await self._load_job(job_id)
         if not isinstance(self.session, AsyncSession):
@@ -596,6 +851,272 @@ class CanvasService:
             raise LookupError("canvas version not found")
         return self._graph_from_row(row, historical=True)
 
+    async def mark_task_running(
+        self,
+        job_id: uuid.UUID,
+        node_id: str,
+        task_id: uuid.UUID,
+        *,
+        commit: bool = False,
+        require_existing: bool = False,
+    ) -> str:
+        """Fence one existing node for a task without accepting client state."""
+
+        job = await self._load_job(job_id, for_update=True)
+        graph = await self._current_graph(job)
+        target = next(
+            (node for node in graph["nodes"] if str(node.get("id") or "") == node_id),
+            None,
+        )
+        if target is None:
+            return "missing"
+        fence = str(task_id)
+        if self._uses_persistent_task_fences():
+            existing = await self.session.scalar(
+                select(CanvasTaskFence)
+                .where(
+                    CanvasTaskFence.project_id == job.project_id,
+                    CanvasTaskFence.node_id == node_id,
+                )
+                .with_for_update()
+            )
+            active = str(existing.task_id) if existing is not None else ""
+        else:
+            meta = dict(job.meta or {})
+            fences = {
+                str(key): dict(value)
+                for key, value in dict(meta.get(_TASK_FENCES_META_KEY) or {}).items()
+                if isinstance(value, dict)
+            }
+            active = str((fences.get(node_id) or {}).get("task_id") or "")
+        if active == fence:
+            return "applied"
+        if active:
+            return "busy"
+        if require_existing:
+            return "stale"
+        if target.get("locked"):
+            return "locked"
+        if self._uses_persistent_task_fences():
+            self.session.add(
+                CanvasTaskFence(
+                    project_id=job.project_id,
+                    node_id=node_id,
+                    task_id=task_id,
+                    job_id=job.id,
+                )
+            )
+            await self.session.flush()
+        else:
+            fences[node_id] = {"task_id": fence}
+            meta[_TASK_FENCES_META_KEY] = fences
+            job.meta = meta
+        if commit:
+            await self.session.commit()
+        return "applied"
+
+    async def apply_task_result(
+        self,
+        job_id: uuid.UUID,
+        node_id: str,
+        task_id: uuid.UUID,
+        patch: dict[str, Any],
+        *,
+        require_fence: bool = True,
+        history: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Conditionally merge task-owned runtime output into an existing node.
+
+        The project lock, fence check and immutable graph write happen in one
+        transaction.  Missing or replaced nodes are never recreated.
+        """
+
+        job = await self._load_job(job_id, for_update=True)
+        graph = await self._current_graph(job)
+        target = next(
+            (node for node in graph["nodes"] if str(node.get("id") or "") == node_id),
+            None,
+        )
+        if target is None:
+            return {"status": "missing", "patch": dict(patch)}
+        if self._uses_persistent_task_fences():
+            fence_row = await self.session.scalar(
+                select(CanvasTaskFence)
+                .where(
+                    CanvasTaskFence.project_id == job.project_id,
+                    CanvasTaskFence.node_id == node_id,
+                )
+                .with_for_update()
+            )
+            fence = str(fence_row.task_id) if fence_row is not None else ""
+        else:
+            meta = dict(job.meta or {})
+            fences = {
+                str(key): dict(value)
+                for key, value in dict(meta.get(_TASK_FENCES_META_KEY) or {}).items()
+                if isinstance(value, dict)
+            }
+            fence = str((fences.get(node_id) or {}).get("task_id") or "")
+        if (fence and fence != str(task_id)) or (require_fence and fence != str(task_id)):
+            return {"status": "stale", "patch": dict(patch)}
+        runtime_patch = {
+            key: value for key, value in patch.items() if key in _TASK_RESULT_NODE_FIELDS
+        }
+        history_by_id: dict[str, dict[str, Any]] = {}
+        for record in [
+            *list(target.get("runHistory") or []),
+            *list(runtime_patch.get("runHistory") or []),
+        ]:
+            if isinstance(record, dict) and record.get("id"):
+                history_by_id.setdefault(str(record["id"]), record)
+        if history_by_id:
+            runtime_patch["runHistory"] = list(history_by_id.values())
+        merged = {**target, **runtime_patch}
+        if fence == str(task_id):
+            if self._uses_persistent_task_fences():
+                await self.session.delete(fence_row)
+            else:
+                fences.pop(node_id, None)
+                if fences:
+                    meta[_TASK_FENCES_META_KEY] = fences
+                else:
+                    meta.pop(_TASK_FENCES_META_KEY, None)
+                job.meta = meta
+        applied_patch: dict[str, Any] = {
+            "id": node_id,
+            "kind": str(target.get("kind") or patch.get("kind") or "text"),
+            **runtime_patch,
+        }
+        if history:
+            merged["runHistory"] = append_run_history(
+                target.get("runHistory"),
+                **history,
+            )
+            applied_patch["runHistory"] = merged["runHistory"]
+        nodes = [
+            merged if str(node.get("id") or "") == node_id else node for node in graph["nodes"]
+        ]
+        committed = await self._commit_graph(
+            job,
+            nodes,
+            graph["edges"],
+            graph.get("styleLock"),
+            reason="generation_result",
+            commit=False,
+        )
+        return {
+            "status": "applied",
+            "patch": applied_patch,
+            "revision": committed["revision"],
+        }
+
+    async def release_task_fence(
+        self,
+        job_id: uuid.UUID,
+        node_id: str,
+        task_id: uuid.UUID,
+    ) -> bool:
+        """Clear a task fence only when it still belongs to that task."""
+
+        job = await self._load_job(job_id, for_update=True)
+        if self._uses_persistent_task_fences():
+            fence = await self.session.scalar(
+                select(CanvasTaskFence)
+                .where(
+                    CanvasTaskFence.project_id == job.project_id,
+                    CanvasTaskFence.node_id == node_id,
+                )
+                .with_for_update()
+            )
+            if fence is None or fence.task_id != task_id:
+                return False
+            await self.session.delete(fence)
+            return True
+
+        meta = dict(job.meta or {})
+        fences = {
+            str(key): dict(value)
+            for key, value in dict(meta.get(_TASK_FENCES_META_KEY) or {}).items()
+            if isinstance(value, dict)
+        }
+        if str((fences.get(node_id) or {}).get("task_id") or "") != str(task_id):
+            return False
+        fences.pop(node_id, None)
+        if fences:
+            meta[_TASK_FENCES_META_KEY] = fences
+        else:
+            meta.pop(_TASK_FENCES_META_KEY, None)
+        job.meta = meta
+        return True
+
+    async def restore_task_result(
+        self,
+        job_id: uuid.UUID,
+        node_id: str,
+        patch: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Restore history into an existing node and supersede its active run."""
+
+        job = await self._load_job(job_id, for_update=True)
+        graph = await self._current_graph(job)
+        target = next(
+            (node for node in graph["nodes"] if str(node.get("id") or "") == node_id),
+            None,
+        )
+        if target is None:
+            return {"status": "missing", "patch": dict(patch)}
+
+        if self._uses_persistent_task_fences():
+            await self.session.execute(
+                delete(CanvasTaskFence).where(
+                    CanvasTaskFence.project_id == job.project_id,
+                    CanvasTaskFence.node_id == node_id,
+                )
+            )
+        else:
+            meta = dict(job.meta or {})
+            fences = {
+                str(key): dict(value)
+                for key, value in dict(meta.get(_TASK_FENCES_META_KEY) or {}).items()
+                if isinstance(value, dict)
+            }
+            fences.pop(node_id, None)
+            if fences:
+                meta[_TASK_FENCES_META_KEY] = fences
+            else:
+                meta.pop(_TASK_FENCES_META_KEY, None)
+            job.meta = meta
+
+        runtime_patch = {
+            key: value for key, value in patch.items() if key in _TASK_RESULT_NODE_FIELDS
+        }
+        history_by_id: dict[str, dict[str, Any]] = {}
+        for record in [
+            *list(target.get("runHistory") or []),
+            *list(runtime_patch.get("runHistory") or []),
+        ]:
+            if isinstance(record, dict) and record.get("id"):
+                history_by_id.setdefault(str(record["id"]), record)
+        if history_by_id:
+            runtime_patch["runHistory"] = list(history_by_id.values())
+        merged = {**target, **runtime_patch}
+        nodes = [
+            merged if str(node.get("id") or "") == node_id else node for node in graph["nodes"]
+        ]
+        committed = await self._commit_graph(
+            job,
+            nodes,
+            graph["edges"],
+            graph.get("styleLock"),
+            reason="history_restore",
+            commit=False,
+        )
+        return {
+            "status": "applied",
+            "patch": {"id": node_id, "kind": target.get("kind"), **runtime_patch},
+            "revision": committed["revision"],
+        }
+
     async def restore_version(
         self,
         job_id: uuid.UUID,
@@ -628,6 +1149,8 @@ class CanvasService:
             created_by_user_id=created_by_user_id,
             force_revision=True,
             protected_versions={version},
+            preserve_task_fences=False,
+            preserve_node_execution_ids=False,
         )
 
     async def replace_graph(
@@ -771,9 +1294,7 @@ class CanvasService:
             # A node-level style is local. Only ``set_style_lock`` may promote
             # a style to the project-wide graph lock.
             style_lock=(
-                existing_style_lock
-                if has_explicit_style_lock(existing_style_lock)
-                else None
+                existing_style_lock if has_explicit_style_lock(existing_style_lock) else None
             ),
             reason=reason,
             created_by_user_id=created_by_user_id,

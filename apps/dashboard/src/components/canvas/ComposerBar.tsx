@@ -1134,11 +1134,9 @@ export function ComposerBar({
                     onClick={() => {
                       if (busy || skillBusy) return;
                       setMoreMenuOpen(false);
-                      setSkillMenuOpen((open) => {
-                        const next = !open;
-                        if (next) onPrepareSkillMenu?.();
-                        return next;
-                      });
+                      const next = !skillMenuOpen;
+                      setSkillMenuOpen(next);
+                      if (next) onPrepareSkillMenu?.();
                     }}
                     disabled={busy || skillBusy || !skillProjectReady}
                     className={cn(

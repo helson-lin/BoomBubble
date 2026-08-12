@@ -91,20 +91,35 @@ async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
         if task is None:
             pending = await session.get(JobTask, tid)
             if pending is not None and pending.status == TaskStatus.PENDING.value:
-                await record_canvas_dispatch(session, tid, redelivery=True)
+                await record_canvas_dispatch(
+                    session,
+                    tid,
+                    redelivery=True,
+                    delay_seconds=(
+                        2
+                        if pending.stage
+                        in {
+                            "waiting_batch",
+                            "waiting_capacity",
+                            "waiting_reuse",
+                            "waiting_node",
+                        }
+                        else 0
+                    ),
+                )
                 await session.commit()
             return {"ok": True, "skipped": True}
         request = NodeExecutionRequest.model_validate(task.input_json)
         snapshot = task.input_json.get("snapshot") if isinstance(task.input_json, dict) else None
         if isinstance(snapshot, dict):
-            provider_snapshot = snapshot.get("provider")
+            provider_snapshot = dict(snapshot.get("provider") or {})
             request = request.model_copy(
                 update={
                     "input_fingerprint": snapshot.get("input_fingerprint"),
-                    "provider_config_version": int(
-                        (provider_snapshot or {}).get("config_version") or 0
-                    ),
-                    "provider_config_snapshot": dict(provider_snapshot or {}),
+                    "provider": request.provider or provider_snapshot.get("name"),
+                    "model": request.model or provider_snapshot.get("model"),
+                    "provider_config_version": int(provider_snapshot.get("config_version") or 0),
+                    "provider_config_snapshot": provider_snapshot,
                 }
             )
         lease_token = str(task.lease_token)
@@ -232,17 +247,11 @@ async def cancel_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any
         if task.provider_task_id:
             request = NodeExecutionRequest.model_validate(task.input_json)
             snapshot = (
-                task.input_json.get("snapshot")
-                if isinstance(task.input_json, dict)
-                else None
+                task.input_json.get("snapshot") if isinstance(task.input_json, dict) else None
             )
             if isinstance(snapshot, dict):
                 request = request.model_copy(
-                    update={
-                        "provider_config_snapshot": dict(
-                            snapshot.get("provider") or {}
-                        )
-                    }
+                    update={"provider_config_snapshot": dict(snapshot.get("provider") or {})}
                 )
             acknowledged = await cancel_node(request, task.provider_task_id)
         if acknowledged:
@@ -251,18 +260,14 @@ async def cancel_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any
         return {"ok": True, "mode": "physical" if acknowledged else "logical"}
 
 
-async def resume_agent_run(
-    ctx: dict[str, Any], run_id: str, generation: int
-) -> dict[str, Any]:
+async def resume_agent_run(ctx: dict[str, Any], run_id: str, generation: int) -> dict[str, Any]:
     """Continue one persisted Agent run after its task dependencies finish."""
 
     del ctx
     configure_logging()
     rid = uuid.UUID(run_id)
     stop = asyncio.Event()
-    heartbeat = asyncio.create_task(
-        _agent_resume_heartbeat(rid, int(generation), stop)
-    )
+    heartbeat = asyncio.create_task(_agent_resume_heartbeat(rid, int(generation), stop))
     try:
         return await resume_agent_run_from_checkpoint(rid, int(generation))
     finally:
@@ -270,9 +275,7 @@ async def resume_agent_run(
         await heartbeat
 
 
-async def _load_prior_outputs(
-    session, job_id: uuid.UUID, version: int
-) -> dict[str, Any]:
+async def _load_prior_outputs(session, job_id: uuid.UUID, version: int) -> dict[str, Any]:
     """Load successful task outputs for this version, falling back to older versions.
 
     Partial reruns only re-seed tasks from a stage onward on a new version, so
@@ -330,9 +333,7 @@ def _build_input_data(tname: TaskName, prior: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-async def _expand_drama_plan(
-    session, job_id: uuid.UUID, output: dict[str, Any]
-) -> None:
+async def _expand_drama_plan(session, job_id: uuid.UUID, output: dict[str, Any]) -> None:
     """Insert breakdown sub-nodes (scene breakdowns + prop breakdown) between
     breakdown_script and generate_storyboard so the canvas shows the expanded
     drama orchestration. Sub-nodes are concept steps: no worker, just data —
@@ -350,8 +351,7 @@ async def _expand_drama_plan(
         (
             i
             for i, n in enumerate(nodes)
-            if isinstance(n, dict)
-            and n.get("task_name") == TaskName.BREAKDOWN_SCRIPT.value
+            if isinstance(n, dict) and n.get("task_name") == TaskName.BREAKDOWN_SCRIPT.value
         ),
         None,
     )
@@ -385,11 +385,7 @@ async def _expand_drama_plan(
     last = inserted[-1]["task_name"]
     for n in nodes:
         if isinstance(n, dict) and n.get("task_name") == TaskName.GENERATE_STORYBOARD.value:
-            deps = [
-                d
-                for d in (n.get("depends_on") or [])
-                if d != TaskName.BREAKDOWN_SCRIPT.value
-            ]
+            deps = [d for d in (n.get("depends_on") or []) if d != TaskName.BREAKDOWN_SCRIPT.value]
             deps.append(last)
             n["depends_on"] = deps
     plan["nodes"] = nodes
@@ -438,12 +434,12 @@ async def run_pipeline_task(
             input_data["agent_messages"] = list(job_meta["agent_messages"])
         # Per-job media models (process_assets / compose_video)
         if job_meta.get("image_model") or product_brief.get("image_model"):
-            input_data["image_model"] = (
-                job_meta.get("image_model") or product_brief.get("image_model")
+            input_data["image_model"] = job_meta.get("image_model") or product_brief.get(
+                "image_model"
             )
         if job_meta.get("video_model") or product_brief.get("video_model"):
-            input_data["video_model"] = (
-                job_meta.get("video_model") or product_brief.get("video_model")
+            input_data["video_model"] = job_meta.get("video_model") or product_brief.get(
+                "video_model"
             )
         # Human prompt overrides from rerun UI
         for key in (
@@ -552,10 +548,7 @@ async def run_pipeline_task(
 
             # Drama orchestration: expand the breakdown into scene/prop sub-nodes
             # on the canvas right after 剧本拆解 succeeds.
-            if (
-                tname == TaskName.BREAKDOWN_SCRIPT
-                and (result.output or {}).get("scene_nodes")
-            ):
+            if tname == TaskName.BREAKDOWN_SCRIPT and (result.output or {}).get("scene_nodes"):
                 await _expand_drama_plan(session, jid, result.output)
 
             next_tasks = await orch.mark_task_success(
@@ -565,9 +558,7 @@ async def run_pipeline_task(
                 version=version,
                 lease_token=lease_token,
             )
-            await record_task_dispatches(
-                session, jid, [task.value for task in next_tasks], version
-            )
+            await record_task_dispatches(session, jid, [task.value for task in next_tasks], version)
             await session.commit()
         except Exception as exc:  # noqa: BLE001
             # A failure after the agent produced output (artifact commit or
@@ -705,8 +696,7 @@ async def _recover_stale_tasks(ctx: dict[str, Any]) -> None:
             select(JobTask)
             .outerjoin(
                 JobTaskAttempt,
-                (JobTaskAttempt.task_id == JobTask.id)
-                & (JobTaskAttempt.status == "running"),
+                (JobTaskAttempt.task_id == JobTask.id) & (JobTaskAttempt.status == "running"),
             )
             .where(
                 JobTask.status == TaskStatus.RUNNING.value,
@@ -775,8 +765,7 @@ async def _recover_stale_tasks(ctx: dict[str, Any]) -> None:
             scheduled = await schedule_ready_agent_resumes(recovery_session)
             recovered = await recover_stale_agent_resumes(
                 recovery_session,
-                stale_before=datetime.now(UTC)
-                - timedelta(seconds=STALE_AGENT_RESUME_SECONDS),
+                stale_before=datetime.now(UTC) - timedelta(seconds=STALE_AGENT_RESUME_SECONDS),
             )
             await recovery_session.commit()
             if scheduled or recovered:

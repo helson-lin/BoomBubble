@@ -1,3 +1,5 @@
+import json
+
 from boombuble import provider_config
 from boombuble.config import get_settings
 from boombuble.media.factory import get_image_client
@@ -215,13 +217,52 @@ def test_tencent_secret_credentials_route_new_models_to_aiart(monkeypatch):
     get_image_client.cache_clear()
 
 
+def test_queued_tencent_aiart_snapshot_does_not_switch_to_tokenhub(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("tencent", "image"),
+        {
+            "provider": "tencent",
+            "capability": "image",
+            "enabled": True,
+            "version": 2,
+            "api_key": "current-tokenhub-key",
+            "secret_id": "rotated-id",
+            "secret_key": "rotated-key",
+            "base_url": "https://tokenhub.tencentmaas.com/v1",
+            "default_model": "hy-image-v3.0",
+            "config": {"region": "ap-guangzhou"},
+            "last_test_status": "success",
+        },
+    )
+    snapshot = json.dumps(
+        {
+            "name": "tencent",
+            "capability": "image",
+            "adapter": "tencent_aiart",
+            "base_url": "https://aiart.tencentcloudapi.com",
+            "model": "hy-image-v3.0",
+            "verified_at_enqueue": True,
+            "config": {"region": "ap-guangzhou"},
+        }
+    )
+    get_image_client.cache_clear()
+
+    client = get_image_client("tencent", "hy-image-v3.0", snapshot)
+
+    assert isinstance(client, TencentAiartImageClient)
+    assert client.secret_id == "rotated-id"
+    assert client.base_url == "https://aiart.tencentcloudapi.com"
+    get_image_client.cache_clear()
+
+
 def test_legacy_hunyuan_reference_uses_documented_image_fields():
-    assert TencentHunyuanImageClient._content_image(
-        "https://cdn.example/reference.png"
-    ) == {"ImageUrl": "https://cdn.example/reference.png"}
-    assert TencentHunyuanImageClient._content_image(
-        "data:image/png;base64,aW1hZ2U="
-    ) == {"ImageBase64": "aW1hZ2U="}
+    assert TencentHunyuanImageClient._content_image("https://cdn.example/reference.png") == {
+        "ImageUrl": "https://cdn.example/reference.png"
+    }
+    assert TencentHunyuanImageClient._content_image("data:image/png;base64,aW1hZ2U=") == {
+        "ImageBase64": "aW1hZ2U="
+    }
 
 
 async def test_tencent_mps_maps_video_models_and_reference_images(monkeypatch):

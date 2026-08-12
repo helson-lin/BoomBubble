@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from boombuble import provider_config
@@ -46,6 +47,60 @@ def test_apimart_media_factories_use_managed_models(monkeypatch):
     assert image_client.image_model == "gpt-image-2"
     assert isinstance(video_client, APIMartClient)
     assert video_client.video_model == "doubao-seedance-2.0"
+    get_image_client.cache_clear()
+    get_video_client.cache_clear()
+
+
+def test_apimart_media_factories_execute_queued_public_snapshot(monkeypatch):
+    for capability in ("image", "video"):
+        monkeypatch.setitem(
+            provider_config._OVERRIDES,
+            ("apimart", capability),
+            {
+                "provider": "apimart",
+                "capability": capability,
+                "enabled": True,
+                "api_key": "rotated-key",
+                "base_url": "https://current.example/v1",
+                "default_model": f"current-{capability}",
+                "config": {},
+                "last_test_status": None,
+            },
+        )
+    get_image_client.cache_clear()
+    get_video_client.cache_clear()
+    image_snapshot = json.dumps(
+        {
+            "name": "apimart",
+            "capability": "image",
+            "base_url": "https://queued.example/v1",
+            "model": "queued-image",
+            "config": {},
+            "verified_at_enqueue": True,
+        },
+        sort_keys=True,
+    )
+    video_snapshot = json.dumps(
+        {
+            "name": "apimart",
+            "capability": "video",
+            "base_url": "https://queued.example/v1",
+            "model": "queued-video",
+            "config": {},
+            "verified_at_enqueue": True,
+        },
+        sort_keys=True,
+    )
+
+    image_client = get_image_client("apimart", None, image_snapshot)
+    video_client = get_video_client("apimart", video_snapshot)
+
+    assert image_client.api_key == "rotated-key"
+    assert image_client.base_url == "https://queued.example/v1"
+    assert image_client.image_model == "queued-image"
+    assert video_client.api_key == "rotated-key"
+    assert video_client.base_url == "https://queued.example/v1"
+    assert video_client.video_model == "queued-video"
     get_image_client.cache_clear()
     get_video_client.cache_clear()
 

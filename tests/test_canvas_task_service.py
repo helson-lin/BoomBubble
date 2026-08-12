@@ -9,8 +9,15 @@ from sqlalchemy.sql.dml import Update
 from boombuble.config import Settings
 from boombuble.db.models import Artifact, JobTask, JobTaskAttempt
 from boombuble.orchestrator import canvas_tasks
-from boombuble.orchestrator.canvas_tasks import CanvasTaskService, canvas_task_out
+from boombuble.orchestrator.canvas_tasks import (
+    CanvasTaskService,
+    _dependency_spec,
+    _refresh_request_dependencies,
+    canvas_task_out,
+    resolve_execution_scope,
+)
 from boombuble.orchestrator.node_execution import NodeExecutionRequest, NodeExecutionResult
+from boombuble.orchestrator.run_snapshot import build_run_snapshot
 from boombuble.schemas.enums import TaskStatus
 
 
@@ -197,6 +204,188 @@ def test_graph_orchestration_does_not_leak_media_defaults_into_text_or_tts(kind,
     assert request.model == expected_model
 
 
+def test_server_execution_scope_orders_authoritative_graph_and_rejects_forgery():
+    graph = {
+        "nodes": [
+            {
+                "id": "copy",
+                "kind": "text",
+                "content": "正文",
+                "status": "success",
+            },
+            {"id": "image", "kind": "gen_image", "prompt": "产品图"},
+            {
+                "id": "video",
+                "kind": "gen_video",
+                "prompt": "运镜",
+                "locked": True,
+                "status": "success",
+                "outputUri": "file:///video.mp4",
+            },
+            {"id": "other", "kind": "text", "content": "另一分支"},
+        ],
+        "edges": [
+            {"id": "copy-image", "from": "copy", "to": "image"},
+            {"id": "image-video", "from": "image", "to": "video"},
+        ],
+    }
+
+    assert resolve_execution_scope(graph, "all", ["image", "copy", "other"]) == [
+        "copy",
+        "image",
+        "other",
+    ]
+    assert resolve_execution_scope(
+        graph,
+        "downstream",
+        ["copy", "image"],
+        root_node_ids=["copy"],
+    ) == [
+        "copy",
+        "image",
+    ]
+    with pytest.raises(ValueError, match="does not match"):
+        resolve_execution_scope(
+            graph,
+            "downstream",
+            ["copy", "image", "other"],
+            root_node_ids=["copy"],
+        )
+    with pytest.raises(ValueError, match="does not match"):
+        resolve_execution_scope(graph, "all", ["image"])
+    with pytest.raises(ValueError, match="已锁定"):
+        resolve_execution_scope(graph, "selected", ["video"])
+
+
+def test_server_execution_scope_requires_usable_external_dependencies():
+    graph = {
+        "nodes": [
+            {"id": "copy", "kind": "text", "content": "尚未运行"},
+            {"id": "image", "kind": "gen_image", "prompt": "产品图"},
+        ],
+        "edges": [{"id": "copy-image", "from": "copy", "to": "image"}],
+    }
+
+    with pytest.raises(ValueError, match="外部依赖"):
+        resolve_execution_scope(graph, "selected", ["image"])
+
+
+def test_dependency_refresh_preserves_queued_configuration_and_pinned_provider():
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()),
+        version=4,
+        node_id="video",
+        kind="gen_video",
+        prompt="已确认提示词",
+        parent_uris=["file:///old.png"],
+        parent_artifact_ids=["old-artifact"],
+        input_media=[{"uri": "file:///old.png", "node_id": "image"}],
+        operation_config={"seed": 42},
+        model="queued-model",
+        provider="queued-provider",
+        duration_sec=8,
+        style_lock="已确认风格",
+        variant_count=2,
+    )
+    orchestration = {
+        "incoming": [{"node_id": "image", "port": "first_frame"}],
+        "prompt_from_upstream": False,
+        "explicit_prompt": "已确认提示词",
+        "video_mode": "first_frame",
+    }
+    graph = {
+        "nodes": [
+            {
+                "id": "image",
+                "kind": "gen_image",
+                "status": "success",
+                "outputUri": "file:///new.png",
+                "artifactIds": ["new-artifact"],
+            },
+            {
+                "id": "video",
+                "kind": "gen_video",
+                "prompt": "等待期间被修改",
+                "model": "edited-model",
+                "durationSec": 20,
+            },
+        ],
+        "edges": [],
+    }
+
+    refreshed = _refresh_request_dependencies(request, graph, orchestration)
+
+    assert refreshed.parent_uris == ["file:///new.png"]
+    assert refreshed.parent_artifact_ids == ["new-artifact"]
+    assert refreshed.input_media == [
+        {
+            "uri": "file:///new.png",
+            "port": "first_frame",
+            "kind": "gen_image",
+            "node_id": "image",
+        }
+    ]
+    assert refreshed.prompt == "已确认提示词"
+    assert refreshed.model == "queued-model"
+    assert refreshed.provider == "queued-provider"
+    assert refreshed.duration_sec == 8
+    assert refreshed.style_lock == "已确认风格"
+    assert refreshed.operation_config == {"seed": 42}
+    pinned = {
+        "name": "queued-provider",
+        "capability": "video",
+        "model": "queued-model",
+        "config_version": 7,
+        "config": {"workflow": "v7"},
+    }
+    snapshot = build_run_snapshot(refreshed, provider_snapshot=pinned)
+    assert snapshot["provider"] == pinned
+    assert snapshot["upstream"]["uris"] == ["file:///new.png"]
+
+
+def test_subtitle_dependency_refresh_replaces_derived_content_only():
+    original_node = {"id": "subtitle", "kind": "subtitle", "prompt": "", "content": ""}
+    orchestration = _dependency_spec(
+        {
+            "nodes": [original_node],
+            "edges": [{"from": "copy", "to": "subtitle", "toPort": "text"}],
+        },
+        original_node,
+    )
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()),
+        node_id="subtitle",
+        kind="subtitle",
+        prompt="旧正文",
+        content="旧正文",
+    )
+    graph = {
+        "nodes": [
+            {"id": "copy", "kind": "text", "content": "新正文"},
+            {"id": "subtitle", "kind": "subtitle", "content": "等待期间被修改"},
+        ]
+    }
+
+    refreshed = _refresh_request_dependencies(request, graph, orchestration)
+
+    assert orchestration["content_from_upstream"] is True
+    assert refreshed.prompt == "新正文"
+    assert refreshed.content == "新正文"
+
+    explicit = {"id": "subtitle", "kind": "subtitle", "content": "固定字幕"}
+    explicit_spec = _dependency_spec(
+        {
+            "nodes": [explicit],
+            "edges": [{"from": "copy", "to": "subtitle", "toPort": "text"}],
+        },
+        explicit,
+    )
+    explicit_request = request.model_copy(update={"prompt": "", "content": "固定字幕"})
+    assert (
+        _refresh_request_dependencies(explicit_request, graph, explicit_spec).content == "固定字幕"
+    )
+
+
 @pytest.mark.parametrize("kind", ["image_asset", "video_asset"])
 def test_uploaded_media_nodes_cannot_become_execution_requests(kind):
     job = SimpleNamespace(
@@ -258,12 +447,23 @@ async def test_identical_patch_completion_commits_all_state(monkeypatch):
     )
     job = SimpleNamespace(id=task.job_id, current_version=4)
     session = _Session([task, attempt, next_task], job=job)
-    upsert = AsyncMock(return_value={"revision": 4, "unchanged": True})
+    apply_result = AsyncMock(
+        return_value={
+            "status": "applied",
+            "revision": 4,
+            "patch": {
+                "id": "node",
+                "kind": "text",
+                "status": "success",
+                "content": "same",
+            },
+        }
+    )
     dispatch = AsyncMock()
     monkeypatch.setattr(
         canvas_tasks,
         "CanvasService",
-        lambda _session: SimpleNamespace(upsert_node=upsert),
+        lambda _session: SimpleNamespace(apply_task_result=apply_result),
     )
     monkeypatch.setattr(canvas_tasks, "register_artifact_asset", AsyncMock())
     monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
@@ -281,8 +481,8 @@ async def test_identical_patch_completion_commits_all_state(monkeypatch):
     assert attempt.status == "success"
     assert len([row for row in session.added if isinstance(row, Artifact)]) == 1
     dispatch.assert_awaited_once_with(session, next_task.id, redelivery=True)
-    upsert.assert_awaited_once()
-    assert upsert.await_args.kwargs["reason"] == "generation_result"
+    apply_result.assert_awaited_once()
+    assert apply_result.await_args.args[:3] == (task.job_id, "node", task.id)
 
 
 async def test_stale_lease_completion_rejects_every_mutation(monkeypatch):
@@ -325,19 +525,18 @@ async def test_restore_historical_result_never_executes_provider(monkeypatch):
     )
     session = _Session([task])
     canvas = SimpleNamespace(
-        get_graph=AsyncMock(
+        restore_task_result=AsyncMock(
             return_value={
-                "nodes": [
-                    {
-                        "id": "node",
-                        "kind": "text",
-                        "content": "当前正文",
-                        "runHistory": [{"id": "new-run"}],
-                    }
-                ]
+                "status": "applied",
+                "patch": {
+                    "id": "node",
+                    "kind": "text",
+                    "content": "历史正文",
+                    "restoredFromTaskId": str(task.id),
+                    "runHistory": [{"id": "new-run"}, {"id": "old-run"}],
+                },
             }
-        ),
-        upsert_node=AsyncMock(),
+        )
     )
     monkeypatch.setattr(canvas_tasks, "CanvasService", lambda _session: canvas)
 
@@ -346,12 +545,19 @@ async def test_restore_historical_result_never_executes_provider(monkeypatch):
     assert patch["content"] == "历史正文"
     assert patch["restoredFromTaskId"] == str(task.id)
     assert [item["id"] for item in patch["runHistory"]] == ["new-run", "old-run"]
-    canvas.upsert_node.assert_awaited_once()
-    assert canvas.upsert_node.await_args.kwargs["reason"] == "history_restore"
+    canvas.restore_task_result.assert_awaited_once()
     assert session.commits == 1
 
 
 async def test_rerun_from_history_clones_snapshot_and_preserves_original(monkeypatch):
+    original_provider_snapshot = {
+        "name": "volcengine",
+        "capability": "image",
+        "model": "image-v1",
+        "config_version": 7,
+        "base_url": "https://queued.example/v3",
+        "config": {"region": "cn"},
+    }
     original = _task(
         status="success",
         input_json={
@@ -364,7 +570,10 @@ async def test_rerun_from_history_clones_snapshot_and_preserves_original(monkeyp
             ).model_dump(mode="json"),
             "force": False,
             "input_fingerprint": "old-fingerprint",
-            "snapshot": {"schema_version": 1},
+            "snapshot": {
+                "schema_version": 1,
+                "provider": original_provider_snapshot,
+            },
         },
     )
     job = SimpleNamespace(
@@ -393,6 +602,9 @@ async def test_rerun_from_history_clones_snapshot_and_preserves_original(monkeyp
     assert request.prompt == "历史提示词"
     assert request.model == "image-v1"
     assert service.enqueue_requests.await_args.kwargs["force"] is True
+    assert service.enqueue_requests.await_args.kwargs["provider_snapshots"] == [
+        original_provider_snapshot
+    ]
     assert result is created
     assert service.enqueue_requests.await_args.kwargs["retry_of_task_id"] == original.id
     assert original.status == "success"
@@ -463,6 +675,11 @@ async def test_project_lock_enforces_two_running_tasks_for_n_plus_one(monkeypatc
         "get_settings",
         lambda: SimpleNamespace(canvas_project_concurrency=2),
     )
+    monkeypatch.setattr(
+        canvas_tasks,
+        "CanvasService",
+        lambda _session: SimpleNamespace(mark_task_running=AsyncMock(return_value="applied")),
+    )
     project_id = uuid.uuid4()
     claimed = []
     for running in (0, 1, 2):
@@ -490,17 +707,20 @@ async def test_fifo_blocks_then_advances_and_failure_converges_downstream(monkey
         current_version=1,
     )
     graph = {"nodes": [{"id": task.node_id, "kind": "text", "content": "正文"}], "edges": []}
-    monkeypatch.setattr(
-        canvas_tasks,
-        "CanvasService",
-        lambda _session: SimpleNamespace(get_graph=AsyncMock(return_value=graph)),
+    canvas = SimpleNamespace(
+        get_graph=AsyncMock(return_value=graph),
+        mark_task_running=AsyncMock(return_value="applied"),
+        release_task_fence=AsyncMock(return_value=True),
     )
+    monkeypatch.setattr(canvas_tasks, "CanvasService", lambda _session: canvas)
     monkeypatch.setattr(
         canvas_tasks,
         "get_settings",
         lambda: SimpleNamespace(canvas_project_concurrency=2),
     )
-    advanced = await CanvasTaskService(_Session([task, prior, 0, 0], job=job)).claim(task.id)
+    advanced = await CanvasTaskService(_Session([task, prior, None, None, 0, 0], job=job)).claim(
+        task.id
+    )
     assert advanced is task
     assert task.status == "running"
 
@@ -510,6 +730,66 @@ async def test_fifo_blocks_then_advances_and_failure_converges_downstream(monkey
     assert await CanvasTaskService(session).fail(task.id, task.lease_token, "provider failed")
     assert downstream.status == "skipped"
     assert downstream.stage == "skipped"
+
+
+async def test_finalized_sequence_snapshot_is_not_refreshed_on_retry(monkeypatch):
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()),
+        node_id="video",
+        kind="gen_video",
+        prompt="已确认提示词",
+        provider="queued-provider",
+        model="queued-model",
+        parent_uris=["file:///final-parent.png"],
+    )
+    pinned = {
+        "name": "queued-provider",
+        "capability": "video",
+        "model": "queued-model",
+        "config_version": 9,
+        "config": {"workflow": "v9"},
+    }
+    snapshot = build_run_snapshot(request, provider_snapshot=pinned)
+    task = _task(
+        job_id=uuid.UUID(request.job_id),
+        node_id="video",
+        kind="gen_video",
+        batch_sequence=1,
+        input_json={
+            **request.model_dump(mode="json"),
+            "snapshot": snapshot,
+            "input_fingerprint": snapshot["input_fingerprint"],
+            "orchestration": {
+                "dependencies_resolved": True,
+                "incoming": [{"node_id": "image", "port": "first_frame"}],
+            },
+        },
+    )
+    predecessor = _task(
+        job_id=task.job_id,
+        batch_id=task.batch_id,
+        batch_sequence=0,
+        status=TaskStatus.SUCCESS.value,
+    )
+    job = SimpleNamespace(id=task.job_id, project_id=uuid.uuid4())
+    session = _Session([task, predecessor, None, None, 0, 0], job=job)
+    canvas = SimpleNamespace(
+        get_graph=AsyncMock(),
+        mark_task_running=AsyncMock(return_value="applied"),
+    )
+    monkeypatch.setattr(canvas_tasks, "CanvasService", lambda _session: canvas)
+    monkeypatch.setattr(
+        canvas_tasks,
+        "get_settings",
+        lambda: SimpleNamespace(canvas_project_concurrency=2),
+    )
+
+    claimed = await CanvasTaskService(session).claim(task.id)
+
+    assert claimed is task
+    canvas.get_graph.assert_not_awaited()
+    assert task.input_json["snapshot"] == snapshot
+    assert task.input_json["input_fingerprint"] == snapshot["input_fingerprint"]
 
 
 @pytest.mark.parametrize("initial_status", ["pending", "running"])
@@ -604,7 +884,6 @@ async def test_batch_and_retry_requests_are_idempotent_with_one_outbox_each(monk
         [job.project_id, job, job.project_id, job],
         scalar_lists=[
             [],
-            [],
             lambda: [row for row in session.added if isinstance(row, JobTask)],
         ],
     )
@@ -660,7 +939,118 @@ async def test_batch_and_retry_requests_are_idempotent_with_one_outbox_each(monk
     assert retry_session.commits == 1
 
 
-async def test_same_snapshot_reuses_completed_task_without_dispatch(monkeypatch):
+async def test_manual_retry_clears_old_fence_and_can_claim(monkeypatch):
+    original = _task(
+        status=TaskStatus.FAILED.value,
+        input_json={
+            **NodeExecutionRequest(
+                job_id=str(uuid.uuid4()),
+                node_id="node",
+                kind="text",
+                content="retry",
+            ).model_dump(mode="json"),
+            "orchestration": {
+                "dependencies_resolved": True,
+                "run_fenced": True,
+            },
+        },
+    )
+    session = _Session([None])
+    service = CanvasTaskService(session)
+    service.get = AsyncMock(return_value=original)
+    dispatch = AsyncMock()
+    canvas = SimpleNamespace(mark_task_running=AsyncMock(return_value="applied"))
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
+    monkeypatch.setattr(canvas_tasks, "CanvasService", lambda _session: canvas)
+    monkeypatch.setattr(
+        canvas_tasks,
+        "get_settings",
+        lambda: SimpleNamespace(canvas_project_concurrency=2),
+    )
+
+    retried = await service.retry(
+        original.job_id,
+        original.id,
+        client_request_id="manual-retry",
+        created_by_user_id=None,
+    )
+
+    assert retried.input_json["orchestration"]["dependencies_resolved"] is False
+    assert "run_fenced" not in retried.input_json["orchestration"]
+    # Keep this task on the legacy compatibility path so this assertion
+    # isolates new task ownership from node-binding behavior.
+    retried.input_json["orchestration"]["dependencies_resolved"] = True
+    session.job = SimpleNamespace(id=retried.job_id, project_id=uuid.uuid4())
+    session.scalar_values.extend([retried, 0, 0])
+
+    claimed = await service.claim(retried.id, "worker")
+
+    assert claimed is retried
+    assert retried.status == TaskStatus.RUNNING.value
+    canvas.mark_task_running.assert_awaited_once()
+
+
+async def test_first_claim_rejects_node_changed_after_enqueue(monkeypatch):
+    old_graph = {
+        "nodes": [
+            {
+                "id": "node",
+                "kind": "text",
+                "content": "same",
+                "_executionId": "old-incarnation",
+            }
+        ],
+        "edges": [],
+    }
+    new_graph = {
+        "nodes": [
+            {
+                "id": "node",
+                "kind": "text",
+                "content": "same",
+                "_executionId": "new-incarnation",
+            }
+        ],
+        "edges": [],
+    }
+    expected = canvas_tasks.node_configuration_binding(
+        old_graph["nodes"], old_graph["edges"], "node"
+    )
+    task = _task(
+        batch_id=None,
+        input_json={
+            **NodeExecutionRequest(
+                job_id=str(uuid.uuid4()),
+                node_id="node",
+                kind="text",
+                content="same",
+            ).model_dump(mode="json"),
+            "orchestration": {
+                "dependencies_resolved": True,
+                "node_binding": expected,
+            },
+        },
+    )
+    session = _Session([task], job=SimpleNamespace(id=task.job_id, project_id=uuid.uuid4()))
+    canvas = SimpleNamespace(
+        get_graph=AsyncMock(return_value=new_graph),
+        mark_task_running=AsyncMock(return_value="applied"),
+    )
+    monkeypatch.setattr(canvas_tasks, "CanvasService", lambda _session: canvas)
+
+    claimed = await CanvasTaskService(session).claim(task.id, "worker")
+
+    assert claimed is None
+    assert task.status == TaskStatus.SKIPPED.value
+    assert task.output_json["error_code"] == "canvas_node_stale"
+    assert task.output_json["cost_cny"] == 0.0
+    canvas.mark_task_running.assert_not_awaited()
+
+
+@pytest.mark.parametrize("cached_indexes", [(), (0,), (1,), (0, 1)])
+async def test_multi_node_cache_candidates_still_create_contiguous_current_batch_rows(
+    monkeypatch, cached_indexes
+):
     job = SimpleNamespace(
         id=uuid.uuid4(),
         project_id=uuid.uuid4(),
@@ -668,9 +1058,174 @@ async def test_same_snapshot_reuses_completed_task_without_dispatch(monkeypatch)
         meta={"work_mode": "free"},
         product_brief={},
     )
-    session = _Session(
-        scalar_lists=[[], lambda: [row for row in session.added if isinstance(row, JobTask)]]
+    requests = [
+        NodeExecutionRequest(
+            job_id=str(job.id), node_id=f"node-{index}", kind="text", content=f"正文 {index}"
+        )
+        for index in range(2)
+    ]
+    candidates = []
+    for index in cached_indexes:
+        snapshot = build_run_snapshot(requests[index])
+        candidates.append(
+            _task(
+                job_id=job.id,
+                node_id=f"node-{index}",
+                batch_id=uuid.uuid4(),
+                batch_sequence=0,
+                status=TaskStatus.SUCCESS.value,
+                input_json={
+                    **requests[index].model_dump(mode="json"),
+                    "input_fingerprint": snapshot["input_fingerprint"],
+                    "snapshot": snapshot,
+                },
+            )
+        )
+    session = _Session(scalar_lists=[candidates])
+    dispatch = AsyncMock()
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
+
+    batch_id, tasks = await CanvasTaskService(session).enqueue_requests(
+        job,
+        requests,
+        scope="all",
+        force=False,
+        client_request_id="mixed-cache-batch",
+        created_by_user_id=None,
+        source="manual",
     )
+
+    assert len(tasks) == 2
+    assert [task.batch_sequence for task in tasks] == [0, 1]
+    assert {task.batch_id for task in tasks} == {batch_id}
+    assert all(task.id not in {candidate.id for candidate in candidates} for task in tasks)
+    assert all(task.client_request_id == "mixed-cache-batch" for task in tasks)
+    assert dispatch.await_count == 2
+
+
+async def test_cache_hit_finalizes_current_batch_row_at_zero_cost_and_advances(monkeypatch):
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()), node_id="node", kind="text", content="相同正文"
+    )
+    snapshot = build_run_snapshot(request)
+    current = _task(
+        job_id=uuid.UUID(request.job_id),
+        node_id="node",
+        status=TaskStatus.PENDING.value,
+        input_json={
+            **request.model_dump(mode="json"),
+            "snapshot": snapshot,
+            "input_fingerprint": snapshot["input_fingerprint"],
+            "orchestration": {"run_fenced": True},
+        },
+    )
+    source = _task(
+        job_id=current.job_id,
+        node_id="node",
+        status=TaskStatus.SUCCESS.value,
+        output_json={
+            "cost_cny": 3.5,
+            "node_patch": {
+                "id": "node",
+                "kind": "text",
+                "status": "success",
+                "content": "相同正文",
+            },
+        },
+    )
+    next_task = _task(
+        job_id=current.job_id,
+        batch_id=current.batch_id,
+        batch_sequence=1,
+        status=TaskStatus.PENDING.value,
+    )
+    session = _Session([next_task])
+    applied = AsyncMock(
+        return_value={
+            "status": "applied",
+            "patch": {"id": "node", "kind": "text", "status": "success"},
+        }
+    )
+    dispatch = AsyncMock()
+    monkeypatch.setattr(
+        canvas_tasks,
+        "CanvasService",
+        lambda _session: SimpleNamespace(apply_task_result=applied),
+    )
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
+
+    await CanvasTaskService(session)._finish_from_cache(current, source, snapshot)
+
+    assert current.status == TaskStatus.CACHED.value
+    assert current.stage == "cached"
+    assert current.output_json["cost_cny"] == 0.0
+    assert current.output_json["cache_source_task_id"] == str(source.id)
+    history = applied.await_args.kwargs["history"]
+    assert history["status"] == TaskStatus.CACHED.value
+    assert history["task_id"] == str(current.id)
+    assert history["cost_cny"] == 0.0
+    dispatch.assert_awaited_once_with(session, next_task.id, redelivery=True)
+
+
+@pytest.mark.parametrize("predecessor_status", [None, TaskStatus.FAILED.value])
+async def test_missing_or_failed_batch_predecessor_reaches_terminal(predecessor_status):
+    task = _task(batch_sequence=1)
+    predecessor = (
+        _task(
+            job_id=task.job_id,
+            batch_id=task.batch_id,
+            batch_sequence=0,
+            status=predecessor_status,
+        )
+        if predecessor_status
+        else None
+    )
+    downstream = _task(
+        job_id=task.job_id,
+        batch_id=task.batch_id,
+        batch_sequence=2,
+        status=TaskStatus.PENDING.value,
+    )
+    session = _Session([task, predecessor], downstream=[downstream])
+
+    assert await CanvasTaskService(session).claim(task.id) is None
+
+    assert task.status == TaskStatus.SKIPPED.value
+    assert task.output_json["retryable"] is False
+    assert downstream.status == TaskStatus.SKIPPED.value
+    assert session.commits == 1
+
+
+async def test_active_reuse_query_only_waits_for_a_strictly_older_task():
+    captured = SimpleNamespace(statement=None)
+
+    class Session:
+        async def scalar(self, statement):
+            captured.statement = statement
+            return None
+
+    task = _task(queued_at=datetime.now(UTC))
+    await CanvasTaskService(Session())._reusable_task(
+        task,
+        "same-fingerprint",
+        {TaskStatus.PENDING.value, TaskStatus.RUNNING.value},
+    )
+
+    sql = str(captured.statement)
+    assert "job_tasks.queued_at <" in sql
+    assert "job_tasks.queued_at =" in sql
+    assert "job_tasks.id <" in sql
+
+
+async def test_same_snapshot_creates_current_cache_placeholder_for_completed_task(monkeypatch):
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        current_version=1,
+        meta={"work_mode": "free"},
+        product_brief={},
+    )
+    session = _Session()
     dispatch = AsyncMock()
     monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
     service = CanvasTaskService(session)
@@ -696,12 +1251,14 @@ async def test_same_snapshot_reuses_completed_task_without_dispatch(monkeypatch)
         created_by_user_id=None,
         source="manual",
     )
-    assert replay[0].id == first[0].id
-    assert dispatch.await_count == 1
+    assert replay[0].id != first[0].id
+    assert replay[0].batch_id != first[0].batch_id
+    assert replay[0].client_request_id == "second"
+    assert dispatch.await_count == 2
 
 
 @pytest.mark.parametrize("active_status", [TaskStatus.PENDING.value, TaskStatus.RUNNING.value])
-async def test_same_snapshot_reuses_active_task_without_duplicate_dispatch(
+async def test_same_snapshot_creates_waiting_placeholder_for_active_task(
     monkeypatch, active_status
 ):
     job = SimpleNamespace(
@@ -711,9 +1268,7 @@ async def test_same_snapshot_reuses_active_task_without_duplicate_dispatch(
         meta={"work_mode": "agent"},
         product_brief={},
     )
-    session = _Session(
-        scalar_lists=[[], lambda: [row for row in session.added if isinstance(row, JobTask)]]
-    )
+    session = _Session()
     dispatch = AsyncMock()
     monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", dispatch)
     service = CanvasTaskService(session)
@@ -741,9 +1296,9 @@ async def test_same_snapshot_reuses_active_task_without_duplicate_dispatch(
         source="agent",
     )
 
-    assert replay[0].id == first[0].id
-    assert len([row for row in session.added if isinstance(row, JobTask)]) == 1
-    assert dispatch.await_count == 1
+    assert replay[0].id != first[0].id
+    assert len([row for row in session.added if isinstance(row, JobTask)]) == 2
+    assert dispatch.await_count == 2
 
 
 def test_canvas_runtime_defaults():

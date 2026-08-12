@@ -302,8 +302,7 @@ async def test_script_image_request_confirms_relevant_visual_scope(monkeypatch):
         "type": "question",
         "question_kind": "clarification",
         "message": (
-            "生成《第一集剧本.md》相关图片前，需要先确定图片与剧本的对应范围。"
-            "你想先做哪一类？"
+            "生成《第一集剧本.md》相关图片前，需要先确定图片与剧本的对应范围。你想先做哪一类？"
         ),
         "options": ["角色设定图", "场景图", "逐镜头分镜图", "先分析剧本"],
     } in events
@@ -818,9 +817,7 @@ async def test_canvas_query_reports_terminal_task_even_if_graph_status_is_stale(
             ]
 
     monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
-    job = _canvas_job(
-        [{"id": "video_1", "kind": "gen_video", "status": "running"}]
-    )
+    job = _canvas_job([{"id": "video_1", "kind": "gen_video", "status": "running"}])
     session = _FakeSession(job)
     session.scalars = AsyncMock()
     runtime = ReactAgentRuntime(
@@ -884,9 +881,7 @@ async def test_terminal_failed_task_allows_agent_to_explain_and_complete(monkeyp
 
     monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
     monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
-    job = _canvas_job(
-        [{"id": "video_1", "kind": "gen_video", "status": "running"}]
-    )
+    job = _canvas_job([{"id": "video_1", "kind": "gen_video", "status": "running"}])
     session = _FakeSession(job)
     session.scalars = AsyncMock()
     runtime = ReactAgentRuntime(
@@ -905,8 +900,7 @@ async def test_terminal_failed_task_allows_agent_to_explain_and_complete(monkeyp
     events = [event async for event in runtime.run()]
 
     assert any(
-        event.get("type") == "message.done"
-        and event.get("message") == "生成失败：provider failed"
+        event.get("type") == "message.done" and event.get("message") == "生成失败：provider failed"
         for event in events
     )
     assert events[-1]["type"] == "done"
@@ -938,9 +932,7 @@ async def test_runtime_waits_for_task_state_without_another_llm_decision(monkeyp
     }
     fake_canvas = SimpleNamespace(get_graph=AsyncMock(return_value=completed_graph))
     monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
-    monkeypatch.setattr(
-        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
-    )
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
     runtime = ReactAgentRuntime(
         job_id=uuid.uuid4(),
         version=1,
@@ -953,14 +945,47 @@ async def test_runtime_waits_for_task_state_without_another_llm_decision(monkeyp
         task_poll_interval_sec=0.01,
     )
 
-    events = [
-        event async for event in runtime._wait_for_task(str(task_id), "video")
-    ]
+    events = [event async for event in runtime._wait_for_task(str(task_id), "video")]
 
     assert events[-1]["type"] == "task.done"
     assert events[-1]["status"] == "success"
     assert runtime.turn_completed_node_ids == {"video"}
     assert runtime.job_meta["free_graph"]["revision"] == 4
+
+
+async def test_cached_task_releases_reserved_agent_media_budget(monkeypatch):
+    task_id = uuid.uuid4()
+
+    class TaskService:
+        def __init__(self, _session):
+            pass
+
+        async def get(self, _job_id, _task_id):
+            return SimpleNamespace(status="cached", started_at=None)
+
+    graph = {"nodes": [], "edges": [], "revision": 2}
+    fake_canvas = SimpleNamespace(get_graph=AsyncMock(return_value=graph))
+    monkeypatch.setattr(react_agent, "CanvasTaskService", TaskService)
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="cached-budget",
+        product_brief={},
+        conversation=[],
+        job_meta={"free_graph": graph},
+        session=object(),
+    )
+    runtime._track_media_charge(str(task_id), outputs=2, known_cost_cny=3.5, cost_unknown=True)
+
+    events = [event async for event in runtime._wait_for_task(str(task_id), "image")]
+
+    assert runtime.media_runs_started == 0
+    assert runtime.media_task_count == 0
+    assert runtime.known_media_cost_cny == 0.0
+    assert runtime.media_cost_unknown is False
+    assert events[-1]["media_budget"]["outputs_started"] == 0
+    assert events[-1]["media_budget"]["known_cost_cny"] == 0.0
 
 
 async def test_canvas_query_fingerprint_keeps_node_scope_distinct():
@@ -1378,9 +1403,7 @@ async def test_style_confirmation_is_scoped_to_target_node():
 
 async def test_explicit_project_wide_style_is_persisted_to_graph():
     node_id = "agent_image_global_style"
-    job = _canvas_job(
-        [{"id": node_id, "kind": "gen_image", "prompt": "产品图"}]
-    )
+    job = _canvas_job([{"id": node_id, "kind": "gen_image", "prompt": "产品图"}])
     runtime = ReactAgentRuntime(
         job_id=job.id,
         version=1,
@@ -1467,13 +1490,9 @@ async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
     }
     fake_canvas = SimpleNamespace(
         get_graph=AsyncMock(return_value=graph),
-        delete_node=AsyncMock(
-            return_value={"nodes": [], "edges": [], "revision": 4}
-        ),
+        delete_node=AsyncMock(return_value={"nodes": [], "edges": [], "revision": 4}),
     )
-    monkeypatch.setattr(
-        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
-    )
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
 
     unconfirmed = ReactAgentRuntime(
         job_id=uuid.uuid4(),
@@ -1484,9 +1503,7 @@ async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
         job_meta={"free_graph": graph},
         session=object(),
     )
-    rejected, _ = await unconfirmed._execute(
-        "canvas_delete_node", {"node_id": "voice"}
-    )
+    rejected, _ = await unconfirmed._execute("canvas_delete_node", {"node_id": "voice"})
 
     assert rejected["error"] == "canvas_delete_confirmation_required"
     fake_canvas.delete_node.assert_not_awaited()
@@ -1503,9 +1520,7 @@ async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
         },
         session=object(),
     )
-    deleted, _ = await confirmed._execute(
-        "canvas_delete_node", {"node_id": "voice"}
-    )
+    deleted, _ = await confirmed._execute("canvas_delete_node", {"node_id": "voice"})
 
     assert deleted["nodes"] == []
     assert deleted["approval_consumed"] == rejected["approval"]["id"]
@@ -1515,9 +1530,7 @@ async def test_destructive_canvas_tools_require_user_confirmation(monkeypatch):
         created_by_user_id=None,
     )
 
-    replayed, _ = await confirmed._execute(
-        "canvas_delete_node", {"node_id": "voice"}
-    )
+    replayed, _ = await confirmed._execute("canvas_delete_node", {"node_id": "voice"})
     assert replayed["error"] == "canvas_delete_confirmation_required"
     assert replayed["approval"]["id"] != rejected["approval"]["id"]
     assert fake_canvas.delete_node.await_count == 1
@@ -1532,13 +1545,9 @@ async def test_nonempty_canvas_reset_and_version_restore_are_guarded(monkeypatch
     fake_canvas = SimpleNamespace(
         get_graph=AsyncMock(return_value=graph),
         replace_graph=AsyncMock(),
-        restore_version=AsyncMock(
-            return_value={"nodes": [], "edges": [], "revision": 8}
-        ),
+        restore_version=AsyncMock(return_value={"nodes": [], "edges": [], "revision": 8}),
     )
-    monkeypatch.setattr(
-        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
-    )
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
     runtime = ReactAgentRuntime(
         job_id=uuid.uuid4(),
         version=1,
@@ -1569,9 +1578,7 @@ async def test_generated_images_return_to_the_model_as_visual_inputs(monkeypatch
     }
     graph = {"nodes": [node], "edges": []}
     fake_canvas = SimpleNamespace(get_graph=AsyncMock(return_value=graph))
-    monkeypatch.setattr(
-        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
-    )
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
 
     async def resolve_visual(uri, **_kwargs):
         if uri.startswith("file://"):
@@ -1590,9 +1597,7 @@ async def test_generated_images_return_to_the_model_as_visual_inputs(monkeypatch
         request_base="https://app.example/",
     )
 
-    inspected, _ = await runtime._execute(
-        "canvas_inspect_media", {"node_id": "result-image"}
-    )
+    inspected, _ = await runtime._execute("canvas_inspect_media", {"node_id": "result-image"})
     visual_inputs = await runtime._visual_inputs()
 
     assert inspected["inspection"]["vision_available"] is True
@@ -1648,9 +1653,7 @@ async def test_negated_free_text_never_consumes_destructive_approval(monkeypatch
         get_graph=AsyncMock(return_value=graph),
         delete_node=AsyncMock(),
     )
-    monkeypatch.setattr(
-        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
-    )
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
     issuer = ReactAgentRuntime(
         job_id=uuid.uuid4(),
         version=1,
@@ -1690,9 +1693,7 @@ async def test_structured_approval_must_match_pending_id(monkeypatch):
         get_graph=AsyncMock(return_value=graph),
         delete_node=AsyncMock(return_value={"nodes": [], "edges": [], "revision": 4}),
     )
-    monkeypatch.setattr(
-        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
-    )
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
     issuer = ReactAgentRuntime(
         job_id=uuid.uuid4(),
         version=1,
@@ -1752,9 +1753,7 @@ async def test_persistent_approval_is_consumed_before_target_commit(monkeypatch)
         job_meta={"free_graph": graph},
         session=object(),
     )
-    pending = issuer._issue_approval(
-        graph, operation="delete_node", target="voice"
-    )
+    pending = issuer._issue_approval(graph, operation="delete_node", target="voice")
     approval_row = SimpleNamespace(
         id=pending["id"],
         status="pending",
@@ -1771,9 +1770,7 @@ async def test_persistent_approval_is_consumed_before_target_commit(monkeypatch)
         decided_at=None,
         consumed_at=None,
     )
-    source_message = SimpleNamespace(
-        meta={"pending_approval": dict(pending)}
-    )
+    source_message = SimpleNamespace(meta={"pending_approval": dict(pending)})
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=approval_row),
         get=AsyncMock(return_value=source_message),
@@ -1788,9 +1785,7 @@ async def test_persistent_approval_is_consumed_before_target_commit(monkeypatch)
         get_graph=AsyncMock(return_value=graph),
         delete_node=AsyncMock(side_effect=delete_node),
     )
-    monkeypatch.setattr(
-        "boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas
-    )
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", lambda _session: fake_canvas)
     runtime = ReactAgentRuntime(
         job_id=issuer.job_id,
         version=1,
@@ -1847,9 +1842,7 @@ async def test_execution_mode_blocks_model_selected_mutation(execution_mode):
 
 
 @pytest.mark.parametrize("execution_mode", ["analyze", "draft"])
-async def test_execution_mode_blocks_style_side_effect_before_run_tool(
-    monkeypatch, execution_mode
-):
+async def test_execution_mode_blocks_style_side_effect_before_run_tool(monkeypatch, execution_mode):
     node_id = "image-without-style"
     job = _canvas_job([{"id": node_id, "kind": "gen_image", "prompt": "产品图"}])
     runtime = ReactAgentRuntime(
@@ -1953,9 +1946,7 @@ async def test_first_unknown_cost_media_run_requires_bound_confirmation():
         return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 1}
     )
 
-    rejected = await runtime._media_budget_rejection(
-        job.meta["free_graph"], node
-    )
+    rejected = await runtime._media_budget_rejection(job.meta["free_graph"], node)
 
     assert rejected is not None
     assert rejected["error"] == "cost_approval_required"

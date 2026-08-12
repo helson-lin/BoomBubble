@@ -122,15 +122,19 @@ async def test_real_project_and_uri_authorization():
 
     transport = httpx.ASGITransport(app=app)
 
-    async def fake_serve_uri(_uri: str) -> Response:
+    async def fake_serve_uri(
+        _uri: str,
+        *,
+        as_download: bool = False,
+        download_name: str | None = None,
+    ) -> Response:
+        del as_download, download_name
         return Response(content=b"security-fixture", media_type="image/png")
 
     original_serve_uri = routes_media._serve_uri
     routes_media._serve_uri = fake_serve_uri
     try:
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://testserver"
-        ) as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             await login(client, settings.auth_username, settings.auth_password)
             assert (await client.get(f"/api/v1/video-jobs/{job_id}")).status_code == 200
             assets_response = await client.get("/api/v1/assets", params={"limit": 150})
@@ -150,9 +154,7 @@ async def test_real_project_and_uri_authorization():
             assert (
                 await client.delete(f"/api/v1/assets/{security_asset['id']}")
             ).status_code == 204
-            assets_after_delete = await client.get(
-                "/api/v1/assets", params={"limit": 150}
-            )
+            assets_after_delete = await client.get("/api/v1/assets", params={"limit": 150})
             assert assets_after_delete.status_code == 200
             assert all(
                 item["uri"] != f"security://{suffix}/image.png"
@@ -165,12 +167,8 @@ async def test_real_project_and_uri_authorization():
                 )
             ).status_code == 404
 
-            viewer_client = httpx.AsyncClient(
-                transport=transport, base_url="http://testserver"
-            )
-            outsider_client = httpx.AsyncClient(
-                transport=transport, base_url="http://testserver"
-            )
+            viewer_client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
+            outsider_client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
             await login(viewer_client, f"security-viewer-{suffix}", "viewer-password")
             await login(outsider_client, f"security-outsider-{suffix}", "outsider-password")
             assert (await viewer_client.get(f"/api/v1/video-jobs/{job_id}")).status_code == 200
@@ -192,16 +190,12 @@ async def test_real_project_and_uri_authorization():
                     "/api/v1/media",
                     params={"uri": f"security://{suffix}/image.png"},
                 )
-                ).status_code == 404
+            ).status_code == 404
             await viewer_client.aclose()
             await outsider_client.aclose()
-            assert (
-                await client.delete(f"/api/v1/video-jobs/{job_id}")
-            ).status_code == 204
+            assert (await client.delete(f"/api/v1/video-jobs/{job_id}")).status_code == 204
             assert (await client.get(f"/api/v1/video-jobs/{job_id}")).status_code == 404
-            assets_after_project_delete = await client.get(
-                "/api/v1/assets", params={"limit": 150}
-            )
+            assets_after_project_delete = await client.get("/api/v1/assets", params={"limit": 150})
             assert assets_after_project_delete.status_code == 200
             assert all(
                 item["uri"] != project_asset_uri
@@ -210,9 +204,7 @@ async def test_real_project_and_uri_authorization():
     finally:
         routes_media._serve_uri = original_serve_uri
         async with factory() as db:
-            await db.execute(
-                delete(Asset).where(Asset.uri == f"security://{suffix}/image.png")
-            )
+            await db.execute(delete(Asset).where(Asset.uri == f"security://{suffix}/image.png"))
             await db.execute(delete(Asset).where(Asset.uri == project_asset_uri))
             if project_id is not None:
                 await db.execute(delete(Project).where(Project.id == project_id))

@@ -7,7 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from boombuble.orchestrator.canvas import CanvasRevisionConflict, CanvasService
+from boombuble.orchestrator.canvas import (
+    CanvasRevisionConflict,
+    CanvasService,
+    node_configuration_binding,
+)
 from boombuble.orchestrator.canvas_estimates import estimate_nodes
 from boombuble.orchestrator.canvas_runtime import (
     MAX_NODE_RUN_HISTORY,
@@ -111,6 +115,327 @@ async def test_locked_node_rejects_incident_edges_and_keeps_its_style_config():
     styled = await canvas.set_style_lock(job.id, "new global style")
     locked = next(node for node in styled["nodes"] if node["id"] == "image")
     assert locked["styleLock"] == "old style"
+
+
+async def test_task_fence_prevents_parallel_claim_without_creating_canvas_revision():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    graph = await canvas.replace_graph(
+        job.id,
+        [{"id": "copy", "kind": "text", "content": "正文"}],
+        [],
+    )
+    revision = graph["revision"]
+    first_task = uuid.uuid4()
+
+    assert await canvas.mark_task_running(job.id, "copy", first_task) == "applied"
+    assert await canvas.mark_task_running(job.id, "copy", uuid.uuid4()) == "busy"
+
+    current = await canvas.get_graph(job.id)
+    assert current["revision"] == revision
+    assert "activeTaskId" not in current["nodes"][0]
+
+
+async def test_deleted_node_is_not_revived_by_late_task_result():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    await canvas.replace_graph(
+        job.id,
+        [{"id": "copy", "kind": "text", "content": "旧正文"}],
+        [],
+    )
+    task_id = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "copy", task_id) == "applied"
+    await canvas.replace_graph(job.id, [], [])
+
+    writeback = await canvas.apply_task_result(
+        job.id,
+        "copy",
+        task_id,
+        {"id": "copy", "kind": "text", "status": "success", "content": "旧结果"},
+    )
+
+    assert writeback["status"] == "missing"
+    assert (await canvas.get_graph(job.id))["nodes"] == []
+
+
+async def test_same_id_configuration_replacement_invalidates_old_task_result():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    await canvas.replace_graph(
+        job.id,
+        [{"id": "copy", "kind": "text", "prompt": "旧指令", "content": "旧正文"}],
+        [],
+    )
+    task_id = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "copy", task_id) == "applied"
+    await canvas.replace_graph(
+        job.id,
+        [{"id": "copy", "kind": "text", "prompt": "新指令", "content": "新正文"}],
+        [],
+    )
+
+    writeback = await canvas.apply_task_result(
+        job.id,
+        "copy",
+        task_id,
+        {"id": "copy", "kind": "text", "status": "success", "content": "旧结果"},
+    )
+
+    assert writeback["status"] == "stale"
+    node = (await canvas.get_graph(job.id))["nodes"][0]
+    assert node["prompt"] == "新指令"
+    assert node["content"] == "新正文"
+
+
+async def test_invalidated_task_cannot_reacquire_after_same_id_is_recreated():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    node = {"id": "copy", "kind": "text", "content": "正文"}
+    await canvas.replace_graph(job.id, [node], [])
+    task_id = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "copy", task_id) == "applied"
+
+    await canvas.replace_graph(job.id, [], [])
+    await canvas.replace_graph(job.id, [node], [])
+
+    assert (
+        await canvas.mark_task_running(
+            job.id,
+            "copy",
+            task_id,
+            require_existing=True,
+        )
+        == "stale"
+    )
+
+
+async def test_queued_binding_distinguishes_delete_and_exact_same_id_recreate():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    node = {"id": "copy", "kind": "text", "content": "完全相同"}
+    queued = await canvas.replace_graph(job.id, [node], [])
+    expected = node_configuration_binding(queued["nodes"], queued["edges"], "copy")
+
+    await canvas.replace_graph(job.id, [], [])
+    recreated = await canvas.replace_graph(job.id, [node], [])
+
+    assert expected is not None
+    assert node_configuration_binding(recreated["nodes"], recreated["edges"], "copy") != expected
+
+
+async def test_edge_or_upstream_output_change_invalidates_downstream_task():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    nodes = [
+        {
+            "id": "image-a",
+            "kind": "gen_image",
+            "status": "success",
+            "outputUri": "file:///a.png",
+        },
+        {
+            "id": "image-b",
+            "kind": "gen_image",
+            "status": "success",
+            "outputUri": "file:///b.png",
+        },
+        {"id": "video", "kind": "gen_video", "prompt": "运动"},
+    ]
+    edge_a = {"id": "a-video", "from": "image-a", "to": "video"}
+    await canvas.replace_graph(job.id, nodes, [edge_a])
+    first_task = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "video", first_task) == "applied"
+
+    edge_b = {"id": "b-video", "from": "image-b", "to": "video"}
+    await canvas.replace_graph(job.id, nodes, [edge_b])
+    assert (
+        await canvas.apply_task_result(
+            job.id,
+            "video",
+            first_task,
+            {"status": "success", "outputUri": "file:///old.mp4"},
+        )
+    )["status"] == "stale"
+
+    second_task = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "video", second_task) == "applied"
+    changed_nodes = [
+        {**node, "outputUri": "file:///b-new.png"} if node["id"] == "image-b" else node
+        for node in nodes
+    ]
+    await canvas.replace_graph(job.id, changed_nodes, [edge_b])
+    assert (
+        await canvas.apply_task_result(
+            job.id,
+            "video",
+            second_task,
+            {"status": "success", "outputUri": "file:///stale.mp4"},
+        )
+    )["status"] == "stale"
+
+
+async def test_upstream_character_semantics_invalidate_downstream_task():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    nodes = [
+        {
+            "id": "image",
+            "kind": "gen_image",
+            "title": "商品图",
+            "prompt": "商品",
+            "status": "success",
+            "outputUri": "file:///same.png",
+        },
+        {"id": "video", "kind": "gen_video", "prompt": "运动"},
+    ]
+    edges = [{"id": "image-video", "from": "image", "to": "video"}]
+    await canvas.replace_graph(job.id, nodes, edges)
+    task_id = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "video", task_id) == "applied"
+
+    changed = [
+        {
+            **node,
+            "title": "角色设定图",
+            "prompt": "角色三视图",
+            "referenceRole": "character",
+        }
+        if node["id"] == "image"
+        else node
+        for node in nodes
+    ]
+    await canvas.replace_graph(job.id, changed, edges)
+
+    writeback = await canvas.apply_task_result(
+        job.id,
+        "video",
+        task_id,
+        {"status": "success", "outputUri": "file:///stale.mp4"},
+    )
+    assert writeback["status"] == "stale"
+
+
+async def test_rejected_graph_edit_does_not_invalidate_task_fence():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    graph = await canvas.replace_graph(
+        job.id,
+        [{"id": "copy", "kind": "text", "content": "正文"}],
+        [],
+    )
+    task_id = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "copy", task_id) == "applied"
+
+    with pytest.raises(CanvasRevisionConflict):
+        await canvas.replace_graph(
+            job.id,
+            [{"id": "copy", "kind": "text", "content": "冲突编辑"}],
+            [],
+            base_revision=graph["revision"] - 1,
+        )
+
+    result = await canvas.apply_task_result(
+        job.id,
+        "copy",
+        task_id,
+        {"status": "success", "content": "任务结果"},
+    )
+    assert result["status"] == "applied"
+
+
+async def test_history_restore_is_existing_only_and_supersedes_active_task():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    await canvas.replace_graph(
+        job.id,
+        [{"id": "copy", "kind": "text", "content": "当前"}],
+        [],
+    )
+    task_id = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "copy", task_id) == "applied"
+
+    restored = await canvas.restore_task_result(
+        job.id,
+        "copy",
+        {
+            "content": "历史",
+            "restoredFromTaskId": "history-task",
+            "runHistory": [{"id": "history-run"}],
+        },
+    )
+    assert restored["status"] == "applied"
+    assert (await canvas.get_graph(job.id))["nodes"][0]["content"] == "历史"
+    assert (
+        await canvas.apply_task_result(
+            job.id,
+            "copy",
+            task_id,
+            {"status": "success", "content": "晚到结果"},
+        )
+    )["status"] == "stale"
+
+    await canvas.delete_node(job.id, "copy")
+    missing = await canvas.restore_task_result(job.id, "copy", {"content": "不得复活"})
+    assert missing["status"] == "missing"
+    assert (await canvas.get_graph(job.id))["nodes"] == []
+
+
+async def test_layout_edit_keeps_task_fence_and_allows_conditional_result():
+    job = _job()
+    canvas = CanvasService(_Session(job))
+    await canvas.replace_graph(
+        job.id,
+        [{"id": "copy", "kind": "text", "prompt": "指令", "content": "旧正文"}],
+        [],
+    )
+    task_id = uuid.uuid4()
+    assert await canvas.mark_task_running(job.id, "copy", task_id) == "applied"
+    await canvas.replace_graph(
+        job.id,
+        [
+            {
+                "id": "copy",
+                "kind": "text",
+                "prompt": "指令",
+                "content": "旧正文",
+                "x": 320,
+                "y": 180,
+            }
+        ],
+        [],
+    )
+
+    writeback = await canvas.apply_task_result(
+        job.id,
+        "copy",
+        task_id,
+        {"id": "copy", "kind": "text", "status": "success", "content": "新结果"},
+    )
+
+    assert writeback["status"] == "applied"
+    node = (await canvas.get_graph(job.id))["nodes"][0]
+    assert (node["x"], node["y"]) == (320.0, 180.0)
+    assert node["content"] == "新结果"
+    assert await canvas.release_task_fence(job.id, "copy", task_id) is False
+
+
+async def test_version_restore_invalidates_task_fences_even_for_identical_nodes():
+    task_id = uuid.uuid4()
+    job = _job()
+    job.meta["canvas_task_fences"] = {"copy": {"task_id": str(task_id)}}
+    node = {"id": "copy", "kind": "text", "content": "正文"}
+
+    await CanvasService(_Session(job))._reconcile_task_fences(
+        job,
+        [node],
+        [],
+        [node],
+        [],
+        preserve=False,
+    )
+
+    assert "canvas_task_fences" not in job.meta
 
 
 def test_fingerprint_is_key_order_independent_and_changes_with_upstream_output():

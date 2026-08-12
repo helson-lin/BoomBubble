@@ -344,6 +344,94 @@ def effective_config(provider: str, capability: str) -> dict[str, Any]:
     return merged
 
 
+def _rehydrate_snapshot_value(queued: Any, current: Any) -> Any:
+    """Restore redacted credentials while preserving queued public values."""
+
+    if queued == "[REDACTED]":
+        return current
+    if isinstance(queued, dict):
+        current_dict = current if isinstance(current, dict) else {}
+        return {
+            str(key): _rehydrate_snapshot_value(value, current_dict.get(key))
+            for key, value in queued.items()
+        }
+    if isinstance(queued, list):
+        current_list = current if isinstance(current, list) else []
+        return [
+            _rehydrate_snapshot_value(
+                value,
+                current_list[index] if index < len(current_list) else None,
+            )
+            for index, value in enumerate(queued)
+        ]
+    return queued
+
+
+def effective_execution_config(
+    provider: str,
+    capability: str,
+    snapshot: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Combine a queued public snapshot with current credentials.
+
+    Canvas tasks must keep the base URL, model and provider-specific public
+    settings that the user confirmed at enqueue time. Credentials are never
+    stored in task JSON, so they are deliberately rehydrated from the current
+    managed configuration (which also permits routine key rotation).
+    """
+
+    current = effective_config(provider, capability)
+    if not snapshot:
+        return current
+    snapshot_provider = str(snapshot.get("name") or snapshot.get("provider") or "")
+    snapshot_capability = str(snapshot.get("capability") or "")
+    if snapshot_provider and snapshot_provider != provider:
+        raise RuntimeError(f"provider snapshot mismatch: {snapshot_provider}/{provider}")
+    if snapshot_capability and snapshot_capability != capability:
+        raise RuntimeError(
+            f"provider capability snapshot mismatch: {snapshot_capability}/{capability}"
+        )
+
+    resolved = dict(current)
+    if "base_url" in snapshot:
+        resolved["base_url"] = str(snapshot.get("base_url") or "")
+    if "model" in snapshot:
+        resolved["default_model"] = str(snapshot.get("model") or "")
+    if "config" in snapshot:
+        resolved["config"] = _rehydrate_snapshot_value(
+            snapshot.get("config") if isinstance(snapshot.get("config"), dict) else {},
+            current.get("config") if isinstance(current.get("config"), dict) else {},
+        )
+    adapter = str(snapshot.get("adapter") or "")
+    if adapter:
+        if (
+            provider != "tencent"
+            or capability != "image"
+            or adapter
+            not in {
+                "tencent_tokenhub",
+                "tencent_aiart",
+                "tencent_hunyuan",
+            }
+        ):
+            raise RuntimeError(
+                f"unsupported provider execution adapter: {provider}/{capability}/{adapter}"
+            )
+        if adapter == "tencent_tokenhub":
+            if not current.get("api_key"):
+                raise RuntimeError("queued Tencent TokenHub task requires a current API key")
+            resolved["secret_id"] = ""
+            resolved["secret_key"] = ""
+        else:
+            if not (current.get("secret_id") and current.get("secret_key")):
+                raise RuntimeError(
+                    "queued Tencent Cloud image task requires current SecretId/SecretKey"
+                )
+            resolved["api_key"] = ""
+        resolved["execution_adapter"] = adapter
+    return resolved
+
+
 def provider_available(provider: str, capability: str) -> bool:
     """Whether a provider may be advertised to ordinary canvas users.
 
@@ -372,6 +460,24 @@ def ensure_enabled(provider: str, capability: str) -> None:
         return
     if not override.get("enabled", True):
         raise RuntimeError(f"provider disabled: {provider}/{capability}")
+    if override.get("last_test_status") != "success":
+        raise RuntimeError(f"provider not tested: {provider}/{capability}")
+
+
+def ensure_execution_enabled(
+    provider: str,
+    capability: str,
+    snapshot: dict[str, Any] | None,
+) -> None:
+    """Honor an enqueue-time verification while retaining the admin kill switch."""
+
+    override = get_provider_override(provider, capability)
+    if override is None:
+        return
+    if not override.get("enabled", True):
+        raise RuntimeError(f"provider disabled: {provider}/{capability}")
+    if snapshot and snapshot.get("verified_at_enqueue") is True:
+        return
     if override.get("last_test_status") != "success":
         raise RuntimeError(f"provider not tested: {provider}/{capability}")
 

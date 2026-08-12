@@ -1230,6 +1230,7 @@ export function enqueueCanvasTasks(
   jobId: string,
   body: {
     node_ids: string[]
+    root_node_ids?: string[]
     scope: "all" | "downstream" | "selected"
     force: boolean
     client_request_id: string

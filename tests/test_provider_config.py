@@ -1,3 +1,4 @@
+import pytest
 from fastapi import HTTPException
 
 from boombuble import provider_config
@@ -14,6 +15,7 @@ from boombuble.media.minimax_catalog import minimax_documented_models
 from boombuble.provider_config import (
     decrypt_secret,
     effective_config,
+    effective_execution_config,
     encrypt_secret,
     ensure_enabled,
     get_default_provider,
@@ -33,6 +35,114 @@ def test_provider_secret_round_trip_is_not_plaintext():
 def test_provider_secret_masking():
     assert masked_secret("sk-123456789") == "sk-••••••••••••6789"
     assert masked_secret("") == ""
+
+
+def test_execution_config_keeps_queued_public_values_and_current_credentials(
+    monkeypatch,
+):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("minimax", "image"),
+        {
+            "provider": "minimax",
+            "capability": "image",
+            "enabled": True,
+            "api_key": "rotated-key",
+            "base_url": "https://current.example/v1",
+            "default_model": "current-model",
+            "config": {
+                "region": "current-region",
+                "nested": {"access_token": "rotated-token", "mode": "current"},
+            },
+            "last_test_status": "success",
+        },
+    )
+
+    resolved = effective_execution_config(
+        "minimax",
+        "image",
+        {
+            "name": "minimax",
+            "capability": "image",
+            "base_url": "https://queued.example/v1",
+            "model": "queued-model",
+            "config": {
+                "region": "queued-region",
+                "nested": {"access_token": "[REDACTED]", "mode": "queued"},
+            },
+        },
+    )
+
+    assert resolved["api_key"] == "rotated-key"
+    assert resolved["base_url"] == "https://queued.example/v1"
+    assert resolved["default_model"] == "queued-model"
+    assert resolved["config"] == {
+        "region": "queued-region",
+        "nested": {"access_token": "rotated-token", "mode": "queued"},
+    }
+
+
+def test_tencent_snapshot_does_not_switch_auth_protocol_after_enqueue(monkeypatch):
+    monkeypatch.setattr(
+        provider_config,
+        "effective_config",
+        lambda *_args: {
+            "api_key": "new-tokenhub-key",
+            "secret_id": "",
+            "secret_key": "",
+            "base_url": "https://tokenhub.tencentmaas.com/v1",
+            "default_model": "hy-image-v3.0",
+            "config": {},
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="SecretId/SecretKey"):
+        effective_execution_config(
+            "tencent",
+            "image",
+            {
+                "name": "tencent",
+                "capability": "image",
+                "adapter": "tencent_aiart",
+                "base_url": "https://aiart.tencentcloudapi.com",
+                "model": "hy-image-v3.0",
+                "config": {},
+            },
+        )
+
+
+def test_tencent_snapshot_rehydrates_only_credentials_for_its_adapter(monkeypatch):
+    monkeypatch.setattr(
+        provider_config,
+        "effective_config",
+        lambda *_args: {
+            "api_key": "also-configured",
+            "secret_id": "rotated-id",
+            "secret_key": "rotated-key",
+            "base_url": "https://current.example",
+            "default_model": "current-model",
+            "config": {},
+        },
+    )
+
+    resolved = effective_execution_config(
+        "tencent",
+        "image",
+        {
+            "name": "tencent",
+            "capability": "image",
+            "adapter": "tencent_aiart",
+            "base_url": "https://aiart.tencentcloudapi.com",
+            "model": "hy-image-v3.0",
+            "config": {"region": "ap-guangzhou"},
+        },
+    )
+
+    assert resolved["execution_adapter"] == "tencent_aiart"
+    assert resolved["api_key"] == ""
+    assert resolved["secret_id"] == "rotated-id"
+    assert resolved["secret_key"] == "rotated-key"
+    assert resolved["base_url"] == "https://aiart.tencentcloudapi.com"
 
 
 def test_database_provider_requires_successful_connection_test(monkeypatch):
@@ -289,9 +399,7 @@ async def test_apimart_connection_test_rejects_unsuccessful_200_payload(monkeypa
     monkeypatch.setattr("boombuble.api.routes_provider_configs.httpx.AsyncClient", Client)
 
     try:
-        await _test_apimart(
-            {"base_url": "https://api.apimart.ai/v1", "api_key": "invalid-key"}
-        )
+        await _test_apimart({"base_url": "https://api.apimart.ai/v1", "api_key": "invalid-key"})
     except RuntimeError as exc:
         assert str(exc) == "APIMart 连接验证失败：record not found"
     else:
@@ -319,9 +427,7 @@ async def test_apimart_connection_test_explains_http_402(monkeypatch):
     monkeypatch.setattr("boombuble.api.routes_provider_configs.httpx.AsyncClient", Client)
 
     try:
-        await _test_apimart(
-            {"base_url": "https://api.apimart.ai/v1", "api_key": "valid-key"}
-        )
+        await _test_apimart({"base_url": "https://api.apimart.ai/v1", "api_key": "valid-key"})
     except RuntimeError as exc:
         assert str(exc) == "APIMart API Key 已识别，但账户余额不足（HTTP 402）"
     else:

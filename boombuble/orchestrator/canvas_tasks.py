@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -18,11 +18,15 @@ from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.models import Artifact, JobTask, JobTaskAttempt, Project, VideoJob
 from boombuble.media.visual_style import looks_like_character_reference
-from boombuble.orchestrator.canvas import CanvasService
-from boombuble.orchestrator.canvas_runtime import append_run_history
+from boombuble.orchestrator.canvas import CanvasService, node_configuration_binding
+from boombuble.orchestrator.canvas_ports import (
+    EXECUTABLE_NODE_KINDS,
+    validate_and_normalize_graph,
+)
 from boombuble.orchestrator.node_execution import NodeExecutionRequest, NodeExecutionResult
 from boombuble.orchestrator.run_snapshot import build_run_snapshot
 from boombuble.outbox import record_canvas_dispatch
+from boombuble.provider_config import refresh_provider_overrides
 from boombuble.schemas.enums import TaskStatus
 
 CANVAS_TERMINAL = {
@@ -43,6 +47,240 @@ NON_EXECUTABLE_CANVAS_KINDS = {"image_asset", "video_asset"}
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _has_usable_output(node: dict[str, Any]) -> bool:
+    if str(node.get("status") or "") != TaskStatus.SUCCESS.value:
+        return False
+    return bool(
+        node.get("outputUri")
+        or node.get("remoteUrl")
+        or node.get("artifactIds")
+        or node.get("variants")
+        or (str(node.get("kind") or "") == "text" and (node.get("content") or node.get("prompt")))
+    )
+
+
+def resolve_execution_scope(
+    graph: dict[str, Any],
+    scope: str,
+    node_ids: list[str],
+    *,
+    root_node_ids: list[str] | None = None,
+) -> list[str]:
+    """Validate and order the authoritative server-side execution scope."""
+
+    if scope not in {"selected", "all", "downstream"}:
+        raise ValueError("invalid canvas execution scope")
+    nodes, edges = validate_and_normalize_graph(
+        list(graph.get("nodes") or []), list(graph.get("edges") or [])
+    )
+    by_id = {str(node.get("id") or ""): node for node in nodes}
+    requested = list(dict.fromkeys(str(node_id) for node_id in node_ids if str(node_id)))
+    roots = list(
+        dict.fromkeys(
+            str(node_id)
+            for node_id in (root_node_ids if root_node_ids is not None else requested)
+            if str(node_id)
+        )
+    )
+    missing = [node_id for node_id in [*requested, *roots] if node_id not in by_id]
+    if missing:
+        raise ValueError(f"canvas nodes not found: {', '.join(missing)}")
+    explicitly_locked = [node_id for node_id in requested if by_id[node_id].get("locked")]
+    if explicitly_locked:
+        raise ValueError("节点已锁定，请先解锁再运行：" + ", ".join(explicitly_locked))
+
+    if scope == "all":
+        included = set(by_id)
+    else:
+        included = set(roots if scope == "downstream" else requested)
+        if scope == "downstream":
+            if not included:
+                raise ValueError("downstream canvas execution requires a root node")
+            changed = True
+            while changed:
+                changed = False
+                for edge in edges:
+                    source = str(edge.get("from") or "")
+                    target = str(edge.get("to") or "")
+                    if source in included and target not in included:
+                        included.add(target)
+                        changed = True
+
+    for node_id in included:
+        node = by_id[node_id]
+        if node.get("locked") and not _has_usable_output(node):
+            raise ValueError(f"锁定节点「{node.get('title') or node_id}」尚无可用结果")
+
+    runnable = {
+        node_id
+        for node_id in included
+        if str(by_id[node_id].get("kind") or "") in EXECUTABLE_NODE_KINDS
+        and not by_id[node_id].get("locked")
+    }
+    for edge in edges:
+        target = str(edge.get("to") or "")
+        source = str(edge.get("from") or "")
+        if target not in runnable or source in runnable:
+            continue
+        parent = by_id[source]
+        if not _has_usable_output(parent):
+            raise ValueError(f"外部依赖「{parent.get('title') or source}」尚无可用结果")
+
+    indegree = {node_id: 0 for node_id in runnable}
+    children: dict[str, list[str]] = {node_id: [] for node_id in runnable}
+    for edge in edges:
+        source = str(edge.get("from") or "")
+        target = str(edge.get("to") or "")
+        if source in runnable and target in runnable:
+            indegree[target] += 1
+            children[source].append(target)
+    position = {str(node.get("id") or ""): index for index, node in enumerate(nodes)}
+    ready = sorted(
+        (node_id for node_id, count in indegree.items() if count == 0),
+        key=position.__getitem__,
+    )
+    ordered: list[str] = []
+    while ready:
+        node_id = ready.pop(0)
+        ordered.append(node_id)
+        for child in children[node_id]:
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                ready.append(child)
+                ready.sort(key=position.__getitem__)
+    if len(ordered) != len(runnable):
+        raise ValueError("画布存在循环依赖，无法批量运行")
+
+    # The current Dashboard sends its resolved runnable set.  Requiring the
+    # same set prevents a forged `all`/`downstream` label from silently
+    # expanding paid work while the server remains the ordering authority.
+    if set(requested) != set(ordered):
+        raise ValueError("canvas execution scope does not match the current graph")
+    return ordered
+
+
+def _dependency_spec(graph: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
+    node_id = str(node.get("id") or "")
+    kind = str(node.get("kind") or "")
+    has_explicit_text = bool(str(node.get("content") or node.get("prompt") or ""))
+    return {
+        "dependencies_resolved": False,
+        "incoming": [
+            {
+                "node_id": str(edge.get("from") or ""),
+                "port": str(edge.get("toPort") or edge.get("to_port") or "input"),
+            }
+            for edge in graph.get("edges") or []
+            if str(edge.get("to") or "") == node_id
+        ],
+        "prompt_from_upstream": (not str(node.get("prompt") or "") and kind != "text"),
+        "content_from_upstream": kind == "subtitle" and not has_explicit_text,
+        "explicit_prompt": str(node.get("prompt") or ""),
+        "video_mode": node.get("videoMode"),
+    }
+
+
+def _refresh_request_dependencies(
+    request: NodeExecutionRequest,
+    graph: dict[str, Any],
+    orchestration: dict[str, Any],
+) -> NodeExecutionRequest:
+    """Refresh only upstream-derived fields while preserving approved config."""
+
+    by_id = {
+        str(node.get("id") or ""): node
+        for node in graph.get("nodes") or []
+        if isinstance(node, dict)
+    }
+    parent_uris: list[str] = []
+    parent_artifact_ids: list[str] = []
+    parent_texts: list[str] = []
+    input_media: list[dict[str, Any]] = []
+    character_parent_count = 0
+    for dependency in orchestration.get("incoming") or []:
+        if not isinstance(dependency, dict):
+            continue
+        parent_id = str(dependency.get("node_id") or "")
+        parent = by_id.get(parent_id)
+        if parent is None:
+            raise ValueError(f"canvas dependency not found: {parent_id}")
+        selected = next(
+            (
+                variant
+                for variant in parent.get("variants") or []
+                if str(variant.get("id") or "") == str(parent.get("selectedVariantId") or "")
+            ),
+            None,
+        )
+        uri = str(
+            (selected or {}).get("outputUri")
+            or (selected or {}).get("remoteUrl")
+            or parent.get("outputUri")
+            or parent.get("remoteUrl")
+            or ""
+        )
+        if uri and uri not in parent_uris:
+            parent_uris.append(uri)
+            input_media.append(
+                {
+                    "uri": uri,
+                    "port": str(dependency.get("port") or "input"),
+                    "kind": str(parent.get("kind") or ""),
+                    "node_id": parent_id,
+                }
+            )
+        artifact_id = (selected or {}).get("artifactId")
+        if artifact_id:
+            parent_artifact_ids.append(str(artifact_id))
+        else:
+            parent_artifact_ids.extend(
+                str(item) for item in parent.get("artifactIds") or [] if item
+            )
+        if parent.get("content"):
+            parent_texts.append(str(parent["content"]))
+        if parent.get("kind") == "gen_image" and (
+            parent.get("referenceRole") == "character"
+            or looks_like_character_reference(parent.get("title"), parent.get("prompt"))
+        ):
+            character_parent_count += 1
+    for uri in request.reference_uris:
+        if uri and uri not in parent_uris:
+            parent_uris.append(uri)
+    prompt = str(orchestration.get("explicit_prompt") or request.prompt or "")
+    if orchestration.get("prompt_from_upstream") and parent_texts:
+        prompt = parent_texts[0]
+    content = request.content
+    if orchestration.get("content_from_upstream"):
+        content = parent_texts[0] if parent_texts else ""
+    video_mode = orchestration.get("video_mode")
+    if (
+        request.kind == "gen_video"
+        and character_parent_count >= 2
+        and video_mode in {None, "", "first_frame"}
+    ):
+        video_mode = "reference"
+    clip_order = [str(item) for item in request.operation_config.get("clip_order") or []]
+    if clip_order:
+        position = {node_id: index for index, node_id in enumerate(clip_order)}
+        input_media.sort(
+            key=lambda item: (
+                0 if item.get("port") == "video" else 1,
+                position.get(str(item.get("node_id") or ""), len(position)),
+            )
+        )
+    return request.model_copy(
+        update={
+            "prompt": prompt,
+            "content": content,
+            "parent_uris": parent_uris,
+            "parent_artifact_ids": sorted(set(parent_artifact_ids)),
+            "input_media": input_media,
+            "required_reference_count": character_parent_count,
+            "video_mode": video_mode,
+        }
+    )
 
 
 def canvas_task_out(task: JobTask) -> dict[str, Any]:
@@ -150,17 +388,6 @@ class CanvasTaskService:
         if not stored_patch or str(stored_patch.get("id") or "") != str(task.node_id or ""):
             raise ValueError("canvas task result is unavailable")
         canvas = CanvasService(self.session)
-        graph = await canvas.get_graph(job_id)
-        current = next(
-            (
-                node
-                for node in graph.get("nodes") or []
-                if str(node.get("id") or "") == str(task.node_id or "")
-            ),
-            None,
-        )
-        if current is None:
-            raise LookupError("canvas node not found")
         runtime_fields = {
             "status",
             "message",
@@ -178,13 +405,6 @@ class CanvasTaskService:
             "configVersion",
         }
         patch = {key: value for key, value in stored_patch.items() if key in runtime_fields}
-        history_by_id: dict[str, dict[str, Any]] = {}
-        for record in [
-            *list(current.get("runHistory") or []),
-            *list(stored_patch.get("runHistory") or []),
-        ]:
-            if isinstance(record, dict) and record.get("id"):
-                history_by_id.setdefault(str(record["id"]), record)
         patch.update(
             {
                 "id": str(task.node_id),
@@ -193,10 +413,13 @@ class CanvasTaskService:
                 "cacheHit": False,
                 "restoredFromTaskId": str(task.id),
                 "message": "已恢复历史结果",
-                "runHistory": list(history_by_id.values()),
+                "runHistory": list(stored_patch.get("runHistory") or []),
             }
         )
-        await canvas.upsert_node(job_id, patch, reason="history_restore")
+        restored = await canvas.restore_task_result(job_id, str(task.node_id or ""), patch)
+        if restored["status"] != "applied":
+            raise LookupError("canvas node not found")
+        patch = dict(restored.get("patch") or patch)
         await self.session.commit()
         return patch
 
@@ -226,6 +449,16 @@ class CanvasTaskService:
             if key not in {"force", "snapshot", "input_fingerprint"}
         }
         request = NodeExecutionRequest.model_validate(request_data)
+        original_snapshot = (
+            dict((original.input_json or {}).get("snapshot") or {})
+            if isinstance(original.input_json, dict)
+            else {}
+        )
+        original_provider_snapshot = (
+            dict(original_snapshot.get("provider") or {})
+            if isinstance(original_snapshot.get("provider"), dict)
+            else None
+        )
         job = await self._locked_job(job_id)
         _batch, tasks = await self.enqueue_requests(
             job,
@@ -236,6 +469,7 @@ class CanvasTaskService:
             created_by_user_id=created_by_user_id,
             source=original.source,
             retry_of_task_id=original.id,
+            provider_snapshots=[original_provider_snapshot],
         )
         return tasks[0]
 
@@ -396,8 +630,7 @@ class CanvasTaskService:
             ),
             provider=(
                 node.get("provider")
-                if kind
-                in {"tts", "remove_background", "outpaint", "upscale", "inpaint"}
+                if kind in {"tts", "remove_background", "outpaint", "upscale", "inpaint"}
                 else node.get("modelProvider")
             ),
             voice=node.get("voice"),
@@ -422,6 +655,7 @@ class CanvasTaskService:
         client_request_id: str,
         created_by_user_id: uuid.UUID | None,
         source: str = "manual",
+        root_node_ids: list[str] | None = None,
     ) -> tuple[uuid.UUID, list[JobTask]]:
         job = await self._locked_job(job_id)
         existing = list(
@@ -441,23 +675,17 @@ class CanvasTaskService:
             return existing[0].batch_id, existing
         graph = await CanvasService(self.session).get_graph(job_id)
         by_id = {str(node.get("id") or ""): node for node in graph.get("nodes") or []}
-        missing = [node_id for node_id in node_ids if node_id not in by_id]
-        if missing:
-            raise ValueError(f"canvas nodes not found: {', '.join(missing)}")
-        source_nodes = [
-            node_id
-            for node_id in node_ids
-            if str(by_id[node_id].get("kind") or "") in NON_EXECUTABLE_CANVAS_KINDS
-        ]
-        if source_nodes:
-            raise ValueError(
-                "素材节点仅作为输入或输出，不能直接运行："
-                + ", ".join(source_nodes)
-            )
+        ordered_node_ids = resolve_execution_scope(
+            graph,
+            scope,
+            node_ids,
+            root_node_ids=root_node_ids,
+        )
         requests = [
             self.request_from_node(job=job, graph=graph, node=by_id[node_id])
-            for node_id in node_ids
+            for node_id in ordered_node_ids
         ]
+        dependency_specs = [_dependency_spec(graph, by_id[node_id]) for node_id in ordered_node_ids]
         return await self.enqueue_requests(
             job,
             requests,
@@ -466,6 +694,8 @@ class CanvasTaskService:
             client_request_id=client_request_id,
             created_by_user_id=created_by_user_id,
             source=source,
+            dependency_specs=dependency_specs,
+            execution_graph=graph,
         )
 
     async def enqueue_explicit(
@@ -489,6 +719,15 @@ class CanvasTaskService:
         )
         if existing is not None:
             return existing
+        graph = await CanvasService(self.session).get_graph(job_id)
+        resolved = resolve_execution_scope(graph, "selected", [request.node_id])
+        node = next(
+            item
+            for item in graph.get("nodes") or []
+            if str(item.get("id") or "") == request.node_id
+        )
+        if resolved != [request.node_id] or str(node.get("kind") or "") != request.kind:
+            raise ValueError("canvas execution request does not match the current node")
         _batch, tasks = await self.enqueue_requests(
             job,
             [request],
@@ -498,6 +737,7 @@ class CanvasTaskService:
             created_by_user_id=created_by_user_id,
             source=source,
             agent_run_id=agent_run_id,
+            execution_graph=graph,
         )
         return tasks[0]
 
@@ -513,51 +753,52 @@ class CanvasTaskService:
         source: str,
         retry_of_task_id: uuid.UUID | None = None,
         agent_run_id: uuid.UUID | None = None,
+        dependency_specs: list[dict[str, Any]] | None = None,
+        provider_snapshots: list[dict[str, Any] | None] | None = None,
+        execution_graph: dict[str, Any] | None = None,
     ) -> tuple[uuid.UUID, list[JobTask]]:
+        if isinstance(self.session, AsyncSession):
+            # Snapshot construction must see the database-managed Provider
+            # state in every API/Agent process, not whichever cache happened
+            # to be populated earlier in this worker.
+            await refresh_provider_overrides(self.session)
+            execution_graph = await CanvasService(self.session).ensure_node_execution_ids(job.id)
         batch_id = uuid.uuid4()
         tasks: list[JobTask] = []
         now = _utcnow()
-        reusable_by_fingerprint: dict[str, JobTask] = {}
-        if not force:
-            candidates = list(
-                (
-                    await self.session.scalars(
-                        select(JobTask)
-                        .where(
-                            JobTask.job_id == job.id,
-                            JobTask.source.in_(["manual", "agent"]),
-                            JobTask.status.in_(
-                                [
-                                    TaskStatus.PENDING.value,
-                                    TaskStatus.RUNNING.value,
-                                    TaskStatus.SUCCESS.value,
-                                    TaskStatus.CACHED.value,
-                                ]
-                            ),
-                        )
-                        .order_by(JobTask.queued_at.desc())
-                    )
-                ).all()
-            )
-            for candidate in candidates:
-                fingerprint = str((candidate.input_json or {}).get("input_fingerprint") or "")
-                if fingerprint and candidate.node_id:
-                    reusable_by_fingerprint.setdefault(
-                        f"{candidate.node_id}:{fingerprint}", candidate
-                    )
         for sequence, request in enumerate(requests):
             task_id = uuid.uuid4()
             input_json = request.model_dump(mode="json")
             input_json["force"] = force
-            snapshot = build_run_snapshot(request, force=force)
+            snapshot = build_run_snapshot(
+                request,
+                force=force,
+                provider_snapshot=(
+                    provider_snapshots[sequence]
+                    if provider_snapshots and sequence < len(provider_snapshots)
+                    else None
+                ),
+            )
             input_json["snapshot"] = snapshot
             input_json["input_fingerprint"] = snapshot["input_fingerprint"]
-            reusable = reusable_by_fingerprint.get(
-                f"{request.node_id}:{snapshot['input_fingerprint']}"
+            orchestration = dict(
+                dependency_specs[sequence]
+                if dependency_specs and sequence < len(dependency_specs)
+                else {}
             )
-            if reusable is not None:
-                tasks.append(reusable)
-                continue
+            if execution_graph is not None:
+                binding = node_configuration_binding(
+                    list(execution_graph.get("nodes") or []),
+                    list(execution_graph.get("edges") or []),
+                    request.node_id,
+                )
+                if binding is None:
+                    raise ValueError(f"canvas node not found: {request.node_id}")
+                orchestration["node_binding"] = binding
+            # Upstream output URIs are resolved immediately before first
+            # claim. Target configuration remains pinned by node_binding.
+            orchestration["dependencies_resolved"] = False
+            input_json["orchestration"] = orchestration
             task = JobTask(
                 id=task_id,
                 job_id=job.id,
@@ -594,6 +835,177 @@ class CanvasTaskService:
             await self.session.refresh(task)
         return batch_id, tasks
 
+    async def _reusable_task(
+        self,
+        task: JobTask,
+        fingerprint: str,
+        statuses: set[str],
+    ) -> JobTask | None:
+        if not fingerprint:
+            return None
+        conditions = [
+            JobTask.job_id == task.job_id,
+            JobTask.node_id == task.node_id,
+            JobTask.id != task.id,
+            JobTask.source.in_(["manual", "agent"]),
+            JobTask.status.in_(sorted(statuses)),
+            JobTask.input_json["input_fingerprint"].astext == fingerprint,
+            (
+                JobTask.batch_id != task.batch_id
+                if task.batch_id is not None
+                else JobTask.batch_id.is_not(None)
+            ),
+        ]
+        if statuses & {TaskStatus.PENDING.value, TaskStatus.RUNNING.value}:
+            # Waiting on a newer peer can form a cross-batch cycle where both
+            # tasks remain pending forever. Terminal results are safe to reuse
+            # regardless of queue order; active reuse must point strictly back.
+            conditions.append(
+                or_(
+                    JobTask.queued_at < task.queued_at,
+                    and_(
+                        JobTask.queued_at == task.queued_at,
+                        JobTask.id < task.id,
+                    ),
+                )
+            )
+        return await self.session.scalar(
+            select(JobTask).where(*conditions).order_by(JobTask.queued_at.desc())
+        )
+
+    async def _finish_pending_without_run(
+        self,
+        task: JobTask,
+        reason: str,
+        *,
+        error_code: str,
+    ) -> None:
+        task.status = TaskStatus.SKIPPED.value
+        task.stage = "skipped"
+        task.progress = 0
+        task.error_message = reason[:2000]
+        task.output_json = {
+            **dict(task.output_json or {}),
+            "error_code": error_code,
+            "user_message": reason,
+            "retryable": False,
+            "provider_invoked": False,
+            "cost_cny": 0.0,
+        }
+        task.ended_at = _utcnow()
+        await self._skip_downstream(task, reason)
+        resume_task_id = task.id if task.source == "agent" else None
+        await self.session.commit()
+        if resume_task_id is not None:
+            await schedule_agent_resumes_for_task(self.session, resume_task_id)
+            await self.session.commit()
+
+    @staticmethod
+    def _history_payload(
+        task: JobTask,
+        snapshot: dict[str, Any],
+        patch: dict[str, Any],
+        *,
+        status: str,
+        message: str,
+        cost_cny: float | None,
+    ) -> dict[str, Any]:
+        provider = dict(snapshot.get("provider") or {})
+        return {
+            "status": status,
+            "input_fingerprint": str(snapshot.get("input_fingerprint") or ""),
+            "provider": provider.get("name"),
+            "model": provider.get("model"),
+            "config_version": int(provider.get("config_version") or 0),
+            "message": message,
+            "variants": patch.get("variants"),
+            "selected_variant_id": patch.get("selectedVariantId"),
+            "artifact_ids": list(patch.get("artifactIds") or []),
+            "output_uri": patch.get("outputUri"),
+            "remote_url": patch.get("remoteUrl"),
+            "preview_kind": patch.get("previewKind"),
+            "content": patch.get("content"),
+            "task_id": str(task.id),
+            "duration_ms": (
+                max(0, int((_utcnow() - task.started_at).total_seconds() * 1000))
+                if task.started_at
+                else None
+            ),
+            "cost_cny": cost_cny,
+            "snapshot": snapshot,
+        }
+
+    async def _finish_from_cache(
+        self,
+        task: JobTask,
+        source_task: JobTask,
+        snapshot: dict[str, Any],
+    ) -> None:
+        source_output = dict(source_task.output_json or {})
+        source_patch = dict(source_output.get("node_patch") or {})
+        patch = {
+            **source_patch,
+            "id": str(task.node_id or ""),
+            "kind": str(task.kind or source_patch.get("kind") or "text"),
+            "status": TaskStatus.SUCCESS.value,
+            "message": "已使用缓存结果",
+            "inputFingerprint": snapshot.get("input_fingerprint"),
+            "cacheHit": True,
+            "cacheSourceTaskId": str(source_task.id),
+        }
+        provider = dict(snapshot.get("provider") or {})
+        patch.update(
+            {
+                "provider": provider.get("name"),
+                "model": provider.get("model"),
+                "configVersion": int(provider.get("config_version") or 0),
+            }
+        )
+        task.status = TaskStatus.CACHED.value
+        task.progress = 100
+        task.stage = "cached"
+        task.error_message = None
+        task.ended_at = _utcnow()
+        writeback = await CanvasService(self.session).apply_task_result(
+            task.job_id,
+            str(task.node_id or ""),
+            task.id,
+            patch,
+            history=self._history_payload(
+                task,
+                snapshot,
+                patch,
+                status=TaskStatus.CACHED.value,
+                message="已使用缓存结果",
+                cost_cny=0.0,
+            ),
+        )
+        applied_patch = dict(writeback.get("patch") or patch)
+        task.output_json = {
+            **source_output,
+            "cost_cny": 0.0,
+            "cache_source_task_id": str(source_task.id),
+            "node_patch": applied_patch,
+            "canvas_writeback": {"status": writeback["status"]},
+        }
+        if writeback["status"] == "applied" and task.batch_id is not None:
+            next_task = await self.session.scalar(
+                select(JobTask).where(
+                    JobTask.batch_id == task.batch_id,
+                    JobTask.batch_sequence == int(task.batch_sequence or 0) + 1,
+                    JobTask.status == TaskStatus.PENDING.value,
+                )
+            )
+            if next_task is not None:
+                await record_canvas_dispatch(self.session, next_task.id, redelivery=True)
+        elif writeback["status"] != "applied":
+            await self._skip_downstream(task, "cached result target is no longer current")
+        resume_task_id = task.id if task.source == "agent" else None
+        await self.session.commit()
+        if resume_task_id is not None:
+            await schedule_agent_resumes_for_task(self.session, resume_task_id)
+            await self.session.commit()
+
     async def claim(self, task_id: uuid.UUID, worker_id: str | None = None) -> JobTask | None:
         task = await self.session.scalar(
             select(JobTask).where(JobTask.id == task_id).with_for_update()
@@ -609,29 +1021,161 @@ class CanvasTaskService:
                     JobTask.batch_sequence == task.batch_sequence - 1,
                 )
             )
-            if prior is None or prior.status not in CANVAS_SUCCESS:
+            if prior is None:
+                await self._finish_pending_without_run(
+                    task,
+                    "batch predecessor is missing",
+                    error_code="batch_predecessor_missing",
+                )
+                return None
+            if prior.status not in CANVAS_SUCCESS:
+                if prior.status in CANVAS_TERMINAL:
+                    await self._finish_pending_without_run(
+                        task,
+                        "batch predecessor did not complete successfully",
+                        error_code="batch_predecessor_failed",
+                    )
+                else:
+                    task.stage = "waiting_batch"
                 return None
         job = await self.session.get(VideoJob, task.job_id)
-        if task.batch_id and task.batch_sequence:
-            graph = await CanvasService(self.session).get_graph(task.job_id)
-            node = next(
-                (
-                    item
-                    for item in graph.get("nodes") or []
-                    if str(item.get("id") or "") == task.node_id
-                ),
-                None,
+        if job is None:
+            await self._finish_pending_without_run(
+                task, "canvas job no longer exists", error_code="canvas_job_missing"
             )
-            if node is None:
-                return None
-            force = bool((task.input_json or {}).get("force"))
-            task.input_json = {
-                **self.request_from_node(job=job, graph=graph, node=node).model_dump(mode="json"),
-                "force": force,
-            }
+            return None
         await self.session.execute(
             select(Project.id).where(Project.id == job.project_id).with_for_update()
         )
+        input_json = dict(task.input_json or {})
+        force = bool(input_json.get("force"))
+        orchestration = dict(input_json.get("orchestration") or {})
+        snapshot = (
+            dict(input_json.get("snapshot") or {})
+            if isinstance(input_json.get("snapshot"), dict)
+            else {}
+        )
+        request = NodeExecutionRequest.model_validate(input_json)
+        expected_binding = str(orchestration.get("node_binding") or "")
+        should_refresh_dependencies = (
+            "dependencies_resolved" in orchestration
+            and not orchestration.get("dependencies_resolved")
+        ) or bool(
+            task.batch_id and task.batch_sequence and not orchestration.get("dependencies_resolved")
+        )
+        graph: dict[str, Any] | None = None
+        if expected_binding or should_refresh_dependencies:
+            graph = await CanvasService(self.session).get_graph(task.job_id)
+        if expected_binding and graph is not None:
+            if (
+                node_configuration_binding(
+                    list(graph.get("nodes") or []),
+                    list(graph.get("edges") or []),
+                    str(task.node_id or ""),
+                )
+                != expected_binding
+            ):
+                await self._finish_pending_without_run(
+                    task,
+                    "canvas task target changed after enqueue",
+                    error_code="canvas_node_stale",
+                )
+                return None
+        if should_refresh_dependencies and graph is not None:
+            if not any(
+                str(item.get("id") or "") == str(task.node_id or "")
+                for item in graph.get("nodes") or []
+            ):
+                await self._finish_pending_without_run(
+                    task,
+                    "canvas node was removed before execution",
+                    error_code="canvas_node_missing",
+                )
+                return None
+            try:
+                if orchestration:
+                    request = _refresh_request_dependencies(request, graph, orchestration)
+                else:
+                    # Compatibility for tasks queued before dependency metadata
+                    # existed. New tasks never re-read target configuration.
+                    node = next(
+                        item
+                        for item in graph.get("nodes") or []
+                        if str(item.get("id") or "") == str(task.node_id or "")
+                    )
+                    request = self.request_from_node(job=job, graph=graph, node=node)
+            except ValueError as exc:
+                await self._finish_pending_without_run(
+                    task,
+                    str(exc),
+                    error_code="canvas_dependency_missing",
+                )
+                return None
+            orchestration["dependencies_resolved"] = True
+            snapshot = build_run_snapshot(
+                request,
+                force=force,
+                provider_snapshot=(dict(snapshot.get("provider") or {}) if snapshot else None),
+            )
+            input_json = {
+                **request.model_dump(mode="json"),
+                "force": force,
+                "snapshot": snapshot,
+                "input_fingerprint": snapshot["input_fingerprint"],
+                "orchestration": orchestration,
+            }
+            task.input_json = input_json
+
+        fingerprint = str(input_json.get("input_fingerprint") or "")
+        if not force and fingerprint:
+            reusable = await self._reusable_task(
+                task,
+                fingerprint,
+                {TaskStatus.SUCCESS.value, TaskStatus.CACHED.value},
+            )
+            if reusable is not None and isinstance(
+                (reusable.output_json or {}).get("node_patch"), dict
+            ):
+                fence = await CanvasService(self.session).mark_task_running(
+                    task.job_id,
+                    str(task.node_id or ""),
+                    task.id,
+                    require_existing=bool(orchestration.get("run_fenced")),
+                )
+                if fence == "busy":
+                    task.stage = "waiting_node"
+                    return None
+                if fence != "applied":
+                    await self._finish_pending_without_run(
+                        task,
+                        "节点已锁定，请先解锁再运行"
+                        if fence == "locked"
+                        else "canvas task target changed before cached result writeback"
+                        if fence == "stale"
+                        else "canvas node was removed before cached result writeback",
+                        error_code=(
+                            "canvas_node_locked"
+                            if fence == "locked"
+                            else "canvas_node_stale"
+                            if fence == "stale"
+                            else "canvas_node_missing"
+                        ),
+                    )
+                    return None
+                orchestration["run_fenced"] = True
+                input_json["orchestration"] = orchestration
+                task.input_json = input_json
+                await self._finish_from_cache(task, reusable, snapshot)
+                return None
+            active_reuse = await self._reusable_task(
+                task,
+                fingerprint,
+                {TaskStatus.PENDING.value, TaskStatus.RUNNING.value},
+            )
+            if active_reuse is not None:
+                task.stage = "waiting_reuse"
+                return None
+
         running = int(
             await self.session.scalar(
                 select(func.count(JobTask.id))
@@ -645,7 +1189,37 @@ class CanvasTaskService:
             or 0
         )
         if running >= get_settings().canvas_project_concurrency:
+            task.stage = "waiting_capacity"
             return None
+        fence = await CanvasService(self.session).mark_task_running(
+            task.job_id,
+            str(task.node_id or ""),
+            task.id,
+            require_existing=bool(orchestration.get("run_fenced")),
+        )
+        if fence == "busy":
+            task.stage = "waiting_node"
+            return None
+        if fence != "applied":
+            await self._finish_pending_without_run(
+                task,
+                "节点已锁定，请先解锁再运行"
+                if fence == "locked"
+                else "canvas task target changed before retry"
+                if fence == "stale"
+                else "canvas node was removed before execution",
+                error_code=(
+                    "canvas_node_locked"
+                    if fence == "locked"
+                    else "canvas_node_stale"
+                    if fence == "stale"
+                    else "canvas_node_missing"
+                ),
+            )
+            return None
+        orchestration["run_fenced"] = True
+        input_json["orchestration"] = orchestration
+        task.input_json = input_json
         attempt_no = (
             int(
                 await self.session.scalar(
@@ -722,6 +1296,18 @@ class CanvasTaskService:
             )
         )
 
+    async def _release_task_fence(self, task: JobTask) -> bool:
+        orchestration = (
+            dict((task.input_json or {}).get("orchestration") or {})
+            if isinstance(task.input_json, dict)
+            else {}
+        )
+        if not orchestration.get("run_fenced"):
+            return False
+        return await CanvasService(self.session).release_task_fence(
+            task.job_id, str(task.node_id or ""), task.id
+        )
+
     async def cancel(self, job_id: uuid.UUID, task_id: uuid.UUID) -> JobTask:
         task = await self.get(job_id, task_id, lock=True)
         if task.status in CANVAS_TERMINAL:
@@ -733,6 +1319,12 @@ class CanvasTaskService:
         task.stage = "cancelled"
         task.ended_at = now
         task.lease_token = None
+        if task.started_at is None:
+            task.output_json = {
+                **dict(task.output_json or {}),
+                "provider_invoked": False,
+                "cost_cny": 0.0,
+            }
         attempt = await self.session.scalar(
             select(JobTaskAttempt)
             .where(JobTaskAttempt.task_id == task.id, JobTaskAttempt.status == "running")
@@ -742,6 +1334,7 @@ class CanvasTaskService:
             attempt.status = "cancelled"
             attempt.finished_at = now
             attempt.lease_expires_at = None
+        await self._release_task_fence(task)
         await self._skip_downstream(task, "blocked by cancelled batch task")
         resume_task_id = task.id if task.source == "agent" else None
         await record_canvas_dispatch(self.session, task.id, control="cancel")
@@ -776,6 +1369,11 @@ class CanvasTaskService:
         if original.status not in {TaskStatus.FAILED.value, TaskStatus.CANCELLED.value}:
             raise ValueError("canvas task is not retryable")
         new_id = uuid.uuid4()
+        retry_input = dict(original.input_json or {})
+        retry_orchestration = dict(retry_input.get("orchestration") or {})
+        retry_orchestration.pop("run_fenced", None)
+        retry_orchestration["dependencies_resolved"] = False
+        retry_input["orchestration"] = retry_orchestration
         task = JobTask(
             id=new_id,
             job_id=job_id,
@@ -792,7 +1390,7 @@ class CanvasTaskService:
             retry_of_task_id=original.id,
             status=TaskStatus.PENDING.value,
             version=1,
-            input_json=dict(original.input_json or {}),
+            input_json=retry_input,
             progress=0,
             stage="queued",
             queued_at=_utcnow(),
@@ -847,41 +1445,7 @@ class CanvasTaskService:
                     "cacheHit": False,
                 }
             )
-            current_graph = await CanvasService(self.session).get_graph(task.job_id)
-            current_node = next(
-                (
-                    node
-                    for node in current_graph.get("nodes") or []
-                    if str(node.get("id") or "") == str(task.node_id or "")
-                ),
-                {},
-            )
-            patch["runHistory"] = append_run_history(
-                current_node.get("runHistory"),
-                status=TaskStatus.SUCCESS.value,
-                input_fingerprint=str(snapshot.get("input_fingerprint") or ""),
-                provider=provider_snapshot.get("name"),
-                model=provider_snapshot.get("model"),
-                config_version=int(provider_snapshot.get("config_version") or 0),
-                message=str(result.output.get("message") or ""),
-                variants=patch.get("variants"),
-                selected_variant_id=patch.get("selectedVariantId"),
-                artifact_ids=artifact_ids,
-                output_uri=patch.get("outputUri"),
-                remote_url=patch.get("remoteUrl"),
-                preview_kind=patch.get("previewKind"),
-                content=patch.get("content"),
-                task_id=str(task.id),
-                duration_ms=(
-                    max(0, int((_utcnow() - task.started_at).total_seconds() * 1000))
-                    if task.started_at
-                    else None
-                ),
-                cost_cny=result.output.get("cost_cny"),
-                snapshot=snapshot,
-            )
         task.status = TaskStatus.SUCCESS.value
-        task.output_json = {**result.output, "artifact_ids": artifact_ids, "node_patch": patch}
         task.progress = 100
         task.stage = "completed"
         task.ended_at = _utcnow()
@@ -896,7 +1460,35 @@ class CanvasTaskService:
             attempt.status = "success"
             attempt.finished_at = _utcnow()
             attempt.lease_expires_at = None
-        if task.batch_id is not None:
+        writeback = await CanvasService(self.session).apply_task_result(
+            task.job_id,
+            str(task.node_id or ""),
+            task.id,
+            patch,
+            # Fail closed for pre-migration running tasks as well. A durable
+            # task may write only when the project-scoped fence still exists.
+            require_fence=True,
+            history=(
+                self._history_payload(
+                    task,
+                    snapshot,
+                    patch,
+                    status=TaskStatus.SUCCESS.value,
+                    message=str(result.output.get("message") or ""),
+                    cost_cny=result.output.get("cost_cny"),
+                )
+                if isinstance(snapshot, dict)
+                else None
+            ),
+        )
+        applied_patch = dict(writeback.get("patch") or patch)
+        task.output_json = {
+            **result.output,
+            "artifact_ids": artifact_ids,
+            "node_patch": applied_patch,
+            "canvas_writeback": {"status": writeback["status"]},
+        }
+        if writeback["status"] == "applied" and task.batch_id is not None:
             next_task = await self.session.scalar(
                 select(JobTask).where(
                     JobTask.batch_id == task.batch_id,
@@ -906,17 +1498,11 @@ class CanvasTaskService:
             )
             if next_task is not None:
                 await record_canvas_dispatch(self.session, next_task.id, redelivery=True)
+        elif writeback["status"] != "applied":
+            await self._skip_downstream(task, "task result target is no longer current")
         resume_task_id = task.id if task.source == "agent" else None
-        # CanvasService commits the task, artifacts and immutable graph revision
-        # together in this same session. A cancelled/stale lease returned above
-        # never reaches this mutation boundary.
-        await CanvasService(self.session).upsert_node(
-            task.job_id,
-            patch,
-            reason="generation_result",
-        )
-        # An identical graph patch is deliberately deduplicated by CanvasService
-        # and may not commit. Task/attempt/artifact/outbox state still must.
+        # Task, artifacts and the conditional immutable graph revision commit
+        # together. Missing/replaced nodes retain history without being recreated.
         await self.session.commit()
         if resume_task_id is not None:
             await schedule_agent_resumes_for_task(self.session, resume_task_id)
@@ -1001,6 +1587,7 @@ class CanvasTaskService:
             attempt.error_message = error[:2000]
             attempt.finished_at = now
             attempt.lease_expires_at = None
+        await self._release_task_fence(task)
         await self._skip_downstream(task, "blocked by failed batch task")
         resume_task_id = task.id if task.source == "agent" else None
         await self.session.commit()
@@ -1032,6 +1619,7 @@ class CanvasTaskService:
             task.error_message = "worker_lost"
             task.output_json = {**dict(task.output_json or {}), "error_code": "worker_lost"}
             task.ended_at = _utcnow()
+            await self._release_task_fence(task)
             await self._skip_downstream(task, "blocked by worker_lost batch task")
             resume_task_id = task.id if task.source == "agent" else None
             await self.session.commit()

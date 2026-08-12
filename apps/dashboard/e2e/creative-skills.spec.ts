@@ -13,7 +13,7 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
   await expect(
     page.getByRole("heading", { name: "Skill", exact: true }),
   ).toBeVisible()
-  await page.getByRole("button", { name: "新建" }).click()
+  await page.getByRole("button", { name: "新建", exact: true }).click()
   await expect(page.getByText("已创建草稿", { exact: false })).toBeVisible()
 
   const nameInput = page.locator("label", { hasText: "名称" }).getByRole("textbox")

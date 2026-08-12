@@ -272,6 +272,7 @@ class FreeNodeRunResponse(BaseModel):
 
 class CanvasTaskCreateRequest(BaseModel):
     node_ids: list[str] = Field(min_length=1)
+    root_node_ids: list[str] | None = None
     scope: str = Field(default="selected", pattern="^(selected|all|downstream)$")
     force: bool = False
     client_request_id: str = Field(min_length=1, max_length=120)

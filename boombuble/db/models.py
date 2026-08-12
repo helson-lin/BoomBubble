@@ -73,9 +73,7 @@ class ProviderConfig(Base):
 
     __tablename__ = "provider_configs"
     __table_args__ = (
-        UniqueConstraint(
-            "provider", "capability", name="uq_provider_configs_provider_capability"
-        ),
+        UniqueConstraint("provider", "capability", name="uq_provider_configs_provider_capability"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
@@ -322,9 +320,7 @@ class CreativeSkill(Base):
             "status IN ('draft', 'active', 'disabled', 'deleted')",
             name="ck_creative_skills_status",
         ),
-        CheckConstraint(
-            "visibility = 'private'", name="ck_creative_skills_private_visibility"
-        ),
+        CheckConstraint("visibility = 'private'", name="ck_creative_skills_private_visibility"),
         CheckConstraint("current_version >= 0", name="ck_creative_skills_current_version"),
         CheckConstraint("draft_revision >= 1", name="ck_creative_skills_draft_revision"),
         Index(
@@ -353,9 +349,7 @@ class CreativeSkill(Base):
     visibility: Mapped[str] = mapped_column(Text, nullable=False, default="private")
     current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     draft_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    draft_manifest_json: Mapped[dict[str, Any]] = mapped_column(
-        JSONB, nullable=False, default=dict
-    )
+    draft_manifest_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -474,6 +468,34 @@ class JobTask(Base):
     )
 
 
+class CanvasTaskFence(Base):
+    """Project-scoped lease preventing concurrent writes to one canvas node."""
+
+    __tablename__ = "canvas_task_fences"
+    __table_args__ = (UniqueConstraint("task_id", name="uq_canvas_task_fences_task_id"),)
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    node_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("job_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("video_jobs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class JobTaskAttempt(Base):
     """An individual worker attempt, separate from the logical task row."""
 
@@ -493,9 +515,7 @@ class JobTaskAttempt(Base):
     lease_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    heartbeat_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -601,9 +621,7 @@ class ConversationSkillBinding(Base):
             ondelete="CASCADE",
             name="fk_conversation_skill_binding_version",
         ),
-        CheckConstraint(
-            "skill_version >= 1", name="ck_conversation_skill_bindings_version"
-        ),
+        CheckConstraint("skill_version >= 1", name="ck_conversation_skill_bindings_version"),
         Index("ix_conversation_skill_bindings_skill_id", "skill_id"),
     )
 
@@ -721,9 +739,7 @@ class AgentRun(Base):
         UUID(as_uuid=True), nullable=True, index=True
     )
     skill_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    skill_snapshot: Mapped[dict[str, Any]] = mapped_column(
-        JSONB, nullable=False, default=dict
-    )
+    skill_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="running", index=True)
     wait_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     checkpoint_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
@@ -741,15 +757,9 @@ class AgentRun(Base):
     media_cost_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     media_task_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     media_output_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    media_estimated_cost_cny: Mapped[Decimal | None] = mapped_column(
-        Numeric(14, 6), nullable=True
-    )
-    media_settled_cost_cny: Mapped[Decimal | None] = mapped_column(
-        Numeric(14, 6), nullable=True
-    )
-    llm_estimated_cost_cny: Mapped[Decimal | None] = mapped_column(
-        Numeric(14, 6), nullable=True
-    )
+    media_estimated_cost_cny: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), nullable=True)
+    media_settled_cost_cny: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), nullable=True)
+    llm_estimated_cost_cny: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), nullable=True)
     llm_cost_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     unknown_cost_sources: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     rate_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)

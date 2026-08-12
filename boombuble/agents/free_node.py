@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,12 @@ from boombuble.media.product_images import fit_product_to_portrait, parse_size
 from boombuble.media.uri_resolver import public_url
 from boombuble.media.visual_style import apply_style_lock, has_explicit_style_lock
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
-from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
+from boombuble.provider_config import (
+    effective_config,
+    effective_execution_config,
+    ensure_execution_enabled,
+    get_default_provider,
+)
 from boombuble.schemas.enums import ArtifactType
 from boombuble.storage import get_storage
 
@@ -38,6 +44,12 @@ _ASPECT_TO_SIZE: dict[str, str] = {
     "2:3": "1536x2304",
     "3:2": "2304x1536",
 }
+
+
+def _provider_snapshot_json(snapshot: dict[str, Any] | None) -> str | None:
+    if not snapshot:
+        return None
+    return json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _tencent_resolution(size: str) -> str:
@@ -174,9 +186,7 @@ def _ordered_timeline_clips(
     raw_order = operation_config.get("clip_order")
     order = [str(item) for item in raw_order] if isinstance(raw_order, list) else []
     raw_excluded = operation_config.get("excluded_clip_ids")
-    excluded = (
-        {str(item) for item in raw_excluded} if isinstance(raw_excluded, list) else set()
-    )
+    excluded = {str(item) for item in raw_excluded} if isinstance(raw_excluded, list) else set()
     ordered: list[dict[str, Any]] = []
     ordered_ids: set[str] = set()
     for node_id in order:
@@ -197,9 +207,7 @@ def _ordered_timeline_clips(
     for item in ordered:
         node_id = str(item.get("node_id") or "")
         raw_edit = edits.get(node_id)
-        result.append(
-            _apply_timeline_edit(item, raw_edit if isinstance(raw_edit, dict) else None)
-        )
+        result.append(_apply_timeline_edit(item, raw_edit if isinstance(raw_edit, dict) else None))
     return result
 
 
@@ -291,6 +299,7 @@ async def run_gen_image(
     style_lock: str | None = None,
     camera_control: dict[str, Any] | None = None,
     variant_count: int = 1,
+    provider_config_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     effective_style_lock = optional_style_lock(style_lock, product_brief)
@@ -320,7 +329,7 @@ async def run_gen_image(
         else ""
     )
     parents = await _load_parent_image_bytes(parent_uris)
-    client = get_image_client(provider, model)
+    client = get_image_client(provider, model, _provider_snapshot_json(provider_config_snapshot))
     storage = get_storage()
     size = _resolve_image_size(
         image_size=image_size,
@@ -508,6 +517,7 @@ async def run_gen_video(
     required_reference_count: int = 0,
     camera_control: dict[str, Any] | None = None,
     variant_count: int = 1,
+    provider_config_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     effective_style_lock = optional_style_lock(style_lock, product_brief)
@@ -590,7 +600,7 @@ async def run_gen_video(
 
     count = max(1, min(8, int(variant_count or 1)))
     if image_urls:
-        client = get_video_client(provider)
+        client = get_video_client(provider, _provider_snapshot_json(provider_config_snapshot))
         import uuid as _uuid
 
         for index in range(count):
@@ -733,6 +743,7 @@ async def run_gen_tts(
     prompt: str,
     provider: str | None = None,
     voice: str | None = None,
+    provider_config_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Synthesize speech for a TTS free node → audio artifact."""
     import uuid as _uuid
@@ -742,7 +753,10 @@ async def run_gen_tts(
     text = (prompt or "").strip()
     if not text:
         raise RuntimeError("TTS 文案为空，请先填写配音文案")
-    provider_obj = get_tts_provider(provider)
+    provider_obj = get_tts_provider(
+        provider,
+        _provider_snapshot_json(provider_config_snapshot),
+    )
     result = await provider_obj.synthesize(text, voice_id=voice or None)
     storage = get_storage()
     run_token = _uuid.uuid4().hex[:12]
@@ -963,9 +977,13 @@ async def run_canvas_media_operation(
                 has_processing_workflow,
             )
 
-            provider_config = effective_config("runninghub", "processing")
             snapshot = dict(provider_config_snapshot or {})
-            workflows = dict(snapshot.get("config") or provider_config.get("config") or {})
+            provider_config = effective_execution_config(
+                "runninghub",
+                "processing",
+                snapshot,
+            )
+            workflows = dict(provider_config.get("config") or {})
             if not has_processing_workflow(workflows, kind):
                 label = {
                     "remove_background": "抠图",
@@ -974,18 +992,14 @@ async def run_canvas_media_operation(
                     "inpaint": "局部重绘",
                 }.get(kind, kind)
                 raise RuntimeError(f"RunningHub 未配置{label}工作流，请切换到本地处理")
-            ensure_enabled("runninghub", "processing")
+            ensure_execution_enabled("runninghub", "processing", snapshot)
         if selected_provider == "runninghub":
             api_key = str(provider_config.get("api_key") or "")
             if not api_key:
                 raise RuntimeError("RunningHub API Key 未配置")
             client = RunningHubClient(
                 api_key=api_key,
-                base_url=str(
-                    snapshot.get("base_url")
-                    or provider_config.get("base_url")
-                    or "https://www.runninghub.cn"
-                ),
+                base_url=str(provider_config.get("base_url") or "https://www.runninghub.cn"),
                 timeout_sec=float(workflows.get("timeout_sec") or 600),
                 poll_interval_sec=float(workflows.get("poll_interval_sec") or 3),
             )
@@ -1246,7 +1260,11 @@ async def query_generation(
     if kind != "gen_video":
         return None
     provider = str(request.get("provider") or "").strip().lower() or None
-    client = get_video_client(provider)
+    snapshot = request.get("provider_config_snapshot")
+    client = get_video_client(
+        provider,
+        _provider_snapshot_json(snapshot if isinstance(snapshot, dict) else None),
+    )
     query = getattr(client, "get_task", None)
     if not callable(query):
         return None

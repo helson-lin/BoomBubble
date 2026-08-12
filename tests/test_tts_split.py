@@ -1,3 +1,7 @@
+import json
+
+from boombuble import provider_config
+from boombuble.tts.factory import get_tts_provider
 from boombuble.tts.tencent import _merge_wav_bytes, _split_text
 
 
@@ -11,6 +15,42 @@ def test_split_long_sentences():
     assert len(parts) > 1
     assert all(len(p) <= 40 for p in parts)
     assert "第一句内容" in "".join(parts)
+
+
+def test_tts_factory_executes_queued_public_snapshot_with_rotated_secrets(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("tencent", "tts"),
+        {
+            "provider": "tencent",
+            "capability": "tts",
+            "enabled": True,
+            "secret_id": "rotated-id",
+            "secret_key": "rotated-key",
+            "default_model": "202002",
+            "config": {"voice_type": 202002, "region": "current-region"},
+            "last_test_status": None,
+        },
+    )
+    get_tts_provider.cache_clear()
+    snapshot = json.dumps(
+        {
+            "name": "tencent",
+            "capability": "tts",
+            "model": "101001",
+            "config": {"voice_type": 101001, "region": "queued-region"},
+            "verified_at_enqueue": True,
+        },
+        sort_keys=True,
+    )
+
+    provider = get_tts_provider("tencent", snapshot)
+
+    assert provider.secret_id == "rotated-id"
+    assert provider.secret_key == "rotated-key"
+    assert provider.voice_type == 101001
+    assert provider.region == "queued-region"
+    get_tts_provider.cache_clear()
 
 
 def test_merge_wav_roundtrip():

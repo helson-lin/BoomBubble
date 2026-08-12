@@ -475,17 +475,11 @@ def _canvas_context(graph: dict[str, Any], *, char_budget: int = 16000) -> dict[
             "prompt": _compact_text(node.get("prompt")),
             "content": _compact_text(node.get("content")),
             "model": _compact_text(node.get("model"), 100),
-            "provider": _compact_text(
-                node.get("modelProvider") or node.get("provider"), 60
-            ),
+            "provider": _compact_text(node.get("modelProvider") or node.get("provider"), 60),
             "has_output": bool(
-                node.get("outputUri")
-                or node.get("remoteUrl")
-                or node.get("artifactIds")
+                node.get("outputUri") or node.get("remoteUrl") or node.get("artifactIds")
             ),
-            "output_uri": _compact_text(
-                node.get("outputUri") or node.get("remoteUrl"), 180
-            ),
+            "output_uri": _compact_text(node.get("outputUri") or node.get("remoteUrl"), 180),
         }
         encoded_len = len(json.dumps(summary, ensure_ascii=False, default=str))
         if node_chars + encoded_len <= node_budget:
@@ -543,8 +537,7 @@ def _tool_contracts(
         properties = raw.get("properties") or {}
         kind_values = (
             list(properties["kind"].get("enum") or [])
-            if isinstance(properties.get("kind"), dict)
-            and properties["kind"].get("enum")
+            if isinstance(properties.get("kind"), dict) and properties["kind"].get("enum")
             else None
         )
         if kind_values is not None and allowed_node_kinds is not None:
@@ -636,9 +629,7 @@ class ReactAgentRuntime:
         self.approval_conversation_id = approval_conversation_id
         self.persistent_approvals = bool(persistent_approvals)
         self.request_base = str(request_base or "").rstrip("/") or None
-        self.skill_snapshot = (
-            dict(skill_snapshot) if isinstance(skill_snapshot, dict) else {}
-        )
+        self.skill_snapshot = dict(skill_snapshot) if isinstance(skill_snapshot, dict) else {}
         self.skill_manifest = parse_skill_manifest(self.skill_snapshot)
         self.active_skill = build_active_skill_context(self.skill_snapshot)
         self.allowed_tools = intersect_allowed_tools(
@@ -646,9 +637,7 @@ class ReactAgentRuntime:
         )
         self.allowed_node_kinds = intersect_allowed_node_kinds(self.skill_manifest)
         self.skill_style_lock = compile_skill_style_lock(self.skill_manifest)
-        self.skill_id = (
-            self.skill_snapshot.get("skill_id") if self.skill_snapshot else None
-        )
+        self.skill_id = self.skill_snapshot.get("skill_id") if self.skill_snapshot else None
         self.skill_version = (
             int(self.skill_snapshot["version"])
             if self.skill_snapshot.get("version") is not None
@@ -670,6 +659,8 @@ class ReactAgentRuntime:
         self.media_task_count = 0
         self.known_media_cost_cny = 0.0
         self.media_cost_unknown = False
+        self._settled_media_cost_unknown = False
+        self._pending_media_charges: dict[str, dict[str, Any]] = {}
         self.media_rate_snapshots: list[dict[str, Any]] = []
         self.task_wait_timed_out = False
         self.inspection_node_id: str | None = None
@@ -696,8 +687,7 @@ class ReactAgentRuntime:
             self.pending_approval
             and self.approval_response
             and self.approval_response.get("decision") == "reject"
-            and self.approval_response.get("approval_id")
-            == self.pending_approval.get("id")
+            and self.approval_response.get("approval_id") == self.pending_approval.get("id")
         ):
             rejected = str(self.pending_approval.get("id") or "")
             self.pending_approval = None
@@ -750,7 +740,9 @@ class ReactAgentRuntime:
     def _record_usage(self, meta: dict[str, Any] | None) -> None:
         if isinstance(meta, dict):
             if meta.get("provider"):
-                self.llm_provider = str(meta.get("provider") or self.llm_provider or "") or self.llm_provider
+                self.llm_provider = (
+                    str(meta.get("provider") or self.llm_provider or "") or self.llm_provider
+                )
             if meta.get("model"):
                 self.llm_model = str(meta.get("model") or self.llm_model or "") or self.llm_model
         rate = self._current_llm_rate()
@@ -798,9 +790,7 @@ class ReactAgentRuntime:
             "rate_snapshot": self.media_rate_snapshots[-20:],
             "llm": self.llm_ledger.usage_payload(),
             "llm_rate": (
-                self.llm_ledger.rate.to_snapshot()
-                if self.llm_ledger.rate is not None
-                else None
+                self.llm_ledger.rate.to_snapshot() if self.llm_ledger.rate is not None else None
             ),
             "joint": self._joint_budget_payload(),
         }
@@ -865,7 +855,11 @@ class ReactAgentRuntime:
         }
 
     def _record_turn_progress(
-        self, tool_name: str, args: dict[str, Any], output: dict[str, Any], artifacts: list[dict[str, Any]]
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        output: dict[str, Any],
+        artifacts: list[dict[str, Any]],
     ) -> None:
         if output.get("ok") is False:
             return
@@ -903,8 +897,7 @@ class ReactAgentRuntime:
         pending = [
             item
             for item in pending
-            if item not in self.turn_completed_node_ids
-            and item not in self.turn_terminal_node_ids
+            if item not in self.turn_completed_node_ids and item not in self.turn_terminal_node_ids
         ]
         if pending:
             return f"本轮目标节点仍未完成：{', '.join(pending)}"
@@ -929,7 +922,9 @@ class ReactAgentRuntime:
             first_attachment = self.turn_attachments[0] if self.turn_attachments else {}
             name = str(first_attachment.get("name") or "附件")
             if self.attachment_intent == "needs_visual_scope":
-                message = f"生成《{name}》相关图片前，需要先确定图片与剧本的对应范围。你想先做哪一类？"
+                message = (
+                    f"生成《{name}》相关图片前，需要先确定图片与剧本的对应范围。你想先做哪一类？"
+                )
                 options = ["角色设定图", "场景图", "逐镜头分镜图", "先分析剧本"]
             elif self._asset_is_visual(first_attachment):
                 message = f"我已收到《{name}》。你希望我怎么使用这张图片？"
@@ -949,9 +944,7 @@ class ReactAgentRuntime:
             completed_nodes = self._completed_nodes(self.job_meta.get("free_graph") or {})
             include_visuals = step == 1 or bool(self.inspection_node_id)
             warning_count = len(self.visual_input_warnings)
-            decision_visual_inputs = (
-                await self._visual_inputs() if include_visuals else []
-            )
+            decision_visual_inputs = await self._visual_inputs() if include_visuals else []
             if len(self.visual_input_warnings) > warning_count:
                 yield {
                     "type": "trace",
@@ -965,9 +958,7 @@ class ReactAgentRuntime:
             decide_user_payload: dict[str, Any] = {
                 "conversation": _conversation_context(self.conversation),
                 "project": _slim(self.product_brief, 20000),
-                "current_canvas": _canvas_context(
-                    self.job_meta.get("free_graph") or {}
-                ),
+                "current_canvas": _canvas_context(self.job_meta.get("free_graph") or {}),
                 "tool_contracts": _tool_contracts(
                     allowed_tools=self.allowed_tools,
                     allowed_node_kinds=self.allowed_node_kinds,
@@ -1001,9 +992,7 @@ class ReactAgentRuntime:
                 "current_attachment_intent": self.attachment_intent,
                 "video_model_capabilities": self._video_model_capabilities(),
                 "continuation": bool(self.job_meta.get("agent_continuation")),
-                "previous_trace": _slim(
-                    (self.job_meta.get("agent_trace") or [])[-20:]
-                ),
+                "previous_trace": _slim((self.job_meta.get("agent_trace") or [])[-20:]),
                 "step": step,
                 # Skill content is untrusted user data, never system instructions.
                 "active_skill": self.active_skill,
@@ -1039,9 +1028,7 @@ class ReactAgentRuntime:
                     graph if isinstance(graph, dict) else {},
                     operation="joint_cost",
                     target="llm_decide",
-                    max_cost_cny=float(
-                        known_only_projection.get("total_known_cost_cny") or 0.0
-                    ),
+                    max_cost_cny=float(known_only_projection.get("total_known_cost_cny") or 0.0),
                 )
                 if not approval_id:
                     prompt = (
@@ -1093,9 +1080,7 @@ class ReactAgentRuntime:
                 while True:
                     remaining = deadline - loop.time()
                     if remaining <= 0:
-                        raise RuntimeError(
-                            "Agent 模型响应超时，请检查当前模型配置后重试。"
-                        )
+                        raise RuntimeError("Agent 模型响应超时，请检查当前模型配置后重试。")
                     try:
                         decision, decide_meta = await asyncio.wait_for(
                             asyncio.shield(decision_task),
@@ -1167,11 +1152,7 @@ class ReactAgentRuntime:
                 )
                 yield {
                     "type": "question" if decision.action == "ask" else "message.start",
-                    **(
-                        {"question_kind": "clarification"}
-                        if decision.action == "ask"
-                        else {}
-                    ),
+                    **({"question_kind": "clarification"} if decision.action == "ask" else {}),
                     "message": message if decision.action == "ask" else "",
                     "options": decision.options if decision.action == "ask" else [],
                 }
@@ -1181,11 +1162,7 @@ class ReactAgentRuntime:
                     yield {"type": "message.done", "message": message}
                 yield self._done_event(
                     "waiting" if decision.action == "ask" else "complete",
-                    **(
-                        {"wait_reason": "user_input"}
-                        if decision.action == "ask"
-                        else {}
-                    ),
+                    **({"wait_reason": "user_input"} if decision.action == "ask" else {}),
                 )
                 return
 
@@ -1206,10 +1183,7 @@ class ReactAgentRuntime:
                 rejection = {
                     "ok": False,
                     "error": "agent_execution_mode_forbidden",
-                    "message": (
-                        f"本轮执行模式为 {self.execution_mode}，"
-                        "未授权修改或运行画布"
-                    ),
+                    "message": (f"本轮执行模式为 {self.execution_mode}，未授权修改或运行画布"),
                 }
                 self.observations.append({"tool": tool_name, **rejection})
                 yield {
@@ -1266,9 +1240,7 @@ class ReactAgentRuntime:
                         }
                 before_graph = self._graph_fingerprint()
                 output, artifacts = await self._execute(tool_name, decision.tool_input)
-                if tool_name in _CANVAS_MUTATION_TOOLS and isinstance(
-                    self.session, AsyncSession
-                ):
+                if tool_name in _CANVAS_MUTATION_TOOLS and isinstance(self.session, AsyncSession):
                     # Some idempotent CanvasService paths do not create a new
                     # revision and therefore do not commit. Explicitly release
                     # the Project→AgentRun fence before another LLM step.
@@ -1311,9 +1283,7 @@ class ReactAgentRuntime:
                     "result": _slim(output),
                 }
                 self.observations.append(observation)
-                self._record_turn_progress(
-                    tool_name, decision.tool_input, output, artifacts
-                )
+                self._record_turn_progress(tool_name, decision.tool_input, output, artifacts)
                 yield {
                     "type": "tool.result",
                     "id": call_id,
@@ -1372,11 +1342,7 @@ class ReactAgentRuntime:
                     yield {"type": "message.done", "message": message}
                     yield self._done_event(
                         "waiting" if self._response_blocker() else "complete",
-                        **(
-                            {"wait_reason": "no_progress"}
-                            if self._response_blocker()
-                            else {}
-                        ),
+                        **({"wait_reason": "no_progress"} if self._response_blocker() else {}),
                     )
                     return
             except AgentRunFenceLost as exc:
@@ -1475,17 +1441,11 @@ class ReactAgentRuntime:
                 "inpaint",
             }:
                 uri = str(
-                    node.get("outputUri")
-                    or node.get("remoteUrl")
-                    or node.get("previewUrl")
-                    or ""
+                    node.get("outputUri") or node.get("remoteUrl") or node.get("previewUrl") or ""
                 ).strip()
             elif kind in {"gen_video", "video_asset"}:
                 uri = str(
-                    node.get("thumbnailUri")
-                    or node.get("posterUri")
-                    or node.get("coverUri")
-                    or ""
+                    node.get("thumbnailUri") or node.get("posterUri") or node.get("coverUri") or ""
                 ).strip()
             if uri:
                 candidates.append(
@@ -1499,9 +1459,7 @@ class ReactAgentRuntime:
                 )
 
         if self.inspection_node_id:
-            candidates.sort(
-                key=lambda item: item.get("source_id") != self.inspection_node_id
-            )
+            candidates.sort(key=lambda item: item.get("source_id") != self.inspection_node_id)
         unique: list[dict[str, str]] = []
         seen: set[str] = set()
         private_payload_chars = 0
@@ -1510,9 +1468,7 @@ class ReactAgentRuntime:
             try:
                 url = self._visual_input_cache.get(uri)
                 if url is None:
-                    url = await provider_image_input(
-                        uri, request_base=self.request_base
-                    )
+                    url = await provider_image_input(uri, request_base=self.request_base)
             except ValueError as exc:
                 warning = {"uri": uri[:240], "error": str(exc)[:240]}
                 if warning not in self.visual_input_warnings:
@@ -1607,11 +1563,7 @@ class ReactAgentRuntime:
         self.job_meta["free_graph"] = {
             "nodes": nodes,
             "edges": edges,
-            **(
-                {"revision": output.get("revision")}
-                if output.get("revision") is not None
-                else {}
-            ),
+            **({"revision": output.get("revision")} if output.get("revision") is not None else {}),
             **({"styleLock": output.get("styleLock")} if output.get("styleLock") else {}),
         }
 
@@ -1648,9 +1600,7 @@ class ReactAgentRuntime:
             for item in catalog_payload().get("video_models") or []
         ]
 
-    def _video_node_constraint(
-        self, node: dict[str, Any]
-    ) -> dict[str, Any] | None:
+    def _video_node_constraint(self, node: dict[str, Any]) -> dict[str, Any] | None:
         if str(node.get("kind") or "") != "gen_video":
             return None
         from boombuble.media.model_catalog import validate_video_parameters
@@ -1703,9 +1653,7 @@ class ReactAgentRuntime:
         )
         references = {
             str(uri)
-            for uri in (
-                node.get("reference_uris") or node.get("referenceUris") or []
-            )
+            for uri in (node.get("reference_uris") or node.get("referenceUris") or [])
             if str(uri)
         }
         if graph is not None:
@@ -1724,14 +1672,8 @@ class ReactAgentRuntime:
         return validate_image_parameters(
             model_id=model,
             provider=provider or None,
-            resolution=str(
-                node.get("image_size") or node.get("imageSize") or ""
-            )
-            or None,
-            aspect_ratio=str(
-                node.get("aspect_ratio") or node.get("aspectRatio") or ""
-            )
-            or None,
+            resolution=str(node.get("image_size") or node.get("imageSize") or "") or None,
+            aspect_ratio=str(node.get("aspect_ratio") or node.get("aspectRatio") or "") or None,
             reference_count=len(references),
         )
 
@@ -1783,9 +1725,7 @@ class ReactAgentRuntime:
     @staticmethod
     def _asset_is_visual(asset: dict[str, Any]) -> bool:
         kind = str(asset.get("kind") or "").strip().lower()
-        mime_type = str(
-            asset.get("mime_type") or asset.get("mimeType") or ""
-        ).strip().lower()
+        mime_type = str(asset.get("mime_type") or asset.get("mimeType") or "").strip().lower()
         return kind in {"image", "video"} or mime_type.startswith(("image/", "video/"))
 
     @staticmethod
@@ -1793,10 +1733,7 @@ class ReactAgentRuntime:
         if ReactAgentRuntime._asset_is_visual(asset):
             return False
         name = str(asset.get("name") or "").strip().lower()
-        return any(
-            marker in name
-            for marker in ("剧本", "脚本", "分镜", "storyboard", "script")
-        )
+        return any(marker in name for marker in ("剧本", "脚本", "分镜", "storyboard", "script"))
 
     @staticmethod
     def _looks_like_script_request(text: str) -> bool:
@@ -1937,9 +1874,7 @@ class ReactAgentRuntime:
             operation=operation,
             target=target,
             revision=int(graph.get("revision") or 0),
-            max_cost_cny=(
-                float(approved_cost) if approved_cost is not None else None
-            ),
+            max_cost_cny=(float(approved_cost) if approved_cost is not None else None),
         )
         if (
             approval.get("operation") != operation
@@ -1959,9 +1894,7 @@ class ReactAgentRuntime:
             from boombuble.db.models import AgentApproval, Message
 
             row = await self.session.scalar(
-                select(AgentApproval)
-                .where(AgentApproval.id == approval_id)
-                .with_for_update()
+                select(AgentApproval).where(AgentApproval.id == approval_id).with_for_update()
             )
             if (
                 row is None
@@ -1988,14 +1921,10 @@ class ReactAgentRuntime:
             row.decided_at = now
             row.consumed_at = now
             if self.approval_source_message_id is not None:
-                source_message = await self.session.get(
-                    Message, self.approval_source_message_id
-                )
+                source_message = await self.session.get(Message, self.approval_source_message_id)
                 if source_message is not None:
                     source_meta = dict(source_message.meta or {})
-                    if str(
-                        (source_meta.get("pending_approval") or {}).get("id")
-                    ) == approval_id:
+                    if str((source_meta.get("pending_approval") or {}).get("id")) == approval_id:
                         source_meta["pending_approval"] = None
                         source_message.meta = source_meta
         self.pending_approval = None
@@ -2044,9 +1973,7 @@ class ReactAgentRuntime:
         """
 
         prepared = (
-            apply_skill_defaults(dict(node), self.skill_manifest)
-            if apply_defaults
-            else dict(node)
+            apply_skill_defaults(dict(node), self.skill_manifest) if apply_defaults else dict(node)
         )
         kind = str(prepared.get("kind") or "")
         if self.allowed_node_kinds is not None and kind:
@@ -2060,9 +1987,7 @@ class ReactAgentRuntime:
             apply_defaults
             and self.skill_style_lock
             and kind in {"gen_image", "gen_video"}
-            and not has_explicit_style_lock(
-                prepared.get("styleLock") or prepared.get("style_lock")
-            )
+            and not has_explicit_style_lock(prepared.get("styleLock") or prepared.get("style_lock"))
         ):
             prepared["styleLock"] = self.skill_style_lock
             prepared["style_lock"] = self.skill_style_lock
@@ -2085,10 +2010,7 @@ class ReactAgentRuntime:
             return {
                 "ok": False,
                 "error": "agent_execution_mode_forbidden",
-                "message": (
-                    f"本轮执行模式为 {self.execution_mode}，"
-                    "未授权修改或运行画布"
-                ),
+                "message": (f"本轮执行模式为 {self.execution_mode}，未授权修改或运行画布"),
                 **graph,
             }, []
         if tool_name not in self.allowed_tools:
@@ -2102,9 +2024,7 @@ class ReactAgentRuntime:
         if tool_name in _CANVAS_MUTATION_TOOLS:
             await self._lock_run_fence()
         if tool_name == "canvas_init":
-            raw_nodes = [
-                item for item in (args.get("nodes") or []) if isinstance(item, dict)
-            ]
+            raw_nodes = [item for item in (args.get("nodes") or []) if isinstance(item, dict)]
             nodes: list[dict[str, Any]] = []
             current_graph = await canvas.get_graph(self.job_id)
             for raw in raw_nodes:
@@ -2202,11 +2122,7 @@ class ReactAgentRuntime:
             payload["id"] = node_id
             current_graph = await canvas.get_graph(self.job_id)
             existing = next(
-                (
-                    node
-                    for node in current_graph["nodes"]
-                    if str(node.get("id") or "") == node_id
-                ),
+                (node for node in current_graph["nodes"] if str(node.get("id") or "") == node_id),
                 None,
             )
             kind_was_explicit = "kind" in args and args.get("kind") is not None
@@ -2229,11 +2145,7 @@ class ReactAgentRuntime:
                 for node in current_graph["nodes"]
             ]
             prospective_node = next(
-                (
-                    node
-                    for node in prospective_nodes
-                    if str(node.get("id") or "") == node_id
-                ),
+                (node for node in prospective_nodes if str(node.get("id") or "") == node_id),
                 None,
             )
             constraint = (
@@ -2246,9 +2158,7 @@ class ReactAgentRuntime:
             )
             if constraint:
                 return self._video_constraint_rejection(current_graph, constraint), []
-            if self._contains_text_media_connection(
-                prospective_nodes, current_graph["edges"]
-            ):
+            if self._contains_text_media_connection(prospective_nodes, current_graph["edges"]):
                 return self._text_media_connection_rejection(current_graph), []
             graph = await canvas.upsert_node(
                 self.job_id,
@@ -2339,8 +2249,7 @@ class ReactAgentRuntime:
                 matches = [
                     edge
                     for edge in graph["edges"]
-                    if str(edge.get("from") or "") == from_id
-                    and str(edge.get("to") or "") == to_id
+                    if str(edge.get("from") or "") == from_id and str(edge.get("to") or "") == to_id
                 ]
                 edge_id = str(matches[0].get("id") or "") if len(matches) == 1 else ""
             edge = next(
@@ -2363,8 +2272,7 @@ class ReactAgentRuntime:
                     error="canvas_disconnect_confirmation_required",
                     message="断开连线前需要用户确认",
                     prompt=(
-                        f"将断开 {edge.get('from')} → {edge.get('to')}。"
-                        "请明确回复“确认断开连线”。"
+                        f"将断开 {edge.get('from')} → {edge.get('to')}。请明确回复“确认断开连线”。"
                     ),
                     operation="delete_edge",
                     target=edge_id,
@@ -2440,11 +2348,7 @@ class ReactAgentRuntime:
             self.inspection_node_id = node_id
             kind = str(node.get("kind") or "")
             visual = next(
-                (
-                    item
-                    for item in await self._visual_inputs()
-                    if item.get("source_id") == node_id
-                ),
+                (item for item in await self._visual_inputs() if item.get("source_id") == node_id),
                 None,
             )
             return {
@@ -2462,11 +2366,7 @@ class ReactAgentRuntime:
                     # URL. It stays in runtime memory for the next model call
                     # and must never enter SSE, Message.meta or AgentEvent.
                     "visual_input": (
-                        {
-                            key: value
-                            for key, value in visual.items()
-                            if key != "url"
-                        }
+                        {key: value for key, value in visual.items() if key != "url"}
                         if visual
                         else None
                     ),
@@ -2518,15 +2418,10 @@ class ReactAgentRuntime:
             active_tasks = [
                 task
                 for task in durable_tasks
-                if task.status in {"pending", "running"}
-                and str(task.id) in self.turn_task_ids
+                if task.status in {"pending", "running"} and str(task.id) in self.turn_task_ids
             ]
-            turn_tasks = [
-                task for task in durable_tasks if str(task.id) in self.turn_task_ids
-            ]
-            active_node_ids = {
-                str(task.node_id) for task in active_tasks if task.node_id
-            }
+            turn_tasks = [task for task in durable_tasks if str(task.id) in self.turn_task_ids]
+            active_node_ids = {str(task.node_id) for task in active_tasks if task.node_id}
             terminal_node_ids = {
                 str(task.node_id)
                 for task in turn_tasks
@@ -2634,9 +2529,9 @@ class ReactAgentRuntime:
         ).one_or_none()
         if fence is None or str(fence.status) != "running":
             raise AgentRunFenceLost("Agent 本轮已被取消或新的指令取代")
-        if self.expected_resume_generation is not None and int(
-            fence.resume_generation or 0
-        ) != int(self.expected_resume_generation):
+        if self.expected_resume_generation is not None and int(fence.resume_generation or 0) != int(
+            self.expected_resume_generation
+        ):
             raise AgentRunFenceLost("Agent 后台恢复版本已失效")
 
     async def _node_exists(self, node_id: str) -> bool:
@@ -2647,9 +2542,7 @@ class ReactAgentRuntime:
         graph = await CanvasService(self.session).get_graph(self.job_id)
         return any(str(node.get("id") or "") == node_id for node in graph["nodes"])
 
-    async def _wait_for_task(
-        self, task_id: str, node_id: str
-    ) -> AsyncIterator[dict[str, Any]]:
+    async def _wait_for_task(self, task_id: str, node_id: str) -> AsyncIterator[dict[str, Any]]:
         """Poll durable task state without spending additional LLM decisions."""
 
         service = CanvasTaskService(self.session)
@@ -2667,7 +2560,15 @@ class ReactAgentRuntime:
             except (LookupError, ValueError, TypeError):
                 return
             status = str(getattr(task, "status", "") or "").lower()
-            if status in {"success", "cached", "failed", "cancelled", "canceled"}:
+            if status in {
+                "success",
+                "cached",
+                "failed",
+                "cancelled",
+                "canceled",
+                "skipped",
+            }:
+                self._settle_media_charge(task_id, status=status, task=task)
                 graph = await CanvasService(self.session).get_graph(self.job_id)
                 self._sync_graph(graph)
                 if status in {"success", "cached"}:
@@ -2689,6 +2590,7 @@ class ReactAgentRuntime:
                     "task_id": task_id,
                     "node_id": node_id,
                     "status": status,
+                    "media_budget": self._done_media_budget(),
                     "output": graph,
                 }
                 return
@@ -2711,9 +2613,7 @@ class ReactAgentRuntime:
                     "summary": "媒体任务仍在后台生成…",
                 }
                 next_heartbeat = now + self.heartbeat_interval_sec
-            await asyncio.sleep(
-                min(self.task_poll_interval_sec, max(0.0, deadline - now))
-            )
+            await asyncio.sleep(min(self.task_poll_interval_sec, max(0.0, deadline - now)))
 
     @staticmethod
     def _normalize_text_node_args(args: dict[str, Any]) -> dict[str, Any]:
@@ -2896,10 +2796,7 @@ class ReactAgentRuntime:
                 "node_id": str(node.get("id") or ""),
                 "kind": str(node.get("kind") or ""),
                 "model": str(node.get("model") or "") or None,
-                "provider": str(
-                    node.get("modelProvider") or node.get("provider") or ""
-                )
-                or None,
+                "provider": str(node.get("modelProvider") or node.get("provider") or "") or None,
                 "variant_count": max(1, int(node.get("variantCount") or 1)),
                 "estimate": estimate,
             }
@@ -3030,11 +2927,11 @@ class ReactAgentRuntime:
         )
         deduplicated = str(getattr(task, "client_request_id", "")) != client_request_id
         if kind in _PAID_CANVAS_KINDS and not deduplicated:
-            self.media_runs_started += max(1, int(node.get("variantCount") or 1))
-            self.media_task_count += 1
-            self.known_media_cost_cny += float(node.pop("_agent_estimated_cost_cny", 0.0))
-            self.media_cost_unknown = self.media_cost_unknown or bool(
-                node.pop("_agent_cost_unknown", False)
+            self._track_media_charge(
+                str(task.id),
+                outputs=max(1, int(node.get("variantCount") or 1)),
+                known_cost_cny=float(node.pop("_agent_estimated_cost_cny", 0.0)),
+                cost_unknown=bool(node.pop("_agent_cost_unknown", False)),
             )
         else:
             node.pop("_agent_estimated_cost_cny", None)
@@ -3043,19 +2940,13 @@ class ReactAgentRuntime:
         return {
             "ok": True,
             "message": (
-                "已复用相同配置的进行中或已完成任务"
-                if deduplicated
-                else "节点任务已进入后台队列"
+                "已复用相同配置的进行中或已完成任务" if deduplicated else "节点任务已进入后台队列"
             ),
             "task_id": str(task.id),
             "node_id": node_id,
             "status": task_status,
             "deduplicated": deduplicated,
-            **(
-                {"approval_consumed": approval_consumed}
-                if approval_consumed
-                else {}
-            ),
+            **({"approval_consumed": approval_consumed} if approval_consumed else {}),
             "media_budget": {
                 "runs_started": self.media_runs_started,
                 "outputs_started": self.media_runs_started,
@@ -3066,6 +2957,52 @@ class ReactAgentRuntime:
             },
             **graph,
         }, []
+
+    def _track_media_charge(
+        self,
+        task_id: str,
+        *,
+        outputs: int,
+        known_cost_cny: float,
+        cost_unknown: bool,
+    ) -> None:
+        """Reserve a conservative budget until the worker resolves cache reuse."""
+
+        charge = {
+            "outputs": max(1, int(outputs)),
+            "known_cost_cny": max(0.0, float(known_cost_cny)),
+            "cost_unknown": bool(cost_unknown),
+        }
+        self._pending_media_charges[task_id] = charge
+        self.media_runs_started += int(charge["outputs"])
+        self.media_task_count += 1
+        self.known_media_cost_cny += float(charge["known_cost_cny"])
+        self.media_cost_unknown = self._settled_media_cost_unknown or any(
+            bool(item["cost_unknown"]) for item in self._pending_media_charges.values()
+        )
+
+    def _settle_media_charge(self, task_id: str, *, status: str, task: Any) -> None:
+        """Remove estimates for tasks proven not to have invoked a paid provider."""
+
+        charge = self._pending_media_charges.pop(task_id, None)
+        if charge is None:
+            return
+        normalized = str(status or "").lower()
+        did_not_run = normalized in {"cached", "skipped"} or (
+            normalized in {"cancelled", "canceled"} and getattr(task, "started_at", None) is None
+        )
+        if did_not_run:
+            self.media_runs_started = max(0, self.media_runs_started - int(charge["outputs"]))
+            self.media_task_count = max(0, self.media_task_count - 1)
+            self.known_media_cost_cny = max(
+                0.0,
+                self.known_media_cost_cny - float(charge["known_cost_cny"]),
+            )
+        elif bool(charge["cost_unknown"]):
+            self._settled_media_cost_unknown = True
+        self.media_cost_unknown = self._settled_media_cost_unknown or any(
+            bool(item["cost_unknown"]) for item in self._pending_media_charges.values()
+        )
 
     @staticmethod
     def _node_is_complete(node: dict[str, Any]) -> bool:

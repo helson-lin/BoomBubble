@@ -58,6 +58,55 @@ async def test_worker_is_the_only_generation_boundary_and_completes_by_lease(mon
     assert service.complete.await_args.args[1] == "lease"
 
 
+async def test_worker_hydrates_provider_model_and_config_from_queued_snapshot(monkeypatch):
+    task_id = uuid.uuid4()
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()), node_id="node", kind="gen_image", prompt="产品图"
+    )
+    provider_snapshot = {
+        "name": "queued-provider",
+        "capability": "image",
+        "model": "queued-model",
+        "config_version": 12,
+        "config": {"workflow": "queued-v12"},
+    }
+    input_json = {
+        **request.model_dump(mode="json"),
+        "snapshot": {
+            "input_fingerprint": "queued-fingerprint",
+            "provider": provider_snapshot,
+        },
+    }
+    task = SimpleNamespace(id=task_id, input_json=input_json, lease_token="lease")
+    service = SimpleNamespace(
+        claim=AsyncMock(return_value=task),
+        complete=AsyncMock(return_value=True),
+        fail=AsyncMock(),
+    )
+    execute = AsyncMock(
+        return_value=NodeExecutionResult(
+            kind="gen_image",
+            output={},
+            node_patch={"id": "node", "kind": "gen_image", "status": "success"},
+        )
+    )
+    monkeypatch.setattr(worker, "get_session_factory", lambda: _Factory())
+    monkeypatch.setattr(worker, "CanvasTaskService", lambda _session: service)
+    monkeypatch.setattr(worker, "refresh_provider_overrides", AsyncMock())
+    monkeypatch.setattr(worker, "_canvas_heartbeat_loop", AsyncMock())
+    monkeypatch.setattr(worker, "execute_node", execute)
+
+    result = await worker.run_canvas_task({}, str(task_id))
+
+    assert result == {"ok": True, "stale": False}
+    executed = execute.await_args.args[0]
+    assert executed.provider == "queued-provider"
+    assert executed.model == "queued-model"
+    assert executed.provider_config_version == 12
+    assert executed.provider_config_snapshot == provider_snapshot
+    assert executed.input_fingerprint == "queued-fingerprint"
+
+
 async def test_duplicate_delivery_never_calls_provider(monkeypatch):
     task_id = uuid.uuid4()
     service = SimpleNamespace(claim=AsyncMock(return_value=None))
@@ -196,9 +245,7 @@ async def test_transient_heartbeat_failure_is_logged_without_escaping(monkeypatc
     monkeypatch.setattr(worker, "get_session_factory", lambda: _FailingFactory())
     monkeypatch.setattr(worker.log, "exception", logged)
 
-    await worker._canvas_heartbeat_loop(
-        uuid.uuid4(), "lease", stop, interval_seconds=0
-    )
+    await worker._canvas_heartbeat_loop(uuid.uuid4(), "lease", stop, interval_seconds=0)
 
     logged.assert_called_once()
 
@@ -215,13 +262,12 @@ def test_api_and_agent_contain_no_provider_execution_or_cancellation_calls():
 
 def test_completion_checks_lease_and_cancel_before_artifacts_or_canvas_patch():
     source = (
-        Path(__file__).resolve().parents[1]
-        / "boombuble/orchestrator/canvas_tasks.py"
+        Path(__file__).resolve().parents[1] / "boombuble/orchestrator/canvas_tasks.py"
     ).read_text(encoding="utf-8")
-    complete = source[source.index("async def complete"):source.index("async def fail")]
+    complete = source[source.index("async def complete") : source.index("async def fail")]
     guard = complete.index("task.cancel_requested_at is not None")
     assert guard < complete.index("Artifact(")
-    assert guard < complete.index("CanvasService(self.session).upsert_node")
+    assert guard < complete.index("CanvasService(self.session).apply_task_result")
 
 
 def test_worker_registers_canvas_generation_cancel_and_periodic_recovery():
@@ -229,6 +275,5 @@ def test_worker_registers_canvas_generation_cancel_and_periodic_recovery():
     assert worker.cancel_canvas_task in worker.WorkerSettings.functions
     assert worker.resume_agent_run in worker.WorkerSettings.functions
     assert any(
-        job.coroutine is worker._recover_stale_tasks
-        for job in worker.WorkerSettings.cron_jobs
+        job.coroutine is worker._recover_stale_tasks for job in worker.WorkerSettings.cron_jobs
     )
