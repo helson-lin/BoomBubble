@@ -48,6 +48,11 @@ import {
   buildAgentHistoryMessages,
   type AgentHistoryMessage,
 } from "@/lib/agentHistory";
+import {
+  agentLifecyclePresentation,
+  initialAgentPanelOpen,
+  type AgentExecutionContinuation,
+} from "@/lib/agentPresentation";
 
 /** One capability the Agent selected/executed, merged with its task status. */
 export type AgentToolCall = {
@@ -227,6 +232,7 @@ export function ComposerBar({
   onReleaseStuckAgent,
   agentSlotActive = false,
   agentRunStatus = null,
+  agentTransportDisconnected = false,
   agentReleaseBusy = false,
   agentUsage = null,
   agentFailureStage = null,
@@ -241,6 +247,9 @@ export function ComposerBar({
   pendingApproval = null,
   executionMode = "analyze",
   onExecutionModeChange,
+  executionContinuation = null,
+  onContinueExecution,
+  onOpenChange,
   sessions = [],
   activeSessionId,
   sessionsLoading = false,
@@ -274,6 +283,7 @@ export function ComposerBar({
   onReleaseStuckAgent?: () => void;
   agentSlotActive?: boolean;
   agentRunStatus?: string | null;
+  agentTransportDisconnected?: boolean;
   agentReleaseBusy?: boolean;
   agentUsage?: {
     input_tokens: number;
@@ -298,6 +308,9 @@ export function ComposerBar({
   pendingApproval?: AgentApprovalRequest | null;
   executionMode?: AgentExecutionMode;
   onExecutionModeChange?: (mode: AgentExecutionMode) => void;
+  executionContinuation?: AgentExecutionContinuation | null;
+  onContinueExecution?: () => void;
+  onOpenChange?: (open: boolean) => void;
   sessions?: AgentSessionSummary[];
   activeSessionId?: string | null;
   sessionsLoading?: boolean;
@@ -325,14 +338,17 @@ export function ComposerBar({
 }) {
   const [open, setOpen] = useState(() => {
     try {
-      const v = localStorage.getItem(DOCK_KEY);
-      if (v === "0") return false;
-      if (v === "1") return true;
+      return initialAgentPanelOpen(
+        localStorage.getItem(DOCK_KEY),
+        typeof window === "undefined" ? 1024 : window.innerWidth,
+      );
     } catch {
-      /* ignore */
+      return typeof window === "undefined" || window.innerWidth >= 768;
     }
-    return true;
   });
+  const [compactViewport, setCompactViewport] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 768,
+  );
   const [expanded, setExpanded] = useState(false);
   const [dockSide, setDockSide] = useState<DockSide>(() => {
     try {
@@ -431,7 +447,16 @@ export function ComposerBar({
     } catch {
       /* ignore */
     }
-  }, [open]);
+    onOpenChange?.(open);
+  }, [onOpenChange, open]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)");
+    const update = () => setCompactViewport(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     try {
@@ -546,13 +571,20 @@ export function ComposerBar({
   const showReleaseAction = Boolean(
     !busy && agentSlotActive && onReleaseStuckAgent,
   );
+  const lifecycle = agentLifecyclePresentation(
+    agentRunStatus,
+    agentSlotActive || busy,
+    agentTransportDisconnected,
+  );
   const failureLabel = failureStageLabel(agentFailureStage);
-  const toolbarCaption = statusText || failureLabel || usageCaption;
+  const progressText = agentStatus || lifecycle?.detail || "";
+  const toolbarCaption =
+    statusText || failureLabel || progressText || usageCaption;
   const toolbarCaptionTitle = statusText
     ? statusText
     : failureLabel
       ? agentFailureStage || failureLabel
-      : usageTitle;
+      : progressText || usageTitle;
 
   function submitMessage() {
     const message = draft.trim();
@@ -609,7 +641,13 @@ export function ComposerBar({
   }
 
   function startDragging(event: React.PointerEvent<HTMLDivElement>) {
-    if (expanded || event.button !== 0 || !composerRef.current) return;
+    if (
+      compactViewport ||
+      expanded ||
+      event.button !== 0 ||
+      !composerRef.current
+    )
+      return;
     const target = event.target as HTMLElement;
     if (target.closest("button, input, textarea, select, a")) return;
 
@@ -664,15 +702,28 @@ export function ComposerBar({
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="glass-deep pointer-events-auto flex size-12 items-center justify-center rounded-full border border-white/10 shadow-lg shadow-black/30 transition hover:scale-105 hover:border-primary/35 hover:bg-white/[0.06] active:scale-95"
-          title="展开创作 Agent"
-          aria-label="展开创作 Agent"
+          className="glass-deep pointer-events-auto relative flex size-12 items-center justify-center rounded-full border border-white/10 shadow-lg shadow-black/30 transition hover:scale-105 hover:border-primary/35 hover:bg-white/[0.06] active:scale-95"
+          title={lifecycle ? `${lifecycle.label}：${lifecycle.detail}` : "展开创作 Agent"}
+          aria-label={lifecycle ? `展开创作 Agent，${lifecycle.label}` : "展开创作 Agent"}
         >
           {busy ? (
             <Loader2 className="size-5 animate-spin text-primary" />
           ) : (
             <Bot className="size-5 text-primary" />
           )}
+          {lifecycle ? (
+            <span
+              className={cn(
+                "absolute right-0 top-0 size-3 rounded-full border-2 border-[color:var(--background)]",
+                lifecycle.tone === "active" && "animate-pulse bg-primary",
+                lifecycle.tone === "warning" && "bg-warning",
+                lifecycle.tone === "danger" && "bg-destructive",
+                lifecycle.tone === "success" && "bg-[color:var(--success)]",
+                lifecycle.tone === "neutral" && "bg-muted-foreground",
+              )}
+              aria-hidden
+            />
+          ) : null}
         </button>
       </div>
     );
@@ -686,7 +737,9 @@ export function ComposerBar({
           "pointer-events-none absolute z-30",
           expanded
             ? "inset-3"
-            : "h-[min(42rem,calc(100%-5rem))] w-[min(28rem,92vw)]",
+            : compactViewport
+              ? "h-[min(36rem,62vh)] w-auto"
+              : "h-[min(42rem,calc(100%-5rem))] w-[min(28rem,92vw)]",
           dragging && "z-40",
           !dragging &&
             !expanded &&
@@ -697,6 +750,8 @@ export function ComposerBar({
             ? { left: dragPosition.x, top: dragPosition.y, right: "auto" }
             : expanded
               ? undefined
+              : compactViewport
+                ? { left: 12, right: 12, bottom: 12, top: "auto" }
               : {
                   left: dockSide === "left" ? 12 : "auto",
                   right: dockSide === "right" ? 12 : "auto",
@@ -707,7 +762,9 @@ export function ComposerBar({
         <div
           className={cn(
             "glass-deep pointer-events-auto relative flex flex-col overflow-visible rounded-xl border border-white/15 shadow-2xl shadow-black/35",
-            expanded ? "h-full w-full" : "h-full w-[min(28rem,92vw)]",
+            expanded || compactViewport
+              ? "h-full w-full"
+              : "h-full w-[min(28rem,92vw)]",
           )}
         >
           {/* Drag the title area to move; releasing snaps to the nearest side. */}
@@ -728,6 +785,28 @@ export function ComposerBar({
               <Bot className="size-3.5 text-primary" />
               创作 Agent
             </span>
+            {lifecycle ? (
+              <span
+                className={cn(
+                  "min-w-0 truncate rounded-full border px-2 py-0.5 text-[9px] font-medium",
+                  lifecycle.tone === "active" &&
+                    "border-primary/25 bg-primary/10 text-primary",
+                  lifecycle.tone === "warning" &&
+                    "border-warning/25 bg-warning/10 text-warning",
+                  lifecycle.tone === "danger" &&
+                    "border-destructive/25 bg-destructive/10 text-destructive",
+                  lifecycle.tone === "success" &&
+                    "border-[color:var(--success)]/25 bg-[color:var(--success)]/10 text-[color:var(--success)]",
+                  lifecycle.tone === "neutral" &&
+                    "border-white/10 bg-white/5 text-muted-foreground",
+                )}
+                title={lifecycle.detail}
+                role="status"
+                aria-live="polite"
+              >
+                {lifecycle.label}
+              </span>
+            ) : null}
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
@@ -848,6 +927,25 @@ export function ComposerBar({
               </div>
             </div>
           )}
+
+          {executionContinuation ? (
+            <div className="mx-3 mt-2 rounded-lg border border-warning/20 bg-warning/[0.07] px-3 py-2.5 sm:mx-4">
+              <p className="text-[11px] font-medium text-foreground/90">
+                当前模式未授权执行，画布没有被修改
+              </p>
+              <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+                切换后最大影响：{executionContinuation.impact}。
+              </p>
+              <button
+                type="button"
+                onClick={onContinueExecution}
+                disabled={busy}
+                className="mt-2 rounded-md bg-warning/15 px-2.5 py-1.5 text-[10px] font-semibold text-warning transition hover:bg-warning/25 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                切换为执行并继续
+              </button>
+            </div>
+          ) : null}
 
           {/* Keep only a compact, scrollable trace in the docked state. */}
           {hasConversation && (

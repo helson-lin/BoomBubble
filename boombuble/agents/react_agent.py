@@ -16,7 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from boombuble.agents.capabilities import CAPABILITY_BY_TOOL, tool_allowed_in_mode
+from boombuble.agents.capabilities import (
+    CAPABILITY_BY_TOOL,
+    execution_mode_contract,
+    tool_allowed_in_mode,
+)
 from boombuble.agents.llm_budget import (
     DEFAULT_NEXT_OUTPUT_TOKEN_ESTIMATE,
     LlmCostLedger,
@@ -344,6 +348,12 @@ REACT_SYSTEM = """你是 BoomBuble 画布编排 Agent，使用 ReAct 循环工�
 - tool：调用一个画布编排工具；工具返回后必须再次检查结果，再决定继续、修正或回复。
 - ask：确实缺少会显著影响结果的信息时，只问一个问题并给 2–4 个选项。
 - respond：任务已完成或只需要文本回答时回复用户。
+
+本轮输出与副作用必须遵守 user payload 中的 turn_goal.contract：
+- analyze 只做解释、评估、诊断或建议，不交付完整成稿，不修改画布，不运行节点。
+- draft 可以在回复中交付完整文本草稿、脚本、提示词或结构化方案，但不落画布、不运行节点。
+- execute 才允许在用户目标和审批范围内修改画布或运行节点；仍必须以真实工具结果为准。
+不得根据关键词自行把 analyze/draft 提升为 execute。若目标需要更高权限，明确说明当前模式未授权。
 
 可用工具（对应画布 API）：
 canvas_init：仅用于空画布初始化；非空画布全量重置属于危险操作，必须先向用户确认；参数 nodes（数组）、edges（数组）
@@ -905,11 +915,15 @@ class ReactAgentRuntime:
         keyword matches must never turn a negated request into authorization.
         """
 
+        contract = execution_mode_contract(self.execution_mode)
         return {
             "kind": self.execution_mode,
             "execution_mode": self.execution_mode,
             "allows_canvas_mutation": self.execution_mode == "execute",
             "allows_paid_execution": self.execution_mode == "execute",
+            "contract": contract,
+            "deliverable": contract["deliverable"],
+            "canvas_side_effect": contract["canvas_side_effect"],
             # Kept in the prompt contract for older model instructions. There
             # is intentionally no heuristic completion requirement.
             "requires_mutation": False,

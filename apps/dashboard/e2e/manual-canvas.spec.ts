@@ -9,6 +9,8 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   await expect(page.getByRole("button", { name: "添加文本节点" })).toBeVisible()
 
   await page.getByRole("button", { name: "添加文本节点" }).click()
+  // A meaningful edit materializes a stable project before any node runs.
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
   await page.locator("[data-free-node]").first().click()
   const editor = page.getByPlaceholder("输入文本内容…")
   await expect(editor).toBeVisible()
@@ -46,6 +48,106 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   expect(state.enqueuePayloads).toHaveLength(1)
   expect(state.enqueuePayloads[0]).toMatchObject({ scope: "selected", force: true })
   expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content, status: "success" })
+})
+
+test("an edited draft survives refresh before any node runs", async ({ page, request }) => {
+  const content = "E2E：未运行草稿已自动落库"
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+
+  await page.goto("/projects/new")
+  await page.getByRole("button", { name: "添加文本节点" }).click()
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
+
+  const node = page.locator("[data-free-node]").first()
+  await node.click()
+  await page.getByPlaceholder("输入文本内容…").fill(content)
+  await page.keyboard.press("Escape")
+
+  await expect.poll(async () => {
+    const response = await request.get("http://127.0.0.1:18100/__e2e/state")
+    const current = await response.json()
+    return current.graph.nodes[0]?.content
+  }).toBe(content)
+
+  await page.reload()
+  await expect(page.getByText(content, { exact: true })).toBeVisible()
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  const state = await stateResponse.json()
+  expect(state.createPayloads).toHaveLength(1)
+  expect(state.enqueuePayloads).toHaveLength(0)
+})
+
+test("mobile starts with Agent collapsed and preserves its draft across toggles", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/projects/new")
+
+  await expect(page.getByRole("button", { name: "展开创作 Agent" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "添加文本节点" })).toBeVisible()
+  await page.getByRole("button", { name: "展开创作 Agent" }).click()
+  const input = page.getByPlaceholder(/描述你想完成的任务/)
+  await input.fill("移动端尚未发送的 Agent 草稿")
+  await page.getByRole("button", { name: "收起 Agent" }).click()
+  await page.getByRole("button", { name: "展开创作 Agent" }).click()
+  await expect(input).toHaveValue("移动端尚未发送的 Agent 草稿")
+})
+
+test("analyze mode can continue the same goal with one explicit execute action", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+
+  await page.getByPlaceholder(/描述你想完成的任务/).fill("生成一张产品图")
+  await page.getByRole("button", { name: "发送给 Agent" }).click()
+  await expect(page.getByText("当前模式未授权执行，画布没有被修改")).toBeVisible()
+  await expect(page.locator("[data-free-node]")).toHaveCount(0)
+  await page.getByRole("button", { name: "切换为执行并继续" }).click()
+  await expect(page.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  const state = await stateResponse.json()
+  expect(state.agentMessages).toHaveLength(2)
+  expect(state.agentMessages[0]).toMatchObject({
+    message: "生成一张产品图",
+    execution_mode: "analyze",
+  })
+  expect(state.agentMessages[1]).toMatchObject({
+    message: "生成一张产品图",
+    execution_mode: "execute",
+  })
+})
+
+test("background Agent lifecycle restores after refresh and advances visibly", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+  await page.getByRole("button", { name: "添加文本节点" }).click()
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
+  await request.post("http://127.0.0.1:18100/__e2e/agent-run", {
+    data: { active: true, status: "waiting_task" },
+  })
+
+  await page.reload()
+  await expect(page.getByRole("status").filter({ hasText: "后台生成" })).toBeVisible()
+  await request.post("http://127.0.0.1:18100/__e2e/agent-run", {
+    data: { active: true, status: "resume_pending" },
+  })
+  await expect(page.getByRole("status").filter({ hasText: "恢复中" })).toBeVisible({
+    timeout: 5_000,
+  })
+  await request.post("http://127.0.0.1:18100/__e2e/agent-run", {
+    data: { active: false, status: "completed" },
+  })
+  await expect(page.getByRole("status").filter({ hasText: "完成" })).toBeVisible({
+    timeout: 5_000,
+  })
 })
 
 test("timeline node exposes an inline trim track and persists edits", async ({ page, request }) => {
@@ -274,7 +376,7 @@ test("Agent conversation materializes a populated draft without blanking it", as
   expect(stateResponse.ok()).toBe(true)
   const state = await stateResponse.json()
   expect(state.createPayloads).toHaveLength(1)
-  expect(state.createPayloads[0]).toMatchObject({ work_mode: "agent" })
+  expect(state.createPayloads[0]).toMatchObject({ work_mode: "free" })
   expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content })
   expect(state.agentMessages).toHaveLength(1)
   expect(state.agentMessages[0]).toMatchObject({

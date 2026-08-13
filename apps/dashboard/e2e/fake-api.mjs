@@ -20,6 +20,7 @@ const state = {
   agentSessions: [],
   agentSessionCounter: 0,
   agentLlmSelection: null,
+  agentRun: { active: false, status: null, conversation_id: null },
   skills: [],
   skillCounter: 0,
   assets: [],
@@ -42,6 +43,7 @@ function resetState() {
   state.agentSessions = []
   state.agentSessionCounter = 0
   state.agentLlmSelection = null
+  state.agentRun = { active: false, status: null, conversation_id: null }
   state.skills = []
   state.skillCounter = 0
   state.assets = []
@@ -420,6 +422,13 @@ const server = http.createServer(async (request, response) => {
       resetState()
       return json(response, 200, { ok: true })
     }
+    if (request.method === "POST" && path === "/__e2e/agent-run") {
+      state.agentRun = {
+        ...state.agentRun,
+        ...(await readJson(request)),
+      }
+      return json(response, 200, state.agentRun)
+    }
     if (request.method === "GET" && path === "/api/v1/auth/me") {
       return json(response, 200, {
         authenticated: true,
@@ -695,6 +704,9 @@ const server = http.createServer(async (request, response) => {
     if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}/artifacts`) {
       return json(response, 200, { job_id: jobId, artifacts: [] })
     }
+    if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}/agent-run`) {
+      return json(response, 200, state.agentRun)
+    }
     if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}/agent-sessions`) {
       return json(response, 200, {
         sessions: state.agentSessions.map(agentSessionSummary),
@@ -807,6 +819,29 @@ const server = http.createServer(async (request, response) => {
           summary: "已读取当前对话、项目素材和可用领域能力。",
         }),
       )
+      if (body.message === "生成一张产品图" && body.execution_mode !== "execute") {
+        const blocked = "当前为分析模式，画布未修改。"
+        response.write(
+          frame({
+            type: "tool.result",
+            id: "mode-boundary",
+            name: "canvas_add_node",
+            label: "添加节点",
+            status: "failed",
+            summary: "本轮未授权修改或运行画布",
+            output: {
+              ok: false,
+              error: "agent_execution_mode_forbidden",
+            },
+          }),
+        )
+        response.write(frame({ type: "message.start" }))
+        response.write(frame({ type: "message.delta", delta: blocked }))
+        response.write(frame({ type: "message.done", message: blocked }))
+        appendSessionMessage(session, "assistant", blocked)
+        response.end(frame({ type: "done", status: "complete", run_status: "completed" }))
+        return
+      }
       if (body.message === "保持 Agent 等待") return
       setTimeout(() => {
         // Intentionally coalesce multiple SSE frames into one network write.

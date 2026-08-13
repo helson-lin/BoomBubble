@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 Effect = Literal["read", "mutate", "execute"]
+ExecutionMode = Literal["analyze", "draft", "execute"]
 
 
 @dataclass(frozen=True)
@@ -43,3 +44,40 @@ def tool_effect(tool_name: str) -> Effect | None:
 def tool_allowed_in_mode(tool_name: str, mode: str) -> bool:
     effect = tool_effect(tool_name)
     return effect == "read" or (effect in {"mutate", "execute"} and mode == "execute")
+
+
+def execution_mode_contract(mode: str) -> dict[str, object]:
+    """Return the stable, user-visible maximum effect for one Agent turn."""
+
+    if mode == "draft":
+        return {
+            "mode": "draft",
+            "allowed_effects": ["read"],
+            "deliverable": "complete_text_draft",
+            "canvas_side_effect": "none",
+            "instruction": (
+                "可以在回复中交付完整的文本草稿、脚本、提示词或结构化方案；"
+                "不得创建、修改、连接或运行画布节点，也不得声称已生成媒体。"
+            ),
+        }
+    if mode == "execute":
+        return {
+            "mode": "execute",
+            "allowed_effects": ["read", "mutate", "execute"],
+            "deliverable": "requested_result",
+            "canvas_side_effect": "requested_scope_only",
+            "instruction": (
+                "可以在用户目标与审批范围内修改画布并运行节点；"
+                "必须以真实工具结果为准，不得扩大目标或假装任务已完成。"
+            ),
+        }
+    return {
+        "mode": "analyze",
+        "allowed_effects": ["read"],
+        "deliverable": "analysis_or_recommendation",
+        "canvas_side_effect": "none",
+        "instruction": (
+            "只解释、评估、诊断或提出建议；可以给简短示例，但不得把请求包装成"
+            "完整成稿，不得创建、修改、连接或运行画布节点，也不得声称已生成媒体。"
+        ),
+    }

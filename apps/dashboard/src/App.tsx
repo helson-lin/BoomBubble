@@ -171,6 +171,14 @@ import {
 } from "@/lib/api";
 import { nextAgentRunPollDelay } from "@/lib/agentPolling";
 import { findRecoverableAgentPrompt } from "@/lib/agentHistory";
+import {
+  executionContinuationForEvent,
+  type AgentExecutionContinuation,
+} from "@/lib/agentPresentation";
+import {
+  resolveAgentCanvasView,
+  shouldShowCanvasEmptyState,
+} from "@/lib/agentCanvasView";
 import { message } from "@/lib/message";
 import {
   rerunCanvasHistory,
@@ -537,6 +545,11 @@ function DashboardShell() {
   const [agentRunLifecycleStatus, setAgentRunLifecycleStatus] = useState<
     string | null
   >(null);
+  const [agentTransportDisconnected, setAgentTransportDisconnected] =
+    useState(false);
+  const [agentExecutionContinuation, setAgentExecutionContinuation] =
+    useState<AgentExecutionContinuation | null>(null);
+  const [agentPanelOpen, setAgentPanelOpen] = useState(false);
   const previousAgentSlotActiveRef = useRef(false);
   const [agentReleaseBusy, setAgentReleaseBusy] = useState(false);
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
@@ -782,10 +795,16 @@ function DashboardShell() {
     scope: "all" | "downstream" | "selected";
     estimate: CanvasEstimate;
   } | null>(null);
-  // A new canvas is intentionally usable before a Project/Job exists. The
-  // first node run materializes the draft as a free-canvas job; the promise
-  // guard prevents two fast clicks from creating duplicate projects.
-  const canvasJobPromiseRef = useRef<Promise<string> | null>(null);
+  // A new canvas is intentionally usable before a Project/Job exists. Its
+  // first meaningful edit materializes a free-canvas project; the same guard
+  // is shared by manual run and Agent entry points to prevent duplicates.
+  const canvasJobPromiseRef = useRef<{
+    draftKey: string;
+    promise: Promise<string>;
+  } | null>(null);
+  const materializedDraftRef = useRef<{ from: string; to: string } | null>(
+    null,
+  );
   // True only when the user edits the canvas — server-side Agent changes are
   // synced without a redundant normalized CanvasGraph revision write.
   const userEditedCanvasRef = useRef(false);
@@ -928,8 +947,14 @@ function DashboardShell() {
     return m;
   }, [job]);
 
-  /** Agent tool-call timeline: planned workflow_plan nodes + live task status. */
+  const agentCanvasView = useMemo(
+    () => resolveAgentCanvasView(job?.metadata),
+    [job],
+  );
+
+  /** Legacy Pipeline timeline; current ReAct/free projects ignore stale plans. */
   const agentToolCalls = useMemo<AgentToolCall[]>(() => {
+    if (agentCanvasView !== "legacy_pipeline") return [];
     const raw = job?.metadata?.workflow_plan;
     const planNodes =
       raw &&
@@ -960,7 +985,7 @@ function DashboardShell() {
           error: t?.error ?? null,
         };
       });
-  }, [job, taskMap]);
+  }, [agentCanvasView, job, taskMap]);
 
   const statusMap = useMemo(() => {
     const map: Record<string, NodeVisualStatus> = {};
@@ -971,6 +996,7 @@ function DashboardShell() {
   }, [job, taskMap]);
 
   const plannedCanvasNodes = useMemo(() => {
+    if (agentCanvasView !== "legacy_pipeline") return [];
     const raw = job?.metadata?.workflow_plan;
     if (!raw || typeof raw !== "object") {
       // New Agent projects show no fixed product graph before the first turn.
@@ -1046,7 +1072,7 @@ function DashboardShell() {
       };
     });
     return defs;
-  }, [job]);
+  }, [agentCanvasView, job]);
 
   // Planned nodes minus the ones the user removed from this canvas.
   const visibleCanvasNodes = useMemo(() => {
@@ -1214,6 +1240,28 @@ function DashboardShell() {
       localStorage.setItem(TITLES_KEY(prev), JSON.stringify(nodeTitles));
     } catch {
       /* ignore */
+    }
+    const materialized = materializedDraftRef.current;
+    if (materialized?.from === prev && materialized.to === layoutKey) {
+      try {
+        localStorage.setItem(
+          LAYOUT_KEY(layoutKey),
+          JSON.stringify(layout),
+        );
+        localStorage.setItem(
+          HIDDEN_KEY(layoutKey),
+          JSON.stringify(hiddenNodes),
+        );
+        localStorage.setItem(
+          TITLES_KEY(layoutKey),
+          JSON.stringify(nodeTitles),
+        );
+      } catch {
+        /* ignore */
+      }
+      materializedDraftRef.current = null;
+      layoutKeyRef.current = layoutKey;
+      return;
     }
     const recovery = loadRecoveredFreeGraph(layoutKey);
     userEditedCanvasRef.current = recovery.dirty;
@@ -1645,7 +1693,7 @@ function DashboardShell() {
   function addFreeNode(kind: FreeNodeKind) {
     rememberCanvasEdit("add-node");
     userEditedCanvasRef.current = true;
-    const agentPanelWidth = showComposer
+    const agentPanelWidth = agentPanelOpen && window.innerWidth >= 768
       ? Math.min(28 * 16, window.innerWidth * 0.92) + 24
       : 0;
     const usableWidth = Math.max(
@@ -2104,7 +2152,10 @@ function DashboardShell() {
 
   async function ensureCanvasJob(): Promise<string> {
     if (jobId) return jobId;
-    if (canvasJobPromiseRef.current) return canvasJobPromiseRef.current;
+    const sourceDraftKey = layoutKeyRef.current;
+    if (canvasJobPromiseRef.current?.draftKey === sourceDraftKey) {
+      return canvasJobPromiseRef.current.promise;
+    }
 
     const promise = (async () => {
       const created = await createVideoJob({
@@ -2120,31 +2171,87 @@ function DashboardShell() {
         work_mode: "free",
       });
       const targetJobId = created.job_id;
+      const savedEditSequence = canvasEditSeqRef.current;
       const graph = {
         nodes: freeNodesRef.current,
         edges: freeEdgesRef.current,
         styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
       };
       const saved = await saveFreeGraph(targetJobId, graph);
+      if (
+        layoutKeyRef.current !== sourceDraftKey ||
+        activeProjectIdRef.current
+      ) {
+        return targetJobId;
+      }
       setCanvasRevision(saved.revision);
+      canvasPersistence.openProject(targetJobId, {
+        graph,
+        revision: saved.revision,
+      });
+      const editedDuringMaterialization =
+        canvasEditSeqRef.current !== savedEditSequence;
+      const latestGraph = editedDuringMaterialization
+        ? {
+            nodes: freeNodesRef.current,
+            edges: freeEdgesRef.current,
+            styleLock: freeNodesRef.current.find((node) => node.styleLock)
+              ?.styleLock,
+          }
+        : graph;
+      userEditedCanvasRef.current = editedDuringMaterialization;
+      if (editedDuringMaterialization) {
+        canvasPersistence.setGraph(latestGraph);
+      }
       try {
-        localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
+        localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(latestGraph));
       } catch {
         /* ignore storage quota / private-mode errors */
       }
+      materializedDraftRef.current = {
+        from: sourceDraftKey,
+        to: targetJobId,
+      };
       activeProjectIdRef.current = targetJobId;
       setJobId(targetJobId);
       navigate(`/projects/${targetJobId}`, { replace: true });
       return targetJobId;
     })();
 
-    canvasJobPromiseRef.current = promise;
+    canvasJobPromiseRef.current = { draftKey: sourceDraftKey, promise };
     try {
       return await promise;
     } finally {
-      canvasJobPromiseRef.current = null;
+      if (canvasJobPromiseRef.current?.promise === promise) {
+        canvasJobPromiseRef.current = null;
+      }
     }
   }
+
+  useEffect(() => {
+    if (
+      !isNewProject ||
+      jobId ||
+      freeNodes.length === 0 ||
+      !userEditedCanvasRef.current
+    )
+      return;
+    const timer = window.setTimeout(() => {
+      void ensureCanvasJob()
+        .then(() => refreshProjects())
+        .catch((reason) => {
+          setError(
+            reason instanceof Error
+              ? `草稿保存失败：${reason.message}`
+              : `草稿保存失败：${String(reason)}`,
+          );
+        });
+    }, 120);
+    return () => window.clearTimeout(timer);
+    // The edit sequence and refs provide the in-flight fence; triggering on
+    // the first node is enough to give every meaningful draft a stable URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freeNodes.length, isNewProject, jobId]);
 
   async function refreshCanvasVersions() {
     if (!jobId) return;
@@ -2686,16 +2793,20 @@ function DashboardShell() {
       if (!id) {
         setAgentSlotActive(false);
         setAgentRunLifecycleStatus(null);
+        setAgentTransportDisconnected(false);
         return null as AgentRunStatus | null;
       }
       try {
         const status = await getAgentRunStatus(id);
         if (id !== activeProjectIdRef.current) return status;
         setAgentSlotActive(Boolean(status.active));
-        setAgentRunLifecycleStatus(status.status || null);
+        setAgentTransportDisconnected(false);
         const selectedSessionId = activeAgentSessionIdRef.current;
         const matchesSelectedSession =
           !selectedSessionId || status.conversation_id === selectedSessionId;
+        if (matchesSelectedSession) {
+          setAgentRunLifecycleStatus(status.status || null);
+        }
         if (
           matchesSelectedSession &&
           (status.input_tokens != null ||
@@ -2917,6 +3028,7 @@ function DashboardShell() {
         setAgentReply(null);
         const latestRun = detail.runs?.at(-1);
         if (latestRun) {
+          setAgentRunLifecycleStatus(latestRun.status || null);
           setAgentUsage({
             input_tokens: Number(latestRun.input_tokens || 0),
             output_tokens: Number(latestRun.output_tokens || 0),
@@ -2930,6 +3042,7 @@ function DashboardShell() {
           });
           setAgentFailureStage(latestRun.failure_stage || null);
         } else {
+          setAgentRunLifecycleStatus(null);
           setAgentUsage(null);
           setAgentFailureStage(null);
         }
@@ -3666,6 +3779,8 @@ function DashboardShell() {
       : [];
     setBusy(true);
     setAgentRunLifecycleStatus("running");
+    setAgentTransportDisconnected(false);
+    setAgentExecutionContinuation(null);
     setAgentSessionsLoading(true);
     setAutoRefresh(false);
     setAgentStatus("Agent 正在观察项目上下文…");
@@ -3698,6 +3813,9 @@ function DashboardShell() {
       // Reuse every existing free/Agent canvas job so a conversation never
       // switches a manual (`free`) project to a new, empty Agent project.
       let targetJobId = jobId;
+      if (!targetJobId && freeNodesRef.current.length > 0) {
+        targetJobId = await ensureCanvasJob();
+      }
       if (!targetJobId) {
         const hasProjectContext = Boolean(
           form.product_name.trim() ||
@@ -3800,12 +3918,19 @@ function DashboardShell() {
           };
           setAgentStreamEvents((current) => [...current, envelope]);
           if (event.type === "session") {
+            setAgentTransportDisconnected(false);
             streamedSessionId = event.session_id || streamedSessionId;
             if (streamedSessionId) setActiveAgentSessionId(streamedSessionId);
             setAgentStatus("Agent 已连接，正在读取项目上下文…");
           } else if (event.type === "heartbeat") {
             setAgentStatus(event.summary || "模型仍在生成回复…");
           } else if (event.type === "tool.result") {
+            const continuation = executionContinuationForEvent(
+              event,
+              turnOptions.executionMode,
+              userMessage,
+            );
+            if (continuation) setAgentExecutionContinuation(continuation);
             // canvas_add_node/connect/query/run all return the authoritative
             // graph. Apply it immediately so nodes appear while Agent is still
             // talking, rather than only after a page refresh.
@@ -3907,6 +4032,10 @@ function DashboardShell() {
     } catch (e) {
       const stopped = streamController.signal.aborted;
       const errText = e instanceof Error ? e.message : String(e);
+      const conflict = /已有 Agent|未结束的 Agent|agent_run_conflict/i.test(
+        errText,
+      );
+      setAgentTransportDisconnected(!stopped && !conflict);
       setAgentStatus(
         stopped
           ? "已停止本轮 Agent；已入队的媒体任务需在任务面板单独取消"
@@ -3917,7 +4046,7 @@ function DashboardShell() {
       setAgentPendingApproval(submittedApproval);
       setAgentReply(null);
       setError(stopped ? null : errText);
-      if (!stopped && /已有 Agent|未结束的 Agent|agent_run_conflict/i.test(errText)) {
+      if (!stopped && conflict) {
         setAgentSlotActive(true);
       }
       if (jobId) void refreshAgentRunStatus(jobId);
@@ -3929,6 +4058,14 @@ function DashboardShell() {
       setAutoRefresh(true);
       setAgentSessionsLoading(false);
     }
+  }
+
+  function continueAgentInExecuteMode() {
+    if (busy || !agentExecutionContinuation) return;
+    const goal = agentExecutionContinuation.goal;
+    setAgentExecutionMode("execute");
+    setAgentExecutionContinuation(null);
+    void onSend(goal, { executionMode: "execute" });
   }
 
   function stopAgent() {
@@ -3951,6 +4088,8 @@ function DashboardShell() {
     setAgentFailureStage(null);
     setAgentSlotActive(false);
     setAgentRunLifecycleStatus(null);
+    setAgentTransportDisconnected(false);
+    setAgentExecutionContinuation(null);
     setAgentSessions([]);
     setActiveAgentSessionId(null);
     setAgentSessionMessages([]);
@@ -3967,6 +4106,8 @@ function DashboardShell() {
     activeProjectIdRef.current = "";
     projectAgentLlmSelectionRef.current = null;
     setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
+    setAgentTransportDisconnected(false);
+    setAgentExecutionContinuation(null);
     // Fresh draft key → the canvas switches to an empty project.
     setDraftKey(`draft-${Date.now()}`);
     setJob(null);
@@ -4461,6 +4602,14 @@ function DashboardShell() {
             onKeepLocal={keepLocalCanvas}
             onLoadServer={loadServerCanvas}
           />
+        )}
+        {showCanvas && agentCanvasView === "legacy_pipeline" && (
+          <div
+            role="status"
+            className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-lg border border-warning/20 bg-[oklch(0.16_0.02_80/0.92)] px-3 py-2 text-[10px] text-warning shadow-lg backdrop-blur-xl"
+          >
+            旧版流水线兼容视图 · 计划节点仅供查看，不属于当前 ReAct 画布工具
+          </div>
         )}
         <CanvasP0Controls
           canUndo={historyTick >= 0 && undoStackRef.current.length > 0}
@@ -5228,7 +5377,11 @@ function DashboardShell() {
         })()}
 
         {/* Empty studio — media C-bit invitation, not a settings wall */}
-        {showCanvas && freeNodes.length === 0 && (
+        {showCanvas &&
+          shouldShowCanvasEmptyState(
+            freeNodes.length,
+            visibleCanvasNodes.length,
+          ) && (
           <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center px-6">
             <div className="canvas-empty-hint pointer-events-auto max-w-sm rounded-2xl px-6 py-5 text-center">
               <p className="text-[15px] font-semibold tracking-tight text-foreground">
@@ -5392,6 +5545,7 @@ function DashboardShell() {
           }
           agentSlotActive={agentSlotActive}
           agentRunStatus={agentRunLifecycleStatus}
+          agentTransportDisconnected={agentTransportDisconnected}
           agentReleaseBusy={agentReleaseBusy}
           agentUsage={agentUsage}
           agentFailureStage={agentFailureStage}
@@ -5414,6 +5568,9 @@ function DashboardShell() {
           pendingApproval={agentPendingApproval}
           executionMode={agentExecutionMode}
           onExecutionModeChange={setAgentExecutionMode}
+          executionContinuation={agentExecutionContinuation}
+          onContinueExecution={continueAgentInExecuteMode}
+          onOpenChange={setAgentPanelOpen}
           sessions={agentSessions}
           activeSessionId={activeAgentSessionId}
           sessionsLoading={agentSessionsLoading}
