@@ -91,20 +91,22 @@
   - Message、Conversation、AgentRun、审批、checkpoint、费用快照及等待任务恢复调度在同一 Project→AgentRun 锁序下落库；Job meta 兼容镜像也由同一构造器生成。
   - 验收：首次完成、等待任务、恢复完成、失败、取消和超限由同一状态转换表驱动；删除任一入口的重复记账代码。
 
-- [ ] **AR-P1-08 拆分 ReAct Runtime 职责**
+- [x] **AR-P1-08 拆分 ReAct Runtime 职责**
   - 建议边界：`AgentPolicy`、`AgentContextBuilder`、`DecisionLoop`、`ToolExecutor`、`RunRecorder/Finalizer`。
   - 路由只负责鉴权、请求解析、启动/订阅和响应；Provider 与存储依赖继续限制在 Worker/Executor 边界。
   - 验收：核心策略和状态转换可独立测试；不得引入第二套运行时或改变现有工具行为。
+  - 已完成：提取 `AgentPolicy`、`DecisionLoop`、`ToolExecutor`、目标相关的 `VisualContextSelector`，并将运行终态/用量收口到共享 Finalizer；路由与后台 Resume 仍构造同一个 `ReactAgentRuntime`。LLM、CanvasTask 与媒体价格以显式依赖边界注入，线上默认仍使用原 Provider/Worker/Canvas 服务，没有新增运行时。
 
 - [x] **AR-P1-09 拆分 Dashboard Agent 与 Canvas 状态控制**
   - 从大型 `App.tsx` 提取草稿恢复、AgentRun 轮询/SSE、CanvasTask 队列和画布持久化控制器或 hooks。
   - 验收：项目切换、断线恢复、Agent 写图和本地编辑冲突仍有回归测试；组件只消费明确状态，不重复推导生命周期。
   - 已完成：新增项目 scoped 的 `useAgentRunController`，统一 AgentRun 轮询、SSE 运行态、费用、失败、断线、释放与后台完成通知；延迟响应由 project fence 丢弃，首次瞬时失败会继续轮询，项目切换同步清空旧生命周期。CanvasTask 队列继续由 `canvasTasks` 状态机管理，草稿/冲突与保存继续由 `CanvasPersistenceController` 管理，三者职责不再在组件中重复推导。Vitest 覆盖 reducer、session 隔离、瞬时失败与 fence，Playwright 覆盖失败重试和项目切换；既有 Agent 写图、本地编辑冲突与任务队列用例继续保留。
 
-- [ ] **AR-P1-10 改为目标相关的按需视觉上下文**
+- [x] **AR-P1-10 改为目标相关的按需视觉上下文**
   - 当前风险：第一步最多向模型注入九张项目/历史图片，增加成本并干扰判断。
   - 实现要求：优先使用用户显式附件、目标节点、上游节点和最近产物；其他媒体先提供元数据，通过 `canvas_inspect_media` 按需读取。
   - 验收：视觉输入记录来源和选择理由；大型项目不会默认发送所有可用图片；私有素材大小与授权限制保持不变。
+  - 已完成：视觉选择按显式附件、目标节点、上游依赖、检查目标和最近产物分级；每项输入记录 source/source_id/selection_reason。非目标媒体保留在有界画布元数据中，只有 `canvas_inspect_media` 会把指定产物带入下一次视觉决策；私有 data URL 继续执行单图与总 payload 限额。
 
 - [x] **AR-P1-11 明确兼容层的权威来源与退出计划**
   - `CanvasGraph` immutable revision 是生产权威；`job.meta.free_graph` 仅作为兼容镜像。
@@ -130,17 +132,20 @@
   - 验收：PR 能阻止后端、前端、API schema、构建和迁移回归；所有 job 状态可见。
   - 已完成：保留原 `Dashboard E2E / manual-canvas` check 名称，并新增可见的 Backend、Dashboard 与 Contracts jobs；覆盖 Python 全测、Ruff、Vitest、build、lint、Playwright、OpenAPI 契约和 Alembic 单链完整性。浏览器失败继续上传 report、trace 与请求诊断。
 
-- [ ] **AR-P1-15 增加 PostgreSQL + Redis + Worker 无费用冒烟链路**
+- [x] **AR-P1-15 增加 PostgreSQL + Redis + Worker 无费用冒烟链路**
   - 使用真实 PostgreSQL、真实 Redis/Arq 和 Worker，运行确定性的 text 节点，不调用付费 Provider。
   - 验收：覆盖 API 入队、outbox 投递、Worker claim、结果写回、任务终态和画布 revision 更新。
+  - 已完成：opt-in `test_real_worker_smoke.py` 使用隔离 PostgreSQL 数据库和 Redis DB 15，真实执行迁移、API 入队、transactional outbox、Arq Worker claim、text 节点结果写回、终态与 revision 递增；用例清理自身队列和表数据，不调用付费媒体 Provider。
 
-- [ ] **AR-P1-16 增加 Agent 后台恢复集成测试**
+- [x] **AR-P1-16 增加 Agent 后台恢复集成测试**
   - 使用可控的 LLM/媒体 Provider sandbox，覆盖 `waiting_task → resume_pending → completed`。
   - 验收：验证 generation fence、任务关联、一次性恢复、最终消息、费用和用量；不依赖 fake SSE 固定回复。
+  - 已完成：同一真实 PostgreSQL/Redis/Worker 冒烟链路注入可控 LLM 与媒体执行边界，先由真实 ReAct 创建并入队节点，再由 Worker 写回并通过 outbox 恢复 Agent；断言 waiting_task、resume_pending、completed、generation fence、唯一恢复、最终消息、token 与 ¥0.20 媒体结算。
 
-- [ ] **AR-P1-17 建立 Agent 行为评测集**
+- [x] **AR-P1-17 建立 Agent 行为评测集**
   - 覆盖分析、明确生成、附件歧义、已有画布续作、失败修正、费用确认、删除审批和专业视频任务。
   - 验收：记录工具选择正确率、无授权副作用率、任务完成率、平均决策步数、费用与上下文规模；模型或提示词变更前后可对比。
+  - 已完成：`evals/agent_behavior/v1.json` 提供 12 类版本化语料；replay 模式穿过生产 ReAct、结构化解析、Policy、ToolExecutor、CanvasService、费用预约/结算和审批指纹，只替换存储、任务队列与 Provider 外部边界。报告记录工具/副作用/完成率、步数分位、token、已知/未知费用、上下文与截断，并用 fingerprint 与版本化 baseline 做 CI 回归；显式 cost-gated live 模式用于模型或系统提示词前后比较，文档不把 replay 结果冒充模型语义质量。
 
 ## P1：文档校准
 
@@ -194,7 +199,7 @@
 - Dashboard build、Ruff、lint：通过；lint 有 7 个 Fast Refresh 警告，build 有主 chunk 体积警告。
 - Playwright：7 passed，4 failed。
 - Opt-in PostgreSQL：4 passed，1 failed。
-- 尚未覆盖真实 PostgreSQL + Redis + Worker + Provider + Agent 自动恢复全链路。
+- 已覆盖真实 PostgreSQL + Redis + Worker 的无费用 text 链路，以及可控 LLM/媒体边界下的 Agent 自动恢复全链路；真实付费 Provider 仍不进入常规 CI。
 
 ### P0 修复复验（2026-08-12）
 

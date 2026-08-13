@@ -53,6 +53,7 @@ from boombuble.agents.skill_runtime import (
     stamp_node_source,
 )
 from boombuble.db.models import AgentRun, Project, ProviderConfig, VideoJob
+from boombuble.llm.base import LLMClient
 from boombuble.llm.factory import get_llm_client
 from boombuble.llm.service import chat_structured
 from boombuble.media.uri_resolver import provider_image_input
@@ -596,6 +597,9 @@ class ReactAgentRuntime:
         llm_provider_snapshot: dict[str, Any] | None = None,
         llm_provider_configs: dict[tuple[str, str], dict[str, Any]] | None = None,
         next_llm_output_token_estimate: int = DEFAULT_NEXT_OUTPUT_TOKEN_ESTIMATE,
+        llm_client: LLMClient | None = None,
+        canvas_task_service: Any = None,
+        media_provider_configs: dict[tuple[str, str], dict[str, Any]] | None = None,
     ) -> None:
         self.job_id = job_id
         self.version = version
@@ -615,7 +619,9 @@ class ReactAgentRuntime:
         self.llm_provider_snapshot = (
             dict(llm_provider_snapshot) if isinstance(llm_provider_snapshot, dict) else {}
         )
-        if self.llm_provider_snapshot:
+        if llm_client is not None:
+            self.llm_client = llm_client
+        elif self.llm_provider_snapshot:
             snapshot_json = json.dumps(
                 self.llm_provider_snapshot,
                 ensure_ascii=False,
@@ -627,6 +633,10 @@ class ReactAgentRuntime:
             self.llm_client = get_llm_client(self.llm_provider)
         self.llm_config_version = int(llm_config_version or 0)
         self.llm_provider_configs = dict(llm_provider_configs or {})
+        self.canvas_task_service = canvas_task_service
+        self.media_provider_configs = (
+            dict(media_provider_configs) if media_provider_configs is not None else None
+        )
         self.next_llm_output_token_estimate = max(
             1, int(next_llm_output_token_estimate or DEFAULT_NEXT_OUTPUT_TOKEN_ESTIMATE)
         )
@@ -2042,6 +2052,11 @@ class ReactAgentRuntime:
 
         return await CanvasService(self.session).get_graph(self.job_id)
 
+    def _canvas_tasks(self) -> Any:
+        """Resolve the durable task port used by both production and evals."""
+
+        return self.canvas_task_service or CanvasTaskService(self.session)
+
     async def _execute(
         self, tool_name: str, args: dict[str, Any]
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -2440,8 +2455,8 @@ class ReactAgentRuntime:
             # previous query snapshot would make async progress invisible.
             graph = await canvas.get_graph(self.job_id)
             durable_tasks = (
-                await CanvasTaskService(self.session).list(self.job_id)
-                if hasattr(self.session, "scalars")
+                await self._canvas_tasks().list(self.job_id)
+                if self.canvas_task_service is not None or hasattr(self.session, "scalars")
                 else []
             )
             active_tasks = [
@@ -2574,7 +2589,7 @@ class ReactAgentRuntime:
     async def _wait_for_task(self, task_id: str, node_id: str) -> AsyncIterator[dict[str, Any]]:
         """Poll durable task state without spending additional LLM decisions."""
 
-        service = CanvasTaskService(self.session)
+        service = self._canvas_tasks()
         get_task = getattr(service, "get", None)
         if not callable(get_task):
             return
@@ -2769,6 +2784,8 @@ class ReactAgentRuntime:
         )
 
     async def _estimate_media_node(self, node: dict[str, Any]) -> dict[str, Any]:
+        if self.media_provider_configs is not None:
+            return estimate_nodes([node], self.media_provider_configs)
         if not hasattr(self.session, "execute") and not hasattr(self.session, "scalars"):
             return estimate_nodes([node], {})
         try:
@@ -2963,7 +2980,7 @@ class ReactAgentRuntime:
             node=node,
         )
         client_request_id = f"agent:{uuid.uuid4()}"
-        task = await CanvasTaskService(self.session).enqueue_explicit(
+        task = await self._canvas_tasks().enqueue_explicit(
             self.job_id,
             request,
             force=force,

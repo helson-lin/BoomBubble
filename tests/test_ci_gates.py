@@ -16,6 +16,7 @@ def test_release_workflow_exposes_every_required_gate():
         "backend:",
         "dashboard:",
         "contracts:",
+        "agent-behavior:",
         "manual-canvas:",
         "real-worker-smoke:",
     ):
@@ -30,6 +31,9 @@ def test_release_workflow_exposes_every_required_gate():
         "tests/test_openapi.py",
         "alembic upgrade head",
         "tests/test_real_worker_smoke.py",
+        "tests/test_agent_behavior_eval.py",
+        "python -m evals.agent_behavior.run",
+        "--fail-on-regression",
         "npm run test:e2e",
     ):
         assert command in all_gates
@@ -38,6 +42,8 @@ def test_release_workflow_exposes_every_required_gate():
     assert "test-results/e2e" in e2e_workflow
     assert "postgres:16-alpine" in workflow
     assert "redis:7-alpine" in workflow
+    assert "agent-behavior-report" in workflow
+    assert "if: always()" in workflow
 
 
 def test_alembic_revisions_are_one_complete_linear_chain():

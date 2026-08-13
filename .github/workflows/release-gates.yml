@@ -68,6 +68,36 @@ jobs:
           tests/test_openapi.py
           tests/test_*migration.py
 
+  agent-behavior:
+    name: Agent behavior regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APP_ENV: test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests/test_agent_behavior_eval.py
+      - name: Compare Agent behavior with the versioned baseline
+        run: >-
+          python -m evals.agent_behavior.run
+          --mode replay
+          --baseline evals/agent_behavior/baseline-v1.json
+          --fail-on-regression
+          --output artifacts/agent-evals/current.json
+      - name: Upload Agent behavior report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: agent-behavior-report
+          path: artifacts/agent-evals/current.json
+          if-no-files-found: warn
+          retention-days: 14
+
   real-worker-smoke:
     name: PostgreSQL, Redis and Worker smoke
     runs-on: ubuntu-latest
