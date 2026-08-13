@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from boombuble.agents.capabilities import (
     CAPABILITY_BY_TOOL,
     execution_mode_contract,
-    tool_allowed_in_mode,
 )
 from boombuble.agents.llm_budget import (
     DEFAULT_NEXT_OUTPUT_TOKEN_ESTIMATE,
@@ -40,6 +39,7 @@ from boombuble.agents.media_usage import (
     build_media_reservation,
 )
 from boombuble.agents.react_context import VisualContextSelector, checkpoint_asset_refs
+from boombuble.agents.runtime_components import AgentPolicy, DecisionLoop, ToolExecutor
 from boombuble.agents.skill_runtime import (
     apply_skill_defaults,
     build_active_skill_context,
@@ -658,6 +658,15 @@ class ReactAgentRuntime:
         self.allowed_tools = intersect_allowed_tools(
             execution_mode=execution_mode, skill_manifest=self.skill_manifest
         )
+        self.agent_policy = AgentPolicy(
+            execution_mode=execution_mode,
+            allowed_tools=frozenset(self.allowed_tools),
+        )
+        self.tool_executor = ToolExecutor(
+            policy=self.agent_policy,
+            get_graph=self._authoritative_graph,
+            execute_authorized=self._execute_authorized,
+        )
         self.allowed_node_kinds = intersect_allowed_node_kinds(self.skill_manifest)
         self.skill_style_lock = compile_skill_style_lock(self.skill_manifest)
         self.skill_id = self.skill_snapshot.get("skill_id") if self.skill_snapshot else None
@@ -1154,8 +1163,8 @@ class ReactAgentRuntime:
                         wait_reason="approval",
                     )
                     return
-            decision_task = asyncio.create_task(
-                chat_structured(
+            async def decide():
+                return await chat_structured(
                     system=REACT_SYSTEM,
                     user=decide_user_text,
                     schema=ReactDecision,
@@ -1164,33 +1173,24 @@ class ReactAgentRuntime:
                     image_urls=[str(item["url"]) for item in decision_visual_inputs],
                     max_retries=1,
                 )
-            )
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + self.step_timeout_sec
+
             decision = None
             decide_meta: dict[str, Any] = {}
             try:
-                while True:
-                    remaining = deadline - loop.time()
-                    if remaining <= 0:
-                        raise RuntimeError("Agent 模型响应超时，请检查当前模型配置后重试。")
-                    try:
-                        decision, decide_meta = await asyncio.wait_for(
-                            asyncio.shield(decision_task),
-                            timeout=min(self.heartbeat_interval_sec, remaining),
-                        )
-                        break
-                    except TimeoutError:
-                        if loop.time() >= deadline:
-                            raise RuntimeError(
-                                "Agent 模型响应超时，请检查当前模型配置后重试。"
-                            ) from None
+                async for decision_event in DecisionLoop[ReactDecision](
+                    timeout_sec=self.step_timeout_sec,
+                    heartbeat_interval_sec=self.heartbeat_interval_sec,
+                ).run(decide):
+                    if decision_event.kind == "heartbeat":
                         yield {
                             "type": "heartbeat",
                             "stage": "decide",
                             "status": "running",
                             "summary": "模型仍在生成回复…",
                         }
+                        continue
+                    decision = decision_event.decision
+                    decide_meta = decision_event.meta
             except Exception as exc:  # noqa: BLE001
                 self.failure_stage = self._classify_decide_failure(exc)
                 safe_error = sanitize_run_message(str(exc))
@@ -1203,10 +1203,6 @@ class ReactAgentRuntime:
                 }
                 yield self._done_event("failed")
                 return
-            finally:
-                if not decision_task.done():
-                    decision_task.cancel()
-                    await asyncio.gather(decision_task, return_exceptions=True)
             if decision is None:
                 self.failure_stage = self.failure_stage or "decide.error"
                 yield self._done_event("failed")
@@ -1272,29 +1268,8 @@ class ReactAgentRuntime:
                     "summary": "工具未注册，Agent 将重新选择。",
                 }
                 continue
-            if not tool_allowed_in_mode(tool_name, self.execution_mode):
-                rejection = {
-                    "ok": False,
-                    "error": "agent_execution_mode_forbidden",
-                    "message": (f"本轮执行模式为 {self.execution_mode}，未授权修改或运行画布"),
-                }
-                self.observations.append({"tool": tool_name, **rejection})
-                yield {
-                    "type": "tool.result",
-                    "id": call_id,
-                    "name": tool_name,
-                    "label": TOOL_LABELS[tool_name],
-                    "status": "failed",
-                    "summary": rejection["message"],
-                    "output": rejection,
-                }
-                continue
-            if tool_name not in self.allowed_tools:
-                rejection = {
-                    "ok": False,
-                    "error": "skill_capability_forbidden",
-                    "message": "当前 Skill 不允许该工具",
-                }
+            rejection = self.agent_policy.authorization_rejection(tool_name)
+            if rejection is not None:
                 self.observations.append({"tool": tool_name, **rejection})
                 yield {
                     "type": "tool.result",
@@ -2062,28 +2037,22 @@ class ReactAgentRuntime:
         )
         return prepared
 
+    async def _authoritative_graph(self) -> dict[str, Any]:
+        from boombuble.orchestrator.canvas import CanvasService
+
+        return await CanvasService(self.session).get_graph(self.job_id)
+
     async def _execute(
+        self, tool_name: str, args: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        return await self.tool_executor.execute(tool_name, args)
+
+    async def _execute_authorized(
         self, tool_name: str, args: dict[str, Any]
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         from boombuble.orchestrator.canvas import CanvasService
 
         canvas = CanvasService(self.session)
-        if not tool_allowed_in_mode(tool_name, self.execution_mode):
-            graph = await canvas.get_graph(self.job_id)
-            return {
-                "ok": False,
-                "error": "agent_execution_mode_forbidden",
-                "message": (f"本轮执行模式为 {self.execution_mode}，未授权修改或运行画布"),
-                **graph,
-            }, []
-        if tool_name not in self.allowed_tools:
-            graph = await canvas.get_graph(self.job_id)
-            return {
-                "ok": False,
-                "error": "skill_capability_forbidden",
-                "message": "当前 Skill 不允许该工具",
-                **graph,
-            }, []
         if tool_name in _CANVAS_MUTATION_TOOLS:
             await self._lock_run_fence()
         if tool_name == "canvas_init":
