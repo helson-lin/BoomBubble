@@ -31,7 +31,6 @@ from boombuble.db.models import (
     Conversation,
     Message,
     Project,
-    ProviderConfig,
     VideoJob,
 )
 from boombuble.logging_setup import get_logger
@@ -40,6 +39,27 @@ from boombuble.provider_config import refresh_provider_overrides
 from boombuble.schemas.enums import JobStatus
 
 log = get_logger(__name__)
+
+
+def _validated_llm_provider_snapshot(run: AgentRun) -> dict[str, Any]:
+    checkpoint = dict(run.checkpoint_json or {})
+    snapshot = checkpoint.get("llm_provider_snapshot")
+    if not isinstance(snapshot, dict) or not snapshot:
+        raise RuntimeError("Agent 的 LLM Provider 快照缺失，请重新发送指令")
+    if str(snapshot.get("capability") or "") != "llm":
+        raise RuntimeError("Agent 的 LLM Provider 快照类型不匹配")
+    source = str(snapshot.get("source") or "")
+    if source not in {"database", "environment"}:
+        raise RuntimeError("Agent 的 LLM Provider 快照来源无效")
+    if source == "database" and not str(snapshot.get("config_id") or ""):
+        raise RuntimeError("Agent 的 LLM Provider 快照缺少配置身份")
+    if str(snapshot.get("name") or "") != str(run.provider or ""):
+        raise RuntimeError("Agent 的 LLM Provider 快照身份不匹配")
+    if (str(snapshot.get("model") or "") or None) != (str(run.model or "") or None):
+        raise RuntimeError("Agent 的 LLM Provider 快照模型不匹配")
+    if int(snapshot.get("config_version") or 0) != int(run.config_version or 0):
+        raise RuntimeError("Agent 的 LLM Provider 快照版本不匹配")
+    return dict(snapshot)
 
 
 def _event_output(event: dict[str, Any]) -> dict[str, Any]:
@@ -82,6 +102,15 @@ async def resume_agent_run_from_checkpoint(
         if run.job_id is None or run.conversation_id is None:
             run.status = "failed"
             run.error_message = "Agent 缺少可恢复的项目或会话关联"
+            run.failure_stage = "resume.checkpoint"
+            run.finished_at = datetime.now(UTC)
+            await session.commit()
+            return {"ok": False, "error": run.error_message}
+        try:
+            claimed_llm_provider_snapshot = _validated_llm_provider_snapshot(run)
+        except RuntimeError as exc:
+            run.status = "failed"
+            run.error_message = str(exc)
             run.failure_stage = "resume.checkpoint"
             run.finished_at = datetime.now(UTC)
             await session.commit()
@@ -136,6 +165,8 @@ async def resume_agent_run_from_checkpoint(
                 or dict(run.skill_snapshot or {}) != claimed_skill_snapshot
             ):
                 raise RuntimeError("Agent 恢复时 Creative Skill 快照已发生变化")
+            if _validated_llm_provider_snapshot(run) != claimed_llm_provider_snapshot:
+                raise RuntimeError("Agent 恢复时 LLM Provider 快照已发生变化")
             # Snapshot all run fields up front. Later canvas/provider queries
             # may commit and expire the AgentRun identity under expire_on_commit.
             prior_product_brief = dict(job.product_brief or {})
@@ -187,25 +218,11 @@ async def resume_agent_run_from_checkpoint(
                 server_confirmation_cny=settings.react_cost_confirmation_cny,
                 skill_manifest=skill_manifest,
             )
-            llm_provider_configs: dict[tuple[str, str], dict[str, Any]] = {}
-            try:
-                provider_rows = (
-                    await session.execute(
-                        select(
-                            ProviderConfig.provider,
-                            ProviderConfig.capability,
-                            ProviderConfig.enabled,
-                            ProviderConfig.config_json,
-                        )
-                    )
-                ).all()
-                llm_provider_configs = {
-                    (str(provider), str(capability)): dict(config_json or {})
-                    for provider, capability, enabled, config_json in provider_rows
-                    if enabled
-                }
-            except Exception:  # noqa: BLE001
-                llm_provider_configs = {}
+            llm_provider_configs = {
+                (str(prior_run_provider), "llm"): dict(
+                    claimed_llm_provider_snapshot.get("config") or {}
+                )
+            }
             # Seed ledger with prior usage so joint budgets continue correctly.
             runtime = ReactAgentRuntime(
                 job_id=job_id,
@@ -235,6 +252,7 @@ async def resume_agent_run_from_checkpoint(
                 persistent_approvals=True,
                 skill_snapshot=claimed_skill_snapshot,
                 llm_config_version=prior_run_config_version,
+                llm_provider_snapshot=claimed_llm_provider_snapshot,
                 llm_provider_configs=llm_provider_configs,
             )
             usage_accumulator.seed_runtime(runtime)
@@ -330,6 +348,7 @@ async def resume_agent_run_from_checkpoint(
                 wait_reason=wait_reason,
                 turn_scope=turn_scope,
                 pending_approval=pending_approval,
+                llm_provider_snapshot=claimed_llm_provider_snapshot,
             )
             usage_values = await locked_usage_values(session)
             if usage_values is None:

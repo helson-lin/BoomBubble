@@ -149,3 +149,65 @@ async def test_video_timeout_query_persists_existing_provider_result(monkeypatch
         "base_url": "https://queued.example/v3",
         "verified_at_enqueue": True,
     }
+
+
+async def test_runninghub_query_and_cancel_reuse_the_queued_provider_identity(monkeypatch):
+    snapshot = {
+        "name": "runninghub",
+        "capability": "processing",
+        "source": "database",
+        "config_id": "runninghub-row",
+        "config_version": 3,
+        "base_url": "https://runninghub.example",
+        "verified_at_enqueue": True,
+    }
+    resolved_snapshots: list[dict] = []
+
+    def resolve(_provider, _capability, queued):
+        resolved_snapshots.append(dict(queued))
+        return {
+            "api_key": "rotated-key",
+            "base_url": "https://runninghub.example",
+        }
+
+    client = SimpleNamespace(
+        query_task=AsyncMock(
+            return_value=SimpleNamespace(
+                status="SUCCESS",
+                urls=["https://cdn.example/result.png"],
+            )
+        ),
+        cancel_task=AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(free_node, "effective_execution_config", resolve)
+    monkeypatch.setattr(free_node, "ensure_execution_enabled", lambda *_args: None)
+    monkeypatch.setattr("boombuble.media.runninghub.RunningHubClient", lambda **_kwargs: client)
+    monkeypatch.setattr(
+        free_node,
+        "_persist_runninghub_processing",
+        AsyncMock(return_value={"ok": True}),
+    )
+
+    output = await free_node.query_generation(
+        request={
+            "job_id": "job",
+            "version": 1,
+            "node_id": "cutout",
+            "kind": "remove_background",
+            "provider": "runninghub",
+            "provider_config_snapshot": snapshot,
+        },
+        provider_task_id="provider-task",
+    )
+    cancelled = await free_node.cancel_generation(
+        kind="remove_background",
+        provider="runninghub",
+        provider_task_id="provider-task",
+        provider_config_snapshot=snapshot,
+    )
+
+    assert output == {"ok": True}
+    assert cancelled is True
+    assert resolved_snapshots == [snapshot, snapshot]
+    client.query_task.assert_awaited_once_with("provider-task")
+    client.cancel_task.assert_awaited_once_with("provider-task")

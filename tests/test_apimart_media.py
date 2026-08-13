@@ -61,7 +61,7 @@ def test_apimart_media_factories_execute_queued_public_snapshot(monkeypatch):
                 "capability": capability,
                 "enabled": True,
                 "api_key": "rotated-key",
-                "base_url": "https://current.example/v1",
+                "base_url": "https://queued.example/v1",
                 "default_model": f"current-{capability}",
                 "config": {},
                 "last_test_status": None,

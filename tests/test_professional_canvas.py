@@ -69,7 +69,7 @@ async def test_runninghub_provider_rejects_kind_without_endpoint(
     monkeypatch.setattr(free_node, "_media_bytes", AsyncMock(return_value=_png()))
     monkeypatch.setattr(
         free_node,
-        "effective_config",
+        "effective_execution_config",
         lambda *_: {
             "api_key": "rh-secret",
             "config": {

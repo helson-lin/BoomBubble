@@ -2,25 +2,46 @@
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 
 from boombuble.config import get_settings
 from boombuble.llm.base import LLMClient
 from boombuble.llm.openai_compatible import OpenAICompatibleClient
 from boombuble.logging_setup import get_logger
-from boombuble.provider_config import effective_config, ensure_enabled, get_default_provider
+from boombuble.provider_config import (
+    effective_config,
+    effective_execution_config,
+    ensure_enabled,
+    ensure_execution_enabled,
+    get_default_provider,
+)
 
 log = get_logger(__name__)
 
 
 @lru_cache
-def get_llm_client(provider: str | None = None) -> LLMClient:
+def get_llm_client(
+    provider: str | None = None,
+    provider_snapshot_json: str | None = None,
+) -> LLMClient:
     settings = get_settings()
     selected_provider = (
-        provider or get_default_provider("llm", settings.llm_provider)
-    ).strip().lower()
-    config = effective_config(selected_provider, "llm")
-    ensure_enabled(selected_provider, "llm")
+        (provider or get_default_provider("llm", settings.llm_provider)).strip().lower()
+    )
+    snapshot = None
+    if provider_snapshot_json:
+        try:
+            snapshot = json.loads(provider_snapshot_json)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("invalid provider execution snapshot") from exc
+        if not isinstance(snapshot, dict):
+            raise RuntimeError("invalid provider execution snapshot")
+        config = effective_execution_config(selected_provider, "llm", snapshot)
+        ensure_execution_enabled(selected_provider, "llm", snapshot)
+    else:
+        config = effective_config(selected_provider, "llm")
+        ensure_enabled(selected_provider, "llm")
     base_url = config["base_url"]
     api_key = config["api_key"]
     model = config["default_model"]

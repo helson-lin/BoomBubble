@@ -24,7 +24,6 @@ from boombuble.media.uri_resolver import public_url
 from boombuble.media.visual_style import apply_style_lock, has_explicit_style_lock
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 from boombuble.provider_config import (
-    effective_config,
     effective_execution_config,
     ensure_execution_enabled,
     get_default_provider,
@@ -1235,14 +1234,13 @@ async def query_generation(
             return None
         from boombuble.media.runninghub import RunningHubClient
 
-        config = effective_config("runninghub", "processing")
+        if not isinstance(snapshot, dict):
+            snapshot = {}
+        config = effective_execution_config("runninghub", "processing", snapshot)
+        ensure_execution_enabled("runninghub", "processing", snapshot)
         client = RunningHubClient(
             api_key=str(config.get("api_key") or ""),
-            base_url=str(
-                (snapshot.get("base_url") if isinstance(snapshot, dict) else "")
-                or config.get("base_url")
-                or "https://www.runninghub.cn"
-            ),
+            base_url=str(config.get("base_url") or "https://www.runninghub.cn"),
             timeout_sec=30,
         )
         result = await client.query_task(provider_task_id)
@@ -1335,13 +1333,12 @@ async def cancel_generation(
         return False
     from boombuble.media.runninghub import RunningHubClient
 
-    config = effective_config("runninghub", "processing")
     snapshot = dict(provider_config_snapshot or {})
+    config = effective_execution_config("runninghub", "processing", snapshot)
+    ensure_execution_enabled("runninghub", "processing", snapshot)
     client = RunningHubClient(
         api_key=str(config.get("api_key") or ""),
-        base_url=str(
-            snapshot.get("base_url") or config.get("base_url") or "https://www.runninghub.cn"
-        ),
+        base_url=str(config.get("base_url") or "https://www.runninghub.cn"),
         timeout_sec=30,
     )
     return await client.cancel_task(provider_task_id)

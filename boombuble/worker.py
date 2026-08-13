@@ -246,6 +246,7 @@ async def cancel_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any
     tid = uuid.UUID(task_id)
     factory = get_session_factory()
     async with factory() as session:
+        await refresh_provider_overrides(session)
         task = await session.get(JobTask, tid)
         if task is None or task.status != TaskStatus.CANCELLED.value:
             return {"ok": True, "skipped": True}

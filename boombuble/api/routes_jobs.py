@@ -66,20 +66,19 @@ from boombuble.orchestrator.canvas import (
 from boombuble.orchestrator.canvas_estimates import estimate_nodes
 from boombuble.orchestrator.canvas_ports import CanvasGraphValidationError
 from boombuble.orchestrator.canvas_runtime import (
-    execution_payload,
-    node_input_fingerprint,
     sanitize_run_message,
 )
 from boombuble.orchestrator.canvas_tasks import CanvasTaskService, canvas_task_out
 from boombuble.orchestrator.dag import parallel_siblings
 from boombuble.orchestrator.node_execution import NodeExecutionRequest
+from boombuble.orchestrator.run_snapshot import (
+    build_provider_execution_snapshot,
+    build_run_snapshot,
+    resolve_execution_request,
+)
 from boombuble.orchestrator.service import OrchestratorService
 from boombuble.outbox import dispatch_pending_events, record_task_dispatches
-from boombuble.provider_config import (
-    get_provider_override,
-    provider_runtime_snapshot,
-    refresh_provider_overrides,
-)
+from boombuble.provider_config import provider_runtime_snapshot, refresh_provider_overrides
 from boombuble.schemas.api import (
     AgentEventSummary,
     AgentMessageRequest,
@@ -1709,7 +1708,15 @@ async def stream_agent_message(
         # messages first because no ORM relationship links these pending rows,
         # so SQLAlchemy cannot reliably infer their insert order.
         await session.flush()
-        llm_snapshot = provider_runtime_snapshot()["llm"]
+        # The stream may have waited on the project/conversation locks after
+        # the outer request refreshed this cache. Bind the exact row now.
+        await refresh_provider_overrides(session)
+        llm_default = provider_runtime_snapshot()["llm"]
+        llm_execution_snapshot = build_provider_execution_snapshot(
+            str(active_llm_provider or llm_default["provider"]),
+            "llm",
+            str(active_llm_model or "").strip() or None,
+        )
         agent_run = AgentRun(
             id=uuid.uuid4(),
             project_id=project_id,
@@ -1726,13 +1733,17 @@ async def stream_agent_message(
             skill_version=(resolved_skill.version.version if resolved_skill is not None else None),
             skill_snapshot=run_skill_snapshot,
             status="running",
-            checkpoint_json={},
-            last_event_at=now,
-            provider=str(active_llm_provider or llm_snapshot["provider"]),
-            model=(
-                str(active_llm_model or "").strip() or str(llm_snapshot.get("model") or "") or None
+            checkpoint_json=build_agent_checkpoint(
+                execution_mode=body.execution_mode,
+                wait_reason=None,
+                turn_scope=None,
+                pending_approval=None,
+                llm_provider_snapshot=llm_execution_snapshot,
             ),
-            config_version=int(llm_snapshot.get("config_version") or 0),
+            last_event_at=now,
+            provider=str(llm_execution_snapshot["name"]),
+            model=str(llm_execution_snapshot.get("model") or "") or None,
+            config_version=int(llm_execution_snapshot.get("config_version") or 0),
         )
         session.add(agent_run)
         run_provider = agent_run.provider
@@ -2038,26 +2049,9 @@ async def stream_agent_message(
                 server_confirmation_cny=settings.react_cost_confirmation_cny,
                 skill_manifest=skill_manifest,
             )
-            llm_provider_configs: dict[tuple[str, str], dict[str, Any]] = {}
-            try:
-                # Column projection returns plain values, not expired ORM instances.
-                provider_rows = (
-                    await session.execute(
-                        select(
-                            ProviderConfig.provider,
-                            ProviderConfig.capability,
-                            ProviderConfig.enabled,
-                            ProviderConfig.config_json,
-                        )
-                    )
-                ).all()
-                llm_provider_configs = {
-                    (str(provider), str(capability)): dict(config_json or {})
-                    for provider, capability, enabled, config_json in provider_rows
-                    if enabled
-                }
-            except Exception:  # noqa: BLE001
-                llm_provider_configs = {}
+            llm_provider_configs = {
+                (str(run_provider), "llm"): dict(llm_execution_snapshot.get("config") or {})
+            }
             runtime = ReactAgentRuntime(
                 job_id=jid,
                 version=version,
@@ -2067,6 +2061,8 @@ async def stream_agent_message(
                 # Conversation-scoped state must not leak through project meta.
                 job_meta={
                     **next_meta,
+                    "llm_provider": run_provider,
+                    "llm_model": run_model,
                     "agent_question_options": previous_assistant_meta.get("question_options") or [],
                     "agent_trace": previous_assistant_meta.get("trace") or [],
                     "agent_continuation": bool(previous_assistant_meta.get("continuation")),
@@ -2093,6 +2089,7 @@ async def stream_agent_message(
                 persistent_approvals=True,
                 skill_snapshot=run_skill_snapshot,
                 llm_config_version=int(run_config_version or 0),
+                llm_provider_snapshot=llm_execution_snapshot,
                 llm_provider_configs=llm_provider_configs,
                 turn_assets=[
                     *[
@@ -2284,6 +2281,7 @@ async def stream_agent_message(
                 wait_reason=wait_reason,
                 turn_scope=run_turn_scope,
                 pending_approval=pending_approval,
+                llm_provider_snapshot=llm_execution_snapshot,
             )
             usage_persistence = await locked_usage_persistence()
             if usage_persistence is None:
@@ -2809,62 +2807,32 @@ async def run_free_node(
     effective_duration = body.duration_sec or int(
         (target_node or {}).get("durationSec") or job.duration_sec
     )
-    config_version = int(
-        (
-            (get_provider_override(str(effective_provider or ""), capability) if capability else {})
-            or {}
-        ).get("version")
-        or runtime_provider.get("config_version")
-        or 0
-    )
-    fingerprint = node_input_fingerprint(
-        execution_payload(
+    request = resolve_execution_request(
+        NodeExecutionRequest(
+            job_id=str(jid),
+            version=int(job.current_version or 1),
+            node_id=body.node_id,
             kind=body.kind,
             prompt=body.prompt,
             content=body.content,
-            model_provider=effective_provider,
+            parent_uris=list(dict.fromkeys(parent_uris)),
+            input_media=body.input_media,
+            operation_config=body.operation_config,
+            product_brief=dict(job.product_brief or {}),
             model=effective_model,
-            variant_count=body.variant_count,
-            parent_uris=parent_uris,
-            parent_artifact_ids=body.parent_artifact_ids,
-            reference_uris=body.reference_uris,
+            provider=effective_provider,
+            voice=body.voice,
+            duration_sec=effective_duration,
+            aspect_ratio=body.aspect_ratio,
+            image_size=body.image_size,
+            video_resolution=body.video_resolution,
+            video_mode=body.video_mode,
             style_lock=effective_style_lock,
-            settings={
-                "durationSec": effective_duration if body.kind == "gen_video" else None,
-                "aspectRatio": body.aspect_ratio,
-                "imageSize": body.image_size,
-                "videoResolution": body.video_resolution,
-                "videoMode": body.video_mode,
-                "cameraControl": body.camera_control,
-                "providerConfigVersion": config_version,
-                "operationConfig": body.operation_config,
-            },
+            camera_control=body.camera_control,
+            variant_count=body.variant_count or int((target_node or {}).get("variantCount") or 1),
         )
     )
-
-    request = NodeExecutionRequest(
-        job_id=str(jid),
-        version=int(job.current_version or 1),
-        node_id=body.node_id,
-        kind=body.kind,
-        prompt=body.prompt,
-        content=body.content,
-        parent_uris=list(dict.fromkeys(parent_uris)),
-        input_media=body.input_media,
-        operation_config=body.operation_config,
-        product_brief=dict(job.product_brief or {}),
-        model=effective_model,
-        provider=effective_provider,
-        voice=body.voice,
-        duration_sec=effective_duration,
-        aspect_ratio=body.aspect_ratio,
-        image_size=body.image_size,
-        video_resolution=body.video_resolution,
-        video_mode=body.video_mode,
-        style_lock=effective_style_lock,
-        camera_control=body.camera_control,
-        variant_count=body.variant_count or int((target_node or {}).get("variantCount") or 1),
-    )
+    fingerprint = build_run_snapshot(request, force=body.force)["input_fingerprint"]
     client_request_id = (
         f"legacy:{body.node_id}:{fingerprint}" if not body.force else f"legacy:{uuid.uuid4()}"
     )

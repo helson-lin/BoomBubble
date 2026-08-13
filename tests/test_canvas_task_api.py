@@ -292,7 +292,6 @@ async def test_legacy_run_enqueues_worker_task_and_keeps_response_shape(monkeypa
         "provider_runtime_snapshot",
         lambda: {"image": {"provider": "minimax", "model": "image-01", "config_version": 1}},
     )
-    monkeypatch.setattr(routes_jobs, "get_provider_override", lambda *_args: None)
     monkeypatch.setattr(routes_jobs, "LEGACY_RUN_WAIT_SECONDS", 1 if terminal else 0)
 
     response = await routes_jobs.run_free_node(

@@ -50,6 +50,7 @@ def build_agent_checkpoint(
     wait_reason: str | None,
     turn_scope: dict[str, Any] | None,
     pending_approval: dict[str, Any] | None,
+    llm_provider_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a bounded recovery checkpoint without prompts, graphs or media bytes."""
 
@@ -59,7 +60,7 @@ def build_agent_checkpoint(
         return [str(value)[:120] for value in (scope.get(name) or [])[:50] if str(value)]
 
     checkpoint: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "execution_mode": execution_mode,
         "wait_reason": wait_reason,
         "turn_scope": {
@@ -70,6 +71,10 @@ def build_agent_checkpoint(
     }
     if pending_approval:
         checkpoint["pending_approval"] = sanitize_agent_payload(pending_approval)
+    if llm_provider_snapshot:
+        safe_snapshot = sanitize_agent_payload(llm_provider_snapshot)
+        if isinstance(safe_snapshot, dict):
+            checkpoint["llm_provider_snapshot"] = safe_snapshot
     return checkpoint
 
 

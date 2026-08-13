@@ -52,11 +52,47 @@ def test_checkpoint_is_bounded_and_excludes_graph_or_media_payloads():
         },
     )
 
-    assert checkpoint["schema_version"] == 1
+    assert checkpoint["schema_version"] == 2
     assert len(checkpoint["turn_scope"]["mutated_node_ids"]) == 50
     assert "free_graph" not in checkpoint["turn_scope"]
     assert "data_url" not in checkpoint["turn_scope"]
     assert checkpoint["pending_approval"]["token"] == "[redacted]"
+
+
+def test_checkpoint_preserves_secret_free_llm_provider_identity():
+    checkpoint = build_agent_checkpoint(
+        execution_mode="execute",
+        wait_reason="task",
+        turn_scope={"task_ids": ["task"]},
+        pending_approval=None,
+        llm_provider_snapshot={
+            "name": "newapi",
+            "capability": "llm",
+            "model": "queued-model",
+            "source": "database",
+            "config_id": "provider-row",
+            "config_version": 8,
+            "base_url": "https://gateway.example/v1",
+            "config": {
+                "api_key": "must-not-persist",
+                "pricing": {
+                    "queued-model": {
+                        "input_per_1k_tokens": 0.1,
+                        "output_per_1k_tokens": 0.2,
+                    }
+                },
+            },
+        },
+    )
+
+    snapshot = checkpoint["llm_provider_snapshot"]
+    assert snapshot["config_id"] == "provider-row"
+    assert snapshot["model"] == "queued-model"
+    assert snapshot["config"]["api_key"] == "[redacted]"
+    assert snapshot["config"]["pricing"]["queued-model"] == {
+        "input_per_1k_tokens": 0.1,
+        "output_per_1k_tokens": 0.2,
+    }
 
 
 async def test_finalizer_lock_fences_running_generation_and_refreshes_state():

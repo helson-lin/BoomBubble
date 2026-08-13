@@ -75,6 +75,14 @@ def get_image_client(
     if selected == "tencent":
         selected_model = model or configured.get("default_model") or s.tencent_image_model
         execution_adapter = str(configured.get("execution_adapter") or "")
+        adapter_config = (
+            configured.get("adapter_config")
+            if isinstance(configured.get("adapter_config"), dict)
+            else {}
+        )
+        public_config = (
+            configured.get("config") if isinstance(configured.get("config"), dict) else {}
+        )
         if execution_adapter == "tencent_tokenhub" or (
             not execution_adapter and configured.get("api_key")
         ):
@@ -86,7 +94,11 @@ def get_image_client(
             )
             return TencentTokenHubImageClient(
                 api_key=configured["api_key"],
-                base_url=configured.get("base_url") or s.tencent_tokenhub_base_url,
+                base_url=(
+                    adapter_config.get("base_url")
+                    or configured.get("base_url")
+                    or s.tencent_tokenhub_base_url
+                ),
                 model=selected_model,
                 timeout_sec=s.tencent_image_timeout_sec,
                 poll_interval_sec=s.volc_video_poll_interval_sec,
@@ -95,11 +107,15 @@ def get_image_client(
         if execution_adapter == "tencent_aiart" or (
             not execution_adapter and selected_model in {"hy-image-lite", "hy-image-v3.0"}
         ):
-            configured_base = str(configured.get("base_url") or "")
-            aiart_base = (
-                configured_base
-                if "aiart.tencentcloudapi.com" in configured_base
-                else s.tencent_aiart_base_url
+            aiart_base = str(
+                adapter_config.get("base_url")
+                or (
+                    configured.get("base_url")
+                    if execution_adapter or configured.get("config_id")
+                    else ""
+                )
+                or public_config.get("aiart_base_url")
+                or s.tencent_aiart_base_url
             )
             log.info(
                 "image_client_init",
@@ -113,8 +129,10 @@ def get_image_client(
                 secret_key=configured.get("secret_key") or s.tencent_secret_key,
                 base_url=aiart_base,
                 model=selected_model,
-                region=configured.get("config", {}).get("region") or s.tencent_image_region,
-                version=s.tencent_aiart_version,
+                region=adapter_config.get("region")
+                or public_config.get("region")
+                or s.tencent_image_region,
+                version=adapter_config.get("api_version") or s.tencent_aiart_version,
                 timeout_sec=s.tencent_image_timeout_sec,
                 poll_interval_sec=s.volc_video_poll_interval_sec,
                 poll_timeout_sec=s.volc_video_poll_timeout_sec,
@@ -128,9 +146,16 @@ def get_image_client(
         return TencentHunyuanImageClient(
             secret_id=configured.get("secret_id") or s.tencent_secret_id,
             secret_key=configured.get("secret_key") or s.tencent_secret_key,
-            base_url=configured.get("base_url") or s.tencent_image_base_url,
-            region=configured.get("config", {}).get("region") or s.tencent_image_region,
-            version=configured.get("config", {}).get("version") or s.tencent_image_version,
+            base_url=adapter_config.get("base_url")
+            or configured.get("base_url")
+            or s.tencent_image_base_url,
+            region=adapter_config.get("region")
+            or public_config.get("region")
+            or s.tencent_image_region,
+            version=adapter_config.get("api_version")
+            or public_config.get("hunyuan_version")
+            or public_config.get("version")
+            or s.tencent_image_version,
             timeout_sec=s.tencent_image_timeout_sec,
             poll_interval_sec=s.volc_video_poll_interval_sec,
             poll_timeout_sec=s.volc_video_poll_timeout_sec,

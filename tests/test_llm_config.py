@@ -1,3 +1,6 @@
+import json
+
+from boombuble import provider_config
 from boombuble.config import Settings, get_settings
 from boombuble.llm.base import ChatMessage
 from boombuble.llm.factory import get_llm_client
@@ -106,6 +109,47 @@ def test_apimart_shared_endpoint_and_llm_client(monkeypatch):
     assert client.base_url == "https://api.apimart.ai/v1"
     get_llm_client.cache_clear()
     get_settings.cache_clear()
+
+
+def test_llm_client_uses_bound_snapshot_with_rotated_key(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("newapi", "llm"),
+        {
+            "config_id": "llm-row",
+            "provider": "newapi",
+            "capability": "llm",
+            "enabled": True,
+            "version": 4,
+            "api_key": "rotated-key",
+            "base_url": "https://gateway.example/v1",
+            "default_model": "current-model",
+            "config": {"pricing": {"queued-model": {"input_per_1k_tokens": 0.1}}},
+            "last_test_status": "success",
+        },
+    )
+    snapshot = json.dumps(
+        {
+            "name": "newapi",
+            "capability": "llm",
+            "model": "queued-model",
+            "config_version": 4,
+            "source": "database",
+            "config_id": "llm-row",
+            "verified_at_enqueue": True,
+            "base_url": "https://gateway.example/v1",
+            "config": {},
+        },
+        sort_keys=True,
+    )
+    get_llm_client.cache_clear()
+
+    client = get_llm_client("newapi", snapshot)
+
+    assert client.api_key == "rotated-key"
+    assert client.base_url == "https://gateway.example/v1"
+    assert client.model == "queued-model"
+    get_llm_client.cache_clear()
 
 
 def test_openai_compatible_client_keeps_multimodal_message_shape():

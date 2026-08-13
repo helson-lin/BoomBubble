@@ -27,15 +27,13 @@ from boombuble.provider_config import (
     definition,
     effective_config,
     encrypt_secret,
+    is_sensitive_config_key,
     masked_secret,
     provider_available,
     refresh_provider_overrides,
 )
 
 router = APIRouter(prefix="/api/v1/admin/provider-configs", tags=["admin"])
-_SECRET_CONFIG_KEY_PARTS = ("secret", "token", "password", "api_key", "apikey")
-
-
 class ProviderConfigPatch(BaseModel):
     enabled: bool = True
     is_default: bool = False
@@ -63,7 +61,12 @@ def _validate_public_config(config: dict[str, Any]) -> None:
         if isinstance(value, dict):
             for key, nested in value.items():
                 normalized = str(key).strip().lower().replace("-", "_")
-                if any(part in normalized for part in _SECRET_CONFIG_KEY_PARTS):
+                if is_sensitive_config_key(normalized):
+                    return False
+                if normalized in {"input_per_1k_tokens", "output_per_1k_tokens"} and not (
+                    nested is None
+                    or (isinstance(nested, (int, float)) and not isinstance(nested, bool))
+                ):
                     return False
                 if not walk(nested):
                     return False

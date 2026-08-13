@@ -244,6 +244,11 @@ def test_queued_tencent_aiart_snapshot_does_not_switch_to_tokenhub(monkeypatch):
             "model": "hy-image-v3.0",
             "verified_at_enqueue": True,
             "config": {"region": "ap-guangzhou"},
+            "adapter_config": {
+                "base_url": "https://aiart.tencentcloudapi.com",
+                "api_version": "2099-01-01",
+                "region": "ap-shanghai",
+            },
         }
     )
     get_image_client.cache_clear()
@@ -253,6 +258,8 @@ def test_queued_tencent_aiart_snapshot_does_not_switch_to_tokenhub(monkeypatch):
     assert isinstance(client, TencentAiartImageClient)
     assert client.secret_id == "rotated-id"
     assert client.base_url == "https://aiart.tencentcloudapi.com"
+    assert client.version == "2099-01-01"
+    assert client.region == "ap-shanghai"
     get_image_client.cache_clear()
 
 

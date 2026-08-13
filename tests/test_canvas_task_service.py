@@ -1167,6 +1167,44 @@ async def test_agent_enqueue_persists_immutable_media_reservation(monkeypatch):
     assert tasks[0].input_json[MEDIA_RESERVATION_KEY] == reservation
 
 
+async def test_enqueue_persists_resolved_image_defaults(monkeypatch):
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        current_version=1,
+        meta={"work_mode": "free"},
+        product_brief={},
+    )
+    session = _Session()
+    monkeypatch.setattr(canvas_tasks, "record_canvas_dispatch", AsyncMock())
+    settings = SimpleNamespace(volc_image_size="1234x2345")
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.get_settings", lambda: settings
+    )
+
+    _, tasks = await CanvasTaskService(session).enqueue_requests(
+        job,
+        [
+            NodeExecutionRequest(
+                job_id=str(job.id),
+                node_id="image",
+                kind="gen_image",
+                prompt="portrait",
+                provider="volcengine",
+                model="custom-image-model",
+            )
+        ],
+        scope="selected",
+        force=False,
+        client_request_id="resolved-image-default",
+        created_by_user_id=None,
+        source="manual",
+    )
+
+    assert tasks[0].input_json["image_size"] == "1234x2345"
+    assert tasks[0].input_json["snapshot"]["request"]["image_size"] == "1234x2345"
+
+
 async def test_dependency_refresh_preserves_agent_media_reservation(monkeypatch):
     job_id = uuid.uuid4()
     reservation = build_media_reservation(

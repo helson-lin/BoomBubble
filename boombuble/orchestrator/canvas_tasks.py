@@ -25,7 +25,7 @@ from boombuble.orchestrator.canvas_ports import (
     validate_and_normalize_graph,
 )
 from boombuble.orchestrator.node_execution import NodeExecutionRequest, NodeExecutionResult
-from boombuble.orchestrator.run_snapshot import build_run_snapshot
+from boombuble.orchestrator.run_snapshot import build_run_snapshot, resolve_execution_request
 from boombuble.outbox import record_canvas_dispatch
 from boombuble.provider_config import refresh_provider_overrides
 from boombuble.schemas.enums import TaskStatus
@@ -772,16 +772,21 @@ class CanvasTaskService:
         now = _utcnow()
         for sequence, request in enumerate(requests):
             task_id = uuid.uuid4()
+            queued_provider_snapshot = (
+                provider_snapshots[sequence]
+                if provider_snapshots and sequence < len(provider_snapshots)
+                else None
+            )
+            request = resolve_execution_request(
+                request,
+                provider_snapshot=queued_provider_snapshot,
+            )
             input_json = request.model_dump(mode="json")
             input_json["force"] = force
             snapshot = build_run_snapshot(
                 request,
                 force=force,
-                provider_snapshot=(
-                    provider_snapshots[sequence]
-                    if provider_snapshots and sequence < len(provider_snapshots)
-                    else None
-                ),
+                provider_snapshot=queued_provider_snapshot,
             )
             input_json["snapshot"] = snapshot
             input_json["input_fingerprint"] = snapshot["input_fingerprint"]

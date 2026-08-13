@@ -185,11 +185,16 @@
 
 ### P0 修复复验（2026-08-12）
 
-- 后端全量：`567 passed, 5 skipped`。
+- 后端全量：`607 passed, 5 skipped`。
 - P0/Provider 快照定向回归：`179 passed`。
+- Provider 来源、协议、公开参数与 Agent Resume 定向回归：`169 passed`。
 - Dashboard Vitest：`141 passed`；TypeScript/Vite build 与 oxlint 通过。
 - Ruff：全量通过。
 - Provider 执行快照固定公开配置与模型，凭证从当前安全配置注入；管理员显式停用仍作为紧急停止开关。
+- Provider 快照现绑定配置来源与数据库行 ID；删除重建、跨环境/数据库来源重绑、凭证目标变更均在调用前 fail closed，同一行同端点且已测试的密钥轮换仍可执行。
+- 图像/视频缺省生成参数在入队时解析并同时写入任务正文与缓存指纹；Tencent AIArt 协议端点/版本和 TTS codec、采样率、语速、音量、项目 ID 不再随 Worker 当前配置漂移。
+- Agent 初次运行与后台 Resume 共用同一 LLM Provider 快照、模型和价格配置；checkpoint 会跨多次恢复原样保留，旧的无身份快照明确拒绝恢复。
+- RunningHub 初始执行、超时查询与物理取消共用同一 Provider 配置身份，避免跨账号查询或取消任务。
 - 排队任务保存服务端节点 incarnation/config binding；首次 claim、自动重试、手动 retry 与完成写回都拒绝已被删除重建或修改语义的目标。
 - 显式非默认 Provider 不再继承默认 Provider 的模型或配置版本；Tencent 执行协议随任务快照固定。
 

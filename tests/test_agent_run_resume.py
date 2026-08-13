@@ -56,6 +56,44 @@ def test_resume_uses_agent_run_snapshot_without_following_current_binding():
     assert "CreativeSkillVersion" not in source
 
 
+def test_resume_requires_matching_llm_provider_snapshot():
+    run = SimpleNamespace(
+        provider="newapi",
+        model="queued-model",
+        config_version=4,
+        checkpoint_json={
+            "llm_provider_snapshot": {
+                "name": "newapi",
+                "capability": "llm",
+                "model": "queued-model",
+                "config_version": 4,
+                "source": "database",
+                "config_id": "provider-row",
+            }
+        },
+    )
+
+    snapshot = run_resume._validated_llm_provider_snapshot(run)
+    assert snapshot["config_id"] == "provider-row"
+
+    run.checkpoint_json["llm_provider_snapshot"]["model"] = "changed-model"
+    try:
+        run_resume._validated_llm_provider_snapshot(run)
+    except RuntimeError as exc:
+        assert "模型不匹配" in str(exc)
+    else:
+        raise AssertionError("mismatched LLM snapshot must fail closed")
+
+    run.checkpoint_json["llm_provider_snapshot"]["model"] = "queued-model"
+    run.checkpoint_json["llm_provider_snapshot"].pop("config_id")
+    try:
+        run_resume._validated_llm_provider_snapshot(run)
+    except RuntimeError as exc:
+        assert "缺少配置身份" in str(exc)
+    else:
+        raise AssertionError("database LLM snapshot without identity must fail closed")
+
+
 def test_resume_persists_runtime_cumulative_usage_without_readding_history():
     first_resume = cumulative_usage_values(
         input_tokens=130,

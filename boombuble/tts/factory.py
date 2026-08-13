@@ -46,20 +46,26 @@ def get_tts_provider(
             raise RuntimeError(
                 "TTS_PROVIDER=tencent but TENCENT_SECRET_ID / TENCENT_SECRET_KEY missing"
             )
+        public_config = config.get("config") if isinstance(config.get("config"), dict) else {}
+
+        def public_value(name: str, fallback):
+            value = public_config.get(name)
+            return fallback if value is None else value
+
         return TencentTTSProvider(
             secret_id=config.get("secret_id") or settings.tencent_secret_id,
             secret_key=config.get("secret_key") or settings.tencent_secret_key,
             voice_type=int(
-                config.get("config", {}).get("voice_type")
+                public_config.get("voice_type")
                 or config.get("default_model")
                 or settings.tencent_tts_voice_type
             ),
-            region=config.get("config", {}).get("region") or settings.tencent_tts_region,
-            codec=settings.tencent_tts_codec,
-            sample_rate=settings.tencent_tts_sample_rate,
-            speed=settings.tencent_tts_speed,
-            volume=settings.tencent_tts_volume,
-            project_id=settings.tencent_tts_project_id,
+            region=public_config.get("region") or settings.tencent_tts_region,
+            codec=str(public_value("codec", settings.tencent_tts_codec)),
+            sample_rate=int(public_value("sample_rate", settings.tencent_tts_sample_rate)),
+            speed=float(public_value("speed", settings.tencent_tts_speed)),
+            volume=float(public_value("volume", settings.tencent_tts_volume)),
+            project_id=int(public_value("provider_project_id", settings.tencent_tts_project_id)),
             timeout_sec=settings.tts_timeout_sec,
         )
 

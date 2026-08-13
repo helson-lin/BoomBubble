@@ -582,6 +582,7 @@ class ReactAgentRuntime:
         task_poll_interval_sec: float = 2.0,
         skill_snapshot: dict[str, Any] | None = None,
         llm_config_version: int = 0,
+        llm_provider_snapshot: dict[str, Any] | None = None,
         llm_provider_configs: dict[tuple[str, str], dict[str, Any]] | None = None,
         next_llm_output_token_estimate: int = DEFAULT_NEXT_OUTPUT_TOKEN_ESTIMATE,
     ) -> None:
@@ -600,7 +601,19 @@ class ReactAgentRuntime:
         self.heartbeat_interval_sec = max(0.01, float(heartbeat_interval_sec))
         self.llm_provider = str(job_meta.get("llm_provider") or "").strip() or None
         self.llm_model = str(job_meta.get("llm_model") or "").strip() or None
-        self.llm_client = get_llm_client(self.llm_provider)
+        self.llm_provider_snapshot = (
+            dict(llm_provider_snapshot) if isinstance(llm_provider_snapshot, dict) else {}
+        )
+        if self.llm_provider_snapshot:
+            snapshot_json = json.dumps(
+                self.llm_provider_snapshot,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            self.llm_client = get_llm_client(self.llm_provider, snapshot_json)
+        else:
+            self.llm_client = get_llm_client(self.llm_provider)
         self.llm_config_version = int(llm_config_version or 0)
         self.llm_provider_configs = dict(llm_provider_configs or {})
         self.next_llm_output_token_estimate = max(

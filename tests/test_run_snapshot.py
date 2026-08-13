@@ -1,5 +1,8 @@
 from boombuble.orchestrator.node_execution import NodeExecutionRequest
-from boombuble.orchestrator.run_snapshot import build_run_snapshot
+from boombuble.orchestrator.run_snapshot import (
+    build_provider_execution_snapshot,
+    build_run_snapshot,
+)
 
 
 def test_snapshot_is_secret_free_and_order_stable(monkeypatch):
@@ -65,6 +68,41 @@ def test_snapshot_changes_when_execution_affecting_input_changes(monkeypatch):
         build_run_snapshot(base)["input_fingerprint"]
         != build_run_snapshot(changed)["input_fingerprint"]
     )
+
+
+def test_llm_provider_snapshot_preserves_public_numeric_token_rates(monkeypatch):
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.provider_runtime_snapshot",
+        lambda: {"llm": {"provider": "newapi", "model": "queued-model"}},
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.get_provider_override",
+        lambda *_args: {"version": 2, "config_id": "provider-row"},
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.effective_config",
+        lambda *_args: {
+            "default_model": "queued-model",
+            "base_url": "https://gateway.example/v1",
+            "api_key": "must-not-persist",
+            "config": {
+                "pricing": {
+                    "queued-model": {
+                        "input_per_1k_tokens": 0.001,
+                        "output_per_1k_tokens": 0.002,
+                    }
+                }
+            },
+        },
+    )
+
+    snapshot = build_provider_execution_snapshot("newapi", "llm", "queued-model")
+
+    assert snapshot["config"]["pricing"]["queued-model"] == {
+        "input_per_1k_tokens": 0.001,
+        "output_per_1k_tokens": 0.002,
+    }
+    assert "must-not-persist" not in str(snapshot)
 
 
 def test_force_is_a_dispatch_choice_not_a_cache_identity():
@@ -147,7 +185,7 @@ def test_tencent_snapshot_pins_the_execution_adapter(monkeypatch):
     )
     monkeypatch.setattr(
         "boombuble.orchestrator.run_snapshot.get_provider_override",
-        lambda *_args: {"version": 4},
+        lambda *_args: {"version": 4, "config_id": "provider-row"},
     )
     monkeypatch.setattr(
         "boombuble.orchestrator.run_snapshot.effective_config",
@@ -172,7 +210,106 @@ def test_tencent_snapshot_pins_the_execution_adapter(monkeypatch):
 
     assert snapshot["provider"]["adapter"] == "tencent_aiart"
     assert snapshot["provider"]["base_url"] == "https://aiart.tencentcloudapi.com"
+    assert snapshot["provider"]["config_id"] == "provider-row"
+    assert snapshot["provider"]["adapter_config"] == {
+        "api_version": "2022-12-29",
+        "base_url": "https://aiart.tencentcloudapi.com",
+        "region": "ap-guangzhou",
+    }
     assert "never-store" not in str(snapshot)
+
+
+def test_snapshot_resolves_media_defaults_into_the_request(monkeypatch):
+    settings = type(
+        "Settings",
+        (),
+        {
+            "volc_image_size": "1111x2222",
+            "volc_video_ratio": "4:3",
+            "volc_video_duration_sec": 9,
+            "volc_video_resolution": "480p",
+        },
+    )()
+    monkeypatch.setattr("boombuble.orchestrator.run_snapshot.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.provider_runtime_snapshot",
+        lambda: {
+            "image": {"provider": "volcengine", "model": "custom-image"},
+            "video": {"provider": "volcengine", "model": "custom-video"},
+        },
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.get_provider_override", lambda *_args: None
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.effective_config",
+        lambda _provider, capability: {
+            "default_model": f"custom-{capability}",
+            "base_url": "https://provider.example/v1",
+            "config": {},
+        },
+    )
+
+    image = build_run_snapshot(
+        NodeExecutionRequest(job_id="job", node_id="image", kind="gen_image")
+    )
+    video = build_run_snapshot(
+        NodeExecutionRequest(job_id="job", node_id="video", kind="gen_video")
+    )
+
+    assert image["request"]["image_size"] == "1111x2222"
+    assert image["request"]["provider"] == "volcengine"
+    assert image["request"]["model"] == "custom-image"
+    assert video["request"]["aspect_ratio"] == "4:3"
+    assert video["request"]["duration_sec"] == 9
+    assert video["request"]["video_resolution"] == "480p"
+
+
+def test_tencent_aiart_snapshot_pins_custom_gateway_and_version(monkeypatch):
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.provider_runtime_snapshot",
+        lambda: {"image": {"provider": "tencent", "model": "hy-image-v3.0"}},
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.get_provider_override",
+        lambda *_args: {
+            "version": 3,
+            "config_id": "tencent-row",
+            "secret_id": "secret-id",
+            "secret_key": "secret-key",
+            "base_url": "https://aiart-gateway.example/v2",
+        },
+    )
+    monkeypatch.setattr(
+        "boombuble.orchestrator.run_snapshot.effective_config",
+        lambda *_args: {
+            "default_model": "hy-image-v3.0",
+            "base_url": "https://aiart-gateway.example/v2",
+            "secret_id": "secret-id",
+            "secret_key": "secret-key",
+            "config": {
+                "region": "ap-shanghai",
+                "aiart_version": "2099-01-01",
+            },
+        },
+    )
+
+    snapshot = build_run_snapshot(
+        NodeExecutionRequest(
+            job_id="job",
+            node_id="image",
+            kind="gen_image",
+            provider="tencent",
+            model="hy-image-v3.0",
+        )
+    )
+
+    assert snapshot["provider"]["adapter"] == "tencent_aiart"
+    assert snapshot["provider"]["adapter_config"] == {
+        "api_version": "2099-01-01",
+        "base_url": "https://aiart-gateway.example/v2",
+        "region": "ap-shanghai",
+    }
 
 
 def test_explicit_nondefault_provider_does_not_inherit_default_provider_model(

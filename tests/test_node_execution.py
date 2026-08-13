@@ -509,7 +509,6 @@ async def test_run_free_node_route_executes_without_agent_and_persists_artifacts
             "llm": {"provider": "deepseek", "model": "text-model"},
         },
     )
-    monkeypatch.setattr(routes_jobs, "get_provider_override", lambda *_args: None)
     body = routes_jobs.FreeNodeRunRequest(
         node_id="target",
         kind=kind,

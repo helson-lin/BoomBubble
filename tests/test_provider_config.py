@@ -48,7 +48,7 @@ def test_execution_config_keeps_queued_public_values_and_current_credentials(
             "capability": "image",
             "enabled": True,
             "api_key": "rotated-key",
-            "base_url": "https://current.example/v1",
+            "base_url": "https://queued.example/v1",
             "default_model": "current-model",
             "config": {
                 "region": "current-region",
@@ -82,6 +82,242 @@ def test_execution_config_keeps_queued_public_values_and_current_credentials(
     }
 
 
+def test_execution_config_rejects_credential_target_drift(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("minimax", "image"),
+        {
+            "provider": "minimax",
+            "capability": "image",
+            "enabled": True,
+            "api_key": "rotated-key",
+            "base_url": "https://current.example/v1",
+            "default_model": "current-model",
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="credential target changed"):
+        effective_execution_config(
+            "minimax",
+            "image",
+            {
+                "name": "minimax",
+                "capability": "image",
+                "base_url": "https://queued.example/v1",
+                "model": "queued-model",
+                "config": {},
+            },
+        )
+
+
+def test_database_execution_snapshot_is_bound_to_the_same_config_row(monkeypatch):
+    current = {
+        "config_id": "config-b",
+        "provider": "minimax",
+        "capability": "image",
+        "enabled": True,
+        "version": 1,
+        "api_key": "key-b",
+        "base_url": "https://api.example/v1",
+        "default_model": "image-01",
+        "config": {},
+        "last_test_status": "success",
+    }
+    monkeypatch.setitem(provider_config._OVERRIDES, ("minimax", "image"), current)
+
+    with pytest.raises(RuntimeError, match="identity changed"):
+        effective_execution_config(
+            "minimax",
+            "image",
+            {
+                "name": "minimax",
+                "capability": "image",
+                "source": "database",
+                "config_id": "config-a",
+                "config_version": 1,
+                "base_url": "https://api.example/v1",
+                "model": "image-01",
+                "config": {},
+            },
+        )
+
+
+def test_database_execution_snapshot_fails_when_row_was_deleted(monkeypatch):
+    monkeypatch.delitem(provider_config._OVERRIDES, ("minimax", "image"), raising=False)
+
+    with pytest.raises(RuntimeError, match="configuration was deleted"):
+        effective_execution_config(
+            "minimax",
+            "image",
+            {
+                "name": "minimax",
+                "capability": "image",
+                "source": "database",
+                "config_id": "deleted-row",
+                "config_version": 1,
+                "base_url": "https://api.example/v1",
+                "model": "image-01",
+                "config": {},
+            },
+        )
+
+
+def test_legacy_database_execution_snapshot_without_row_identity_fails_closed(
+    monkeypatch,
+):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("minimax", "image"),
+        {
+            "config_id": "current-row",
+            "provider": "minimax",
+            "capability": "image",
+            "enabled": True,
+            "version": 1,
+            "api_key": "key",
+            "base_url": "https://api.example/v1",
+            "default_model": "image-01",
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="no config identity"):
+        effective_execution_config(
+            "minimax",
+            "image",
+            {
+                "name": "minimax",
+                "capability": "image",
+                "source": "database",
+                "config_version": 1,
+                "base_url": "https://api.example/v1",
+                "model": "image-01",
+                "config": {},
+            },
+        )
+
+
+def test_database_execution_snapshot_allows_tested_key_rotation_on_same_row(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("minimax", "image"),
+        {
+            "config_id": "config-a",
+            "provider": "minimax",
+            "capability": "image",
+            "enabled": True,
+            "version": 2,
+            "api_key": "rotated-key",
+            "base_url": "https://api.example/v1",
+            "default_model": "current-model",
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+
+    resolved = effective_execution_config(
+        "minimax",
+        "image",
+        {
+            "name": "minimax",
+            "capability": "image",
+            "source": "database",
+            "config_id": "config-a",
+            "config_version": 1,
+            "base_url": "https://api.example/v1",
+            "model": "queued-model",
+            "config": {},
+        },
+    )
+
+    assert resolved["api_key"] == "rotated-key"
+    assert resolved["default_model"] == "queued-model"
+
+
+def test_database_execution_snapshot_rejects_untested_rotated_version(monkeypatch):
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("minimax", "image"),
+        {
+            "config_id": "config-a",
+            "provider": "minimax",
+            "capability": "image",
+            "enabled": True,
+            "version": 2,
+            "api_key": "rotated-key",
+            "base_url": "https://api.example/v1",
+            "default_model": "current-model",
+            "config": {},
+            "last_test_status": None,
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="must pass connection test"):
+        effective_execution_config(
+            "minimax",
+            "image",
+            {
+                "name": "minimax",
+                "capability": "image",
+                "source": "database",
+                "config_id": "config-a",
+                "config_version": 1,
+                "base_url": "https://api.example/v1",
+                "model": "queued-model",
+                "config": {},
+            },
+        )
+
+
+def test_environment_execution_snapshot_never_rebinds_to_database_credentials(monkeypatch):
+    monkeypatch.setattr(
+        provider_config,
+        "_env_config",
+        lambda *_args: {
+            "api_key": "environment-key",
+            "base_url": "https://environment.example/v1",
+            "default_model": "environment-model",
+            "config": {},
+        },
+    )
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("minimax", "image"),
+        {
+            "config_id": "database-row",
+            "provider": "minimax",
+            "capability": "image",
+            "enabled": True,
+            "version": 1,
+            "api_key": "database-key",
+            "base_url": "https://database.example/v1",
+            "default_model": "database-model",
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+
+    resolved = effective_execution_config(
+        "minimax",
+        "image",
+        {
+            "name": "minimax",
+            "capability": "image",
+            "source": "environment",
+            "config_version": 0,
+            "base_url": "https://environment.example/v1",
+            "model": "environment-model",
+            "config": {},
+        },
+    )
+
+    assert resolved["api_key"] == "environment-key"
+    assert resolved["base_url"] == "https://environment.example/v1"
+
+
 def test_tencent_snapshot_does_not_switch_auth_protocol_after_enqueue(monkeypatch):
     monkeypatch.setattr(
         provider_config,
@@ -109,6 +345,45 @@ def test_tencent_snapshot_does_not_switch_auth_protocol_after_enqueue(monkeypatc
                 "config": {},
             },
         )
+
+
+def test_tencent_database_secret_auth_does_not_inherit_environment_tokenhub_key(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        provider_config,
+        "_env_config",
+        lambda *_args: {
+            "api_key": "environment-tokenhub-key",
+            "secret_id": "",
+            "secret_key": "",
+            "base_url": "https://tokenhub.tencentmaas.com/v1",
+            "default_model": "hy-image-v3.0",
+            "config": {},
+        },
+    )
+    monkeypatch.setitem(
+        provider_config._OVERRIDES,
+        ("tencent", "image"),
+        {
+            "config_id": "tencent-row",
+            "provider": "tencent",
+            "capability": "image",
+            "enabled": True,
+            "secret_id": "database-id",
+            "secret_key": "database-key",
+            "base_url": "",
+            "default_model": "hy-image-v3.0",
+            "config": {},
+            "last_test_status": "success",
+        },
+    )
+
+    resolved = effective_config("tencent", "image")
+
+    assert resolved["api_key"] == ""
+    assert resolved["secret_id"] == "database-id"
+    assert resolved["base_url"] == "https://hunyuan.tencentcloudapi.com"
 
 
 def test_tencent_snapshot_rehydrates_only_credentials_for_its_adapter(monkeypatch):
@@ -197,18 +472,31 @@ def test_runtime_snapshot_contains_version_but_no_credentials(monkeypatch):
         "model": "video-01",
         "config_version": 4,
         "source": "database",
+        "config_id": None,
     }
     assert "sk-never-persist-this" not in str(snapshot)
 
 
 def test_plaintext_extension_config_rejects_secret_fields():
     _validate_public_config({"region": "ap-guangzhou", "version": "2023-09-01"})
+    _validate_public_config(
+        {
+            "pricing": {
+                "model": {
+                    "input_per_1k_tokens": 0.001,
+                    "output_per_1k_tokens": 0.002,
+                }
+            }
+        }
+    )
     try:
         _validate_public_config({"nested": {"access_token": "do-not-store"}})
     except HTTPException as exc:
         assert exc.status_code == 422
     else:
         raise AssertionError("secret-like config key should be rejected")
+    with pytest.raises(HTTPException):
+        _validate_public_config({"input_per_1k_tokens": "not-a-public-numeric-rate"})
 
 
 async def test_remote_model_discovery_uses_server_side_bearer_key(monkeypatch):
@@ -539,4 +827,5 @@ def test_runninghub_processing_provider_requires_default_and_successful_test(mon
         "model": "workflow",
         "config_version": 2,
         "source": "database",
+        "config_id": None,
     }

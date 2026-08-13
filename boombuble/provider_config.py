@@ -12,6 +12,7 @@ import base64
 import binascii
 import hashlib
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import select
@@ -44,6 +45,22 @@ PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
 )
 
 _OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {}
+_PUBLIC_TOKEN_METRIC_KEYS = {
+    "input_per_1k_tokens",
+    "output_per_1k_tokens",
+}
+
+
+def is_sensitive_config_key(key: str) -> bool:
+    """Identify credential fields while allowing documented numeric token rates."""
+
+    normalized = str(key).strip().lower().replace("-", "_").replace(" ", "_")
+    if normalized in _PUBLIC_TOKEN_METRIC_KEYS:
+        return False
+    return any(
+        marker in normalized
+        for marker in ("secret", "token", "password", "api_key", "apikey", "authorization")
+    )
 
 
 def _key() -> bytes:
@@ -125,6 +142,9 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             )
             config = {
                 "region": s.tencent_image_region,
+                "aiart_base_url": s.tencent_aiart_base_url,
+                "aiart_version": s.tencent_aiart_version,
+                "hunyuan_version": s.tencent_image_version,
                 **({"version": s.tencent_image_version} if tencent_legacy else {}),
             }
         else:
@@ -216,7 +236,15 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             "default_model": str(s.tencent_tts_voice_type),
             "configured": bool(s.tencent_secret_id and s.tencent_secret_key),
             "is_default": s.tts_provider == provider,
-            "config": {"region": s.tencent_tts_region, "voice_type": s.tencent_tts_voice_type},
+            "config": {
+                "region": s.tencent_tts_region,
+                "voice_type": s.tencent_tts_voice_type,
+                "codec": s.tencent_tts_codec,
+                "sample_rate": s.tencent_tts_sample_rate,
+                "speed": s.tencent_tts_speed,
+                "volume": s.tencent_tts_volume,
+                "provider_project_id": s.tencent_tts_project_id,
+            },
             "secret_id": s.tencent_secret_id,
             "secret_key": s.tencent_secret_key,
         }
@@ -244,6 +272,7 @@ async def refresh_provider_overrides(session: AsyncSession) -> None:
     refreshed: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
         refreshed[(row.provider, row.capability)] = {
+            "config_id": str(row.id),
             "provider": row.provider,
             "capability": row.capability,
             "enabled": row.enabled,
@@ -305,6 +334,9 @@ def provider_runtime_snapshot() -> dict[str, dict[str, Any]]:
             "model": config.get("default_model") or None,
             "config_version": int((override or {}).get("version") or 0),
             "source": "database" if override else "environment",
+            "config_id": (
+                str(override.get("config_id")) if override and override.get("config_id") else None
+            ),
         }
     return snapshot
 
@@ -325,6 +357,17 @@ def effective_config(provider: str, capability: str) -> dict[str, Any]:
         and not override.get("base_url")
     ):
         merged["base_url"] = get_settings().tencent_tokenhub_base_url
+    if provider == "tencent" and capability == "image":
+        if override.get("api_key"):
+            merged["secret_id"] = str(override.get("secret_id") or "")
+            merged["secret_key"] = str(override.get("secret_key") or "")
+        elif override.get("secret_id") and override.get("secret_key"):
+            # TokenHub API keys and Tencent Cloud SecretId/SecretKey select
+            # incompatible wire protocols. A database row that explicitly
+            # supplies one auth form must not inherit the other from env.
+            merged["api_key"] = ""
+            if not override.get("base_url"):
+                merged["base_url"] = get_settings().tencent_image_base_url
     if provider in {"apimart", "minimax"}:
         merged["models"] = list(
             dict.fromkeys(
@@ -367,6 +410,120 @@ def _rehydrate_snapshot_value(queued: Any, current: Any) -> Any:
     return queued
 
 
+def _normalized_provider_target(value: Any) -> str:
+    """Normalize a credential target without weakening host/path identity."""
+
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return raw.rstrip("/")
+    if not parsed.scheme or not parsed.netloc:
+        return raw.rstrip("/")
+    path = parsed.path.rstrip("/")
+    return urlunsplit(
+        (
+            parsed.scheme.lower(),
+            parsed.netloc.lower(),
+            path,
+            parsed.query,
+            "",
+        )
+    )
+
+
+def _legacy_tencent_image_adapter(snapshot: dict[str, Any]) -> str:
+    """Infer an old snapshot protocol only from its own immutable evidence."""
+
+    explicit = str(snapshot.get("adapter") or "")
+    if explicit:
+        return explicit
+    base_url = str(snapshot.get("base_url") or "").lower()
+    model = str(snapshot.get("model") or "").lower()
+    if "tokenhub.tencentmaas.com" in base_url:
+        return "tencent_tokenhub"
+    if "aiart.tencentcloudapi.com" in base_url:
+        return "tencent_aiart"
+    if "hunyuan.tencentcloudapi.com" in base_url or model == "hunyuan-image":
+        if model.startswith("hy-image-") and "hunyuan.tencentcloudapi.com" in base_url:
+            raise RuntimeError("ambiguous legacy Tencent image snapshot; enqueue the node again")
+        return "tencent_hunyuan"
+    raise RuntimeError("ambiguous legacy Tencent image snapshot; enqueue the node again")
+
+
+def _current_execution_target(
+    provider: str,
+    capability: str,
+    current: dict[str, Any],
+    *,
+    adapter: str = "",
+) -> str:
+    if provider == "tencent" and capability == "image" and adapter == "tencent_aiart":
+        public_config = current.get("config") if isinstance(current.get("config"), dict) else {}
+        configured_aiart = str(public_config.get("aiart_base_url") or "")
+        current_base = str(current.get("base_url") or "")
+        override = get_provider_override(provider, capability)
+        override_base = str((override or {}).get("base_url") or "")
+        database_base = ""
+        if (
+            override
+            and not override.get("api_key")
+            and "hunyuan.tencentcloudapi.com" not in override_base.lower()
+        ):
+            database_base = override_base
+        return (
+            database_base
+            or configured_aiart
+            or (current_base if "aiart" in current_base.lower() else "")
+            or get_settings().tencent_aiart_base_url
+        )
+    return str(current.get("base_url") or "")
+
+
+def _snapshot_execution_target(snapshot: dict[str, Any]) -> str:
+    adapter_config = (
+        snapshot.get("adapter_config") if isinstance(snapshot.get("adapter_config"), dict) else {}
+    )
+    return str(adapter_config.get("base_url") or snapshot.get("base_url") or "")
+
+
+def _credential_config_for_snapshot(
+    provider: str,
+    capability: str,
+    snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    """Resolve credentials from the exact source bound at enqueue time."""
+
+    source = str(snapshot.get("source") or "").strip().lower()
+    override = get_provider_override(provider, capability)
+    if source == "database":
+        queued_id = str(snapshot.get("config_id") or "")
+        if not queued_id:
+            raise RuntimeError(
+                "queued database provider snapshot has no config identity; enqueue again"
+            )
+        if override is None:
+            raise RuntimeError("queued provider configuration was deleted; enqueue again")
+        if str(override.get("config_id") or "") != queued_id:
+            raise RuntimeError("queued provider configuration identity changed; enqueue again")
+        queued_version = int(snapshot.get("config_version") or 0)
+        current_version = int(override.get("version") or 0)
+        if current_version != queued_version and override.get("last_test_status") != "success":
+            raise RuntimeError("rotated provider configuration must pass connection test")
+        return effective_config(provider, capability)
+    if source == "environment":
+        # A database row created after enqueue may still act as a kill switch,
+        # but its credentials must never be rebound to an environment task.
+        return _env_config(provider, capability)
+    if source:
+        raise RuntimeError(f"unsupported provider snapshot source: {source}")
+    # Legacy/manual snapshots predate source binding. They remain usable only
+    # when the current credential target still equals their queued endpoint.
+    return effective_config(provider, capability)
+
+
 def effective_execution_config(
     provider: str,
     capability: str,
@@ -380,7 +537,11 @@ def effective_execution_config(
     managed configuration (which also permits routine key rotation).
     """
 
-    current = effective_config(provider, capability)
+    current = (
+        _credential_config_for_snapshot(provider, capability, snapshot)
+        if snapshot
+        else effective_config(provider, capability)
+    )
     if not snapshot:
         return current
     snapshot_provider = str(snapshot.get("name") or snapshot.get("provider") or "")
@@ -392,6 +553,16 @@ def effective_execution_config(
             f"provider capability snapshot mismatch: {snapshot_capability}/{capability}"
         )
 
+    adapter = str(snapshot.get("adapter") or "")
+    if provider == "tencent" and capability == "image":
+        adapter = _legacy_tencent_image_adapter(snapshot)
+    queued_target = _normalized_provider_target(_snapshot_execution_target(snapshot))
+    current_target = _normalized_provider_target(
+        _current_execution_target(provider, capability, current, adapter=adapter)
+    )
+    if queued_target and current_target and queued_target != current_target:
+        raise RuntimeError("provider credential target changed since enqueue; enqueue again")
+
     resolved = dict(current)
     if "base_url" in snapshot:
         resolved["base_url"] = str(snapshot.get("base_url") or "")
@@ -402,7 +573,6 @@ def effective_execution_config(
             snapshot.get("config") if isinstance(snapshot.get("config"), dict) else {},
             current.get("config") if isinstance(current.get("config"), dict) else {},
         )
-    adapter = str(snapshot.get("adapter") or "")
     if adapter:
         if (
             provider != "tencent"
@@ -429,6 +599,13 @@ def effective_execution_config(
                 )
             resolved["api_key"] = ""
         resolved["execution_adapter"] = adapter
+    adapter_config = (
+        dict(snapshot.get("adapter_config") or {})
+        if isinstance(snapshot.get("adapter_config"), dict)
+        else {}
+    )
+    if adapter_config:
+        resolved["adapter_config"] = adapter_config
     return resolved
 
 
@@ -472,10 +649,25 @@ def ensure_execution_enabled(
     """Honor an enqueue-time verification while retaining the admin kill switch."""
 
     override = get_provider_override(provider, capability)
+    source = str((snapshot or {}).get("source") or "").strip().lower()
+    if source == "database":
+        queued_id = str((snapshot or {}).get("config_id") or "")
+        if not queued_id:
+            raise RuntimeError(
+                "queued database provider snapshot has no config identity; enqueue again"
+            )
+        if override is None or str(override.get("config_id") or "") != queued_id:
+            raise RuntimeError("queued provider configuration is no longer available")
     if override is None:
         return
     if not override.get("enabled", True):
         raise RuntimeError(f"provider disabled: {provider}/{capability}")
+    if source == "database" and int(override.get("version") or 0) != int(
+        (snapshot or {}).get("config_version") or 0
+    ):
+        if override.get("last_test_status") != "success":
+            raise RuntimeError(f"provider not tested: {provider}/{capability}")
+        return
     if snapshot and snapshot.get("verified_at_enqueue") is True:
         return
     if override.get("last_test_status") != "success":

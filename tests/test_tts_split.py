@@ -38,7 +38,15 @@ def test_tts_factory_executes_queued_public_snapshot_with_rotated_secrets(monkey
             "name": "tencent",
             "capability": "tts",
             "model": "101001",
-            "config": {"voice_type": 101001, "region": "queued-region"},
+            "config": {
+                "voice_type": 101001,
+                "region": "queued-region",
+                "codec": "mp3",
+                "sample_rate": 24000,
+                "speed": 0,
+                "volume": -2,
+                "provider_project_id": 0,
+            },
             "verified_at_enqueue": True,
         },
         sort_keys=True,
@@ -50,6 +58,11 @@ def test_tts_factory_executes_queued_public_snapshot_with_rotated_secrets(monkey
     assert provider.secret_key == "rotated-key"
     assert provider.voice_type == 101001
     assert provider.region == "queued-region"
+    assert provider.codec == "mp3"
+    assert provider.sample_rate == 24000
+    assert provider.speed == 0
+    assert provider.volume == -2
+    assert provider.project_id == 0
     get_tts_provider.cache_clear()
 
 
