@@ -117,10 +117,11 @@
   - 让 `fake_serve_uri` 与生产 `serve_media_uri(..., as_download, download_name)` 签名同步。
   - 验收：当前五项真实 PostgreSQL 测试全部通过，且测试继续断言授权边界而非只兼容签名。
 
-- [ ] **AR-P1-14 扩充 CI 发布门禁**
+- [x] **AR-P1-14 扩充 CI 发布门禁**
   - CI 至少执行：Python 全量测试、Ruff、Dashboard Vitest、build、lint、Playwright、迁移静态检查。
   - 可缓存依赖并拆分并行 job，但任何必需门禁不得只保留在人工运维文档中。
   - 验收：PR 能阻止后端、前端、API schema、构建和迁移回归；所有 job 状态可见。
+  - 已完成：保留原 `Dashboard E2E / manual-canvas` check 名称，并新增可见的 Backend、Dashboard 与 Contracts jobs；覆盖 Python 全测、Ruff、Vitest、build、lint、Playwright、OpenAPI 契约和 Alembic 单链完整性。浏览器失败继续上传 report、trace 与请求诊断。
 
 - [ ] **AR-P1-15 增加 PostgreSQL + Redis + Worker 无费用冒烟链路**
   - 使用真实 PostgreSQL、真实 Redis/Arq 和 Worker，运行确定性的 text 节点，不调用付费 Provider。

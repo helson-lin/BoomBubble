@@ -1,0 +1,37 @@
+from pathlib import Path
+
+from scripts.check_migration_chain import validate_migration_chain
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "release-gates.yml"
+E2E_WORKFLOW = ROOT / ".github" / "workflows" / "dashboard-e2e.yml"
+
+
+def test_release_workflow_exposes_every_required_gate():
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    e2e_workflow = E2E_WORKFLOW.read_text(encoding="utf-8")
+    all_gates = workflow + e2e_workflow
+
+    for job in ("backend:", "dashboard:", "contracts:", "manual-canvas:"):
+        assert job in all_gates
+    for command in (
+        "python -m ruff check .",
+        "python -m pytest -q",
+        "npm test -- --run",
+        "npm run build",
+        "npm run lint",
+        "python scripts/check_migration_chain.py",
+        "tests/test_openapi.py",
+        "npm run test:e2e",
+    ):
+        assert command in all_gates
+    assert "if: failure()" in e2e_workflow
+    assert "playwright-report" in e2e_workflow
+    assert "test-results/e2e" in e2e_workflow
+
+
+def test_alembic_revisions_are_one_complete_linear_chain():
+    head, count = validate_migration_chain()
+
+    assert head == "018"
+    assert count == 18
