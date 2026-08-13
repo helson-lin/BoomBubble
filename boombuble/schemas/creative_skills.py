@@ -39,6 +39,11 @@ NodeKind = Literal[
     "outpaint",
     "upscale",
     "inpaint",
+    "script_breakdown",
+    "storyboard",
+    "media_qa",
+    "variant_experiment",
+    "publish_video",
 ]
 
 ShortRule = Annotated[str, Field(min_length=1, max_length=500)]

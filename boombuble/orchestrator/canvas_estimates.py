@@ -4,6 +4,18 @@ from __future__ import annotations
 
 from typing import Any
 
+LOCAL_ZERO_COST_KINDS = frozenset(
+    {
+        "text",
+        "script_breakdown",
+        "storyboard",
+        "media_qa",
+        "variant_experiment",
+        "publish_video",
+    }
+)
+LOCAL_ZERO_TIME_KINDS = frozenset({"text", "script_breakdown", "storyboard"})
+
 
 def _rate_for(node: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     pricing = config.get("pricing") if isinstance(config.get("pricing"), dict) else {}
@@ -46,9 +58,9 @@ def estimate_nodes(
         elif kind == "tts" and rate.get("per_1k_chars") is not None:
             text_length = len(str(node.get("prompt") or node.get("content") or ""))
             cost = float(rate["per_1k_chars"]) * max(text_length, 1) / 1000
-        elif kind == "text":
+        elif kind in LOCAL_ZERO_COST_KINDS:
             cost = 0.0
-        if kind == "text":
+        if kind in LOCAL_ZERO_TIME_KINDS:
             seconds = 0.0
         elif rate.get("p50_seconds") is not None:
             seconds = float(rate["p50_seconds"]) * variants

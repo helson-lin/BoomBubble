@@ -1,6 +1,7 @@
 import type { runFreeNode } from "@/lib/api"
 import {
   isMediaAssetNode,
+  isProfessionalVideoNode,
   type FreeGraph,
   type FreeNode,
 } from "@/lib/freeCanvas"
@@ -13,7 +14,14 @@ export type CanvasNodeRunInput = {
   force?: boolean
   parentUris?: string[]
   parentArtifactIds?: string[]
-  inputMedia?: Array<{ uri: string; port?: string; kind?: string; node_id?: string }>
+  inputMedia?: Array<{
+    uri: string
+    port?: string
+    kind?: string
+    node_id?: string
+    variant_id?: string
+    artifact_id?: string
+  }>
   referenceUris?: string[]
   upstreamText?: string
   defaultImageModel?: string
@@ -47,18 +55,16 @@ export function buildCanvasNodeRunRequest({
     throw new Error("素材节点仅作为输入或输出，不能直接运行")
   }
   const textContent = node.content?.trim() ? node.content : node.prompt
-  const prompt =
+  const isTextualNode =
     node.kind === "text" || node.kind === "subtitle"
-      ? textContent
-      : node.prompt.trim() || upstreamText.trim()
+  const prompt = isTextualNode
+    ? textContent
+    : node.prompt.trim() || upstreamText.trim()
   return {
     node_id: node.id,
     kind: node.kind,
     prompt,
-    content:
-      node.kind === "text" || node.kind === "subtitle"
-        ? textContent
-        : undefined,
+    content: isTextualNode ? textContent : undefined,
     force,
     variant_count: Math.max(1, Math.min(8, node.variantCount || 1)),
     parent_uris: parentUris,
@@ -73,7 +79,9 @@ export function buildCanvasNodeRunRequest({
         ? node.modelProvider
         : undefined,
     duration_sec: node.durationSec,
-    aspect_ratio: node.aspectRatio || "9:16",
+    aspect_ratio: isProfessionalVideoNode(node.kind)
+      ? undefined
+      : node.aspectRatio || "9:16",
     image_size: node.imageSize,
     style_lock: node.styleLock || graph.styleLock,
     video_resolution: node.videoResolution,

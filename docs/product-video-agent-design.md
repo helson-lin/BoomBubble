@@ -1,10 +1,10 @@
 # 商品营销视频 Agent 专业能力蓝图
 
-> **文档状态：专业能力蓝图，不是当前工具清单。** 本文只描述 BoomBuble 中“商品营销视频”能力域的目标方案，不定义平台整体定位，也不证明文中命名的 Agent/模块已注册。当前生产行为、权限、持久化与 10 个 ReAct 工具以 [`agent-runtime.md`](agent-runtime.md) 和 [`agent-tools.md`](agent-tools.md) 为准。
+> **文档状态：专业能力蓝图，不是当前工具清单。** 本文描述 BoomBuble 中“商品营销视频”能力域的目标方案，并标明已经产品化的真实节点；文中其余 Agent/模块命名不代表已注册。当前生产行为、权限、持久化与 10 个 ReAct 工具以 [`agent-runtime.md`](agent-runtime.md) 和 [`agent-tools.md`](agent-tools.md) 为准。
 
 ## 概述
 
-本文档给出商品营销视频这一能力域的目标工程方案。理想形态运行在通用 ReAct Agent 入口之下：用户先用自然语言描述目标，Agent 根据真实画布上下文选择已经注册的稳定 capability。商品解析、脚本、分镜、QA、实验和发布等名称在本文中是待逐项产品化的能力边界；在注册为真实工具或节点之前，当前 Agent 不能调用或声称已执行它们。[cite:5][cite:10]
+本文档给出商品营销视频这一能力域的目标工程方案。理想形态运行在通用 ReAct Agent 入口之下：用户先用自然语言描述目标，Agent 根据真实画布上下文选择已经注册的稳定 capability。脚本拆解、分镜、媒体 QA、变体实验和项目内发布已经产品化为真实画布节点；商品解析、合规、自动投放等其余名称仍是待产品化边界，在注册为真实工具或节点之前，当前 Agent 不能调用或声称已执行它们。[cite:5][cite:10]
 
 该方案适用于商品推荐视频、数字人口播视频、短剧带货视频和参数对比类视频。相较于单体式“一个大模型做全流程”，ReAct 控制面与独立能力执行器更适合处理素材校验、失败重试、并行生成、质量评分和多版本 A/B 测试。[cite:5][cite:11]
 
@@ -16,8 +16,23 @@
 |---|---|
 | 画布查询、节点创建/更新、typed-port 连线、执行、媒体检查、受审批删除/恢复 | 当前 ReAct 已注册；以 `agent-tools.md` 为准 |
 | 图片、视频、TTS、文本和时间线处理 | 通过真实画布节点与 durable CanvasTask 执行 |
-| 固定商品 Pipeline 的脚本、合规、分镜、QA、变体和 FFmpeg 合成 | 兼容运行域已具备部分/全部实现，但不属于 ReAct 工具注册表 |
-| Product Parser、独立 QA/Experiment/Publisher、自动投放 | 蓝图能力；未注册前不得在产品文案或 Agent 回复中冒充已执行 |
+| `script_breakdown`、`storyboard`、`media_qa`、`variant_experiment`、`publish_video` | 当前真实画布节点；手动与 Agent 共用 CanvasTask/Worker。发布仅生成项目内下载，不外投 |
+| 固定商品 Pipeline 的商品校验、合规、媒体生成、TTS 和 FFmpeg 合成 | 兼容运行域已具备部分/全部实现，但不属于 ReAct 工具注册表 |
+| Product Parser、独立 Compliance、外部 Publisher 与自动投放 | 蓝图能力；未注册前不得在产品文案或 Agent 回复中冒充已执行 |
+
+### 已产品化的最小专业链路
+
+```text
+text → script_breakdown → storyboard
+video → media_qa ───────────────┐
+video variants → variant_experiment ─→ publish_video → project_download
+```
+
+- 五个节点通过通用 `canvas_add_node` / `canvas_connect` / `canvas_run_node` 被 Agent 编排，并不是五个新的顶层 ReAct 工具。
+- 脚本拆解、分镜、QA、实验和发布文档都有严格版本化 schema；产物可回放、可审计。
+- QA 读取真实媒体解码信息；实验只绑定真实候选和用户/系统提供的真实指标；发布必须匹配已通过 QA，连接完成态实验时必须发布胜出候选。
+- 这些本地确定性步骤不调用 Provider、费用为 0；上游生图、生视频和 TTS 仍按各 Provider 的真实价格与审批规则执行。
+- `publish_video` 只复制不可变项目交付并生成 manifest，不调用任何外部平台 API。
 
 ## 目标与边界
 
@@ -170,6 +185,8 @@ Editor Agent 将视频片段、商品图、字幕、配音、BGM、贴纸和 CTA
 
 QA Agent 对输出视频做程序化质检和规则评分。多 Agent 视频工作流会在交付前检查音频存在性、时长、文件完整性和输出格式，以便发现失败任务并触发回退。[cite:5]
 
+当前最小实现是 `media_qa` 画布节点：使用 FFprobe/FFmpeg 测量真实文件的可解码性、时长、尺寸/画幅和音轨，并输出 `media-qa/v1`。字幕越界、首帧质量、文音相似度和黑帧/静音段仍属于后续蓝图，不能从当前分数推断。
+
 **检查项**
 - 视频时长是否在目标范围
 - 分辨率是否为 1080x1920
@@ -182,6 +199,8 @@ QA Agent 对输出视频做程序化质检和规则评分。多 Agent 视频工�
 ### 10. Experiment Agent
 
 Experiment Agent 用于生成多个版本做 A/B 测试，例如更换前 3 秒 hook、CTA、字幕风格或封面标题。营销视频场景通常支持从同一脚本或商品 brief 派生多个变体，以优化点击率和转化率。[cite:8][cite:5]
+
+当前最小实现是 `variant_experiment` 画布节点：它不会生成新媒体，只对至少两个内容不同的真实视频记录变量与指标；只有每个候选都有真实目标指标时才计算 winner。自动派生变体和投放数据回流仍属于后续蓝图。
 
 ## 统一数据模型
 

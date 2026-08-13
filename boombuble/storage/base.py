@@ -27,6 +27,14 @@ class StorageBackend(ABC):
     async def get_bytes(self, uri: str) -> bytes:
         """Read object bytes by URI."""
 
+    async def get_bytes_limited(self, uri: str, *, max_bytes: int) -> bytes:
+        """Read an object without accepting a payload beyond ``max_bytes``."""
+
+        data = await self.get_bytes(uri)
+        if len(data) > max_bytes:
+            raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
+        return data
+
     @abstractmethod
     def resolve_local_path(self, uri: str) -> Path | None:
         """Return a local path when the backend can expose one."""
@@ -67,6 +75,12 @@ class LocalStorage(StorageBackend):
 
     async def get_bytes(self, uri: str) -> bytes:
         return self._path_from_uri(uri).read_bytes()
+
+    async def get_bytes_limited(self, uri: str, *, max_bytes: int) -> bytes:
+        path = self._path_from_uri(uri)
+        if path.stat().st_size > max_bytes:
+            raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
+        return path.read_bytes()
 
     def resolve_local_path(self, uri: str) -> Path | None:
         return self._path_from_uri(uri)
@@ -123,6 +137,24 @@ class S3Storage(StorageBackend):
     async def get_bytes(self, uri: str) -> bytes:
         response = self._client.get_object(Bucket=self.bucket, Key=self._key_from_uri(uri))
         return response["Body"].read()
+
+    async def get_bytes_limited(self, uri: str, *, max_bytes: int) -> bytes:
+        response = self._client.get_object(Bucket=self.bucket, Key=self._key_from_uri(uri))
+        declared = int(response.get("ContentLength") or 0)
+        if declared > max_bytes:
+            response["Body"].close()
+            raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
+        chunks: list[bytes] = []
+        total = 0
+        try:
+            for chunk in response["Body"].iter_chunks(chunk_size=1024 * 1024):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
+                chunks.append(chunk)
+        finally:
+            response["Body"].close()
+        return b"".join(chunks)
 
     def resolve_local_path(self, uri: str) -> Path | None:
         return None

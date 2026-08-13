@@ -68,6 +68,11 @@ const NODE_KIND_OPTIONS: { id: CreativeSkillNodeKind; label: string }[] = [
   { id: "outpaint", label: "扩图" },
   { id: "upscale", label: "超分" },
   { id: "inpaint", label: "局部重绘" },
+  { id: "script_breakdown", label: "脚本拆解" },
+  { id: "storyboard", label: "专业分镜" },
+  { id: "media_qa", label: "媒体质检" },
+  { id: "variant_experiment", label: "变体实验" },
+  { id: "publish_video", label: "发布交付" },
 ]
 
 function statusLabel(status: CreativeSkillSummary["status"]) {

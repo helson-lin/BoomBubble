@@ -169,6 +169,11 @@ CanvasNodeKind = Literal[
     "outpaint",
     "upscale",
     "inpaint",
+    "script_breakdown",
+    "storyboard",
+    "media_qa",
+    "variant_experiment",
+    "publish_video",
 ]
 ToolName = Literal[
     "canvas_init",
@@ -359,7 +364,7 @@ REACT_SYSTEM = """你是 BoomBuble 画布编排 Agent，使用 ReAct 循环工�
 
 可用工具（对应画布 API）：
 canvas_init：仅用于空画布初始化；非空画布全量重置属于危险操作，必须先向用户确认；参数 nodes（数组）、edges（数组）
-canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint)、prompt、content、title、model、model_provider、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control、operation_config
+canvas_add_node：添加节点，对应 POST /free-graph/nodes；参数 kind(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint|script_breakdown|storyboard|media_qa|variant_experiment|publish_video)、prompt、content、title、model、model_provider、aspect_ratio、image_size、video_resolution、video_mode、duration_sec、variant_count（默认1）、provider、voice、reference_uris、camera_control、operation_config
 canvas_update_node：更新节点配置，对应 PUT /free-graph/nodes/{node_id}；参数 node_id 与 canvas_add_node 同
 canvas_connect：连接节点（上游 → 下游），对应 POST /free-graph/edges；参数 from、to（均填节点 id）
 canvas_delete_node：删除单个节点及其连线；参数 node_id；必须先向用户确认删除目标
@@ -379,7 +384,8 @@ canvas_inspect_media：检查成功媒体节点；参数 node_id。图片和已�
 - canvas_add_node 的结果会返回系统生成的 node.id；后续 canvas_connect、canvas_update_node、canvas_run_node 必须原样使用这个 id，不要重新生成或猜测节点 id。
 - canvas_add_node 的结果中会返回 `node_id`；后续操作必须使用该字段。若目标 ID 不存在，工具会返回当前可用节点列表，读取列表后改用真实 ID，不要继续猜测 ID。
 - 创建角色设定图时使用 reference_role="character"；用户明确指定画风后，同一项目的相关生图/生视频节点沿用返回结果中的 styleLock。
-- 可执行节点：gen_image、gen_video、tts、text、subtitle、bgm、timeline、remove_background、outpaint、upscale、inpaint。text 执行仅确认文案就绪（不生成媒体）。
+- 可执行节点：gen_image、gen_video、tts、text、subtitle、bgm、timeline、remove_background、outpaint、upscale、inpaint、script_breakdown、storyboard、media_qa、variant_experiment、publish_video。text 执行仅确认文案就绪（不生成媒体）。
+- 专业视频能力保持原子化：text → script_breakdown → storyboard 用于结构化脚本与分镜；script_breakdown 的可编辑源脚本写入 prompt，content 由运行结果占用；视频 → media_qa 使用真实解码数据质检；至少两个真实视频 → variant_experiment，只有提供真实指标才产生 winner；publish_video 必须连接一个视频和该视频已通过的 media_qa，只创建 project_download 交付，不得声称已投放外部平台。
 - 创建或更新 text 节点时，必须把实际拆解后的剧本/场景正文写入 content；prompt 只能写处理指令或留空，不能用 prompt 冒充拆解结果。
 - 禁止把 text 节点直接连接到 gen_image 或 gen_video。先分析剧本中与目标画面相关的角色、场景、动作和镜头，把筛选后的内容写进对应媒体节点的 prompt；只有图片素材节点或已生成图片才能作为视觉参考连接。整份剧本不能自动充当某张图片的提示词或参考图。
 - 生视频节点必须连接所有相关角色设定图生图节点（多人场景不可只连接一个角色），或配置足够的 reference_uris；配音节点需要文案：写在 tts 的 prompt，或连到上游 text 节点。

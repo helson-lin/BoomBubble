@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import {
   AudioLines,
   Bot,
@@ -15,12 +22,10 @@ import {
   X,
 } from "lucide-react"
 
-import {
-  CanvasTimelineEditor,
-  type TimelineEditorClip,
-} from "@/components/canvas/CanvasTimelineEditor"
+import type { TimelineEditorClip } from "@/components/canvas/CanvasTimelineEditor"
 import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { InlineTitle } from "@/components/ui/inline-title"
+import { LazyChunkBoundary } from "@/components/ui/lazy-chunk-boundary"
 import {
   MediaImage,
   MediaLoadFallback,
@@ -33,11 +38,29 @@ import {
   clampTextNodeWidth,
   freeNodeHeight,
   freeNodeWidth,
+  isDocumentNodeKind,
   isMediaAssetNode,
   type FreeNode,
   type FreeNodeOperationConfig,
 } from "@/lib/freeCanvas"
 import { cn } from "@/lib/utils"
+
+const CanvasTimelineEditor = lazy(async () => {
+  const module = await import("@/components/canvas/CanvasTimelineEditor")
+  return { default: module.CanvasTimelineEditor }
+})
+
+function TimelineLoadingFallback() {
+  return (
+    <div
+      data-timeline-editor="true"
+      aria-label="画布视频剪辑台"
+      className="flex min-h-32 items-center justify-center rounded-lg bg-black/15 px-4 text-center text-[10px] text-muted-foreground"
+    >
+      连接一个或多个视频节点后，可直接在这里裁剪
+    </div>
+  )
+}
 
 /** Agent task node icons — maps workflow_plan task ids to lucide glyphs. */
 const TASK_ICONS: Record<string, typeof Bot> = {
@@ -103,6 +126,46 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待合成视频",
       running: "成片合成中…",
       failed: "成片合成失败",
+    }
+  }
+  if (kind === "script_breakdown") {
+    return {
+      Icon: GitBranch,
+      idle: "等待拆解脚本",
+      running: "脚本拆解中…",
+      failed: "脚本拆解失败",
+    }
+  }
+  if (kind === "storyboard") {
+    return {
+      Icon: Clapperboard,
+      idle: "等待生成分镜",
+      running: "分镜生成中…",
+      failed: "分镜生成失败",
+    }
+  }
+  if (kind === "media_qa") {
+    return {
+      Icon: CheckCircle2,
+      idle: "等待质检视频",
+      running: "媒体质检中…",
+      failed: "媒体质检失败",
+    }
+  }
+  if (kind === "variant_experiment") {
+    return {
+      Icon: GitBranch,
+      idle: "等待绑定变体",
+      running: "实验计算中…",
+      failed: "变体实验失败",
+    }
+  }
+  if (kind === "publish_video") {
+    return {
+      Icon: Film,
+      idle: "等待发布交付",
+      running: "交付打包中…",
+      failed: "发布交付失败",
     }
   }
   if (["remove_background", "outpaint", "upscale", "inpaint"].includes(kind)) {
@@ -324,12 +387,22 @@ export function FreeNodeCard({
   const icon =
     node.kind === "gen_image" || node.kind === "image_asset" ? (
       <ImageIcon className="size-3" />
-    ) : node.kind === "gen_video" || node.kind === "video_asset" ? (
+    ) : node.kind === "gen_video" ||
+      node.kind === "video_asset" ||
+      node.kind === "publish_video" ? (
       <Film className="size-3" />
     ) : node.kind === "tts" || node.kind === "bgm" ? (
       <AudioLines className="size-3" />
     ) : node.kind === "text" || node.kind === "subtitle" ? (
       <FileText className="size-3" />
+    ) : node.kind === "script_breakdown" ? (
+      <GitBranch className="size-3" />
+    ) : node.kind === "storyboard" ? (
+      <Clapperboard className="size-3" />
+    ) : node.kind === "media_qa" ? (
+      <CheckCircle2 className="size-3" />
+    ) : node.kind === "variant_experiment" ? (
+      <GitBranch className="size-3" />
     ) : node.kind === "timeline" ? (
       <Clapperboard className="size-3" />
     ) : ["remove_background", "outpaint", "upscale", "inpaint"].includes(
@@ -350,6 +423,7 @@ export function FreeNodeCard({
   const isTask = node.kind === "task"
   const isTimeline = node.kind === "timeline"
   const isText = node.kind === "text"
+  const isDocument = isDocumentNodeKind(node.kind)
   const isAsset = isMediaAssetNode(node.kind)
   const cardWidth = liveSize?.width ?? freeNodeWidth(node)
   const cardHeight = isText
@@ -373,6 +447,7 @@ export function FreeNodeCard({
     !isTask &&
     !isTimeline &&
     !isText &&
+    !isDocument &&
     node.kind !== "tts" &&
     node.kind !== "bgm" &&
     node.kind !== "subtitle"
@@ -385,7 +460,8 @@ export function FreeNodeCard({
       ? node.status
       : undefined
   const showSuccessMark =
-    node.status === "success" && Boolean(node.previewUrl || isTask)
+    node.status === "success" &&
+    Boolean(node.previewUrl || isTask || (isDocument && node.content))
 
   return (
     <div
@@ -608,14 +684,18 @@ export function FreeNodeCard({
                 {node.message}
               </p>
             )}
-            <CanvasTimelineEditor
-              clips={timelineClips || []}
-              operationConfig={node.operationConfig}
-              onApply={(operationConfig) => onTimelineApply?.(operationConfig)}
-              onApplyAndRun={(operationConfig) =>
-                onTimelineApplyAndRun?.(operationConfig)
-              }
-            />
+            <LazyChunkBoundary label="时间线编辑器">
+              <Suspense fallback={<TimelineLoadingFallback />}>
+                <CanvasTimelineEditor
+                  clips={timelineClips || []}
+                  operationConfig={node.operationConfig}
+                  onApply={(operationConfig) => onTimelineApply?.(operationConfig)}
+                  onApplyAndRun={(operationConfig) =>
+                    onTimelineApplyAndRun?.(operationConfig)
+                  }
+                />
+              </Suspense>
+            </LazyChunkBoundary>
           </div>
         ) : isTask && !node.previewUrl ? (
           /* Agent task node without media: status message body */
@@ -648,6 +728,30 @@ export function FreeNodeCard({
                       ? "执行失败"
                       : "等待执行")}
             </span>
+          </div>
+        ) : isDocument ? (
+          <div className="node-empty-surface flex size-full min-h-0 flex-col overflow-hidden rounded-lg p-2.5">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              {node.status === "running" ? (
+                <DotMatrixLoader size={3} className="text-[color:var(--warning)]" />
+              ) : showSuccessMark ? (
+                <CheckCircle2 className="size-3 text-[color:var(--success)]" />
+              ) : (
+                <EmptyStateIcon className="size-3 opacity-50" />
+              )}
+              <span>
+                {node.status === "running"
+                  ? emptyState.running
+                  : node.status === "failed"
+                    ? emptyState.failed
+                    : showSuccessMark
+                      ? "结构化产物已就绪"
+                      : emptyState.idle}
+              </span>
+            </div>
+            <p className="line-clamp-[9] whitespace-pre-wrap text-[10px] leading-relaxed text-foreground/70">
+              {node.content || node.message || "连接上游并运行节点"}
+            </p>
           </div>
         ) : node.previewUrl ? (
           node.previewKind === "audio" ? (

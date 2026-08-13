@@ -28,7 +28,7 @@ from boombuble.orchestrator.node_execution import NodeExecutionRequest, NodeExec
 from boombuble.orchestrator.run_snapshot import build_run_snapshot, resolve_execution_request
 from boombuble.outbox import record_canvas_dispatch
 from boombuble.provider_config import refresh_provider_overrides
-from boombuble.schemas.enums import TaskStatus
+from boombuble.schemas.enums import ArtifactType, TaskStatus
 
 CANVAS_TERMINAL = {
     TaskStatus.SUCCESS.value,
@@ -60,6 +60,117 @@ def _has_usable_output(node: dict[str, Any]) -> bool:
         or node.get("variants")
         or (str(node.get("kind") or "") == "text" and (node.get("content") or node.get("prompt")))
     )
+
+
+def _node_media_versions(
+    node: dict[str, Any], *, include_all_variants: bool, include_artifact_provenance: bool
+) -> list[dict[str, str]]:
+    """Return selected output, or every real variant for experiment nodes."""
+
+    variants = [item for item in node.get("variants") or [] if isinstance(item, dict)]
+    selected = next(
+        (
+            item
+            for item in variants
+            if str(item.get("id") or "") == str(node.get("selectedVariantId") or "")
+        ),
+        None,
+    )
+    candidates = variants if include_all_variants and variants else [selected or {}]
+    node_artifact_ids = [str(item) for item in node.get("artifactIds") or [] if item]
+    values: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        uri = str(
+            candidate.get("outputUri")
+            or candidate.get("remoteUrl")
+            or node.get("outputUri")
+            or node.get("remoteUrl")
+            or ""
+        )
+        if not uri or uri in seen:
+            continue
+        seen.add(uri)
+        values.append(
+            {
+                "uri": uri,
+                "variant_id": str(candidate.get("id") or ""),
+                "artifact_id": str(
+                    candidate.get("artifactId")
+                    or (
+                        node_artifact_ids[0]
+                        if include_artifact_provenance
+                        and not variants
+                        and node_artifact_ids
+                        else ""
+                    )
+                ),
+            }
+        )
+    return values
+
+
+def _input_media_item(
+    *,
+    media: dict[str, str],
+    port: str,
+    kind: str,
+    node_id: str,
+) -> dict[str, str]:
+    """Preserve the legacy media shape unless variant provenance is real."""
+
+    item = {
+        "uri": media["uri"],
+        "port": port,
+        "kind": kind,
+        "node_id": node_id,
+    }
+    if media["variant_id"]:
+        item["variant_id"] = media["variant_id"]
+    if media["artifact_id"]:
+        item["artifact_id"] = media["artifact_id"]
+    return item
+
+
+async def validate_professional_input_provenance(
+    session: AsyncSession,
+    request: NodeExecutionRequest,
+) -> None:
+    """Require publish gate documents to come from successful canvas tasks."""
+
+    if request.kind != "publish_video":
+        return
+    expected = {
+        "qa": (ArtifactType.QA.value, "media_qa"),
+        "experiment": (ArtifactType.VARIANT_MANIFEST.value, "variant_experiment"),
+    }
+    for item in request.input_media:
+        if not isinstance(item, dict) or item.get("port") not in expected:
+            continue
+        port = str(item["port"])
+        artifact_type, producer_kind = expected[port]
+        try:
+            artifact_id = uuid.UUID(str(item.get("artifact_id") or ""))
+            job_id = uuid.UUID(request.job_id)
+        except ValueError as exc:
+            raise ValueError(f"发布节点的 {port} 输入缺少可验证产物身份") from exc
+        artifact = await session.get(Artifact, artifact_id)
+        if (
+            artifact is None
+            or artifact.job_id != job_id
+            or artifact.artifact_type != artifact_type
+            or artifact.task_id is None
+            or artifact.uri != str(item.get("uri") or "")
+        ):
+            raise ValueError(f"发布节点的 {port} 输入不是当前项目的真实产物")
+        producer = await session.get(JobTask, artifact.task_id)
+        if (
+            producer is None
+            or producer.job_id != job_id
+            or producer.kind != producer_kind
+            or producer.status not in {TaskStatus.SUCCESS.value, TaskStatus.CACHED.value}
+        ):
+            raise ValueError(f"发布节点的 {port} 输入没有成功的生产任务")
 
 
 def resolve_execution_scope(
@@ -207,35 +318,33 @@ def _refresh_request_dependencies(
         parent = by_id.get(parent_id)
         if parent is None:
             raise ValueError(f"canvas dependency not found: {parent_id}")
-        selected = next(
-            (
-                variant
-                for variant in parent.get("variants") or []
-                if str(variant.get("id") or "") == str(parent.get("selectedVariantId") or "")
-            ),
-            None,
+        versions = _node_media_versions(
+            parent,
+            include_all_variants=request.kind == "variant_experiment",
+            include_artifact_provenance=request.kind
+            in {
+                "script_breakdown",
+                "storyboard",
+                "media_qa",
+                "variant_experiment",
+                "publish_video",
+            },
         )
-        uri = str(
-            (selected or {}).get("outputUri")
-            or (selected or {}).get("remoteUrl")
-            or parent.get("outputUri")
-            or parent.get("remoteUrl")
-            or ""
-        )
-        if uri and uri not in parent_uris:
-            parent_uris.append(uri)
+        for media in versions:
+            uri = media["uri"]
+            if uri not in parent_uris:
+                parent_uris.append(uri)
             input_media.append(
-                {
-                    "uri": uri,
-                    "port": str(dependency.get("port") or "input"),
-                    "kind": str(parent.get("kind") or ""),
-                    "node_id": parent_id,
-                }
+                _input_media_item(
+                    media=media,
+                    port=str(dependency.get("port") or "input"),
+                    kind=str(parent.get("kind") or ""),
+                    node_id=parent_id,
+                )
             )
-        artifact_id = (selected or {}).get("artifactId")
-        if artifact_id:
-            parent_artifact_ids.append(str(artifact_id))
-        else:
+            if media["artifact_id"]:
+                parent_artifact_ids.append(media["artifact_id"])
+        if not any(media["artifact_id"] for media in versions):
             parent_artifact_ids.extend(
                 str(item) for item in parent.get("artifactIds") or [] if item
             )
@@ -510,43 +619,41 @@ class CanvasTaskService:
         for candidate in graph.get("nodes") or []:
             if str(candidate.get("id") or "") not in parents:
                 continue
-            selected_variant = next(
+            edge = next(
                 (
-                    variant
-                    for variant in candidate.get("variants") or []
-                    if str(variant.get("id") or "") == str(candidate.get("selectedVariantId") or "")
+                    item
+                    for item in incoming_edges
+                    if str(item.get("from") or "") == str(candidate.get("id") or "")
                 ),
-                None,
+                {},
             )
-            uri = (
-                (selected_variant or {}).get("outputUri")
-                or (selected_variant or {}).get("remoteUrl")
-                or candidate.get("outputUri")
-                or candidate.get("remoteUrl")
+            versions = _node_media_versions(
+                candidate,
+                include_all_variants=kind == "variant_experiment",
+                include_artifact_provenance=kind
+                in {
+                    "script_breakdown",
+                    "storyboard",
+                    "media_qa",
+                    "variant_experiment",
+                    "publish_video",
+                },
             )
-            if uri and str(uri) not in parent_uris:
-                parent_uris.append(str(uri))
-            if uri:
-                edge = next(
-                    (
-                        item
-                        for item in incoming_edges
-                        if str(item.get("from") or "") == str(candidate.get("id") or "")
-                    ),
-                    {},
-                )
+            for media in versions:
+                uri = media["uri"]
+                if uri not in parent_uris:
+                    parent_uris.append(uri)
                 input_media.append(
-                    {
-                        "uri": str(uri),
-                        "port": str(edge.get("toPort") or edge.get("to_port") or "input"),
-                        "kind": str(candidate.get("kind") or ""),
-                        "node_id": str(candidate.get("id") or ""),
-                    }
+                    _input_media_item(
+                        media=media,
+                        port=str(edge.get("toPort") or edge.get("to_port") or "input"),
+                        kind=str(candidate.get("kind") or ""),
+                        node_id=str(candidate.get("id") or ""),
+                    )
                 )
-            artifact_id = (selected_variant or {}).get("artifactId")
-            if artifact_id:
-                parent_artifact_ids.append(str(artifact_id))
-            else:
+                if media["artifact_id"]:
+                    parent_artifact_ids.append(media["artifact_id"])
+            if not any(media["artifact_id"] for media in versions):
                 parent_artifact_ids.extend(
                     str(item) for item in candidate.get("artifactIds") or [] if item
                 )
@@ -557,6 +664,15 @@ class CanvasTaskService:
             if uri and str(uri) not in parent_uris:
                 parent_uris.append(str(uri))
         prompt = str(node.get("prompt") or "")
+        if (
+            kind == "script_breakdown"
+            and not prompt
+            and node.get("content")
+            and not node.get("outputUri")
+        ):
+            # Compatibility for drafts created before professional document
+            # output was separated from the editable source prompt.
+            prompt = str(node["content"])
         if not prompt and parent_texts and kind != "text":
             prompt = parent_texts[0]
         meta = dict(job.meta or {})
@@ -614,7 +730,11 @@ class CanvasTaskService:
             node_id=node_id,
             kind=kind,
             prompt=prompt,
-            content=(str(node.get("content") or prompt) if kind in {"text", "subtitle"} else None),
+            content=(
+                str(node.get("content") or prompt)
+                if kind in {"text", "subtitle"}
+                else None
+            ),
             parent_uris=parent_uris,
             parent_artifact_ids=sorted(set(parent_artifact_ids)),
             reference_uris=sorted({str(uri) for uri in node.get("referenceUris") or [] if uri}),

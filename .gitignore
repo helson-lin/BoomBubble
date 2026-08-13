@@ -25,6 +25,7 @@ apps/dashboard/playwright-report/
 apps/dashboard/test-results/
 
 # Runtime data
+artifacts/
 data/
 storage/
 !boombuble/storage/

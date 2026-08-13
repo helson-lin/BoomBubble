@@ -1,6 +1,6 @@
 # Agent 工具清单（Tool Inventory）
 
-> 本清单是 [`agent-runtime.md`](agent-runtime.md) 的工具级补充；当前架构与持久化边界以该文档为唯一事实来源。最后校准：2026-08-13。
+> 本清单是 [`agent-runtime.md`](agent-runtime.md) 的工具级补充；当前架构与持久化边界以该文档为唯一事实来源。最后校准：2026-08-13（含 P2 专业视频节点）。
 
 > Agent 是**画布编排者**：通过画布 API（后端端点）创建/更新项目画布、添加节点（技能节点/模型节点）、配置连线、触发执行与查询状态。不再直接生成内容——内容生成全部发生在画布节点内。
 
@@ -13,7 +13,7 @@
 | 创建/更新项目 | `POST /api/v1/video-jobs` | 建项目画布（`work_mode=agent`） |
 | 全量写画布 | `PUT /free-graph` | 一次性写入 nodes/edges（agent 与 free 模式均可） |
 | 读取画布 | `GET /free-graph` | 返回 `{nodes, edges}` |
-| 添加节点 | `POST /free-graph/nodes` | 技能/模型节点（`gen_image`/`gen_video`/`tts`/`text`） |
+| 添加节点 | `POST /free-graph/nodes` | 图片、视频、文本、音频、时间线、图像处理和专业视频能力节点 |
 | 更新节点 | `PUT /free-graph/nodes/{node_id}` | 合并更新配置（prompt/模型/比例/分辨率/时长…） |
 | 删除节点 | `DELETE /free-graph/nodes/{node_id}` | 连带删除关联边 |
 | 添加连线 | `POST /free-graph/edges` | `{from, to}`（上游 → 下游） |
@@ -31,7 +31,7 @@
 | 工具 | 对应端点 | 参数 | 边界 |
 |---|---|---|---|
 | `canvas_init` | `PUT /free-graph` | `nodes`、`edges`（数组） | 全量重置画布 |
-| `canvas_add_node` | `POST /free-graph/nodes` | `kind`、`prompt`、`content`、`title`、`model`、比例/分辨率/时长、`provider`、`voice`、`reference_uris` | 支持运行时 `CanvasNodeKind` 注册的生成、时间线和图像处理节点；text 正文写入 `content`，不传 id 时自动生成 |
+| `canvas_add_node` | `POST /free-graph/nodes` | `kind`、`prompt`、`content`、`title`、`model`、比例/分辨率/时长、`provider`、`voice`、`reference_uris`、`operation_config` | 支持运行时 `CanvasNodeKind` 注册的生成、时间线、图像处理和专业视频节点；text/脚本正文写入 `content`，不传 id 时自动生成 |
 | `canvas_update_node` | `PUT /free-graph/nodes/{id}` | `node_id` + 同上字段 | 合并更新，不覆盖未涉及字段 |
 | `canvas_connect` | `POST /free-graph/edges` | `from`、`to`（节点 id）、可选 `from_port` / `to_port` | 复用手动画布 typed-port 校验，拒绝不兼容端口、自环、重复或未知节点 |
 | `canvas_run_node` | `CanvasTaskService.enqueue_explicit`（与 `POST /canvas-tasks` 共用执行边界） | `node_id`、可选 `force` | 创建 durable CanvasTask，由 outbox/Worker 调用真实 Provider；只使用显式上游连线或节点 `reference_uris`。已成功节点默认跳过，明确重跑时才用 `force=true` |
@@ -51,6 +51,18 @@
 - `ask` 一次只问一个问题，给 2–4 个选项
 - 编排原则：先搭节点与连线（生图 → 生视频 → 配音），再按依赖序执行、逐步查询
 - 画风一致性是 Agent 生成媒体时的可选增强：用户明确指定画风才保存并继承 `styleLock`；未指定时只能提示，不得阻断 Agent 生成。手动自由节点不经过该提示。
+
+### 专业视频节点
+
+| 节点 | 确定输入 | 真实输出与边界 |
+|---|---|---|
+| `script_breakdown` | 正文、目标时长、最大场景数 | `script-breakdown/v1` JSON；场景从 0 开始连续覆盖目标时长 |
+| `storyboard` | 一份 `script-breakdown/v1` | `storyboard/v1` JSON 与 SRT；镜头必须引用真实脚本场景 |
+| `media_qa` | 一个真实视频 | `media-qa/v1`；由 FFprobe/FFmpeg 测量解码、时长、尺寸、画幅和音轨，失败报告仍可审计 |
+| `variant_experiment` | 至少两个内容不同的真实视频、可选真实指标 | `variant-experiment/v1`；不生成媒体、不虚构指标，指标完整时才给 winner |
+| `publish_video` | 一个视频、该视频通过态 QA、可选实验报告 | 不可变视频交付与 `publish-manifest/v1`；仅 `project_download`，不会外部投放 |
+
+这些节点不是五套新 Agent 工具。用户可手动创建/运行，Agent 也可经现有 `canvas_add_node`、`canvas_connect`、`canvas_run_node` 编排；二者进入同一 CanvasTask/Worker、权限、锁、费用与写回边界。五个本地确定性节点的 Provider 调用与执行费用均为 0。
 
 ## 稳定 Agent Capability Registry
 
@@ -73,7 +85,7 @@ demo 全量 + 真实替换：
 
 ## 能力边界总结
 
-- **Agent 能做**：编排画布（建节点/连线/执行/查询）；内容生成由画布节点执行（火山生图/生视频、腾讯配音）
-- **固定 Pipeline 已实现但不属于 ReAct 工具**：脚本、合规、分镜、媒体生成、TTS、确定性 QA/变体，以及 FFmpeg 成片合成；Agent 不得声称已调用这些未注册工具。
-- **当前 ReAct 不能直接做**：以独立工具调用固定 Pipeline 的 QA、实验或发布模块。需要这些能力时应落为真实画布节点/稳定 capability 后再注册，或明确说明仍是专业能力蓝图。
+- **Agent 能做**：编排画布（建节点/连线/执行/查询）；内容生成和五个专业步骤都由真实画布节点执行。QA、实验和发布不是独立 ReAct 工具，但 Agent 可像其他节点一样编排它们。
+- **固定 Pipeline 已实现但不属于 ReAct 工具**：商品校验、合规、其内部脚本/分镜/媒体生成/TTS 与 FFmpeg 合成模块；Agent 不得声称已直接调用这些兼容模块。
+- **当前仍不能做**：自动外部投放、伪造实验指标或把未注册的 Product Parser/Compliance/Publisher 模块冒充已执行；项目内 `publish_video` 只产生可下载交付。
 - **节点约束**：生视频节点需上游生图或参考图；`mode` 支持 `first_frame`/`last_frame`/`reference`（Seedance 2.0 使用 content 级 `role`：`first_frame`/`last_frame`/`reference_image`）

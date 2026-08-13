@@ -76,7 +76,11 @@ function nodeFill(node: MinimapNode) {
   if (node.status === "running") return cssVar("--warning", "oklch(0.78 0.12 85 / 0.9)")
   if (node.status === "success") return cssVar("--success", "oklch(0.72 0.12 155 / 0.82)")
   if (node.status === "failed") return cssVar("--destructive", "oklch(0.62 0.18 25 / 0.86)")
-  if (node.kind === "gen_video" || node.kind === "video_asset") {
+  if (
+    node.kind === "gen_video" ||
+    node.kind === "video_asset" ||
+    node.kind === "publish_video"
+  ) {
     return cssVar("--warning", "oklch(0.78 0.12 85 / 0.7)")
   }
   if (node.kind === "task") return cssVar("--primary", "oklch(0.86 0.04 95 / 0.62)")
@@ -91,6 +95,11 @@ function nodeLabel(node: MinimapNode) {
   if (node.kind === "gen_video") return "生视频节点"
   if (node.kind === "tts") return "TTS 节点"
   if (node.kind === "timeline") return "时间线节点"
+  if (node.kind === "script_breakdown") return "脚本拆解节点"
+  if (node.kind === "storyboard") return "专业分镜节点"
+  if (node.kind === "media_qa") return "媒体质检节点"
+  if (node.kind === "variant_experiment") return "变体实验节点"
+  if (node.kind === "publish_video") return "发布交付节点"
   if (["subtitle", "bgm"].includes(node.kind)) return "音频剪辑节点"
   if (["remove_background", "outpaint", "upscale", "inpaint"].includes(node.kind)) {
     return "素材处理节点"

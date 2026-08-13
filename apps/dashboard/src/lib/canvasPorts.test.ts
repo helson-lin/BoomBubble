@@ -68,4 +68,41 @@ describe("canvas ports", () => {
       toPort: { name: "mask", type: "mask" },
     })
   })
+
+  it("wires the typed professional-video chain and preserves multiple candidates", () => {
+    expect(
+      resolveCanvasPorts("text", "script_breakdown", [], "breakdown"),
+    ).toMatchObject({ toPort: { name: "text", type: "text" } })
+    expect(
+      resolveCanvasPorts(
+        "script_breakdown",
+        "storyboard",
+        [],
+        "storyboard",
+      ),
+    ).toMatchObject({ toPort: { name: "breakdown", type: "breakdown" } })
+    expect(resolveCanvasPorts("gen_video", "media_qa", [], "qa")).toMatchObject({
+      toPort: { name: "video", type: "video" },
+    })
+    const oneCandidate = [{ to: "experiment", toPort: "video" }]
+    expect(
+      resolveCanvasPorts(
+        "gen_video",
+        "variant_experiment",
+        oneCandidate,
+        "experiment",
+      ),
+    ).toMatchObject({ toPort: { name: "video", multiple: true } })
+    expect(
+      resolveCanvasPorts("media_qa", "publish_video", [], "publish"),
+    ).toMatchObject({ toPort: { name: "qa", type: "qa" } })
+    expect(
+      resolveCanvasPorts(
+        "variant_experiment",
+        "publish_video",
+        [],
+        "publish",
+      ),
+    ).toMatchObject({ toPort: { name: "experiment", type: "experiment" } })
+  })
 })

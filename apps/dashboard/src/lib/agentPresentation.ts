@@ -120,3 +120,5 @@ export function initialAgentPanelOpen(
   if (storedPreference === "1") return true;
   return viewportWidth >= 768;
 }
+
+export const AGENT_PANEL_OPEN_STORAGE_KEY = "boombuble.composer.dock";

@@ -331,6 +331,11 @@ export type CreativeSkillNodeKind =
   | "outpaint"
   | "upscale"
   | "inpaint"
+  | "script_breakdown"
+  | "storyboard"
+  | "media_qa"
+  | "variant_experiment"
+  | "publish_video"
 
 export interface CreativeSkillModelDefault {
   provider: "volcengine" | "tencent" | "minimax" | "newapi" | "apimart"
@@ -1176,6 +1181,11 @@ export function runFreeNode(
       | "outpaint"
       | "upscale"
       | "inpaint"
+      | "script_breakdown"
+      | "storyboard"
+      | "media_qa"
+      | "variant_experiment"
+      | "publish_video"
     prompt?: string
     content?: string
     force?: boolean

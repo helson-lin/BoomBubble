@@ -1,6 +1,6 @@
 # 通用创作 Agent 与智能画布
 
-> **当前架构唯一事实来源（Living Architecture）：** 本文定义生产环境中 ReAct Agent、手动画布、持久化、权限、费用与兼容边界。其他设计稿、历史 To-do 和阶段验收记录只说明特定日期的方案或结果；与本文冲突时以本文和当前代码/测试为准。最后校准：2026-08-13，`927b171` 之后。
+> **当前架构唯一事实来源（Living Architecture）：** 本文定义生产环境中 ReAct Agent、手动画布、持久化、权限、费用与兼容边界。其他设计稿、历史 To-do 和阶段验收记录只说明特定日期的方案或结果；与本文冲突时以本文和当前代码/测试为准。最后校准：2026-08-13，P2 专业节点与按需加载收口后。
 
 ## 产品定位
 
@@ -30,7 +30,7 @@ Agent 是持续行动的通用创作主体，核心循环是：
 获得新结果，继续循环，直到交付或需要用户决策
 ```
 
-当前 Agent 对话采用 ReAct：模型每轮只能选择一次回复、追问或工具调用；工具结果会作为新的 observation 回到下一轮，Agent 可以据此继续、修正参数、换用能力或结束。当前直接注册的是 10 个画布编排工具：查询/检查画布、创建和配置节点、typed-port 连线、执行节点以及受审批保护的删除/恢复。图片、视频、文本和 TTS 通过真实画布节点执行；脚本、合规、分镜等兼容流水线能力不是当前 ReAct 可直接调用的工具。
+当前 Agent 对话采用 ReAct：模型每轮只能选择一次回复、追问或工具调用；工具结果会作为新的 observation 回到下一轮，Agent 可以据此继续、修正参数、换用能力或结束。当前直接注册的是 10 个画布编排工具：查询/检查画布、创建和配置节点、typed-port 连线、执行节点以及受审批保护的删除/恢复。图片、视频、文本、TTS 以及五个专业视频能力都通过真实画布节点执行；固定 Pipeline 内部模块仍不是当前 ReAct 可直接调用的独立工具。
 
 `POST /api/v1/video-jobs/{job_id}/agent-stream` 使用 SSE 输出：`trace`（观察/决策摘要）、`tool.call`、`tool.result`、`message.delta`、`message.done`、`question` 和 `done`。前端以左右消息气泡展示对话，并将结构化调用链折叠在 Agent 消息流中。调试轨迹只展示可解释摘要、工具参数和结果，不保存或暴露模型私有逐字推理。
 
@@ -105,6 +105,8 @@ observation 回到下一步，SSE 持续输出事件
 
 `CreateVideoJobRequest.agent_runtime` 仅接受 `react`，用于兼容仍显式提交该字段的客户端。新项目不会创建规划任务；固定 `pipeline` 模式只保留为独立的兼容执行路径，不是 Agent 对话的回退路径。
 
+当前同一项目保持单个活动 AgentRun，完整 ReAct 循环仍运行在 API/SSE 交互边界；媒体和节点任务已在 Worker 执行，等待态通过数据库 checkpoint/outbox 恢复。是否开放并行只读分析、何时迁移独立 Agent Worker，以及对应量化门槛以 [`architecture-decisions/001-agent-run-execution-topology.md`](architecture-decisions/001-agent-run-execution-topology.md) 为准。
+
 ## 对话、画布与持久化
 
 - 创建请求可以只包含 `agent_message`，素材和领域字段按需补充。
@@ -132,10 +134,15 @@ observation 回到下一步，SSE 持续输出事件
 - Seedream 图片生成与多参考图；
 - Seedance 视频生成、上游关键帧和额外参考图；
 - TTS、基础音频和媒体合成；
+- `script_breakdown`：把真实文本拆成版本化、连续时间轴的场景文档；
+- `storyboard`：从严格脚本拆解生成版本化镜头文档与 SRT；
+- `media_qa`：通过 FFprobe/FFmpeg 对真实视频测量解码、时长、画幅和音轨；
+- `variant_experiment`：绑定至少两个真实媒体候选和外部提供的业务指标，不伪造媒体或指标；
+- `publish_video`：要求同一视频的通过态 QA，可选校验胜出实验，只创建项目内可下载交付，不自动投放外部平台；
 - 节点连接、局部运行、产物预览与重跑；
 - 复杂任务的连续工具调用、状态追踪和可恢复失败。
 
-商品营销视频兼容流水线保留为独立能力域，包含商品校验、脚本、合规、分镜、素材、配音、合成和质检；它不属于当前 ReAct 工具注册表，也不会被 Agent 静默当作已执行能力。
+以上五类专业能力与手动节点使用完全相同的 `NodeExecutionRequest → CanvasTask/outbox/Worker → execute_node` 链路，结构化产物使用严格版本化 schema，确定性本地执行费用为 0。商品营销视频兼容流水线仍保留为隔离能力域；其内部商品校验、合规等模块不属于当前 ReAct 工具注册表，也不会被 Agent 静默当作已执行能力。
 
 运行等待状态由数据库而不是 SSE 持有。媒体任务进入后台后，`AgentRun` 保存有界 checkpoint，并通过 generation/CAS 与 transactional outbox 幂等恢复；刷新或断线不会丢失真实状态，新用户指令会把旧等待轮次标为 `superseded`。
 

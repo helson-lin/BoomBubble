@@ -716,6 +716,14 @@ export function FreeNodeInspector({
     node.locked ||
     missingVideoReference ||
     processingProviderUnavailable;
+  const isProfessionalNode = [
+    "script_breakdown",
+    "storyboard",
+    "media_qa",
+    "variant_experiment",
+    "publish_video",
+  ].includes(node.kind);
+  const runActionLabel = isProfessionalNode ? "运行专业节点" : "发送生成请求";
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -875,7 +883,9 @@ export function FreeNodeInspector({
               placeholder="描述你想生成的画面内容，@引用素材"
               className="min-h-24 text-[13px] leading-relaxed"
             />
-          ) : ["text", "tts", "subtitle"].includes(node.kind) ? (
+          ) : ["text", "tts", "subtitle", "script_breakdown"].includes(
+              node.kind,
+            ) ? (
             <AutoTextarea
               value={
                 node.kind === "text" || node.kind === "subtitle"
@@ -892,6 +902,8 @@ export function FreeNodeInspector({
               placeholder={
                 node.kind === "subtitle"
                   ? "每行一条字幕，运行后生成 SRT…"
+                  : node.kind === "script_breakdown"
+                    ? "粘贴脚本正文，或连接上游文本节点…"
                   : node.kind === "text"
                     ? "输入文本内容…"
                     : "输入配音文案…"
@@ -900,6 +912,27 @@ export function FreeNodeInspector({
               maxRows={7}
               className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
             />
+          ) : [
+              "storyboard",
+              "media_qa",
+              "variant_experiment",
+              "publish_video",
+            ].includes(node.kind) ? (
+            <div className="min-h-24 px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
+              {node.content ? (
+                <pre className="line-clamp-6 whitespace-pre-wrap font-sans text-[10px] text-foreground/70">
+                  {node.content}
+                </pre>
+              ) : node.kind === "storyboard" ? (
+                "连接脚本拆解节点，运行后生成连续的结构化分镜和字幕。"
+              ) : node.kind === "media_qa" ? (
+                "连接一个视频。质检会读取真实时长、画幅、编码和音轨。"
+              ) : node.kind === "variant_experiment" ? (
+                "连接至少两个真实视频候选；没有真实指标时只建立实验，不虚构胜出项。"
+              ) : (
+                "连接一个视频及其已通过的媒体质检，生成项目内可下载交付。"
+              )}
+            </div>
           ) : !isProcessingNode ? (
             <div className="min-h-24 px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
               {node.kind === "bgm"
@@ -1180,6 +1213,249 @@ export function FreeNodeInspector({
               </>
             )}
 
+            {node.kind === "script_breakdown" && (
+              <>
+                <Select
+                  value={String(
+                    node.operationConfig?.target_duration_sec ?? 30,
+                  )}
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        target_duration_sec: Number(value),
+                      },
+                    })
+                  }
+                  options={[15, 30, 45, 60].map((value) => ({
+                    value: String(value),
+                    label: `${value} 秒`,
+                  }))}
+                  className="w-20 shrink-0"
+                  ariaLabel="脚本目标时长"
+                  variant="toolbar"
+                />
+                <Select
+                  value={String(node.operationConfig?.max_scenes ?? 8)}
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        max_scenes: Number(value),
+                      },
+                    })
+                  }
+                  options={[4, 8, 12, 16].map((value) => ({
+                    value: String(value),
+                    label: `最多 ${value} 场`,
+                  }))}
+                  className="w-24 shrink-0"
+                  ariaLabel="最大场景数"
+                  variant="toolbar"
+                />
+              </>
+            )}
+
+            {node.kind === "storyboard" && (
+              <>
+                <Select
+                  value={node.operationConfig?.default_shot_size ?? "medium"}
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        default_shot_size: value,
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "wide", label: "全景" },
+                    { value: "medium", label: "中景" },
+                    { value: "close_up", label: "特写" },
+                  ]}
+                  className="w-20 shrink-0"
+                  ariaLabel="默认景别"
+                  variant="toolbar"
+                />
+                <Select
+                  value={
+                    node.operationConfig?.default_camera_motion ?? "slow_push"
+                  }
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        default_camera_motion: value,
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "static", label: "固定" },
+                    { value: "slow_push", label: "缓慢推进" },
+                    { value: "pan", label: "平移" },
+                  ]}
+                  className="w-24 shrink-0"
+                  ariaLabel="默认运镜"
+                  variant="toolbar"
+                />
+              </>
+            )}
+
+            {node.kind === "media_qa" && (
+              <>
+                <Select
+                  value={
+                    node.operationConfig?.expected_aspect_ratio ?? "9:16"
+                  }
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        expected_aspect_ratio: value,
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "9:16", label: "9:16" },
+                    { value: "16:9", label: "16:9" },
+                    { value: "1:1", label: "1:1" },
+                  ]}
+                  className="w-20 shrink-0"
+                  ariaLabel="质检目标画幅"
+                  variant="toolbar"
+                />
+                <Select
+                  value={
+                    node.operationConfig?.require_audio ? "required" : "optional"
+                  }
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        require_audio: value === "required",
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "optional", label: "音轨可选" },
+                    { value: "required", label: "必须有音轨" },
+                  ]}
+                  className="w-24 shrink-0"
+                  ariaLabel="音轨要求"
+                  variant="toolbar"
+                />
+                <Select
+                  value={String(
+                    node.operationConfig?.min_duration_sec ?? 4,
+                  )}
+                  onChange={(value) => {
+                    const minimum = Number(value)
+                    const maximum = Math.max(
+                      minimum,
+                      Number(node.operationConfig?.max_duration_sec ?? 60),
+                    )
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        min_duration_sec: minimum,
+                        max_duration_sec: maximum,
+                      },
+                    })
+                  }}
+                  options={[1, 4, 8, 15].map((value) => ({
+                    value: String(value),
+                    label: `≥ ${value}s`,
+                  }))}
+                  className="w-20 shrink-0"
+                  ariaLabel="最短时长"
+                  variant="toolbar"
+                />
+                <Select
+                  value={String(
+                    node.operationConfig?.max_duration_sec ?? 60,
+                  )}
+                  onChange={(value) => {
+                    const maximum = Number(value)
+                    const minimum = Math.min(
+                      maximum,
+                      Number(node.operationConfig?.min_duration_sec ?? 4),
+                    )
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        min_duration_sec: minimum,
+                        max_duration_sec: maximum,
+                      },
+                    })
+                  }}
+                  options={[15, 30, 60, 120].map((value) => ({
+                    value: String(value),
+                    label: `≤ ${value}s`,
+                  }))}
+                  className="w-20 shrink-0"
+                  ariaLabel="最长时长"
+                  variant="toolbar"
+                />
+              </>
+            )}
+
+            {node.kind === "variant_experiment" && (
+              <>
+                <Select
+                  value={
+                    node.operationConfig?.objective_metric ?? "conversion_rate"
+                  }
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        objective_metric: value,
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "conversion_rate", label: "转化率" },
+                    { value: "click_through_rate", label: "点击率" },
+                    { value: "completion_rate", label: "完播率" },
+                  ]}
+                  className="w-24 shrink-0"
+                  ariaLabel="实验目标指标"
+                  variant="toolbar"
+                />
+                <Select
+                  value={node.operationConfig?.direction ?? "maximize"}
+                  onChange={(value) =>
+                    onChange({
+                      operationConfig: {
+                        ...node.operationConfig,
+                        direction: value as "maximize" | "minimize",
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "maximize", label: "越高越好" },
+                    { value: "minimize", label: "越低越好" },
+                  ]}
+                  className="w-24 shrink-0"
+                  ariaLabel="实验指标方向"
+                  variant="toolbar"
+                />
+              </>
+            )}
+
+            {node.kind === "publish_video" && (
+              <Select
+                value={node.operationConfig?.target ?? "project_download"}
+                onChange={() => undefined}
+                options={[
+                  { value: "project_download", label: "项目内下载" },
+                ]}
+                className="w-28 shrink-0"
+                ariaLabel="发布目标"
+                variant="toolbar"
+              />
+            )}
+
             {isProcessingNode && (
               <Select
                 value={currentProcessingProvider}
@@ -1384,7 +1660,7 @@ export function FreeNodeInspector({
                 className="size-9 shrink-0 rounded-lg"
                 disabled={runDisabled}
                 onClick={() => onRun(node.id)}
-                aria-label={node.status === "running" ? "运行中" : "发送生成请求"}
+                aria-label={node.status === "running" ? "运行中" : runActionLabel}
                 title={
                   missingVideoReference
                     ? "请连接上游生图或添加参考图"
@@ -1392,7 +1668,7 @@ export function FreeNodeInspector({
                       ? "RunningHub 尚未配置此处理工作流"
                     : node.status === "running"
                       ? "运行中"
-                      : "发送生成请求"
+                      : runActionLabel
                 }
               >
                 {node.status === "running" ? (

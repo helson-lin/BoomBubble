@@ -34,6 +34,7 @@ import {
   type FreeGraph,
   type FreeNode,
   type FreeNodeKind,
+  type FreeNodeVariant,
 } from "@/lib/freeCanvas"
 import { resolveCanvasPorts } from "@/lib/canvasPorts"
 import { cn } from "@/lib/utils"
@@ -736,6 +737,14 @@ export function FreeCanvas({
     const parent_uris: string[] = []
     const parent_artifact_ids: string[] = []
     const parent_texts: string[] = []
+    const input_media: Array<{
+      uri: string
+      port?: string
+      kind?: string
+      node_id?: string
+      variant_id?: string
+      artifact_id?: string
+    }> = []
     for (const p of parents) {
       if (p.kind === "text") {
         const value = (p.content ?? p.prompt).trim()
@@ -744,6 +753,34 @@ export function FreeCanvas({
       if (p.remoteUrl) parent_uris.push(p.remoteUrl)
       else if (p.outputUri) parent_uris.push(p.outputUri)
       for (const aid of p.artifactIds || []) parent_artifact_ids.push(aid)
+      const edge = g.edges.find((candidate) => candidate.from === p.id && candidate.to === id)
+      const port =
+        edge?.toPort ||
+        resolveCanvasPorts(p.kind, node.kind, [], id)?.toPort.name ||
+        "input"
+      const variants: Array<Partial<FreeNodeVariant>> =
+        node.kind === "variant_experiment" && p.variants?.length
+          ? p.variants
+          : [
+              p.variants?.find((variant) => variant.id === p.selectedVariantId) ||
+                p.variants?.[0] ||
+                {},
+            ]
+      for (const variant of variants) {
+        const uri =
+          variant.remoteUrl || variant.outputUri || p.remoteUrl || p.outputUri || ""
+        if (!uri) continue
+        input_media.push({
+          uri,
+          port,
+          kind: p.kind,
+          node_id: p.id,
+          ...(variant.id ? { variant_id: variant.id } : {}),
+          ...(variant.artifactId || p.artifactIds?.[0]
+            ? { artifact_id: variant.artifactId || p.artifactIds?.[0] || "" }
+            : {}),
+        })
+      }
     }
 
     try {
@@ -755,6 +792,7 @@ export function FreeCanvas({
           force: true,
           parentUris: parent_uris,
           parentArtifactIds: parent_artifact_ids,
+          inputMedia: input_media,
           upstreamText: parent_texts[0],
           defaultImageModel: imageModel,
           defaultVideoModel: videoModel,

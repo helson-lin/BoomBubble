@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   canvasGraphRevision,
   inferPreviewKind,
+  mergeProfessionalDocumentResults,
   normalizeFreeGraph,
 } from "@/lib/canvasGraphHydration"
 
@@ -22,6 +23,7 @@ describe("normalizeFreeGraph", () => {
     ["gen_video", "video"],
     ["video_asset", "video"],
     ["timeline", "video"],
+    ["publish_video", "video"],
     ["tts", "audio"],
     ["bgm", "audio"],
     ["gen_image", "image"],
@@ -32,6 +34,10 @@ describe("normalizeFreeGraph", () => {
     ["inpaint", "image"],
     ["text", null],
     ["subtitle", null],
+    ["script_breakdown", null],
+    ["storyboard", null],
+    ["media_qa", null],
+    ["variant_experiment", null],
   ] as const)("infers %s preview as %s", (kind, previewKind) => {
     expect(inferPreviewKind(kind)).toBe(previewKind)
   })
@@ -153,5 +159,82 @@ describe("normalizeFreeGraph", () => {
     expect(graph.nodes[0].previewUrl).toBe(
       "/api/v1/video-jobs/job-1/artifacts/artifact-1/content",
     )
+  })
+
+  it("hydrates professional documents without treating JSON as media and keeps typed ports", () => {
+    const graph = normalizeFreeGraph(
+      {
+        nodes: [
+          {
+            id: "breakdown",
+            kind: "script_breakdown",
+            prompt: "脚本正文",
+            outputUri: "jobs/breakdown.json",
+            artifactIds: ["breakdown-artifact"],
+          },
+          { id: "storyboard", kind: "storyboard" },
+        ],
+        edges: [
+          {
+            id: "professional-edge",
+            from: "breakdown",
+            to: "storyboard",
+            from_port: "breakdown",
+            to_port: "breakdown",
+          },
+        ],
+      },
+      "job-1",
+    )
+
+    expect(graph.nodes[0]).toMatchObject({
+      prompt: "脚本正文",
+      content: undefined,
+      previewKind: null,
+      previewUrl: null,
+      outputUri: "jobs/breakdown.json",
+    })
+    expect(graph.edges[0]).toEqual({
+      id: "professional-edge",
+      from: "breakdown",
+      to: "storyboard",
+      fromPort: "breakdown",
+      toPort: "breakdown",
+    })
+  })
+
+  it("keeps local editable fields while applying a completed server document", () => {
+    const local = normalizeFreeGraph({
+      nodes: [
+        {
+          id: "qa",
+          kind: "media_qa",
+          title: "我的质检",
+          content: "",
+          operationConfig: { max_duration_sec: 30 },
+        },
+      ],
+      edges: [],
+    })
+    const server = normalizeFreeGraph({
+      nodes: [
+        {
+          id: "qa",
+          kind: "media_qa",
+          title: "旧标题",
+          status: "success",
+          content: '{"passed":true}',
+        },
+      ],
+      edges: [],
+    })
+
+    const result = mergeProfessionalDocumentResults(local, server)
+
+    expect(result.nodes[0]).toMatchObject({
+      title: "我的质检",
+      content: '{"passed":true}',
+      operationConfig: { max_duration_sec: 30 },
+    })
   })
 })

@@ -99,3 +99,52 @@ describe("FreeNodeInspector processing providers", () => {
     expect(html).toContain("disabled=\"\"")
   })
 })
+
+describe("FreeNodeInspector professional video capabilities", () => {
+  it("configures script breakdown without requiring an Agent", () => {
+    const html = renderInspector({
+      kind: "script_breakdown",
+      title: "脚本拆解",
+      prompt: "第一场",
+      content: '{"scenes":[]}',
+      operationConfig: { target_duration_sec: 30, max_scenes: 8 },
+    })
+
+    expect(html).toContain("第一场")
+    expect(html).not.toContain("{&quot;scenes&quot;:[]}")
+    expect(html).toContain("30 秒")
+    expect(html).toContain("最多 8 场")
+    expect(html).toContain('aria-label="运行专业节点"')
+  })
+
+  it("exposes measured QA requirements", () => {
+    const html = renderInspector({
+      kind: "media_qa",
+      title: "媒体质检",
+      operationConfig: {
+        expected_aspect_ratio: "9:16",
+        require_audio: true,
+        min_duration_sec: 4,
+        max_duration_sec: 60,
+      },
+    })
+
+    expect(html).toContain("质检会读取真实时长、画幅、编码和音轨")
+    expect(html).toContain("9:16")
+    expect(html).toContain("必须有音轨")
+    expect(html).toContain("≥ 4s")
+    expect(html).toContain("≤ 60s")
+  })
+
+  it("states the safe project-download publish boundary", () => {
+    const html = renderInspector({
+      kind: "publish_video",
+      title: "发布交付",
+      operationConfig: { target: "project_download" },
+    })
+
+    expect(html).toContain("已通过的媒体质检")
+    expect(html).toContain("项目内下载")
+    expect(html).not.toContain("抖音")
+  })
+})

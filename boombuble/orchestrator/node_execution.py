@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -18,6 +19,11 @@ NodeKind = Literal[
     "outpaint",
     "upscale",
     "inpaint",
+    "script_breakdown",
+    "storyboard",
+    "media_qa",
+    "variant_experiment",
+    "publish_video",
 ]
 
 
@@ -100,11 +106,13 @@ def normalize_node_output(
 
     image = output.get("image") if isinstance(output.get("image"), dict) else {}
     audio = output.get("audio") if isinstance(output.get("audio"), dict) else {}
+    document = output.get("document") if isinstance(output.get("document"), dict) else {}
     selected_output_uri = str(
         selected.get("local_uri")
         or output.get("primary_video_uri")
         or image.get("local_uri")
         or audio.get("local_uri")
+        or document.get("local_uri")
         or ""
     )
     selected_remote_url = str(
@@ -122,6 +130,11 @@ def normalize_node_output(
         "outpaint": "image",
         "upscale": "image",
         "inpaint": "image",
+        "script_breakdown": None,
+        "storyboard": None,
+        "media_qa": None,
+        "variant_experiment": None,
+        "publish_video": "video",
     }[request.kind]
     persisted_variants = [
         {
@@ -145,6 +158,20 @@ def normalize_node_output(
     }
     if request.kind == "text":
         patch["content"] = str(output.get("text") or request.content or request.prompt)
+    elif request.kind in {
+        "script_breakdown",
+        "storyboard",
+        "media_qa",
+        "variant_experiment",
+    }:
+        value = document.get("value") if isinstance(document.get("value"), dict) else {}
+        patch.update(
+            {
+                "content": json.dumps(value, ensure_ascii=False, indent=2),
+                "outputUri": document.get("local_uri"),
+                "previewKind": None,
+            }
+        )
     elif request.kind == "subtitle":
         subtitle = output.get("subtitle") if isinstance(output.get("subtitle"), dict) else {}
         patch.update(

@@ -42,6 +42,7 @@ def test_volc_keys_override_generic(monkeypatch):
 def test_deepseek_channel_defaults_and_key(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "deepseek")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-key")
+    monkeypatch.delenv("DEEPSEEK_LLM_API_KEY", raising=False)
     monkeypatch.delenv("DEEPSEEK_LLM_BASE_URL", raising=False)
     monkeypatch.delenv("DEEPSEEK_LLM_MODEL", raising=False)
 

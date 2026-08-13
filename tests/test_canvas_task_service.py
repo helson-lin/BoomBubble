@@ -206,6 +206,121 @@ def test_graph_orchestration_does_not_leak_media_defaults_into_text_or_tts(kind,
     assert request.model == expected_model
 
 
+def test_variant_experiment_receives_every_real_upstream_variant_with_provenance():
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        current_version=1,
+        meta={},
+        product_brief={},
+    )
+    parent = {
+        "id": "video",
+        "kind": "gen_video",
+        "outputUri": "file:///selected.mp4",
+        "selectedVariantId": "variant-a",
+        "variants": [
+            {
+                "id": "variant-a",
+                "outputUri": "file:///a.mp4",
+                "artifactId": "artifact-a",
+            },
+            {
+                "id": "variant-b",
+                "outputUri": "file:///b.mp4",
+                "artifactId": "artifact-b",
+            },
+        ],
+    }
+    experiment = {"id": "experiment", "kind": "variant_experiment"}
+    graph = {
+        "nodes": [parent, experiment],
+        "edges": [
+            {
+                "id": "video-experiment",
+                "from": "video",
+                "to": "experiment",
+                "toPort": "video",
+            }
+        ],
+    }
+
+    request = CanvasTaskService.request_from_node(
+        job=job,
+        graph=graph,
+        node=experiment,
+    )
+
+    assert request.parent_uris == ["file:///a.mp4", "file:///b.mp4"]
+    assert request.parent_artifact_ids == ["artifact-a", "artifact-b"]
+    assert request.input_media == [
+        {
+            "uri": "file:///a.mp4",
+            "port": "video",
+            "kind": "gen_video",
+            "node_id": "video",
+            "variant_id": "variant-a",
+            "artifact_id": "artifact-a",
+        },
+        {
+            "uri": "file:///b.mp4",
+            "port": "video",
+            "kind": "gen_video",
+            "node_id": "video",
+            "variant_id": "variant-b",
+            "artifact_id": "artifact-b",
+        },
+    ]
+
+
+def test_script_breakdown_rerun_keeps_source_prompt_separate_from_document_result():
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        current_version=1,
+        meta={},
+        product_brief={},
+    )
+    node = {
+        "id": "breakdown",
+        "kind": "script_breakdown",
+        "prompt": "原始脚本正文",
+        "content": '{"schema_version":"script-breakdown/v1"}',
+        "outputUri": "file:///breakdown.json",
+    }
+
+    request = CanvasTaskService.request_from_node(
+        job=job,
+        graph={"nodes": [node], "edges": []},
+        node=node,
+    )
+
+    assert request.prompt == "原始脚本正文"
+    assert request.content is None
+
+
+def test_script_breakdown_migrates_an_unrun_legacy_content_draft():
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        current_version=1,
+        meta={},
+        product_brief={},
+    )
+    node = {
+        "id": "breakdown",
+        "kind": "script_breakdown",
+        "prompt": "",
+        "content": "旧草稿正文",
+    }
+
+    request = CanvasTaskService.request_from_node(
+        job=job,
+        graph={"nodes": [node], "edges": []},
+        node=node,
+    )
+
+    assert request.prompt == "旧草稿正文"
+    assert request.content is None
+
+
 def test_server_execution_scope_orders_authoritative_graph_and_rejects_forgery():
     graph = {
         "nodes": [

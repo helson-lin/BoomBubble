@@ -52,6 +52,11 @@ NODE_KINDS = (
     "outpaint",
     "upscale",
     "inpaint",
+    "script_breakdown",
+    "storyboard",
+    "media_qa",
+    "variant_experiment",
+    "publish_video",
 )
 MAX_GRAPH_REVISIONS = 30
 DEFAULT_TITLES = {
@@ -68,6 +73,11 @@ DEFAULT_TITLES = {
     "outpaint": "扩图",
     "upscale": "超分",
     "inpaint": "局部重绘",
+    "script_breakdown": "脚本拆解",
+    "storyboard": "专业分镜",
+    "media_qa": "媒体质检",
+    "variant_experiment": "变体实验",
+    "publish_video": "发布交付",
 }
 # snake_case API fields → camelCase free-graph node fields (frontend format)
 _FIELD_MAP: dict[str, str] = {

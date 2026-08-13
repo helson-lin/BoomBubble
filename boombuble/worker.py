@@ -24,7 +24,10 @@ from boombuble.config import get_settings
 from boombuble.db.base import get_session_factory
 from boombuble.db.models import AgentRun, Artifact, JobTask, JobTaskAttempt, User, VideoJob
 from boombuble.logging_setup import configure_logging, get_logger
-from boombuble.orchestrator.canvas_tasks import CanvasTaskService
+from boombuble.orchestrator.canvas_tasks import (
+    CanvasTaskService,
+    validate_professional_input_provenance,
+)
 from boombuble.orchestrator.error_diagnostics import classify_canvas_error
 from boombuble.orchestrator.node_execution import (
     NodeExecutionRequest,
@@ -192,6 +195,26 @@ async def run_canvas_task(ctx: dict[str, Any], task_id: str) -> dict[str, Any]:
                     "error": "media_access_revoked",
                     "detail": str(access_error)[:200],
                 }
+        try:
+            await validate_professional_input_provenance(session, request)
+        except ValueError as provenance_error:
+            await CanvasTaskService(session).fail(
+                tid,
+                lease_token,
+                "专业节点输入产物无法验证",
+                diagnostics={
+                    "error_code": "professional_input_provenance_invalid",
+                    "error_category": "validation",
+                    "retryable": False,
+                    "user_message": str(provenance_error)[:500],
+                    "provider_invoked": False,
+                    "cost_cny": 0.0,
+                },
+            )
+            return {
+                "ok": False,
+                "error": "professional_input_provenance_invalid",
+            }
 
     stop = asyncio.Event()
     heartbeat = asyncio.create_task(_canvas_heartbeat_loop(tid, lease_token, stop))

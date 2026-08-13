@@ -74,7 +74,7 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("等待画面")
   })
 
-  it("embeds the timeline filmstrip editor on the node body", () => {
+  it("keeps a semantic timeline fallback while its editor chunk loads", () => {
     const html = renderNode("timeline", { title: "时间线成片" })
     expect(html).toContain('aria-label="时间线成片节点，可直接裁剪"')
     expect(html).toContain('aria-label="画布视频剪辑台"')
@@ -91,6 +91,34 @@ describe("FreeNodeCard empty states", () => {
   ] as const)("labels the %s node as image processing", (kind) => {
     const html = renderNode(kind)
     expect(html).toContain("等待处理图片")
+    expect(html).not.toContain("等待画面")
+  })
+
+  it.each([
+    ["script_breakdown", "等待拆解脚本"],
+    ["storyboard", "等待生成分镜"],
+    ["media_qa", "等待质检视频"],
+    ["variant_experiment", "等待绑定变体"],
+  ] as const)("renders %s as a document capability", (kind, expected) => {
+    const html = renderNode(kind)
+    expect(html).toContain(expected)
+    expect(html).not.toContain("等待画面")
+  })
+
+  it("renders a structured professional result without treating JSON as an image", () => {
+    const html = renderNode("media_qa", {
+      content: '{"passed":true,"score":100}',
+      status: "success",
+      outputUri: "file:///qa.json",
+    })
+    expect(html).toContain("结构化产物已就绪")
+    expect(html).toContain("passed")
+    expect(html).not.toContain("<img")
+  })
+
+  it("labels the publish node as a video delivery", () => {
+    const html = renderNode("publish_video")
+    expect(html).toContain("等待发布交付")
     expect(html).not.toContain("等待画面")
   })
 

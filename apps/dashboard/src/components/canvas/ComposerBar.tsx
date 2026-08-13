@@ -49,6 +49,7 @@ import {
   type AgentHistoryMessage,
 } from "@/lib/agentHistory";
 import {
+  AGENT_PANEL_OPEN_STORAGE_KEY,
   agentLifecyclePresentation,
   initialAgentPanelOpen,
   type AgentExecutionContinuation,
@@ -189,7 +190,6 @@ export type ComposerForm = {
   discount_text: string;
 };
 
-const DOCK_KEY = "boombuble.composer.dock";
 const DOCK_SIDE_KEY = "boombuble.composer.dock-side";
 const DOCK_Y_KEY = "boombuble.composer.dock-y";
 type DockSide = "left" | "right";
@@ -249,6 +249,7 @@ export function ComposerBar({
   onExecutionModeChange,
   executionContinuation = null,
   onContinueExecution,
+  open: controlledOpen,
   onOpenChange,
   sessions = [],
   activeSessionId,
@@ -310,6 +311,7 @@ export function ComposerBar({
   onExecutionModeChange?: (mode: AgentExecutionMode) => void;
   executionContinuation?: AgentExecutionContinuation | null;
   onContinueExecution?: () => void;
+  open?: boolean;
   onOpenChange?: (open: boolean) => void;
   sessions?: AgentSessionSummary[];
   activeSessionId?: string | null;
@@ -336,16 +338,21 @@ export function ComposerBar({
   onSelectSkill?: (skillId: string) => void;
   onClearSkill?: () => void;
 }) {
-  const [open, setOpen] = useState(() => {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(() => {
     try {
       return initialAgentPanelOpen(
-        localStorage.getItem(DOCK_KEY),
+        localStorage.getItem(AGENT_PANEL_OPEN_STORAGE_KEY),
         typeof window === "undefined" ? 1024 : window.innerWidth,
       );
     } catch {
       return typeof window === "undefined" || window.innerWidth >= 768;
     }
   });
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (nextOpen: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+  };
   const [compactViewport, setCompactViewport] = useState(
     () => typeof window !== "undefined" && window.innerWidth < 768,
   );
@@ -381,6 +388,7 @@ export function ComposerBar({
   const logRef = useRef<HTMLDivElement>(null);
   const toolEventSeenRef = useRef<Record<string, string>>({});
   const lastStreamSequenceRef = useRef(0);
+  const lastHistorySessionRef = useRef<string | null | undefined>(undefined);
   const composerRef = useRef<HTMLDivElement>(null);
   const dragPositionRef = useRef<{ x: number; y: number } | null>(null);
   const dragListenersRef = useRef<{
@@ -389,11 +397,27 @@ export function ComposerBar({
   } | null>(null);
 
   useEffect(() => {
-    setMessages(buildAgentHistoryMessages(historyMessages, historyRuns));
+    const replayed = buildAgentHistoryMessages(historyMessages, historyRuns);
+    setMessages((current) => {
+      const streamingIndex = current.findIndex(
+        (message) => message.role === "assistant" && message.streaming,
+      );
+      if (streamingIndex === -1) return replayed;
+      // A live turn is in flight: history replay arriving mid-stream (session
+      // list refresh, run settlement) must not wipe the streaming message
+      // before message.done settles it; the stream reducer owns that tail.
+      return [...replayed, ...current.slice(streamingIndex)];
+    });
     toolEventSeenRef.current = {};
-    setDraft("");
-    setSessionMenuOpen(false);
-  }, [historyVersion, historyMessages, historyRuns]);
+    // Only a genuine session switch should blank the composer; a same-session
+    // history replay (run settlement, session refresh) must not destroy an
+    // unsent draft the user is still typing.
+    if (lastHistorySessionRef.current !== activeSessionId) {
+      lastHistorySessionRef.current = activeSessionId;
+      setDraft("");
+      setSessionMenuOpen(false);
+    }
+  }, [historyVersion, historyMessages, historyRuns, activeSessionId]);
 
   useEffect(() => {
     if (toolCalls.length === 0) return;
@@ -443,12 +467,11 @@ export function ComposerBar({
 
   useEffect(() => {
     try {
-      localStorage.setItem(DOCK_KEY, open ? "1" : "0");
+      localStorage.setItem(AGENT_PANEL_OPEN_STORAGE_KEY, open ? "1" : "0");
     } catch {
       /* ignore */
     }
-    onOpenChange?.(open);
-  }, [onOpenChange, open]);
+  }, [open]);
 
   useEffect(() => {
     const query = window.matchMedia("(max-width: 767px)");

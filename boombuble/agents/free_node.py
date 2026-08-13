@@ -917,6 +917,24 @@ async def run_canvas_media_operation(
     if not inputs:
         inputs = [{"uri": uri, "port": "input"} for uri in parent_uris if uri]
 
+    from boombuble.orchestrator.professional_video import (
+        PROFESSIONAL_VIDEO_NODE_KINDS,
+        run_professional_video_node,
+    )
+
+    if kind in PROFESSIONAL_VIDEO_NODE_KINDS:
+        return await run_professional_video_node(
+            job_id=job_id,
+            version=version,
+            node_id=node_id,
+            kind=kind,
+            prompt=prompt,
+            parent_uris=parent_uris,
+            input_media=input_media,
+            operation_config=operation_config,
+            duration_sec=duration_sec,
+        )
+
     if kind == "subtitle":
         text = (prompt or "").strip()
         srt = subtitle_text_to_srt(text, duration_sec=duration_sec)

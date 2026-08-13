@@ -61,3 +61,4 @@ class ArtifactType(StrEnum):
     COMPLIANCE = "compliance"
     QA = "qa"
     VARIANT_MANIFEST = "variant_manifest"
+    PUBLISH_MANIFEST = "publish_manifest"

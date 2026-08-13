@@ -167,19 +167,23 @@
 
 ## P2：规模化与专业能力
 
-- [ ] **AR-P2-01 评估项目级单活 AgentRun 的协作限制**
+- [x] **AR-P2-01 评估项目级单活 AgentRun 的协作限制**
   - 明确是否需要允许同项目不同会话并行只读分析；任何并发写仍须通过 revision/CAS 串行化。
+  - 已完成：当前继续项目级单活，不提前放开并行分析；ADR 定义 read/write lease 的未来形态、跨会话安全门槛，以及排队/supersede 达到 2% 且每周至少 30 次或只读 p95 等待超过 30 秒时的重新评估条件。
 
-- [ ] **AR-P2-02 评估将长时 ReAct 循环迁移到独立 Agent Worker**
+- [x] **AR-P2-02 评估将长时 ReAct 循环迁移到独立 Agent Worker**
   - 当 API 并发或 SSE 生命周期成为瓶颈时，再迁移到可恢复事件流；当前阶段不提前建设第二套调度系统。
+  - 已完成：保留当前 API/SSE + CanvasTask Worker 的混合拓扑，复用同一 `ReactAgentRuntime`；ADR 用中断率、前台时长、API p95、event-loop lag、SSE 容量和内存预算定义迁移触发器及可重放事件流目标，明确不得新增第二套运行时。
 
-- [ ] **AR-P2-03 建设真实的专业视频能力，而非文档占位**
+- [x] **AR-P2-03 建设真实的专业视频能力，而非文档占位**
   - 依据用户价值逐步提供脚本拆解、分镜、媒体 QA、变体实验和发布能力。
   - 每项能力应落为可审计的 Skill、工具或真实节点，并具备确定输入、输出、权限、费用和验收测试。
+  - 已完成：新增 `script_breakdown`、`storyboard`、`media_qa`、`variant_experiment`、`publish_video` 五种真实画布节点和 typed ports。手动与 Agent 共用 CanvasTask/outbox/Worker/`execute_node`；严格 v1 schema、真实 FFprobe/FFmpeg 证据、真实变体哈希/指标和 QA 门禁交付可审计，本地节点不调用 Provider、费用为 0，发布仅限项目内下载。
 
-- [ ] **AR-P2-04 优化 Dashboard 包体与按需加载**
+- [x] **AR-P2-04 优化 Dashboard 包体与按需加载**
   - 对 Agent/Skill 管理、时间线编辑器和低频面板进行代码分割。
   - 验收：生产主包不再触发当前大 chunk 警告，首屏画布能力不被延迟。
+  - 已完成：资产/Skill/Provider 面板、Composer 与时间线编辑器按需加载，React 运行时拆成稳定 framework chunk；项目入口、核心画布卡片和节点 Inspector 保持同步可用，生产构建不再产生大 chunk warning。
 
 ## 推荐实施顺序
 
@@ -266,3 +270,18 @@
 - 本节是本地最终复验记录，不替代 PR 上的必需 CI jobs；真实付费模型/Provider 的语义与质量仍须在具体模型或提示词变更时运行 cost-gated live 前后对比。
 
 截至本次复验，本文列出的 P0 与 P1 条目、必需发布门禁、真实无费用链路和可控 Provider 下的 Agent 恢复链路均已完成；当前 Agent 达到“生产候选”标准。真实付费 Provider live 评测属于具体发布配置验收，不进入常规 CI。
+
+### P2 收口与安全边界复验（2026-08-13）
+
+- 产品文案修正：媒体质检 Inspector 提示移除已下线的“字幕可选”输入描述，与 `media_qa` 仅接受单个视频端口的真实端口一致。
+- 发布节点安全边界结论：旧单节点兼容接口 `POST /free-nodes/run` 无法绕过发布节点的 QA 产物来源校验。所有 `publish_video` 任务无论来自 `/canvas-tasks`、旧单节点接口还是 Agent，都在 Worker claim 边界无条件执行 `validate_professional_input_provenance`（qa/experiment 输入必须携带当前项目内成功任务产出的真实产物身份，fail closed）；发布执行器额外要求 QA 通过且 `qa.source.sha256` 与待发布视频字节哈希完全一致。未发现内联执行路径。
+- 修复 Dashboard 流式竞态：会话历史回放（run settlement 触发的 `loadAgentSessions`）不再在流式中途覆盖正在渲染的 Agent 消息，也不再清空用户未发送的输入草稿；同一会话的历史刷新保留流式尾部与草稿，仅真实切换会话时清空。该竞态此前导致 Agent 会话 E2E 确定性失败和多个 Agent 用例约 50% 概率间歇失败。
+- `.venv/bin/ruff check .`：通过。
+- `APP_ENV=test .venv/bin/pytest -q`：`664 passed, 7 skipped`；`test_llm_config` 补清除 `DEEPSEEK_LLM_API_KEY` 首选别名，消除本机导出密钥造成的非 hermetic 失败。
+- `cd apps/dashboard && npm test -- --run`：`180 passed`。
+- `cd apps/dashboard && npm run build`：通过，主包约 293 KB，无大 chunk 警告。
+- `cd apps/dashboard && npm run lint`：通过；保留 7 个既有 warning（均在未修改文件）。
+- `cd apps/dashboard && npm run test:e2e`：连续 5 轮 `16 passed`。
+- `APP_ENV=test .venv/bin/python scripts/check_migration_chain.py`：18 个 revision，head=`018`。
+- `python -m evals.agent_behavior.run --mode replay --baseline ... --fail-on-regression`：12/12 通过。
+- 本地评测报告输出目录 `artifacts/` 已加入 .gitignore，不进入仓库。

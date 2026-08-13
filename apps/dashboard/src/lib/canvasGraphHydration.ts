@@ -2,6 +2,7 @@ import { artifactContentUrl, mediaUriUrl } from "@/lib/api"
 import {
   clampTextNodeHeight,
   clampTextNodeWidth,
+  isDocumentNodeKind,
   type FreeGraph,
   type FreeNode,
   type FreeNodeKind,
@@ -66,6 +67,7 @@ export function inferPreviewKind(
     case "gen_video":
     case "video_asset":
     case "timeline":
+    case "publish_video":
       return "video"
     case "tts":
     case "bgm":
@@ -79,6 +81,10 @@ export function inferPreviewKind(
       return "image"
     case "text":
     case "subtitle":
+    case "script_breakdown":
+    case "storyboard":
+    case "media_qa":
+    case "variant_experiment":
       return null
     default:
       return null
@@ -134,6 +140,11 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
           "outpaint",
           "upscale",
           "inpaint",
+          "script_breakdown",
+          "storyboard",
+          "media_qa",
+          "variant_experiment",
+          "publish_video",
         ].includes(String(node.kind)),
     )
     .map((node, index) => {
@@ -166,6 +177,13 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
       const nodeRemoteUrl = stringOrNull(
         firstDefined(node, "remoteUrl", "remote_url"),
       )
+      const legacyScriptSource =
+        kind === "script_breakdown" &&
+        !String(node.prompt || "").trim() &&
+        !nodeOutputUri &&
+        typeof node.content === "string"
+          ? node.content
+          : null
       const variants = Array.isArray(node.variants)
         ? (node.variants as Array<Record<string, unknown>>)
             .filter((variant) => Boolean(variant) && typeof variant === "object")
@@ -213,9 +231,11 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
         id: String(node.id),
         kind,
         title: String(node.title || "节点"),
-        prompt: String(node.prompt || ""),
+        prompt: legacyScriptSource || String(node.prompt || ""),
         content:
-          typeof node.content === "string"
+          legacyScriptSource !== null
+            ? undefined
+            : typeof node.content === "string"
             ? node.content
             : kind === "text"
               ? String(node.prompt || "")
@@ -232,15 +252,18 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
         selectedVariantId: selectedVariant?.id || selectedVariantId || undefined,
         artifactIds: nodeArtifactIds.length ? nodeArtifactIds : undefined,
         previewKind: nodePreviewKind,
-        previewUrl: durableMediaPreview(
-          {
-            previewUrl: selectedVariant?.previewUrl || nodePreviewUrl,
-            remoteUrl: selectedVariant?.remoteUrl || nodeRemoteUrl,
-            outputUri: selectedVariant?.outputUri || nodeOutputUri,
-            artifactId: selectedVariant?.artifactId || nodeArtifactIds[selectedIndex],
-          },
-          projectJobId,
-        ),
+        previewUrl: isDocumentNodeKind(kind)
+          ? null
+          : durableMediaPreview(
+              {
+                previewUrl: selectedVariant?.previewUrl || nodePreviewUrl,
+                remoteUrl: selectedVariant?.remoteUrl || nodeRemoteUrl,
+                outputUri: selectedVariant?.outputUri || nodeOutputUri,
+                artifactId:
+                  selectedVariant?.artifactId || nodeArtifactIds[selectedIndex],
+              },
+              projectJobId,
+            ),
         outputUri: selectedVariant?.outputUri || nodeOutputUri,
         remoteUrl: selectedVariant?.remoteUrl || nodeRemoteUrl,
         variantCount:
@@ -285,11 +308,21 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
             nodeIds.has(edge.from) &&
             nodeIds.has(edge.to),
         )
-        .map((edge) => ({
-          id: String(edge.id || `e_${edge.from}_${edge.to}`),
-          from: String(edge.from),
-          to: String(edge.to),
-        }))
+        .map((edge) => {
+          const fromPort = stringOrNull(
+            firstDefined(edge, "fromPort", "from_port"),
+          )
+          const toPort = stringOrNull(
+            firstDefined(edge, "toPort", "to_port"),
+          )
+          return {
+            id: String(edge.id || `e_${edge.from}_${edge.to}`),
+            from: String(edge.from),
+            to: String(edge.to),
+            ...(fromPort ? { fromPort } : {}),
+            ...(toPort ? { toPort } : {}),
+          }
+        })
     : []
   const styleLock =
     typeof graph.styleLock === "string"
@@ -298,4 +331,27 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
         ? graph.style_lock
         : undefined
   return { nodes, edges, ...(styleLock ? { styleLock } : {}) }
+}
+
+/** Re-apply server-owned professional documents after preserving local edits. */
+export function mergeProfessionalDocumentResults(
+  merged: FreeGraph,
+  server: FreeGraph,
+): FreeGraph {
+  const serverById = new Map(server.nodes.map((node) => [node.id, node]))
+  return {
+    ...merged,
+    nodes: merged.nodes.map((node) => {
+      if (!isDocumentNodeKind(node.kind)) return node
+      const serverNode = serverById.get(node.id)
+      if (
+        !serverNode ||
+        serverNode.status !== "success" ||
+        typeof serverNode.content !== "string"
+      ) {
+        return node
+      }
+      return { ...node, content: serverNode.content }
+    }),
+  }
 }

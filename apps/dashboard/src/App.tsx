@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -7,6 +9,7 @@ import {
 } from "react";
 import {
   AudioLines,
+  Bot,
   FileText,
   Film,
   Image as ImageIcon,
@@ -36,11 +39,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AuthGate } from "@/components/auth/AuthGate";
 import { LoginPage } from "@/components/auth/LoginPage";
-import {
-  ComposerBar,
-  type AgentComposerSendOptions,
-  type AgentToolCall,
-  type ComposerForm,
+import { ProjectsPanel } from "@/components/shell/ProjectsPanel";
+import { LazyChunkBoundary } from "@/components/ui/lazy-chunk-boundary";
+import type {
+  AgentComposerSendOptions,
+  AgentToolCall,
+  ComposerForm,
 } from "@/components/canvas/ComposerBar";
 import {
   CanvasMinimap,
@@ -86,6 +90,7 @@ import {
   freeNodeHeight,
   freeNodePortPosition,
   freeNodeWidth,
+  isDocumentNodeKind,
   isMediaAssetNode,
   type FreeEdge,
   type FreeGraph,
@@ -95,15 +100,12 @@ import {
 import { buildTimelineEditorClips } from "@/lib/timelineEditorModel";
 import {
   canvasGraphRevision,
+  mergeProfessionalDocumentResults,
   normalizeFreeGraph,
 } from "@/lib/canvasGraphHydration";
 import { preferredVideoParameters } from "@/lib/videoModelCapabilities";
 import { resolveCanvasPorts } from "@/lib/canvasPorts";
 import { AppSidebar, type NavKey } from "@/components/shell/AppSidebar";
-import { AssetsPanel } from "@/components/shell/AssetsPanel";
-import { ProjectsPanel } from "@/components/shell/ProjectsPanel";
-import { SkillsPanel } from "@/components/shell/SkillsPanel";
-import { ProviderSettingsPanel } from "@/components/shell/ProviderSettingsPanel";
 import type { ReferenceStackItem } from "@/components/ui/reference-stack";
 import {
   artifactContentUrl,
@@ -168,7 +170,11 @@ import {
   type CreativeSkillSummary,
 } from "@/lib/api";
 import { findRecoverableAgentPrompt } from "@/lib/agentHistory";
-import { executionContinuationForEvent } from "@/lib/agentPresentation";
+import {
+  AGENT_PANEL_OPEN_STORAGE_KEY,
+  executionContinuationForEvent,
+  initialAgentPanelOpen,
+} from "@/lib/agentPresentation";
 import { useAgentRunController } from "@/hooks/useAgentRunController";
 import {
   resolveAgentCanvasView,
@@ -221,6 +227,32 @@ import {
   taskArtifacts,
   type NodePos,
 } from "@/lib/pipeline";
+
+const AssetsPanel = lazy(async () => {
+  const module = await import("@/components/shell/AssetsPanel");
+  return { default: module.AssetsPanel };
+});
+const SkillsPanel = lazy(async () => {
+  const module = await import("@/components/shell/SkillsPanel");
+  return { default: module.SkillsPanel };
+});
+const ProviderSettingsPanel = lazy(async () => {
+  const module = await import("@/components/shell/ProviderSettingsPanel");
+  return { default: module.ProviderSettingsPanel };
+});
+const ComposerBar = lazy(async () => {
+  const module = await import("@/components/canvas/ComposerBar");
+  return { default: module.ComposerBar };
+});
+function PanelLoadingFallback() {
+  return (
+    <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
+      <Loader2 className="size-4 animate-spin" />
+      正在载入…
+    </div>
+  );
+}
+
 // Generic plan-step labels for the Agent tool-call timeline; registered
 // capabilities reuse the CANVAS_NODES titles.
 const GENERIC_STEP_LABELS: Record<string, string> = {
@@ -521,7 +553,17 @@ function DashboardShell() {
   const [agentExecutionMode, setAgentExecutionMode] =
     useState<AgentExecutionMode>("analyze");
   const [agentReply, setAgentReply] = useState<string | null>(null);
-  const [agentPanelOpen, setAgentPanelOpen] = useState(false);
+  const [agentPanelOpen, setAgentPanelOpen] = useState(() => {
+    try {
+      return initialAgentPanelOpen(
+        localStorage.getItem(AGENT_PANEL_OPEN_STORAGE_KEY),
+        window.innerWidth,
+      );
+    } catch {
+      return window.innerWidth >= 768;
+    }
+  });
+  const [agentComposerLoaded, setAgentComposerLoaded] = useState(agentPanelOpen);
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
   const [activeAgentSessionId, setActiveAgentSessionId] = useState<string | null>(
     null,
@@ -894,9 +936,9 @@ function DashboardShell() {
     sy: number;
     from: string;
   } | null>(null);
-  const [nodePaletteMenu, setNodePaletteMenu] = useState<"processing" | null>(
-    null,
-  );
+  const [nodePaletteMenu, setNodePaletteMenu] = useState<
+    "processing" | "professional" | null
+  >(null);
   // Global delete-confirmation dialog target.
   const [deleteTarget, setDeleteTarget] = useState<{
     title: string;
@@ -2003,12 +2045,32 @@ function DashboardShell() {
       message.warning(blocked);
       return false;
     }
+    const graph = currentFreeGraph();
+    const source = graph.nodes.find((node) => node.id === from);
+    const target = graph.nodes.find((node) => node.id === to);
+    const ports =
+      source && target
+        ? resolveCanvasPorts(source.kind, target.kind, graph.edges, to)
+        : null;
+    if (!ports) {
+      message.warning("节点端口不兼容或目标输入已被占用");
+      return false;
+    }
     rememberCanvasEdit(`connect:${from}:${to}`);
     userEditedCanvasRef.current = true;
     setFreeEdges((prev) => {
       const graph = currentFreeGraph(prev);
       if (!canConnect(graph, from, to)) return prev;
-      return [...prev, { id: `fe_${from}_${to}_${Date.now()}`, from, to }];
+      return [
+        ...prev,
+        {
+          id: `fe_${from}_${to}_${Date.now()}`,
+          from,
+          to,
+          fromPort: ports.fromPort.name,
+          toPort: ports.toPort.name,
+        },
+      ];
     });
     setSelectedEdge(null);
     return true;
@@ -2068,9 +2130,25 @@ function DashboardShell() {
         queueMicrotask(() => message.warning(`节点已创建，但未连线：${blocked}`));
         return prev;
       }
+      const source = nextNodes.find((node) => node.id === from);
+      const ports = source
+        ? resolveCanvasPorts(source.kind, n.kind, prev, n.id)
+        : null;
+      if (!ports) {
+        queueMicrotask(() =>
+          message.warning("节点已创建，但目标输入端口不兼容或已被占用"),
+        );
+        return prev;
+      }
       return [
         ...prev,
-        { id: `fe_${from}_${n.id}_${Date.now()}`, from, to: n.id },
+        {
+          id: `fe_${from}_${n.id}_${Date.now()}`,
+          from,
+          to: n.id,
+          fromPort: ports.fromPort.name,
+          toPort: ports.toPort.name,
+        },
       ];
     });
     setSelectedNode(null);
@@ -2674,12 +2752,14 @@ function DashboardShell() {
             currentPersistence.serverRevision === serverRevision));
       let runtimeRebased = false;
       if (shouldRebaseRuntime) {
+        const authoritativeRuntimeGraph = graph;
         const localGraph: FreeGraph = {
           nodes: freeNodesRef.current,
           edges: freeEdgesRef.current,
           styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
         };
         graph = mergeServerRuntimeGraph(localGraph, graph);
+        graph = mergeProfessionalDocumentResults(graph, authoritativeRuntimeGraph);
         if (JSON.stringify(graph) === JSON.stringify(normalizeFreeGraph(raw, targetJobId))) {
           canvasPersistence.acceptServer(targetJobId, {
             graph,
@@ -2994,9 +3074,16 @@ function DashboardShell() {
   );
 
   useEffect(() => {
+    // Mid-stream reloads race live deltas and can wipe the streaming
+    // message; the send flow reloads history once the stream settles.
+    if (busy) return;
     if (agentRunSettledRevision > 0 && jobId && activeAgentSessionIdRef.current) {
       void loadAgentSessions(jobId, activeAgentSessionIdRef.current);
     }
+    // `busy` is intentionally not a dependency: a settle event arriving
+    // mid-turn is covered by the post-stream reload, and re-firing right
+    // after the turn races the composer draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentRunSettledRevision, jobId, loadAgentSessions]);
 
   async function selectAgentSession(sessionId: string) {
@@ -4099,6 +4186,16 @@ function DashboardShell() {
   const showCanvas = nav === "canvas";
   const showComposer = nav === "canvas";
 
+  function setAgentPanelVisibility(open: boolean) {
+    if (open) setAgentComposerLoaded(true);
+    setAgentPanelOpen(open);
+    try {
+      localStorage.setItem(AGENT_PANEL_OPEN_STORAGE_KEY, open ? "1" : "0");
+    } catch {
+      /* ignore unavailable storage */
+    }
+  }
+
   async function handleLogout() {
     setLoggingOut(true);
     try {
@@ -4280,38 +4377,50 @@ function DashboardShell() {
       {nav === "assets" && (
         <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
           <div className="glass h-full overflow-hidden rounded-lg">
-            <AssetsPanel
-              assets={assets}
-              total={assetsTotal}
-              videoCount={assetsVideoCount}
-              imageCount={assetsImageCount}
-              loading={assetsLoading}
-              onRefresh={() => void refreshAssets()}
-              onOpenProject={(id) => void openProject(id)}
-              onDelete={handleDeleteAsset}
-              onDeleteMany={handleDeleteAssets}
-            />
+            <LazyChunkBoundary label="资产面板">
+              <Suspense fallback={<PanelLoadingFallback />}>
+                <AssetsPanel
+                assets={assets}
+                total={assetsTotal}
+                videoCount={assetsVideoCount}
+                imageCount={assetsImageCount}
+                loading={assetsLoading}
+                onRefresh={() => void refreshAssets()}
+                onOpenProject={(id) => void openProject(id)}
+                onDelete={handleDeleteAsset}
+                onDeleteMany={handleDeleteAssets}
+                />
+              </Suspense>
+            </LazyChunkBoundary>
           </div>
         </div>
       )}
       {nav === "skills" && (
         <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
           <div className="glass h-full overflow-hidden rounded-lg">
-            <SkillsPanel
-              assets={assets}
-              onAssetsChanged={() => void refreshAssets()}
-            />
+            <LazyChunkBoundary label="Skill 面板">
+              <Suspense fallback={<PanelLoadingFallback />}>
+                <SkillsPanel
+                  assets={assets}
+                  onAssetsChanged={() => void refreshAssets()}
+                />
+              </Suspense>
+            </LazyChunkBoundary>
           </div>
         </div>
       )}
       {nav === "settings" && (
         <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
           <div className="glass h-full overflow-hidden rounded-lg">
-            <ProviderSettingsPanel
-              items={providerConfigs}
-              loading={providerConfigsLoading}
-              onReload={refreshProviderConfigs}
-            />
+            <LazyChunkBoundary label="Provider 设置">
+              <Suspense fallback={<PanelLoadingFallback />}>
+                <ProviderSettingsPanel
+                  items={providerConfigs}
+                  loading={providerConfigsLoading}
+                  onReload={refreshProviderConfigs}
+                />
+              </Suspense>
+            </LazyChunkBoundary>
           </div>
         </div>
       )}
@@ -4947,7 +5056,10 @@ function DashboardShell() {
               if (!node) return null;
               if (isMediaAssetNode(node.kind)) return null;
               if (node.kind === "timeline") return null;
-              const preferredPanelW = node.kind === "text" ? 420 : 520;
+              const preferredPanelW =
+                node.kind === "text" || isDocumentNodeKind(node.kind)
+                  ? 420
+                  : 520;
               const attachedReferences = new Set(node.referenceUris || []);
               const projectReferences: FreeNodeReference[] =
                 node.kind === "gen_image" || node.kind === "gen_video"
@@ -5011,69 +5123,69 @@ function DashboardShell() {
               const py = node.y + (nodeHeights[node.id] ?? FREE_NODE_H) + 12;
               return (
                 <FreeNodeInspector
-                  node={node}
-                  imageModels={imageModelOptions}
-                  videoModels={videoModelOptions}
-                  imageChannels={imageChannelOptions}
-                  videoChannels={videoChannelOptions}
-                  processingChannels={processingChannelOptions}
-                  ugcTemplates={ugcTemplates}
-                  ugcSlots={{
-                    productName: form.product_name || undefined,
-                    painPoint:
-                      form.pain_points
-                        ?.split(/[,，\n]/)
-                        .map((s) => s.trim())
-                        .find(Boolean) || undefined,
-                    mainBenefit:
-                      form.selling_points
-                        ?.split(/[,，\n]/)
-                        .map((s) => s.trim())
-                        .find(Boolean) || undefined,
-                  }}
-                  x={px}
-                  y={py}
-                  width={panelW}
-                  anchorX={anchorX}
-                  upstreamReferences={upstreamReferences}
-                  onChange={(patch) => updateFreeNode(node.id, patch)}
-                  onAddReferences={async (files) => {
-                    const result = await uploadProductImages(files);
-                    return result.uris;
-                  }}
-                  onPreview={(reference: ReferenceStackItem) =>
-                    setMediaPreview({
-                      url: reference.url,
-                      kind: "image",
-                      title: reference.label,
-                    })
-                  }
-                  onRemoveReference={(reference) => {
-                    if (reference.id.startsWith("upstream:")) {
-                      const parentId = reference.id.slice("upstream:".length);
-                      rememberCanvasEdit(`remove-reference:${parentId}:${node.id}`);
-                      setFreeEdges((edges) =>
-                        edges.filter(
-                          (edge) =>
-                            !(edge.from === parentId && edge.to === node.id),
-                        ),
-                      );
-                      return;
+                    node={node}
+                    imageModels={imageModelOptions}
+                    videoModels={videoModelOptions}
+                    imageChannels={imageChannelOptions}
+                    videoChannels={videoChannelOptions}
+                    processingChannels={processingChannelOptions}
+                    ugcTemplates={ugcTemplates}
+                    ugcSlots={{
+                      productName: form.product_name || undefined,
+                      painPoint:
+                        form.pain_points
+                          ?.split(/[,，\n]/)
+                          .map((s) => s.trim())
+                          .find(Boolean) || undefined,
+                      mainBenefit:
+                        form.selling_points
+                          ?.split(/[,，\n]/)
+                          .map((s) => s.trim())
+                          .find(Boolean) || undefined,
+                    }}
+                    x={px}
+                    y={py}
+                    width={panelW}
+                    anchorX={anchorX}
+                    upstreamReferences={upstreamReferences}
+                    onChange={(patch) => updateFreeNode(node.id, patch)}
+                    onAddReferences={async (files) => {
+                      const result = await uploadProductImages(files);
+                      return result.uris;
+                    }}
+                    onPreview={(reference: ReferenceStackItem) =>
+                      setMediaPreview({
+                        url: reference.url,
+                        kind: "image",
+                        title: reference.label,
+                      })
                     }
-                    if (reference.source) {
-                      updateField(
-                        "images",
-                        lines(form.images)
-                          .filter((uri) => uri !== reference.source)
-                          .join("\n"),
-                      );
-                    }
-                  }}
-                  onRun={(id, patch) => {
-                    if (patch) updateFreeNode(id, patch);
-                    void enqueueCanvasRun([id], true, "selected");
-                  }}
-                  onClose={() => setSelectedFreeNode(null)}
+                    onRemoveReference={(reference) => {
+                      if (reference.id.startsWith("upstream:")) {
+                        const parentId = reference.id.slice("upstream:".length);
+                        rememberCanvasEdit(`remove-reference:${parentId}:${node.id}`);
+                        setFreeEdges((edges) =>
+                          edges.filter(
+                            (edge) =>
+                              !(edge.from === parentId && edge.to === node.id),
+                          ),
+                        );
+                        return;
+                      }
+                      if (reference.source) {
+                        updateField(
+                          "images",
+                          lines(form.images)
+                            .filter((uri) => uri !== reference.source)
+                            .join("\n"),
+                        );
+                      }
+                    }}
+                    onRun={(id, patch) => {
+                      if (patch) updateFreeNode(id, patch);
+                      void enqueueCanvasRun([id], true, "selected");
+                    }}
+                    onClose={() => setSelectedFreeNode(null)}
                 />
               );
             })()}
@@ -5328,6 +5440,55 @@ function DashboardShell() {
                   </div>
                 )}
               </div>
+              <div
+                className="relative"
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  aria-label="打开专业制作节点菜单"
+                  aria-expanded={nodePaletteMenu === "professional"}
+                  onClick={() =>
+                    setNodePaletteMenu((current) =>
+                      current === "professional" ? null : "professional",
+                    )
+                  }
+                  className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
+                >
+                  <MapIcon className="size-3.5 text-primary" />
+                  <span className="hidden sm:inline">专业制作</span>
+                </button>
+                {nodePaletteMenu === "professional" && (
+                  <div className="glass-deep absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-white/12 p-1 shadow-xl">
+                    {(
+                      [
+                        ["script_breakdown", "脚本拆解", "正文 → 场景与节拍"],
+                        ["storyboard", "专业分镜", "拆解 → 连续镜头与字幕"],
+                        ["media_qa", "媒体质检", "实测时长 / 画幅 / 音轨"],
+                        ["variant_experiment", "变体实验", "绑定真实候选与指标"],
+                        ["publish_video", "发布交付", "QA 门禁的项目内下载"],
+                      ] as const
+                    ).map(([kind, label, hint]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => {
+                          addFreeNode(kind);
+                          setNodePaletteMenu(null);
+                        }}
+                        className="block w-full rounded-md px-2.5 py-2 text-left transition hover:bg-white/10"
+                      >
+                        <span className="block text-[11px] text-foreground">
+                          {label}
+                        </span>
+                        <span className="block text-[9px] text-muted-foreground">
+                          {hint}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -5347,8 +5508,36 @@ function DashboardShell() {
         />
       )}
 
-      {showComposer && (
-        <ComposerBar
+      {showComposer && !agentComposerLoaded && (
+        <button
+          type="button"
+          onClick={() => setAgentPanelVisibility(true)}
+          className="fixed bottom-5 right-5 z-[70] inline-flex size-11 items-center justify-center rounded-full border border-white/10 bg-[color:var(--panel)] text-foreground shadow-xl backdrop-blur-xl transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          title={agentStatus ? `展开创作 Agent：${agentStatus}` : "展开创作 Agent"}
+          aria-label={agentStatus ? `展开创作 Agent，${agentStatus}` : "展开创作 Agent"}
+        >
+          <Bot className="size-5" />
+          {(agentSlotActive || agentRunLifecycleStatus === "resume_pending") && (
+            <span className="absolute right-0 top-0 size-2.5 rounded-full bg-[color:var(--warning)] ring-2 ring-[color:var(--panel)]" />
+          )}
+        </button>
+      )}
+
+      {showComposer && agentComposerLoaded && (
+        <LazyChunkBoundary
+          label="创作 Agent"
+          className="fixed bottom-5 right-5 z-[70] flex min-h-24 w-64 flex-col items-center justify-center gap-2 rounded-xl border border-white/10 bg-[color:var(--panel)] p-4 text-center shadow-xl backdrop-blur-xl"
+        >
+          <Suspense
+            fallback={
+              <div className="fixed bottom-5 right-5 z-[70] inline-flex h-11 items-center gap-2 rounded-full border border-white/10 bg-[color:var(--panel)] px-4 text-xs text-muted-foreground shadow-xl backdrop-blur-xl">
+                <Loader2 className="size-4 animate-spin" />
+                正在载入 Agent
+              </div>
+            }
+          >
+            <ComposerBar
+          open={agentPanelOpen}
           form={form}
           onChange={updateField}
           onSend={(message, options) => void onSend(message, options)}
@@ -5383,7 +5572,7 @@ function DashboardShell() {
           onExecutionModeChange={setAgentExecutionMode}
           executionContinuation={agentExecutionContinuation}
           onContinueExecution={continueAgentInExecuteMode}
-          onOpenChange={setAgentPanelOpen}
+          onOpenChange={setAgentPanelVisibility}
           sessions={agentSessions}
           activeSessionId={activeAgentSessionId}
           sessionsLoading={agentSessionsLoading}
@@ -5400,7 +5589,9 @@ function DashboardShell() {
           }}
           streamEvents={agentStreamEvents}
           toolCalls={agentToolCalls}
-        />
+            />
+          </Suspense>
+        </LazyChunkBoundary>
       )}
 
       {spawnMenu &&
@@ -5452,6 +5643,36 @@ function DashboardShell() {
               label: "时间线成片",
               hint: "剪辑为最终视频",
               disabled: !canSpawn("timeline"),
+            },
+            {
+              kind: "script_breakdown",
+              label: "脚本拆解",
+              hint: "拆成场景与节拍",
+              disabled: !canSpawn("script_breakdown"),
+            },
+            {
+              kind: "storyboard",
+              label: "专业分镜",
+              hint: "生成连续镜头",
+              disabled: !canSpawn("storyboard"),
+            },
+            {
+              kind: "media_qa",
+              label: "媒体质检",
+              hint: "实测视频规格",
+              disabled: !canSpawn("media_qa"),
+            },
+            {
+              kind: "variant_experiment",
+              label: "变体实验",
+              hint: "绑定真实候选",
+              disabled: !canSpawn("variant_experiment"),
+            },
+            {
+              kind: "publish_video",
+              label: "发布交付",
+              hint: "QA 门禁交付",
+              disabled: !canSpawn("publish_video"),
             },
             {
               kind: "remove_background",

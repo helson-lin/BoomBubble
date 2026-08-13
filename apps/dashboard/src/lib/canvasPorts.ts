@@ -11,6 +11,10 @@ export type CanvasPortType =
   | "bgm"
   | "voice"
   | "mask"
+  | "breakdown"
+  | "storyboard"
+  | "qa"
+  | "experiment"
 
 export type CanvasPort = {
   name: string
@@ -31,6 +35,11 @@ export const NODE_OUTPUT_PORTS: Record<string, CanvasPort[]> = {
   outpaint: [{ name: "image", type: "image" }],
   upscale: [{ name: "image", type: "image" }],
   inpaint: [{ name: "image", type: "image" }],
+  script_breakdown: [{ name: "breakdown", type: "breakdown" }],
+  storyboard: [{ name: "storyboard", type: "storyboard" }],
+  media_qa: [{ name: "qa", type: "qa" }],
+  variant_experiment: [{ name: "experiment", type: "experiment" }],
+  publish_video: [{ name: "video", type: "video" }],
 }
 
 export const NODE_INPUT_PORTS: Record<string, CanvasPort[]> = {
@@ -61,6 +70,15 @@ export const NODE_INPUT_PORTS: Record<string, CanvasPort[]> = {
     { name: "image", type: "image" },
     { name: "mask", type: "mask" },
   ],
+  script_breakdown: [{ name: "text", type: "text" }],
+  storyboard: [{ name: "breakdown", type: "breakdown" }],
+  media_qa: [{ name: "video", type: "video" }],
+  variant_experiment: [{ name: "video", type: "video", multiple: true }],
+  publish_video: [
+    { name: "video", type: "video" },
+    { name: "qa", type: "qa" },
+    { name: "experiment", type: "experiment" },
+  ],
 }
 
 const COMPATIBLE_INPUTS: Record<string, string[]> = {
@@ -70,6 +88,10 @@ const COMPATIBLE_INPUTS: Record<string, string[]> = {
   audio: ["audio", "voice"],
   bgm: ["bgm"],
   subtitle: ["subtitle"],
+  breakdown: ["breakdown"],
+  storyboard: ["storyboard"],
+  qa: ["qa"],
+  experiment: ["experiment"],
 }
 
 export type CanvasPortConnection = {

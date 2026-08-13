@@ -16,6 +16,11 @@ export type FreeNodeKind =
   | "outpaint"
   | "upscale"
   | "inpaint"
+  | "script_breakdown"
+  | "storyboard"
+  | "media_qa"
+  | "variant_experiment"
+  | "publish_video"
   | "task"
 
 export type FreeNodeVariant = {
@@ -61,6 +66,20 @@ export type FreeNodeOperationConfig = {
   fill_mode?: "blur" | "transparent"
   background_threshold?: number
   repair_radius?: number
+  max_scenes?: number
+  default_shot_size?: string
+  default_camera_motion?: string
+  expected_aspect_ratio?: string
+  require_audio?: boolean
+  min_duration_sec?: number
+  max_duration_sec?: number
+  objective_metric?: string
+  direction?: "maximize" | "minimize"
+  variables?: Record<string, unknown>
+  metrics?: Record<string, unknown>
+  target?: "project_download"
+  breakdown?: Record<string, unknown>
+  storyboard?: Record<string, unknown>
   /** Preferred ordered segments (supports multi-cut from one source). */
   timeline_segments?: TimelineSegment[]
   /** Legacy source order; still written for older readers. */
@@ -300,6 +319,11 @@ export function freeNodeLabel(kind: FreeNodeKind): string {
     outpaint: "扩图",
     upscale: "超分",
     inpaint: "局部重绘",
+    script_breakdown: "脚本拆解",
+    storyboard: "专业分镜",
+    media_qa: "媒体质检",
+    variant_experiment: "变体实验",
+    publish_video: "发布交付",
     task: "Agent 任务",
   }[kind]
 }
@@ -312,6 +336,25 @@ export function isMediaAssetNode(
   kind: FreeNodeKind,
 ): kind is "image_asset" | "video_asset" {
   return kind === "image_asset" || kind === "video_asset"
+}
+
+export function isDocumentNodeKind(
+  kind: FreeNodeKind,
+): kind is
+  | "script_breakdown"
+  | "storyboard"
+  | "media_qa"
+  | "variant_experiment" {
+  return [
+    "script_breakdown",
+    "storyboard",
+    "media_qa",
+    "variant_experiment",
+  ].includes(kind)
+}
+
+export function isProfessionalVideoNode(kind: FreeNodeKind): boolean {
+  return isDocumentNodeKind(kind) || kind === "publish_video"
 }
 
 export type FreeNodeDefaults = {
@@ -337,7 +380,10 @@ export function createFreeNode(
     x: pos.x,
     y: pos.y,
     prompt: "",
-    content: kind === "text" || kind === "subtitle" ? "" : undefined,
+    content:
+      kind === "text" || kind === "subtitle" || isDocumentNodeKind(kind)
+        ? ""
+        : undefined,
     model:
       kind === "gen_image"
         ? defaults?.imageModel || "doubao-seedream-5-0-lite-260128"
@@ -351,7 +397,10 @@ export function createFreeNode(
           ? defaults?.videoProvider || "volcengine"
           : undefined,
     aspectRatio:
-      kind === "tts" || kind === "text" || isMediaAssetNode(kind)
+      kind === "tts" ||
+      kind === "text" ||
+      isMediaAssetNode(kind) ||
+      isProfessionalVideoNode(kind)
         ? undefined
         : kind === "gen_video"
           ? defaults && Object.hasOwn(defaults, "aspectRatio")
@@ -393,7 +442,30 @@ export function createFreeNode(
                 ? { repair_radius: 24 }
                 : kind === "bgm"
                   ? { bgm_volume: 0.2 }
-                  : undefined,
+                  : kind === "script_breakdown"
+                    ? { target_duration_sec: 30, max_scenes: 8 }
+                    : kind === "storyboard"
+                      ? {
+                          default_shot_size: "medium",
+                          default_camera_motion: "slow_push",
+                        }
+                      : kind === "media_qa"
+                        ? {
+                            expected_aspect_ratio: "9:16",
+                            require_audio: false,
+                            min_duration_sec: 4,
+                            max_duration_sec: 60,
+                          }
+                        : kind === "variant_experiment"
+                          ? {
+                              objective_metric: "conversion_rate",
+                              direction: "maximize",
+                              variables: {},
+                              metrics: {},
+                            }
+                          : kind === "publish_video"
+                            ? { target: "project_download" }
+                            : undefined,
     status: "idle",
   }
 }

@@ -18,7 +18,7 @@ _IMAGE_NODE_KINDS = frozenset(
         "inpaint",
     }
 )
-_VIDEO_NODE_KINDS = frozenset({"gen_video", "video_asset"})
+_VIDEO_NODE_KINDS = frozenset({"gen_video", "video_asset", "publish_video"})
 _IMAGE_SUFFIXES = frozenset({".avif", ".gif", ".heic", ".jpeg", ".jpg", ".png", ".webp"})
 
 
