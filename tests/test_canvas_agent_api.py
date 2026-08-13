@@ -402,7 +402,7 @@ async def test_agent_stream_reuses_canvas_projects(monkeypatch, work_mode):
     await response.body_iterator.aclose()
 
 
-async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
+async def test_agent_stream_uses_selected_llm_and_authoritative_graph(monkeypatch):
     project_id = uuid.uuid4()
     conversation = SimpleNamespace(
         id=uuid.uuid4(),
@@ -410,7 +410,11 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
         updated_at=datetime.now(UTC),
     )
     job = SimpleNamespace(
-        meta={"work_mode": "free"},
+        meta={
+            "work_mode": "free",
+            "free_graph": {"nodes": [{"id": "forged"}], "edges": []},
+            "free_graph_revision": 999,
+        },
         project_id=project_id,
         trace_id=str(uuid.uuid4()),
         product_brief={},
@@ -426,6 +430,12 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
         rollback=AsyncMock(),
     )
     merged: dict[str, object] = {}
+    authoritative_graph = {
+        "nodes": [{"id": "normalized", "kind": "text"}],
+        "edges": [],
+        "revision": 7,
+    }
+    runtime_args: dict[str, object] = {}
 
     class FakeCanvasService:
         def __init__(self, _session):
@@ -434,6 +444,16 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
         async def merge_job_meta(self, _job_id, updater, **_kwargs):
             merged.update(updater(dict(job.meta)))
             return dict(merged), 2
+
+        async def get_graph(self, _job_id):
+            return authoritative_graph
+
+    class FakeRuntime:
+        def __init__(self, **kwargs):
+            runtime_args.update(kwargs)
+
+        async def run(self):
+            yield {"type": "message.start", "message": ""}
 
     monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
     monkeypatch.setattr(routes_jobs, "refresh_provider_overrides", AsyncMock())
@@ -451,6 +471,15 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
         lambda provider, model: (provider, model),
     )
     monkeypatch.setattr(routes_jobs, "CanvasService", FakeCanvasService)
+    monkeypatch.setattr(
+        "boombuble.agents.react_agent.ReactAgentRuntime",
+        FakeRuntime,
+    )
+    monkeypatch.setattr(
+        routes_jobs,
+        "_finalize_orphaned_agent_run",
+        AsyncMock(),
+    )
     monkeypatch.setattr(
         routes_jobs,
         "provider_runtime_snapshot",
@@ -475,14 +504,19 @@ async def test_agent_stream_persists_selected_llm_before_runtime(monkeypatch):
         _user(),
     )
     first_event = await response.body_iterator.__anext__()
+    second_event = await response.body_iterator.__anext__()
 
     assert '"type": "session"' in first_event
+    assert '"type": "message.start"' in second_event
     assert merged["llm_provider"] == "deepseek"
     assert merged["llm_model"] == "deepseek-reasoner"
     session.flush.assert_awaited_once()
     agent_run = session.add.call_args.args[0]
     assert agent_run.provider == "deepseek"
     assert agent_run.model == "deepseek-reasoner"
+    assert runtime_args["job_meta"]["free_graph"] == authoritative_graph
+    assert runtime_args["job_meta"]["free_graph_revision"] == 7
+    assert "forged" not in str(runtime_args["job_meta"]["free_graph"])
     await response.body_iterator.aclose()
 
 

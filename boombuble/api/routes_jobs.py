@@ -2031,6 +2031,11 @@ async def stream_agent_message(
             llm_provider_configs = {
                 (str(run_provider), "llm"): dict(llm_execution_snapshot.get("config") or {})
             }
+            # Job metadata is only a compatibility mirror. A legacy client or
+            # stale write may have drifted it after the normalized head was
+            # created, so the model must receive the same authoritative graph
+            # that manual execution and background resume use.
+            authoritative_graph = await CanvasService(session).get_graph(jid)
             event_state.pending_approval = pending_approval
             runtime = ReactAgentRuntime(
                 job_id=jid,
@@ -2041,6 +2046,8 @@ async def stream_agent_message(
                 # Conversation-scoped state must not leak through project meta.
                 job_meta={
                     **next_meta,
+                    "free_graph": authoritative_graph,
+                    "free_graph_revision": authoritative_graph.get("revision"),
                     "llm_provider": run_provider,
                     "llm_model": run_model,
                     "agent_question_options": previous_assistant_meta.get("question_options") or [],

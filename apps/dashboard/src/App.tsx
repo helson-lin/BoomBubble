@@ -787,7 +787,7 @@ function DashboardShell() {
   // guard prevents two fast clicks from creating duplicate projects.
   const canvasJobPromiseRef = useRef<Promise<string> | null>(null);
   // True only when the user edits the canvas — server-side Agent changes are
-  // synced in without re-persisting (avoids clobbering job.meta.free_graph).
+  // synced without a redundant normalized CanvasGraph revision write.
   const userEditedCanvasRef = useRef(false);
 
   useEffect(

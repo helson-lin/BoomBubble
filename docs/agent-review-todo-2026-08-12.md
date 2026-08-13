@@ -103,7 +103,7 @@
   - `CanvasGraph` immutable revision 是生产权威；`job.meta.free_graph` 仅作为兼容镜像。
   - legacy Pipeline 不再被描述为当前 ReAct 可调用能力，并定义迁移、只读或退役条件。
   - 验收：代码、API 和文档对图权威来源表述一致；兼容镜像漂移不会影响执行。
-  - 已完成：`CanvasService` 的 normalized head 是唯一生产读写来源；metadata 只允许无 head 的一次性 bootstrap，并由合并保护阻止普通 Job meta 更新覆盖兼容镜像。文档同时定义 metadata 镜像和固定 Pipeline 的停止写入、只读迁移与退役条件。
+  - 已完成：`CanvasService` 的 normalized head 是唯一生产读写来源；metadata 只允许无 head 的一次性 bootstrap，并由合并保护阻止普通 Job meta 更新覆盖兼容镜像。首次 SSE 与后台 Resume 都在构造 Runtime 前显式读取 authoritative graph，漂移镜像不会误导模型决策。文档同时定义 metadata 镜像和固定 Pipeline 的停止写入、只读迁移与退役条件。
 
 ## P1：测试与交付门禁
 

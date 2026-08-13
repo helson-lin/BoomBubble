@@ -1,4 +1,4 @@
-/** Free-canvas graph model (local + job.meta.free_graph). */
+/** Free-canvas graph model (local draft + authoritative server CanvasGraph revision). */
 
 import { resolveCanvasPorts } from "@/lib/canvasPorts"
 
