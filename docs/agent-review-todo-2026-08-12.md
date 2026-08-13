@@ -47,35 +47,41 @@
 
 ## P1：产品功能与交互闭环
 
-- [ ] **AR-P1-01 为未落库新项目提供稳定草稿恢复**
+- [x] **AR-P1-01 为未落库新项目提供稳定草稿恢复**
   - 当前风险：`/projects/new` 使用随机 draft key，首次运行前仅写 localStorage；刷新或再次新建后旧草稿没有可见入口。
   - 方案二选一：首次有效画布编辑即创建服务端 Project，或持久化稳定 draft ID 并在项目页提供草稿列表、恢复和删除入口。
   - 验收：添加并配置节点后刷新、关闭重开、再次点击新建，原草稿均可明确恢复；不同草稿不会互相覆盖。
+  - 已完成：首次添加真实节点后以 draft-scoped single-flight 自动创建 `free` Project、保存 normalized graph 并切换稳定 URL；编辑序列 fence 保留创建期间的新改动，项目切换 fence 防止并发草稿互相覆盖。无需运行节点或发送 Agent 消息即可刷新恢复并进入项目列表。
 
-- [ ] **AR-P1-02 展示 Agent 后台生命周期状态**
+- [x] **AR-P1-02 展示 Agent 后台生命周期状态**
   - 当前风险：`waiting_task`、`resume_pending`、`limit`、`waiting_user` 等状态已在 App 中计算，但 Composer 没有渲染。
   - 实现要求：在对话区或工具栏显示“后台生成、恢复中、等待确认、已暂停、失败、完成”，并区分 SSE 断开与目标完成。
   - 验收：刷新页面和切换会话后状态可恢复；后台任务完成到 Agent 自动继续的状态变化可见且不会重复闪烁。
+  - 已完成：新增单一 lifecycle presentation 映射与独立状态 chip；轮询、刷新和会话历史恢复共用 persisted run status，`waiting_task → resume_pending → completed` 可见；SSE 连接中断明确显示为“仍在确认”，不冒充完成。
 
-- [ ] **AR-P1-03 对齐默认分析模式与直接创作承诺**
+- [x] **AR-P1-03 对齐默认分析模式与直接创作承诺**
   - 保留 `analyze` 的安全默认，不通过关键词静默提升权限。
   - 对明确生图、生视频、配音或运行请求，提供清晰的“一键切换执行并继续”，并解释本轮最大影响范围。
   - 验收：分析请求保持零画布变更；明确生成请求在未授权时不会假装完成，用户一次确认后可继续原目标。
+  - 已完成：只有服务端结构化返回 `agent_execution_mode_forbidden` 才显示继续入口；按钮说明最大影响，并以 `execute` 复用原目标一次续跑。关键词不会静默升级，Playwright 同时断言首次零节点副作用与两次 payload 的模式边界。
 
-- [ ] **AR-P1-04 明确定义 analyze 与 draft 的产品契约**
+- [x] **AR-P1-04 明确定义 analyze 与 draft 的产品契约**
   - 当前风险：两种模式的工具权限相同，差异主要依赖模型自由理解。
   - 实现要求：定义稳定输出边界，例如 analyze 只解释/评估，draft 允许生成不落画布的文本草稿；将差异写入系统契约和行为测试。
   - 验收：同一代表性请求在三种模式下产生可预测且互斥的最大副作用。
+  - 已完成：`execution_mode_contract` 将 analyze 固定为分析/建议、draft 固定为完整文本草稿、execute 固定为目标范围内真实执行；契约注入每轮 `turn_goal` 与系统提示，未知模式 fail closed，三种模式的 deliverable、allowed effects 和 canvas side effect 有确定性测试。
 
-- [ ] **AR-P1-05 隔离 legacy 计划节点与当前 ReAct 视图**
+- [x] **AR-P1-05 隔离 legacy 计划节点与当前 ReAct 视图**
   - 当前风险：前端仍从旧 `workflow_plan` 构造只读任务节点；空态只检查自由节点，可能在已有 legacy 节点时覆盖“空白工作室”。
   - 实现要求：旧项目进入明确兼容视图或迁移流程；当前 ReAct 项目只展示真实能力节点，空态按所有可见节点判断且不遮挡交互。
   - 验收：新项目不出现概念计划节点；旧项目仍可读且不会与自由画布空态重叠。
+  - 已完成：按 `work_mode` 选择 `react_canvas` 或 `legacy_pipeline`；agent/free 项目忽略残留 `workflow_plan`，旧项目显示只读兼容横幅与计划节点。空态同时检查自由节点和可见 legacy 节点。
 
-- [ ] **AR-P1-06 调整 Agent 面板默认视觉层级**
+- [x] **AR-P1-06 调整 Agent 面板默认视觉层级**
   - 当前风险：首次访问默认展开，窄屏可占据大部分画布，与“画布主导、Agent 可选”略有冲突。
   - 实现要求：根据屏幕尺寸采用收起、半展开或非遮挡布局，并记忆用户选择。
   - 验收：桌面和移动视口首次进入都可直接操作画布；Agent 仍可一键打开且不会丢失对话状态。
+  - 已完成：无偏好时移动端默认收起、桌面保留侧边浮层；移动端展开为 62vh 底部面板且禁用拖拽，开合偏好继续记忆。画布仅在桌面且面板真实展开时让位，组件开合不卸载会话或输入草稿。
 
 ## P1：架构收敛
 
@@ -228,5 +234,15 @@
 - `cd apps/dashboard && npm run build`：通过；保留既有主 chunk 体积警告。
 - `cd apps/dashboard && npm run lint`：通过；保留 7 个既有 Fast Refresh warning。
 - 本节是绑定具体 commit 的人工复验记录，不替代后续 CI 发布门禁；CI 状态仍以 AR-P1-14 的必需 jobs 为准。
+
+### P1 产品交互闭环复验（2026-08-13）
+
+- 验证 commit：`21f7245`（`feat: complete agent product interaction loop`）。
+- `.venv/bin/ruff check .`：通过。
+- `APP_ENV=test .venv/bin/pytest -q`：`632 passed, 5 skipped`。
+- `cd apps/dashboard && npm test -- --run`：`156 passed`。
+- `cd apps/dashboard && npm run build`：通过；保留既有主 chunk 体积警告。
+- `cd apps/dashboard && npm run lint`：通过；保留 7 个既有 Fast Refresh warning。
+- `cd apps/dashboard && npm run test:e2e`：`15 passed`，覆盖未运行草稿恢复、移动端 Agent 层级、分析→执行续跑和后台生命周期恢复。
 
 当 P0 全部完成、P1 必需门禁全绿、真实无费用链路和 Agent 恢复链路通过后，才可将当前 Agent 从“Beta/内测”提升为“生产候选”。
