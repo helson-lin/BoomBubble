@@ -3,7 +3,7 @@ import uuid
 from decimal import Decimal
 from types import SimpleNamespace
 
-from boombuble.agents import run_resume
+from boombuble.agents import run_lifecycle, run_resume
 from boombuble.agents.llm_budget import requires_cost_confirmation
 from boombuble.agents.react_agent import ReactAgentRuntime
 from boombuble.agents.usage_persistence import (
@@ -210,15 +210,19 @@ def test_media_activity_preserves_explicit_zero_cost_settlement():
 def test_every_agent_finalizer_persists_the_complete_usage_snapshot():
     resume_source = inspect.getsource(run_resume.resume_agent_run_from_checkpoint)
     stream_source = inspect.getsource(routes_jobs.stream_agent_message)
+    finalizer_source = inspect.getsource(run_lifecycle.finalize_agent_run_turn)
 
     assert "except asyncio.CancelledError" in resume_source
-    assert resume_source.count("await locked_usage_values(session)") >= 3
+    assert "AgentRunEventState(" in resume_source
+    assert "AgentRunEventState(" in stream_source
+    assert resume_source.count("await finalize_agent_run_turn(") >= 2
+    assert stream_source.count("await finalize_agent_run_turn(") >= 3
+    assert resume_source.count("await locked_usage_values(session)") >= 1
     assert resume_source.count("usage_accumulator.absorb_event(") == 1
     assert stream_source.count("run_usage.absorb_event(") == 1
-    assert stream_source.count("await locked_usage_persistence()") >= 3
-    assert "lock_agent_run_for_finalization" in resume_source
-    assert "lock_agent_run_for_finalization" in stream_source
-    assert "**usage_persistence" in stream_source
+    assert "lock_agent_run_for_finalization" in finalizer_source
+    assert "reconcile_agent_run_media_usage" in finalizer_source
+    assert "usage.persistence_values" in finalizer_source
 
 
 def test_usage_audit_merges_three_resume_generations_without_duplicate_sources_or_rates():

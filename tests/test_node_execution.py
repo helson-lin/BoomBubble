@@ -363,7 +363,7 @@ def test_agent_sse_outer_failure_sanitizes_all_persisted_and_streamed_errors():
     assert "failed.error_message = safe_error" in handler
     assert "error_message=safe_error" in handler
     assert '"message": safe_error' in handler
-    assert '"failure_stage": run_failure_stage or "runtime.error"' in handler
+    assert '"failure_stage": event_state.failure_stage or "runtime.error"' in handler
     assert handler.count("str(exc)") == 1
 
 

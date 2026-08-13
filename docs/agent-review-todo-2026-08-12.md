@@ -79,9 +79,10 @@
 
 ## P1：架构收敛
 
-- [-] **AR-P1-07 提取统一 AgentRun Finalizer 与 Usage Accumulator**
+- [x] **AR-P1-07 提取统一 AgentRun Finalizer 与 Usage Accumulator**
   - 首次 SSE 和后台 Resume 共用事件聚合、终态映射、费用写入、unknown sources、rate snapshot、消息完成和 run checkpoint 逻辑。
-  - 已完成：任务级媒体费用预约持久化、实际/零费用终态统一结算，以及首次 SSE/后台 Resume 共用 `AgentUsageAccumulator`；消息完成与 checkpoint 的统一 Finalizer 仍待收口。
+  - 已完成：任务级媒体费用预约持久化、实际/零费用终态统一结算，以及首次 SSE/后台 Resume 共用 `AgentUsageAccumulator`、`AgentRunEventState` 和事务级 `finalize_agent_run_turn`。
+  - Message、Conversation、AgentRun、审批、checkpoint、费用快照及等待任务恢复调度在同一 Project→AgentRun 锁序下落库；Job meta 兼容镜像也由同一构造器生成。
   - 验收：首次完成、等待任务、恢复完成、失败、取消和超限由同一状态转换表驱动；删除任一入口的重复记账代码。
 
 - [ ] **AR-P1-08 拆分 ReAct Runtime 职责**
@@ -203,5 +204,13 @@
 - Playwright：`11 passed`；Creative Skill、新请求字段和自定义模型 Select 测试已与当前产品交互对齐。
 - opt-in PostgreSQL 授权冒烟：`1 passed`；媒体测试桩与生产下载参数签名同步。
 - 修复 Skill 菜单打开时在 React state updater 内触发父组件更新的问题；菜单准备回调改为事件阶段调用。
+
+### AgentRun Finalizer 修复复验（2026-08-13）
+
+- 后端全量：`621 passed, 5 skipped`；Ruff 全量通过。
+- AgentRun 生命周期、Resume、会话 API 与节点执行定向回归：`91 passed`。
+- Dashboard Vitest：`141 passed`；TypeScript/Vite build 与 oxlint 通过。
+- Playwright：`11 passed`；opt-in 真实 PostgreSQL：`5 passed`。
+- 首次 SSE、后台 Resume、运行时失败与用户停止共用事务级 Finalizer；Worker 被取消时仍保留可恢复语义，只刷新已产生的用量，不误记为用户取消。
 
 当 P0 全部完成、P1 必需门禁全绿、真实无费用链路和 Agent 恢复链路通过后，才可将当前 Agent 从“Beta/内测”提升为“生产候选”。

@@ -20,11 +20,11 @@ from sqlalchemy.orm import selectinload
 
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
 from boombuble.agents.run_lifecycle import (
+    AgentRunEventState,
     build_agent_checkpoint,
-    lock_agent_run_for_finalization,
-    reconcile_agent_run_media_usage,
-    runtime_status_to_run_status,
-    schedule_agent_resumes_for_task,
+    build_agent_turn_job_meta,
+    finalize_agent_run_turn,
+    persist_pending_agent_approval,
 )
 from boombuble.agents.skill_runtime import effective_cost_limits, parse_skill_manifest
 from boombuble.agents.usage_persistence import AgentUsageAccumulator
@@ -1550,14 +1550,8 @@ async def stream_agent_message(
             assets["images"] = [str(uri) for uri in image_uris[:9]]
             product_brief["assets"] = assets
         trace: list[dict] = []
-        final_message = ""
-        question_options: list[str] = []
-        final_status = ""
-        terminal_event: dict[str, Any] | None = None
-        wait_reason: str | None = None
+        event_state = AgentRunEventState()
         run_usage = AgentUsageAccumulator()
-        run_failure_stage: str | None = None
-        run_turn_scope: dict[str, Any] = {}
         settings = get_settings()
         # The project row lock closes the race between checking for a live run
         # and inserting the next one; stale runs expire after a bounded lease.
@@ -1667,6 +1661,7 @@ async def stream_agent_message(
             if isinstance(previous_assistant_meta.get("pending_approval"), dict)
             else None
         )
+        event_state.pending_approval = pending_approval
         history = [
             {"role": item.role, "content": item.content}
             for item in stored_messages
@@ -2017,22 +2012,6 @@ async def stream_agent_message(
         session_event = {"type": "session", "session_id": str(conversation_id)}
         yield f"data: {json.dumps(session_event, ensure_ascii=False)}\n\n"
 
-        def current_usage_persistence() -> dict[str, Any]:
-            return run_usage.persistence_values(
-                llm_provider=run_provider,
-                llm_model=run_model,
-                llm_config_version=run_config_version,
-            )
-
-        async def locked_usage_persistence() -> dict[str, Any] | None:
-            usage_run = await lock_agent_run_for_finalization(session, agent_run_id)
-            if usage_run is None:
-                return None
-            run_usage.replace_media(
-                await reconcile_agent_run_media_usage(session, usage_run)
-            )
-            return current_usage_persistence()
-
         try:
             attachment_files = [
                 attachment.model_dump(mode="json") for attachment in body.attachments
@@ -2052,6 +2031,7 @@ async def stream_agent_message(
             llm_provider_configs = {
                 (str(run_provider), "llm"): dict(llm_execution_snapshot.get("config") or {})
             }
+            event_state.pending_approval = pending_approval
             runtime = ReactAgentRuntime(
                 job_id=jid,
                 version=version,
@@ -2124,10 +2104,7 @@ async def stream_agent_message(
                 if artifact_ids:
                     event["artifact_ids"] = artifact_ids
                 run_usage.absorb_event(event)
-                if isinstance(event.get("turn_scope"), dict):
-                    run_turn_scope = dict(event["turn_scope"])
-                if event.get("failure_stage"):
-                    run_failure_stage = str(event.get("failure_stage"))
+                event_state.absorb(event)
                 if event.get("type") in {"trace", "tool.call", "tool.result"}:
                     persisted_event = sanitize_agent_payload(event)
                     if not isinstance(persisted_event, dict):
@@ -2156,76 +2133,30 @@ async def stream_agent_message(
                             sequence=len(trace) - 1,
                         )
                     )
-                if event.get("type") == "tool.result":
-                    output_payload = event.get("output")
-                    if isinstance(output_payload, dict) and output_payload.get("approval_consumed"):
-                        pending_approval = None
-                if event.get("type") == "message.done":
-                    final_message = str(event.get("message") or "")
-                elif event.get("type") == "question":
-                    # A limit turn emits its explanatory message before the
-                    # continuation question. Keep that response as the
-                    # persisted assistant message instead of replacing it
-                    # with the shorter question text.
-                    if not final_message:
-                        final_message = str(event.get("message") or "")
-                    question_options = [str(item) for item in event.get("options") or []]
-                    pending_approval = (
-                        dict(event.get("approval") or {})
-                        if isinstance(event.get("approval"), dict)
-                        else None
+                if event.get("type") == "question" and event_state.pending_approval:
+                    await persist_pending_agent_approval(
+                        session,
+                        run_id=agent_run_id,
+                        project_id=project_id,
+                        conversation_id=conversation_id,
+                        assistant_message_id=assistant_message_id,
+                        pending_approval=event_state.pending_approval,
+                        completed_at=datetime.now(UTC),
                     )
-                    if pending_approval:
-                        approval_id = str(pending_approval.get("id") or "")
-                        if approval_id:
-                            existing_approval = await session.get(AgentApproval, approval_id)
-                            if existing_approval is None:
-                                try:
-                                    expires_at = datetime.fromtimestamp(
-                                        int(pending_approval.get("expires_at") or 0),
-                                        tz=UTC,
-                                    )
-                                except (TypeError, ValueError, OSError):
-                                    expires_at = datetime.now(UTC)
-                                session.add(
-                                    AgentApproval(
-                                        id=approval_id,
-                                        project_id=project_id,
-                                        conversation_id=conversation_id,
-                                        issued_by_run_id=agent_run_id,
-                                        source_message_id=assistant_message_id,
-                                        operation=str(pending_approval.get("operation") or ""),
-                                        target=str(pending_approval.get("target") or ""),
-                                        canvas_revision=int(pending_approval.get("revision") or 0),
-                                        max_cost_cny=pending_approval.get("max_cost_cny"),
-                                        fingerprint=str(pending_approval.get("fingerprint") or ""),
-                                        expires_at=expires_at,
-                                    )
-                                )
-                            # The question is not visible to the client until
-                            # both its scoped authorization row and recovery
-                            # metadata are durable.
-                            await session.execute(
-                                update(Message)
-                                .where(Message.id == assistant_message_id)
-                                .values(
-                                    meta={
-                                        "question_options": question_options,
-                                        "pending_approval": pending_approval,
-                                        "trace": trace[-40:],
-                                    }
-                                )
-                            )
-                            await session.commit()
-                elif event.get("type") == "done":
-                    final_status = str(event.get("status") or "")
-                    wait_reason = str(event.get("wait_reason") or "") or None
-                    terminal_event = event
-                elif event.get("type") == "error":
-                    if not final_message:
-                        final_message = str(event.get("message") or "")
-                    if event.get("failure_stage"):
-                        run_failure_stage = str(event.get("failure_stage"))
+                    # The question is not visible to the client until both
+                    # its scoped authorization row and recovery metadata are durable.
+                    await session.execute(
+                        update(Message)
+                        .where(Message.id == assistant_message_id)
+                        .values(
+                            meta={
+                                "question_options": event_state.question_options,
+                                "pending_approval": event_state.pending_approval,
+                                "trace": trace[-40:],
+                            }
+                        )
+                    )
+                    await session.commit()
                 # Runtime completion is internal until all durable state has
                 # committed. Sending it earlier lets the next client request
                 # race the still-running database row.
@@ -2241,55 +2172,33 @@ async def stream_agent_message(
                     else 0
                 )
 
-            # Persist streamed audit events before taking the canonical
-            # Project→AgentRun finalization locks. This avoids holding an
-            # AgentRun FK lock while waiting for Project, which would invert
-            # the release/new-turn lock order.
+            # Persist audit events before the shared Project→AgentRun finalizer.
             await session.commit()
-            await session.execute(
-                select(Project.id).where(Project.id == project_id).with_for_update()
-            )
-            completed_at = datetime.now(UTC)
-            history.append({"role": "assistant", "content": final_message})
-            message_status = "failed" if final_status == "failed" else "completed"
-            await session.execute(
-                update(Message)
-                .where(Message.id == assistant_message_id)
-                .values(
-                    content=final_message,
-                    status=message_status,
-                    meta={
-                        "question_options": question_options,
-                        "pending_approval": pending_approval,
-                        "trace": trace[-40:],
-                        "limit_reached": final_status == "limit",
-                        "continuation": final_status in {"limit", "waiting"}
-                        and bool(run_turn_scope),
-                        "turn_scope": run_turn_scope,
-                    },
-                    completed_at=completed_at,
-                )
-            )
-            await session.execute(
-                update(Conversation)
-                .where(Conversation.id == conversation_id)
-                .values(updated_at=completed_at)
-            )
-            run_status = runtime_status_to_run_status(final_status, wait_reason)
-            checkpoint = build_agent_checkpoint(
+            finalization = await finalize_agent_run_turn(
+                session,
+                run_id=agent_run_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                assistant_message_id=assistant_message_id,
                 execution_mode=body.execution_mode,
-                wait_reason=wait_reason,
-                turn_scope=run_turn_scope,
-                pending_approval=pending_approval,
                 llm_provider_snapshot=llm_execution_snapshot,
+                llm_provider=run_provider,
+                llm_model=run_model,
+                llm_config_version=run_config_version,
+                state=event_state,
+                usage=run_usage,
+                trace=trace,
+                resumed=False,
             )
-            usage_persistence = await locked_usage_persistence()
-            if usage_persistence is None:
+            if finalization is None:
                 await session.rollback()
                 current_run = await session.get(AgentRun, agent_run_id)
                 slot_closed = True
                 persisted_terminal = {
-                    **(terminal_event or {"type": "done", "status": final_status}),
+                    **(
+                        event_state.terminal_event
+                        or {"type": "done", "status": event_state.runtime_status}
+                    ),
                     "run_id": str(agent_run_id),
                     "run_status": (
                         str(current_run.status) if current_run is not None else "cancelled"
@@ -2300,89 +2209,27 @@ async def stream_agent_message(
                     f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}\n\n"
                 )
                 return
-            run_update = await session.execute(
-                update(AgentRun)
-                .where(
-                    AgentRun.id == agent_run_id,
-                    AgentRun.status == "running",
-                )
-                .values(
-                    status=run_status,
-                    wait_reason=wait_reason,
-                    checkpoint_json=checkpoint,
-                    last_event_at=completed_at,
-                    finished_at=(None if run_status == "waiting_task" else datetime.now(UTC)),
-                    **usage_persistence,
-                    failure_stage=run_failure_stage,
-                    error_message=(
-                        final_message if run_status == "failed" and final_message else None
-                    ),
-                )
-            )
-            if not run_update.rowcount:
-                await session.rollback()
-                current_run = await session.get(AgentRun, agent_run_id)
-                slot_closed = True
-                persisted_terminal = {
-                    **(terminal_event or {"type": "done", "status": final_status}),
-                    "run_id": str(agent_run_id),
-                    "run_status": (
-                        str(current_run.status) if current_run is not None else "cancelled"
-                    ),
-                    "persisted": True,
-                }
-                yield (
-                    f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}\n\n"
-                )
-                return
-            persisted_run_status = run_status
-            if run_status == "waiting_task":
-                for raw_task_id in checkpoint["turn_scope"]["task_ids"]:
-                    try:
-                        scheduled = await schedule_agent_resumes_for_task(
-                            session, uuid.UUID(raw_task_id)
-                        )
-                    except ValueError:
-                        continue
-                    if any(scheduled_run_id == agent_run_id for scheduled_run_id, _ in scheduled):
-                        persisted_run_status = "resume_pending"
-
-            def finish_turn(current: dict[str, Any]) -> dict[str, Any]:
-                return {
-                    **current,
-                    "agent_runtime": "react",
-                    "agent_session_id": str(conversation_id),
-                    "agent_interaction": (
-                        "continue"
-                        if final_status == "limit"
-                        else "clarify"
-                        if question_options
-                        else "respond"
-                    ),
-                    "agent_response": final_message,
-                    "agent_questions": [final_message] if question_options else [],
-                    "agent_question_options": question_options,
-                    "agent_messages": history[-20:],
-                    "agent_trace": trace[-40:],
-                    "agent_limit_reached": final_status == "limit",
-                    "agent_continuation": False,
-                    "agent_usage": {
-                        "input_tokens": run_usage.input_tokens,
-                        "output_tokens": run_usage.output_tokens,
-                    },
-                    "agent_failure_stage": run_failure_stage,
-                }
-
+            history.append({"role": "assistant", "content": event_state.final_message})
             await CanvasService(session).merge_job_meta(
                 jid,
-                finish_turn,
+                lambda current: build_agent_turn_job_meta(
+                    current,
+                    conversation_id=conversation_id,
+                    state=event_state,
+                    usage=run_usage,
+                    trace=trace,
+                    history=history,
+                ),
                 status=JobStatus.READY.value,
             )
             slot_closed = True
             persisted_terminal = {
-                **(terminal_event or {"type": "done", "status": final_status}),
+                **(
+                    event_state.terminal_event
+                    or {"type": "done", "status": event_state.runtime_status}
+                ),
                 "run_id": str(agent_run_id),
-                "run_status": persisted_run_status,
+                "run_status": finalization.persisted_run_status,
                 "persisted": True,
             }
             yield (f"data: {json.dumps(persisted_terminal, ensure_ascii=False, default=str)}\n\n")
@@ -2391,61 +2238,43 @@ async def stream_agent_message(
             # turn so it does not remain "streaming"/"running" in history.
             await session.rollback()
             cancelled_at = datetime.now(UTC)
-            await session.execute(
-                select(Project.id).where(Project.id == project_id).with_for_update()
+            cancelled_state = AgentRunEventState(
+                runtime_status="cancelled",
+                turn_scope=dict(event_state.turn_scope),
+                failure_stage=event_state.failure_stage or "cancel.user",
             )
-            usage_persistence = await locked_usage_persistence()
-            if usage_persistence is None:
+            cancellation = await finalize_agent_run_turn(
+                session,
+                run_id=agent_run_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                assistant_message_id=assistant_message_id,
+                execution_mode=body.execution_mode,
+                llm_provider_snapshot=llm_execution_snapshot,
+                llm_provider=run_provider,
+                llm_model=run_model,
+                llm_config_version=run_config_version,
+                state=cancelled_state,
+                usage=run_usage,
+                trace=trace,
+                resumed=False,
+                completed_at=cancelled_at,
+                run_error_message="用户已停止本轮 Agent",
+            )
+            if cancellation is None:
                 await session.rollback()
                 slot_closed = True
                 raise
-            cancelled_run = await session.execute(
-                update(AgentRun)
-                .where(
-                    AgentRun.id == agent_run_id,
-                    AgentRun.status == "running",
-                )
-                .values(
-                    status="cancelled",
-                    error_message="用户已停止本轮 Agent",
-                    failure_stage=run_failure_stage or "cancel.user",
-                    finished_at=cancelled_at,
-                    last_event_at=cancelled_at,
-                    **usage_persistence,
-                )
-            )
-            if cancelled_run.rowcount:
-                await session.execute(
-                    update(Message)
-                    .where(Message.id == assistant_message_id)
-                    .values(status="cancelled", completed_at=cancelled_at)
-                )
-                await session.execute(
-                    update(Conversation)
-                    .where(Conversation.id == conversation_id)
-                    .values(updated_at=cancelled_at)
-                )
-            else:
-                await session.rollback()
-                slot_closed = True
-                raise
-
-            def cancel_turn(current: dict[str, Any]) -> dict[str, Any]:
-                return {
-                    **current,
-                    "agent_response": "",
-                    "agent_questions": [],
-                    "agent_question_options": [],
-                    "agent_continuation": False,
-                    "agent_usage": {
-                        "input_tokens": run_usage.input_tokens,
-                        "output_tokens": run_usage.output_tokens,
-                    },
-                }
-
             await CanvasService(session).merge_job_meta(
                 jid,
-                cancel_turn,
+                lambda current: build_agent_turn_job_meta(
+                    current,
+                    conversation_id=conversation_id,
+                    state=cancelled_state,
+                    usage=run_usage,
+                    trace=trace,
+                    history=history,
+                ),
                 status=JobStatus.READY.value,
             )
             slot_closed = True
@@ -2454,11 +2283,31 @@ async def stream_agent_message(
             safe_error = sanitize_run_message(str(exc))
             await session.rollback()
             failed_at = datetime.now(UTC)
-            await session.execute(
-                select(Project.id).where(Project.id == project_id).with_for_update()
+            failed_state = AgentRunEventState(
+                final_message=safe_error,
+                runtime_status="failed",
+                turn_scope=dict(event_state.turn_scope),
+                failure_stage=event_state.failure_stage or "runtime.error",
             )
-            usage_persistence = await locked_usage_persistence()
-            if usage_persistence is None:
+            failure = await finalize_agent_run_turn(
+                session,
+                run_id=agent_run_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                assistant_message_id=assistant_message_id,
+                execution_mode=body.execution_mode,
+                llm_provider_snapshot=llm_execution_snapshot,
+                llm_provider=run_provider,
+                llm_model=run_model,
+                llm_config_version=run_config_version,
+                state=failed_state,
+                usage=run_usage,
+                trace=trace,
+                resumed=False,
+                completed_at=failed_at,
+                run_error_message=safe_error,
+            )
+            if failure is None:
                 await session.rollback()
                 current_run = await session.get(AgentRun, agent_run_id)
                 slot_closed = True
@@ -2473,50 +2322,6 @@ async def stream_agent_message(
                 }
                 yield f"data: {json.dumps(terminal, ensure_ascii=False)}\n\n"
                 return
-            failed_run = await session.execute(
-                update(AgentRun)
-                .where(
-                    AgentRun.id == agent_run_id,
-                    AgentRun.status == "running",
-                )
-                .values(
-                    status="failed",
-                    error_message=safe_error,
-                    failure_stage=run_failure_stage or "runtime.error",
-                    finished_at=failed_at,
-                    last_event_at=failed_at,
-                    **usage_persistence,
-                )
-            )
-            if not failed_run.rowcount:
-                await session.rollback()
-                current_run = await session.get(AgentRun, agent_run_id)
-                slot_closed = True
-                terminal = {
-                    "type": "done",
-                    "status": "cancelled",
-                    "run_id": str(agent_run_id),
-                    "run_status": (
-                        str(current_run.status) if current_run is not None else "cancelled"
-                    ),
-                    "persisted": True,
-                }
-                yield f"data: {json.dumps(terminal, ensure_ascii=False)}\n\n"
-                return
-            await session.execute(
-                update(Message)
-                .where(Message.id == assistant_message_id)
-                .values(
-                    content=safe_error,
-                    status="failed",
-                    completed_at=failed_at,
-                )
-            )
-            await session.execute(
-                update(Conversation)
-                .where(Conversation.id == conversation_id)
-                .values(updated_at=failed_at)
-            )
             failed = await orch.get_job(jid, with_details=False)
             if failed is not None:
                 failed.status = JobStatus.FAILED_RETRYABLE.value
@@ -2526,7 +2331,7 @@ async def stream_agent_message(
             error_event = {
                 "type": "error",
                 "message": safe_error,
-                "failure_stage": run_failure_stage or "runtime.error",
+                "failure_stage": event_state.failure_stage or "runtime.error",
                 "usage": {
                     "input_tokens": run_usage.input_tokens,
                     "output_tokens": run_usage.output_tokens,

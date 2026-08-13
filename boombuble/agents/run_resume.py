@@ -12,11 +12,11 @@ from sqlalchemy import func, select, update
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
 from boombuble.agents.react_agent import ReactAgentRuntime
 from boombuble.agents.run_lifecycle import (
-    build_agent_checkpoint,
+    AgentRunEventState,
+    build_agent_turn_job_meta,
+    finalize_agent_run_turn,
     lock_agent_run_for_finalization,
     reconcile_agent_run_media_usage,
-    runtime_status_to_run_status,
-    schedule_agent_resumes_for_task,
 )
 from boombuble.agents.skill_runtime import effective_cost_limits, parse_skill_manifest
 from boombuble.agents.usage_persistence import AgentUsageAccumulator
@@ -24,13 +24,11 @@ from boombuble.assets import register_artifact_asset
 from boombuble.config import get_settings
 from boombuble.db.base import get_session_factory
 from boombuble.db.models import (
-    AgentApproval,
     AgentEvent,
     AgentRun,
     Artifact,
     Conversation,
     Message,
-    Project,
     VideoJob,
 )
 from boombuble.logging_setup import get_logger
@@ -115,10 +113,25 @@ async def resume_agent_run_from_checkpoint(
             run.finished_at = datetime.now(UTC)
             await session.commit()
             return {"ok": False, "error": run.error_message}
+        claimed_checkpoint = dict(run.checkpoint_json or {})
         job_id = run.job_id
         conversation_id = run.conversation_id
         project_id = run.project_id
         assistant_message_id = run.assistant_message_id
+        claimed_assistant = (
+            await session.get(Message, assistant_message_id)
+            if assistant_message_id is not None
+            else None
+        )
+        resume_trace = [
+            item
+            for item in (
+                (claimed_assistant.meta or {}).get("trace", [])
+                if claimed_assistant is not None and isinstance(claimed_assistant.meta, dict)
+                else []
+            )[-20:]
+            if isinstance(item, dict)
+        ]
         actor_user_id = run.created_by_user_id
         execution_mode = run.execution_mode
         claimed_skill_version = run.skill_version
@@ -257,20 +270,14 @@ async def resume_agent_run_from_checkpoint(
             )
             usage_accumulator.seed_runtime(runtime)
 
-            final_message = ""
-            final_status = "failed"
-            wait_reason: str | None = None
-            pending_approval: dict[str, Any] | None = None
-            question_options: list[str] = []
-            turn_scope: dict[str, Any] = dict(checkpoint.get("turn_scope") or {})
-            trace = [
-                item for item in (previous_meta.get("trace") or [])[-20:] if isinstance(item, dict)
-            ]
+            event_state = AgentRunEventState(
+                turn_scope=dict(checkpoint.get("turn_scope") or {})
+            )
+            trace = resume_trace
             # Runtime usage events are cumulative snapshots.  Resume seeds the
             # Runtime with the already-persisted totals, so finalization must
             # overwrite with the latest snapshot instead of adding the prior
             # values a second time.
-            failure_stage: str | None = None
             max_event_sequence = await session.scalar(
                 select(func.max(AgentEvent.sequence)).where(AgentEvent.agent_run_id == run_id)
             )
@@ -296,10 +303,7 @@ async def resume_agent_run_from_checkpoint(
                 if artifact_ids:
                     event["artifact_ids"] = artifact_ids
                 usage_accumulator.absorb_event(event)
-                if isinstance(event.get("turn_scope"), dict):
-                    turn_scope = dict(event["turn_scope"])
-                if event.get("failure_stage"):
-                    failure_stage = str(event["failure_stage"])
+                event_state.absorb(event)
                 if event.get("type") in {"trace", "tool.call", "tool.result"}:
                     persisted = sanitize_agent_payload(event)
                     if isinstance(persisted, dict):
@@ -320,141 +324,45 @@ async def resume_agent_run_from_checkpoint(
                         )
                     )
                     event_sequence += 1
-                if event.get("type") == "message.done":
-                    final_message = str(event.get("message") or "")
-                elif event.get("type") == "question":
-                    if not final_message:
-                        final_message = str(event.get("message") or "")
-                    question_options = [str(item) for item in event.get("options") or []]
-                    pending_approval = (
-                        dict(event.get("approval") or {})
-                        if isinstance(event.get("approval"), dict)
-                        else None
-                    )
-                elif event.get("type") == "done":
-                    final_status = str(event.get("status") or "failed")
-                    wait_reason = str(event.get("wait_reason") or "") or None
 
-            # Flush trace events before taking locks in the same canonical
-            # order as new-turn and release APIs: Project, then AgentRun.
+            # Flush trace events before the shared Project→AgentRun finalizer.
             await session.commit()
-            await session.execute(
-                select(Project.id).where(Project.id == project_id).with_for_update()
-            )
-            completed_at = datetime.now(UTC)
-            run_status = runtime_status_to_run_status(final_status, wait_reason)
-            next_checkpoint = build_agent_checkpoint(
+            finalization = await finalize_agent_run_turn(
+                session,
+                run_id=run_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                assistant_message_id=assistant_message_id,
                 execution_mode=execution_mode,
-                wait_reason=wait_reason,
-                turn_scope=turn_scope,
-                pending_approval=pending_approval,
                 llm_provider_snapshot=claimed_llm_provider_snapshot,
+                llm_provider=prior_run_provider,
+                llm_model=prior_run_model,
+                llm_config_version=prior_run_config_version,
+                state=event_state,
+                usage=usage_accumulator,
+                trace=trace,
+                resumed=True,
+                resume_generation=generation,
             )
-            usage_values = await locked_usage_values(session)
-            if usage_values is None:
+            if finalization is None:
                 await session.rollback()
                 return {"ok": True, "skipped": True, "reason": "run_fence_lost"}
-            if pending_approval and assistant_message_id is not None:
-                approval_id = str(pending_approval.get("id") or "")
-                if approval_id and await session.get(AgentApproval, approval_id) is None:
-                    session.add(
-                        AgentApproval(
-                            id=approval_id,
-                            project_id=project_id,
-                            conversation_id=conversation_id,
-                            issued_by_run_id=run_id,
-                            source_message_id=assistant_message_id,
-                            operation=str(pending_approval.get("operation") or ""),
-                            target=str(pending_approval.get("target") or ""),
-                            canvas_revision=int(pending_approval.get("revision") or 0),
-                            max_cost_cny=pending_approval.get("max_cost_cny"),
-                            fingerprint=str(pending_approval.get("fingerprint") or ""),
-                            expires_at=datetime.fromtimestamp(
-                                int(pending_approval.get("expires_at") or 0), tz=UTC
-                            ),
-                        )
-                    )
-            if assistant_message_id is not None:
-                await session.execute(
-                    update(Message)
-                    .where(Message.id == assistant_message_id)
-                    .values(
-                        content=final_message,
-                        status="failed" if run_status == "failed" else "completed",
-                        completed_at=completed_at,
-                        meta={
-                            "question_options": question_options,
-                            "pending_approval": pending_approval,
-                            "trace": trace[-40:],
-                            "continuation": run_status in {"waiting_task", "limit_reached"},
-                            "turn_scope": turn_scope,
-                            "resumed": True,
-                        },
-                    )
-                )
-            await session.execute(
-                update(Conversation)
-                .where(Conversation.id == conversation_id)
-                .values(updated_at=completed_at)
-            )
-            run_update = await session.execute(
-                update(AgentRun)
-                .where(
-                    AgentRun.id == run_id,
-                    AgentRun.status == "running",
-                    AgentRun.resume_generation == generation,
-                )
-                .values(
-                    status=run_status,
-                    wait_reason=wait_reason,
-                    checkpoint_json=next_checkpoint,
-                    last_event_at=completed_at,
-                    finished_at=None if run_status == "waiting_task" else completed_at,
-                    **usage_values,
-                    failure_stage=failure_stage,
-                    error_message=final_message if run_status == "failed" else None,
-                )
-            )
-            if not run_update.rowcount:
-                await session.rollback()
-                return {"ok": True, "skipped": True, "reason": "run_fence_lost"}
-            persisted_run_status = run_status
-            if run_status == "waiting_task":
-                for raw_task_id in next_checkpoint["turn_scope"]["task_ids"]:
-                    try:
-                        scheduled = await schedule_agent_resumes_for_task(
-                            session, uuid.UUID(raw_task_id)
-                        )
-                    except ValueError:
-                        continue
-                    if any(scheduled_run_id == run_id for scheduled_run_id, _ in scheduled):
-                        persisted_run_status = "resume_pending"
-
-            def finish_turn(current: dict[str, Any]) -> dict[str, Any]:
-                return {
-                    **current,
-                    "agent_runtime": "react",
-                    "agent_session_id": str(conversation_id),
-                    "agent_response": final_message,
-                    "agent_questions": [final_message] if question_options else [],
-                    "agent_question_options": question_options,
-                    "agent_trace": trace[-40:],
-                    "agent_continuation": run_status == "waiting_task",
-                    "agent_usage": {
-                        "input_tokens": usage_accumulator.input_tokens,
-                        "output_tokens": usage_accumulator.output_tokens,
-                    },
-                    "agent_failure_stage": failure_stage,
-                }
-
+            history.append({"role": "assistant", "content": event_state.final_message})
             await CanvasService(session).merge_job_meta(
                 job_id,
-                finish_turn,
+                lambda current: build_agent_turn_job_meta(
+                    current,
+                    conversation_id=conversation_id,
+                    state=event_state,
+                    usage=usage_accumulator,
+                    trace=trace,
+                    history=history,
+                ),
                 status=JobStatus.READY.value,
             )
             return {
-                "ok": run_status != "failed",
-                "status": persisted_run_status,
+                "ok": finalization.run_status != "failed",
+                "status": finalization.persisted_run_status,
             }
     except asyncio.CancelledError:
         # Keep the run recoverable, but do not lose usage already emitted by
@@ -486,38 +394,34 @@ async def resume_agent_run_from_checkpoint(
         )
         async with factory() as session:
             failed_at = datetime.now(UTC)
-            await session.execute(
-                select(Project.id).where(Project.id == project_id).with_for_update()
+            public_error = "后台恢复 Agent 失败，请重新发送指令。"
+            failure_state = AgentRunEventState(
+                final_message=public_error,
+                runtime_status="failed",
+                turn_scope=dict(claimed_checkpoint.get("turn_scope") or {}),
+                failure_stage="resume.worker",
             )
-            usage_values = await locked_usage_values(session)
-            if usage_values is None:
+            failure = await finalize_agent_run_turn(
+                session,
+                run_id=run_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                assistant_message_id=assistant_message_id,
+                execution_mode=execution_mode,
+                llm_provider_snapshot=claimed_llm_provider_snapshot,
+                llm_provider=prior_run_provider,
+                llm_model=prior_run_model,
+                llm_config_version=prior_run_config_version,
+                state=failure_state,
+                usage=usage_accumulator,
+                trace=resume_trace,
+                resumed=True,
+                resume_generation=generation,
+                completed_at=failed_at,
+                run_error_message=str(exc)[:2000],
+            )
+            if failure is None:
                 await session.rollback()
                 return {"ok": True, "skipped": True, "reason": "run_fence_lost"}
-            failed_run = await session.execute(
-                update(AgentRun)
-                .where(
-                    AgentRun.id == run_id,
-                    AgentRun.status == "running",
-                    AgentRun.resume_generation == generation,
-                )
-                .values(
-                    status="failed",
-                    failure_stage="resume.worker",
-                    error_message=str(exc)[:2000],
-                    finished_at=failed_at,
-                    last_event_at=failed_at,
-                    **usage_values,
-                )
-            )
-            if failed_run.rowcount and assistant_message_id is not None:
-                await session.execute(
-                    update(Message)
-                    .where(Message.id == assistant_message_id)
-                    .values(
-                        status="failed",
-                        content="后台恢复 Agent 失败，请重新发送指令。",
-                        completed_at=failed_at,
-                    )
-                )
             await session.commit()
         return {"ok": False, "error": str(exc)[:2000]}

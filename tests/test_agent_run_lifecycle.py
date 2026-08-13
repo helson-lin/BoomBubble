@@ -5,15 +5,24 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from boombuble.agents.media_usage import MEDIA_RESERVATION_KEY, build_media_reservation
+from boombuble.agents import run_lifecycle
+from boombuble.agents.media_usage import (
+    MEDIA_RESERVATION_KEY,
+    AgentMediaUsageSnapshot,
+    build_media_reservation,
+)
 from boombuble.agents.run_lifecycle import (
+    AgentRunEventState,
     build_agent_checkpoint,
+    build_agent_turn_job_meta,
+    finalize_agent_run_turn,
     lock_agent_run_for_finalization,
     recover_stale_agent_resumes,
     runtime_status_to_run_status,
     schedule_agent_resumes_for_task,
 )
-from boombuble.db.models import OutboxEvent
+from boombuble.agents.usage_persistence import AgentUsageAccumulator
+from boombuble.db.models import AgentApproval, OutboxEvent
 from boombuble.outbox import dispatch_pending_events
 
 
@@ -93,6 +102,263 @@ def test_checkpoint_preserves_secret_free_llm_provider_identity():
         "input_per_1k_tokens": 0.1,
         "output_per_1k_tokens": 0.2,
     }
+
+
+@pytest.mark.parametrize(
+    ("runtime_status", "wait_reason", "continuation"),
+    [
+        ("complete", None, False),
+        ("waiting", "user_input", True),
+        ("waiting", "task", True),
+        ("limit", None, True),
+        ("failed", None, False),
+        ("cancelled", None, False),
+    ],
+)
+def test_event_state_uses_one_continuation_contract(
+    runtime_status,
+    wait_reason,
+    continuation,
+):
+    state = AgentRunEventState(turn_scope={"task_ids": ["task"]})
+    state.absorb({"type": "message.done", "message": "完整回复"})
+    state.absorb({"type": "question", "message": "短问题", "options": ["继续"]})
+    state.absorb(
+        {
+            "type": "done",
+            "status": runtime_status,
+            "wait_reason": wait_reason,
+        }
+    )
+
+    assert state.final_message == "完整回复"
+    assert state.continuation is continuation
+    assert state.message_meta(trace=[], resumed=True)["resumed"] is True
+
+
+def test_event_state_clears_consumed_approval_for_every_entrypoint():
+    state = AgentRunEventState(pending_approval={"id": "approval"})
+
+    state.absorb(
+        {
+            "type": "tool.result",
+            "output": {"approval_consumed": True},
+        }
+    )
+
+    assert state.pending_approval is None
+
+
+async def test_shared_finalizer_persists_checkpoint_message_usage_and_resume_schedule(
+    monkeypatch,
+):
+    run_id = uuid.uuid4()
+    project_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    message_id = uuid.uuid4()
+    run = SimpleNamespace()
+    session = SimpleNamespace(
+        execute=AsyncMock(),
+        get=AsyncMock(return_value=None),
+        add=MagicMock(),
+        flush=AsyncMock(),
+    )
+    media = AgentMediaUsageSnapshot(
+        known_cost_cny=0.5,
+        estimated_cost_cny=0.75,
+        settled_cost_cny=None,
+        cost_unknown=False,
+        task_count=1,
+        output_count=1,
+        unknown_task_sources=(),
+        rate_snapshots=(),
+    )
+    monkeypatch.setattr(
+        run_lifecycle,
+        "lock_agent_run_for_finalization",
+        AsyncMock(return_value=run),
+    )
+    monkeypatch.setattr(
+        run_lifecycle,
+        "reconcile_agent_run_media_usage",
+        AsyncMock(return_value=media),
+    )
+    monkeypatch.setattr(
+        run_lifecycle,
+        "schedule_agent_resumes_for_task",
+        AsyncMock(return_value=[(run_id, 1)]),
+    )
+    state = AgentRunEventState(
+        final_message="等待后台任务",
+        runtime_status="waiting",
+        wait_reason="task",
+        pending_approval={
+            "id": "approval",
+            "operation": "media_cost",
+            "target": "node-a",
+            "revision": 3,
+            "fingerprint": "fp",
+            "expires_at": "invalid",
+        },
+        question_options=["继续"],
+        turn_scope={"task_ids": [str(uuid.uuid4())]},
+    )
+    usage = AgentUsageAccumulator(input_tokens=12, output_tokens=4)
+    snapshot = {
+        "name": "newapi",
+        "capability": "llm",
+        "model": "model-a",
+        "source": "environment",
+        "config_version": 1,
+    }
+
+    result = await finalize_agent_run_turn(
+        session,
+        run_id=run_id,
+        project_id=project_id,
+        conversation_id=conversation_id,
+        assistant_message_id=message_id,
+        execution_mode="execute",
+        llm_provider_snapshot=snapshot,
+        llm_provider="newapi",
+        llm_model="model-a",
+        llm_config_version=1,
+        state=state,
+        usage=usage,
+        trace=[{"type": "trace"}],
+        resumed=True,
+    )
+
+    assert result is not None
+    assert result.run_status == "waiting_task"
+    assert result.persisted_run_status == "resume_pending"
+    assert run.status == "waiting_task"
+    assert run.finished_at is None
+    assert run.input_tokens == 12
+    assert run.output_tokens == 4
+    assert run.media_cost_cny == 0.5
+    assert run.checkpoint_json["llm_provider_snapshot"]["model"] == "model-a"
+    approval = session.add.call_args.args[0]
+    assert isinstance(approval, AgentApproval)
+    assert approval.expires_at == result.completed_at
+
+    message_update = session.execute.await_args_list[1].args[0]
+    message_values = list(message_update.compile().params.values())
+    assert "等待后台任务" in message_values
+    assert "completed" in message_values
+    assert any(
+        isinstance(value, dict)
+        and value.get("resumed") is True
+        and value.get("continuation") is True
+        for value in message_values
+    )
+
+
+@pytest.mark.parametrize(
+    ("runtime_status", "wait_reason", "run_status", "message_status"),
+    [
+        ("complete", None, "completed", "completed"),
+        ("waiting", "user_input", "waiting_user", "completed"),
+        ("limit", None, "limit_reached", "completed"),
+        ("failed", None, "failed", "failed"),
+        ("cancelled", None, "cancelled", "cancelled"),
+    ],
+)
+async def test_shared_finalizer_persists_every_terminal_transition(
+    monkeypatch,
+    runtime_status,
+    wait_reason,
+    run_status,
+    message_status,
+):
+    run_id = uuid.uuid4()
+    run = SimpleNamespace()
+    session = SimpleNamespace(
+        execute=AsyncMock(),
+        get=AsyncMock(return_value=None),
+        add=MagicMock(),
+        flush=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        run_lifecycle,
+        "lock_agent_run_for_finalization",
+        AsyncMock(return_value=run),
+    )
+    monkeypatch.setattr(
+        run_lifecycle,
+        "reconcile_agent_run_media_usage",
+        AsyncMock(
+            return_value=AgentMediaUsageSnapshot(
+                known_cost_cny=0.0,
+                estimated_cost_cny=0.0,
+                settled_cost_cny=None,
+                cost_unknown=False,
+                task_count=0,
+                output_count=0,
+                unknown_task_sources=(),
+                rate_snapshots=(),
+            )
+        ),
+    )
+    state = AgentRunEventState(
+        final_message="终态消息",
+        runtime_status=runtime_status,
+        wait_reason=wait_reason,
+        turn_scope={"run_node_ids": ["node-a"]},
+    )
+
+    result = await finalize_agent_run_turn(
+        session,
+        run_id=run_id,
+        project_id=uuid.uuid4(),
+        conversation_id=uuid.uuid4(),
+        assistant_message_id=uuid.uuid4(),
+        execution_mode="analyze",
+        llm_provider_snapshot={"name": "newapi", "capability": "llm"},
+        llm_provider="newapi",
+        llm_model="model-a",
+        llm_config_version=1,
+        state=state,
+        usage=AgentUsageAccumulator(),
+        trace=[],
+        resumed=False,
+        run_error_message="内部错误",
+    )
+
+    assert result is not None
+    assert result.run_status == run_status
+    assert run.status == run_status
+    assert run.finished_at is not None
+    assert run.error_message == (
+        "内部错误" if run_status in {"failed", "cancelled"} else None
+    )
+    message_update = session.execute.await_args_list[1].args[0]
+    assert message_status in message_update.compile().params.values()
+
+
+def test_shared_job_meta_matches_finalizer_state():
+    state = AgentRunEventState(
+        final_message="达到步数上限",
+        runtime_status="limit",
+        question_options=["继续"],
+        turn_scope={"run_node_ids": ["node-a"]},
+    )
+    usage = AgentUsageAccumulator(input_tokens=8, output_tokens=2)
+
+    meta = build_agent_turn_job_meta(
+        {"preserved": True},
+        conversation_id=uuid.uuid4(),
+        state=state,
+        usage=usage,
+        trace=[{"type": "trace"}],
+        history=[{"role": "assistant", "content": state.final_message}],
+    )
+
+    assert meta["preserved"] is True
+    assert meta["agent_interaction"] == "continue"
+    assert meta["agent_continuation"] is True
+    assert meta["agent_limit_reached"] is True
+    assert meta["agent_usage"] == {"input_tokens": 8, "output_tokens": 2}
 
 
 async def test_finalizer_lock_fences_running_generation_and_refreshes_state():
