@@ -43,3 +43,14 @@ def test_historical_todos_link_to_current_corrections():
         assert "历史阶段记录" in content
         assert "agent-review-todo-2026-08-12.md" in content
         assert "agent-runtime.md" in content
+
+
+def test_current_review_records_commit_commands_and_ci_boundary():
+    review = _read("agent-review-todo-2026-08-12.md")
+
+    assert "验证 commit：`1799cdc`" in review
+    assert "APP_ENV=test .venv/bin/pytest -q" in review
+    assert "npm test -- --run" in review
+    assert "npm run build" in review
+    assert "npm run lint" in review
+    assert "不替代后续 CI 发布门禁" in review

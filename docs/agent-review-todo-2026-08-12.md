@@ -99,10 +99,11 @@
   - 实现要求：优先使用用户显式附件、目标节点、上游节点和最近产物；其他媒体先提供元数据，通过 `canvas_inspect_media` 按需读取。
   - 验收：视觉输入记录来源和选择理由；大型项目不会默认发送所有可用图片；私有素材大小与授权限制保持不变。
 
-- [ ] **AR-P1-11 明确兼容层的权威来源与退出计划**
+- [x] **AR-P1-11 明确兼容层的权威来源与退出计划**
   - `CanvasGraph` immutable revision 是生产权威；`job.meta.free_graph` 仅作为兼容镜像。
   - legacy Pipeline 不再被描述为当前 ReAct 可调用能力，并定义迁移、只读或退役条件。
   - 验收：代码、API 和文档对图权威来源表述一致；兼容镜像漂移不会影响执行。
+  - 已完成：`CanvasService` 的 normalized head 是唯一生产读写来源；metadata 只允许无 head 的一次性 bootstrap，并由合并保护阻止普通 Job meta 更新覆盖兼容镜像。文档同时定义 metadata 镜像和固定 Pipeline 的停止写入、只读迁移与退役条件。
 
 ## P1：测试与交付门禁
 
@@ -135,18 +136,21 @@
 
 ## P1：文档校准
 
-- [ ] **AR-P1-18 指定当前架构唯一事实来源**
+- [x] **AR-P1-18 指定当前架构唯一事实来源**
   - 以 `docs/agent-runtime.md` 作为当前 ReAct 行为与边界的权威文档。
   - `product-video-agent-design.md` 明确标记为专业能力蓝图，不能把未注册能力描述为当前可调用工具。
+  - 已完成：`agent-runtime.md` 声明为 Living Architecture；专业视频文档按“当前已注册 / 兼容运行域 / 蓝图能力”分栏，未注册能力不得冒充线上工具。
 
-- [ ] **AR-P1-19 更新工具与持久化文档**
+- [x] **AR-P1-19 更新工具与持久化文档**
   - `canvas_run_node` 当前进入 durable CanvasTask，不再描述为直接调用 `/free-nodes/run`。
   - 画布权威存储是 normalized `CanvasGraph` revision，不再描述为仅存在 `job.meta.free_graph`。
   - 时间线已经使用真实 FFmpeg 合成，移除“FFmpeg 混流待接”的过期表述。
+  - 已完成：工具清单统一到 `POST /canvas-tasks` / `CanvasTaskService.enqueue_explicit`、immutable `CanvasGraph` revision 和已实现 FFmpeg 合成，并说明旧单节点端点仅保留兼容响应形状。
 
-- [ ] **AR-P1-20 修正历史验收状态与当前事实的关系**
+- [x] **AR-P1-20 修正历史验收状态与当前事实的关系**
   - 保留旧文档的历史记录，但为已回归或已失效的 E2E 验收增加明确勘误链接。
   - 验收记录包含日期、commit、命令与结果，不以历史通过替代当前门禁。
+  - 已完成：两份历史 To-do 均标记为阶段快照并链接当前复核；本文件下方记录当前范围的日期、commit、逐条命令与结果，并明确记录不能替代 CI。
 
 ## P2：规模化与专业能力
 
@@ -188,6 +192,7 @@
 
 - 后端全量：`607 passed, 5 skipped`。
 - P0/Provider 快照定向回归：`179 passed`。
+
 - Provider 来源、协议、公开参数与 Agent Resume 定向回归：`169 passed`。
 - Dashboard Vitest：`141 passed`；TypeScript/Vite build 与 oxlint 通过。
 - Ruff：全量通过。
@@ -212,5 +217,15 @@
 - Dashboard Vitest：`141 passed`；TypeScript/Vite build 与 oxlint 通过。
 - Playwright：`11 passed`；opt-in 真实 PostgreSQL：`5 passed`。
 - 首次 SSE、后台 Resume、运行时失败与用户停止共用事务级 Finalizer；Worker 被取消时仍保留可恢复语义，只刷新已产生的用量，不误记为用户取消。
+
+### 画布权威来源与文档校准复验（2026-08-13）
+
+- 验证 commit：`1799cdc`（`docs: establish agent architecture authority`）。
+- `.venv/bin/ruff check .`：通过。
+- `APP_ENV=test .venv/bin/pytest -q`：`627 passed, 5 skipped`。
+- `cd apps/dashboard && npm test -- --run`：`141 passed`。
+- `cd apps/dashboard && npm run build`：通过；保留既有主 chunk 体积警告。
+- `cd apps/dashboard && npm run lint`：通过；保留 7 个既有 Fast Refresh warning。
+- 本节是绑定具体 commit 的人工复验记录，不替代后续 CI 发布门禁；CI 状态仍以 AR-P1-14 的必需 jobs 为准。
 
 当 P0 全部完成、P1 必需门禁全绿、真实无费用链路和 Agent 恢复链路通过后，才可将当前 Agent 从“Beta/内测”提升为“生产候选”。
