@@ -1,0 +1,45 @@
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs"
+
+
+def _read(name: str) -> str:
+    return (DOCS / name).read_text(encoding="utf-8")
+
+
+def test_agent_runtime_is_the_declared_living_architecture():
+    runtime = _read("agent-runtime.md")
+
+    assert "当前架构唯一事实来源" in runtime
+    assert "CanvasGraph" in runtime
+    assert "兼容镜像" in runtime
+    assert "存在 normalized head 后" in runtime
+    assert "固定 Pipeline" in runtime
+    assert "不会注册成当前 ReAct 工具" in runtime
+
+
+def test_tool_inventory_matches_durable_canvas_execution_and_storage():
+    inventory = _read("agent-tools.md")
+
+    assert "POST /canvas-tasks" in inventory
+    assert "CanvasTaskService.enqueue_explicit" in inventory
+    assert "immutable `CanvasGraph` revision" in inventory
+    assert "FFmpeg 混流成片（待接）" not in inventory
+    assert "画布持久化于 `job.meta.free_graph`" not in inventory
+
+
+def test_product_video_design_cannot_be_mistaken_for_registered_tools():
+    design = _read("product-video-agent-design.md")
+
+    assert "专业能力蓝图，不是当前工具清单" in design
+    assert "未注册前不得" in design
+    assert "当前 ReAct 已注册；以 `agent-tools.md` 为准" in design
+
+
+def test_historical_todos_link_to_current_corrections():
+    for name in ("agent-p0-p1-todo.md", "agent-p2-todo.md"):
+        content = _read(name)
+        assert "历史阶段记录" in content
+        assert "agent-review-todo-2026-08-12.md" in content
+        assert "agent-runtime.md" in content

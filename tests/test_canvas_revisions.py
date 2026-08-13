@@ -110,6 +110,89 @@ async def test_normalized_project_head_is_shared_by_every_job(monkeypatch):
     assert first["revision"] == second["revision"] == 7
 
 
+async def test_drifted_compatibility_mirror_cannot_change_authoritative_head(monkeypatch):
+    project_id = uuid.uuid4()
+    job_id = uuid.uuid4()
+    job = SimpleNamespace(
+        id=job_id,
+        project_id=project_id,
+        meta={
+            "work_mode": "agent",
+            "free_graph": {
+                "nodes": [
+                    {
+                        "id": "forged",
+                        "kind": "gen_video",
+                        "status": "success",
+                    }
+                ],
+                "edges": [],
+            },
+            "free_graph_revision": 999,
+        },
+    )
+    service = CanvasService(_Session())
+
+    async def load(_job_id, **_kwargs):
+        return job
+
+    async def head(_job):
+        return _row(7)
+
+    async def revision(_job):
+        return 7
+
+    monkeypatch.setattr(service, "_load_job", load)
+    monkeypatch.setattr(service, "_normalized_head", head)
+    monkeypatch.setattr(service, "_project_revision", revision)
+
+    graph = await service.get_graph(job_id)
+
+    assert graph["revision"] == 7
+    assert {node["id"] for node in graph["nodes"]} == {"node-a", "node-b"}
+    assert "forged" not in {node["id"] for node in graph["nodes"]}
+
+
+async def test_job_meta_updates_cannot_replace_canvas_compatibility_mirror(monkeypatch):
+    job_id = uuid.uuid4()
+    original_graph = {"nodes": [{"id": "authoritative-mirror"}], "edges": []}
+    job = SimpleNamespace(
+        id=job_id,
+        project_id=uuid.uuid4(),
+        meta={
+            "work_mode": "agent",
+            "free_graph": original_graph,
+            "free_graph_revision": 4,
+            "agent_response": "before",
+        },
+        current_version=1,
+        status="READY",
+    )
+    session = _NormalizedSession()
+    service = CanvasService(session)
+
+    async def load(_job_id, **_kwargs):
+        return job
+
+    monkeypatch.setattr(service, "_load_job", load)
+
+    updated, version = await service.merge_job_meta(
+        job_id,
+        lambda current: {
+            **current,
+            "agent_response": "after",
+            "free_graph": {"nodes": [{"id": "forged"}], "edges": []},
+            "free_graph_revision": 999,
+        },
+    )
+
+    assert updated["agent_response"] == "after"
+    assert updated["free_graph"] == original_graph
+    assert updated["free_graph_revision"] == 4
+    assert version == 1
+    assert session.commits == 1
+
+
 async def test_first_save_bootstraps_once_and_second_job_requires_a_base_revision():
     project_id = uuid.uuid4()
     jobs = {

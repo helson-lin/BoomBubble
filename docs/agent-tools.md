@@ -1,5 +1,7 @@
 # Agent 工具清单（Tool Inventory）
 
+> 本清单是 [`agent-runtime.md`](agent-runtime.md) 的工具级补充；当前架构与持久化边界以该文档为唯一事实来源。最后校准：2026-08-13。
+
 > Agent 是**画布编排者**：通过画布 API（后端端点）创建/更新项目画布、添加节点（技能节点/模型节点）、配置连线、触发执行与查询状态。不再直接生成内容——内容生成全部发生在画布节点内。
 
 ## 画布 API（后端开放端点）
@@ -16,10 +18,11 @@
 | 删除节点 | `DELETE /free-graph/nodes/{node_id}` | 连带删除关联边 |
 | 添加连线 | `POST /free-graph/edges` | `{from, to}`（上游 → 下游） |
 | 删除连线 | `DELETE /free-graph/edges/{edge_id}` | 按边 id 删除 |
-| 触发执行 | `POST /free-nodes/run` | 执行单个节点（上游产物自动注入） |
+| 触发执行 | `POST /canvas-tasks` | 按服务端解析的 `selected/downstream/all` scope 创建 durable CanvasTask；上游产物自动注入 |
+| 兼容单节点执行 | `POST /free-nodes/run` | 保留旧响应形状，内部仍只创建同一种 durable CanvasTask，不直接调用 Provider |
 | 查询状态 | `GET /{job_id}`、`GET /artifacts` | 任务状态、节点产物 |
 
-核心实现：`boombuble/orchestrator/canvas.py` 的 `CanvasService`（节点/连线 CRUD，路由端点与 Agent 工具共用）；画布持久化于 `job.meta.free_graph`。
+核心实现：`boombuble/orchestrator/canvas.py` 的 `CanvasService`（节点/连线 CRUD，路由端点与 Agent 工具共用）。生产权威存储是项目级 immutable `CanvasGraph` revision 及其 normalized nodes/edges；`job.meta.free_graph` 仅是 legacy bootstrap 与兼容镜像，漂移不会影响执行。
 
 ## Agent 工具（10 个画布编排工具）
 
@@ -31,7 +34,7 @@
 | `canvas_add_node` | `POST /free-graph/nodes` | `kind`、`prompt`、`content`、`title`、`model`、比例/分辨率/时长、`provider`、`voice`、`reference_uris` | 支持运行时 `CanvasNodeKind` 注册的生成、时间线和图像处理节点；text 正文写入 `content`，不传 id 时自动生成 |
 | `canvas_update_node` | `PUT /free-graph/nodes/{id}` | `node_id` + 同上字段 | 合并更新，不覆盖未涉及字段 |
 | `canvas_connect` | `POST /free-graph/edges` | `from`、`to`（节点 id）、可选 `from_port` / `to_port` | 复用手动画布 typed-port 校验，拒绝不兼容端口、自环、重复或未知节点 |
-| `canvas_run_node` | `POST /free-nodes/run` | `node_id`、可选 `force` | 只使用显式上游连线或节点 `reference_uris`；Agent 不会把项目中其他角色图自动接入。已成功节点默认跳过，明确重跑时才用 `force=true` |
+| `canvas_run_node` | `CanvasTaskService.enqueue_explicit`（与 `POST /canvas-tasks` 共用执行边界） | `node_id`、可选 `force` | 创建 durable CanvasTask，由 outbox/Worker 调用真实 Provider；只使用显式上游连线或节点 `reference_uris`。已成功节点默认跳过，明确重跑时才用 `force=true` |
 | `canvas_query` | `GET /free-graph`、`GET /{job_id}` | 可选 `node_id` | 返回画布/节点状态 |
 | `canvas_delete_node` | `DELETE /free-graph/nodes/{node_id}` | `node_id` | 需要与节点、画布版本绑定的一次性确认 |
 | `canvas_disconnect` | `DELETE /free-graph/edges/{edge_id}` | `edge_id` 或 `from`+`to` | 需要与连线、画布版本绑定的一次性确认 |
@@ -71,5 +74,6 @@ demo 全量 + 真实替换：
 ## 能力边界总结
 
 - **Agent 能做**：编排画布（建节点/连线/执行/查询）；内容生成由画布节点执行（火山生图/生视频、腾讯配音）
-- **不能（当前）**：QA 审查、多变体实验（demo 占位）；FFmpeg 混流成片（待接）
+- **固定 Pipeline 已实现但不属于 ReAct 工具**：脚本、合规、分镜、媒体生成、TTS、确定性 QA/变体，以及 FFmpeg 成片合成；Agent 不得声称已调用这些未注册工具。
+- **当前 ReAct 不能直接做**：以独立工具调用固定 Pipeline 的 QA、实验或发布模块。需要这些能力时应落为真实画布节点/稳定 capability 后再注册，或明确说明仍是专业能力蓝图。
 - **节点约束**：生视频节点需上游生图或参考图；`mode` 支持 `first_frame`/`last_frame`/`reference`（Seedance 2.0 使用 content 级 `role`：`first_frame`/`last_frame`/`reference_image`）

@@ -1,5 +1,7 @@
 # Creative Skill P2 优化待办
 
+> **历史阶段记录。** 下列通过数和勾选是 2026-08-09～10 的阶段快照，不能替代当前 CI。当前架构以 [`agent-runtime.md`](agent-runtime.md) 为准；E2E/真实 PostgreSQL 后续回归、勘误、修复与最新门禁结果见 [`agent-review-todo-2026-08-12.md`](agent-review-todo-2026-08-12.md)。对应轮次的原始 contract/evaluation 保存在 `docs/implementation/creative-skills-p2/`。
+
 状态说明：`[ ]` 未开始，`[-]` 进行中，`[x]` 已完成。P2 延续 Agent P0/P1 的安全边界，但作为独立产品阶段编号。
 
 ## 已冻结产品决策

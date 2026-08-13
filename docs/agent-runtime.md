@@ -1,5 +1,7 @@
 # 通用创作 Agent 与智能画布
 
+> **当前架构唯一事实来源（Living Architecture）：** 本文定义生产环境中 ReAct Agent、手动画布、持久化、权限、费用与兼容边界。其他设计稿、历史 To-do 和阶段验收记录只说明特定日期的方案或结果；与本文冲突时以本文和当前代码/测试为准。最后校准：2026-08-13，`b0fa9da` 之后。
+
 ## 产品定位
 
 BoomBuble 是通用性的视频与图片制作平台，不是商品营销视频平台，也不是节点流程编排工具。
@@ -111,6 +113,16 @@ observation 回到下一步，SSE 持续输出事件
 - 新一轮对话可以修改目标或继续迭代现有产物，不应默认清空画布。
 - `PLANNING` 表示当前 Agent turn 正在分析或执行，不代表存在单独的规划任务。
 - `READY` 表示当前执行已完成；用户仍可以继续对话、修改节点或生成新版本。
+
+### 画布权威数据与兼容镜像
+
+- 生产权威是项目级、不可变且递增的 normalized `CanvasGraph` revision，以及同 revision 下的 `CanvasNode` / `CanvasEdge`。
+- 所有画布读取、编辑、Agent 工具、手动执行、批量 scope 解析、任务 claim 与结果写回都必须经过 `CanvasService`；存在 normalized head 后，只能从该 head 决定节点、连线和 revision。
+- `video_jobs.metadata.free_graph` 与 `free_graph_revision` 只是旧客户端/旧部署的兼容镜像。尚无 normalized head 的遗留项目可用它完成一次 bootstrap；一旦 normalized head 存在，即使镜像损坏、缺失或漂移，也不得影响展示、执行 scope、费用或任务写回。
+- Agent Runtime 内部的 `job_meta.free_graph` 是本轮从 `CanvasService.get_graph()` 得到的有界快照，并在工具成功后用服务端返回值刷新；它不是独立持久化源。
+- `workflow_plan`、固定 Pipeline 的 `JobTask.source=pipeline` 和商品营销状态机属于 legacy 兼容能力域。它们不会注册成当前 ReAct 工具，也不会生成当前画布的概念计划节点。
+
+兼容层退出条件：所有生产环境至少完成 Canvas revision backfill；活跃客户端不再直接读取或写入 metadata 镜像；迁移/回滚窗口结束；运行指标连续一个发布周期没有 legacy bootstrap。满足后先停止写镜像，再在后续迁移移除字段。固定 Pipeline 在仍有存量项目期间保持可运行、可审计但与 ReAct 隔离；新项目不再创建该模式，最终按使用量决定迁移为只读历史或退役。
 
 ## 当前能力范围
 

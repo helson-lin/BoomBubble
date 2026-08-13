@@ -1,8 +1,10 @@
-"""Canvas orchestration service.
+"""Authoritative canvas orchestration service.
 
-Agent 编排画布的统一入口：对 job.meta.free_graph 做节点 / 连线的细粒度
-读写（创建项目画布、添加/更新节点、配置连线、查询状态）。路由端点与
-React Agent 工具都调用本服务，保证行为一致。
+Production reads and writes immutable normalized ``CanvasGraph`` revisions.
+``job.meta.free_graph`` is only a legacy bootstrap input and compatibility
+mirror; once a normalized head exists it must never decide execution scope or
+overwrite the head. Routes, manual execution and ReAct tools all use this
+service so they share the same revision and validation rules.
 """
 
 from __future__ import annotations
