@@ -150,6 +150,36 @@ test("background Agent lifecycle restores after refresh and advances visibly", a
   })
 })
 
+test("Agent status polling retries a transient failure and clears on project switch", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+  await page.getByRole("button", { name: "添加文本节点" }).click()
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
+  await request.post("http://127.0.0.1:18100/__e2e/agent-run", {
+    data: {
+      active: true,
+      status: "waiting_task",
+      failures_remaining: 2,
+    },
+  })
+
+  await page.reload()
+  await expect(page.getByRole("status").filter({ hasText: "后台生成" })).toBeVisible({
+    timeout: 8_000,
+  })
+  await expect.poll(async () => {
+    const response = await request.get("http://127.0.0.1:18100/__e2e/state")
+    return (await response.json()).agentRunRequestCount
+  }).toBeGreaterThanOrEqual(3)
+
+  await page.goto("/projects/new")
+  await expect(page.getByRole("status").filter({ hasText: "后台生成" })).toHaveCount(0)
+  await expect(page.getByPlaceholder(/描述你想完成的任务/)).toBeEnabled()
+})
+
 test("timeline node exposes an inline trim track and persists edits", async ({ page, request }) => {
   const resetResponse = await request.post("http://127.0.0.1:18100/__e2e/reset")
   expect(resetResponse.ok()).toBe(true)

@@ -96,9 +96,10 @@
   - 路由只负责鉴权、请求解析、启动/订阅和响应；Provider 与存储依赖继续限制在 Worker/Executor 边界。
   - 验收：核心策略和状态转换可独立测试；不得引入第二套运行时或改变现有工具行为。
 
-- [ ] **AR-P1-09 拆分 Dashboard Agent 与 Canvas 状态控制**
+- [x] **AR-P1-09 拆分 Dashboard Agent 与 Canvas 状态控制**
   - 从大型 `App.tsx` 提取草稿恢复、AgentRun 轮询/SSE、CanvasTask 队列和画布持久化控制器或 hooks。
   - 验收：项目切换、断线恢复、Agent 写图和本地编辑冲突仍有回归测试；组件只消费明确状态，不重复推导生命周期。
+  - 已完成：新增项目 scoped 的 `useAgentRunController`，统一 AgentRun 轮询、SSE 运行态、费用、失败、断线、释放与后台完成通知；延迟响应由 project fence 丢弃，首次瞬时失败会继续轮询，项目切换同步清空旧生命周期。CanvasTask 队列继续由 `canvasTasks` 状态机管理，草稿/冲突与保存继续由 `CanvasPersistenceController` 管理，三者职责不再在组件中重复推导。Vitest 覆盖 reducer、session 隔离、瞬时失败与 fence，Playwright 覆盖失败重试和项目切换；既有 Agent 写图、本地编辑冲突与任务队列用例继续保留。
 
 - [ ] **AR-P1-10 改为目标相关的按需视觉上下文**
   - 当前风险：第一步最多向模型注入九张项目/历史图片，增加成本并干扰判断。

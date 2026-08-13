@@ -21,6 +21,8 @@ const state = {
   agentSessionCounter: 0,
   agentLlmSelection: null,
   agentRun: { active: false, status: null, conversation_id: null },
+  agentRunFailuresRemaining: 0,
+  agentRunRequestCount: 0,
   skills: [],
   skillCounter: 0,
   assets: [],
@@ -44,6 +46,8 @@ function resetState() {
   state.agentSessionCounter = 0
   state.agentLlmSelection = null
   state.agentRun = { active: false, status: null, conversation_id: null }
+  state.agentRunFailuresRemaining = 0
+  state.agentRunRequestCount = 0
   state.skills = []
   state.skillCounter = 0
   state.assets = []
@@ -423,9 +427,15 @@ const server = http.createServer(async (request, response) => {
       return json(response, 200, { ok: true })
     }
     if (request.method === "POST" && path === "/__e2e/agent-run") {
+      const body = await readJson(request)
+      state.agentRunFailuresRemaining = Math.max(
+        0,
+        Number(body.failures_remaining || 0),
+      )
+      const { failures_remaining: _failuresRemaining, ...run } = body
       state.agentRun = {
         ...state.agentRun,
-        ...(await readJson(request)),
+        ...run,
       }
       return json(response, 200, state.agentRun)
     }
@@ -705,6 +715,11 @@ const server = http.createServer(async (request, response) => {
       return json(response, 200, { job_id: jobId, artifacts: [] })
     }
     if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}/agent-run`) {
+      state.agentRunRequestCount += 1
+      if (state.agentRunFailuresRemaining > 0) {
+        state.agentRunFailuresRemaining -= 1
+        return json(response, 503, { detail: "transient agent-run status failure" })
+      }
       return json(response, 200, state.agentRun)
     }
     if (request.method === "GET" && path === `/api/v1/video-jobs/${jobId}/agent-sessions`) {

@@ -140,7 +140,6 @@ import {
   estimateFreeNodes,
   extractVideoKeyframes,
   saveFreeGraph,
-  getAgentRunStatus,
   releaseAgentRun,
   streamAgentMessage,
   uploadAgentAttachments,
@@ -149,7 +148,6 @@ import {
   type AgentLlmSelection,
   type AgentApprovalRequest,
   type AgentExecutionMode,
-  type AgentRunStatus,
   type AgentRunHistory,
   type AgentStreamEvent,
   type AgentSessionMessage,
@@ -169,12 +167,9 @@ import {
   type CreativeSkillBindingSummary,
   type CreativeSkillSummary,
 } from "@/lib/api";
-import { nextAgentRunPollDelay } from "@/lib/agentPolling";
 import { findRecoverableAgentPrompt } from "@/lib/agentHistory";
-import {
-  executionContinuationForEvent,
-  type AgentExecutionContinuation,
-} from "@/lib/agentPresentation";
+import { executionContinuationForEvent } from "@/lib/agentPresentation";
+import { useAgentRunController } from "@/hooks/useAgentRunController";
 import {
   resolveAgentCanvasView,
   shouldShowCanvasEmptyState,
@@ -517,7 +512,6 @@ function DashboardShell() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const [agentQuestions, setAgentQuestions] = useState<string[]>([]);
   const [agentQuestionOptions, setAgentQuestionOptions] = useState<string[]>(
     [],
@@ -527,37 +521,44 @@ function DashboardShell() {
   const [agentExecutionMode, setAgentExecutionMode] =
     useState<AgentExecutionMode>("analyze");
   const [agentReply, setAgentReply] = useState<string | null>(null);
-  const [agentUsage, setAgentUsage] = useState<{
-    input_tokens: number;
-    output_tokens: number;
-    media_task_count?: number;
-    media_output_count?: number;
-    media_estimated_cost_cny?: number | null;
-    media_settled_cost_cny?: number | null;
-    media_cost_unknown?: boolean;
-    llm_estimated_cost_cny?: number | null;
-    llm_cost_unknown?: boolean;
-  } | null>(null);
-  const [agentFailureStage, setAgentFailureStage] = useState<string | null>(
-    null,
-  );
-  const [agentSlotActive, setAgentSlotActive] = useState(false);
-  const [agentRunLifecycleStatus, setAgentRunLifecycleStatus] = useState<
-    string | null
-  >(null);
-  const [agentTransportDisconnected, setAgentTransportDisconnected] =
-    useState(false);
-  const [agentExecutionContinuation, setAgentExecutionContinuation] =
-    useState<AgentExecutionContinuation | null>(null);
   const [agentPanelOpen, setAgentPanelOpen] = useState(false);
-  const previousAgentSlotActiveRef = useRef(false);
-  const [agentReleaseBusy, setAgentReleaseBusy] = useState(false);
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
   const [activeAgentSessionId, setActiveAgentSessionId] = useState<string | null>(
     null,
   );
   const activeAgentSessionIdRef = useRef<string | null>(null);
   activeAgentSessionIdRef.current = activeAgentSessionId;
+  const agentRunController = useAgentRunController({
+    projectId: jobId,
+    selectedSessionId: activeAgentSessionId,
+    pollingEnabled: nav === "canvas",
+  });
+  const {
+    displayStatus: agentStatus,
+    usage: agentUsage,
+    failureStage: agentFailureStage,
+    slotActive: agentSlotActive,
+    runStatus: agentRunLifecycleStatus,
+    transportDisconnected: agentTransportDisconnected,
+    executionContinuation: agentExecutionContinuation,
+    releaseBusy: agentReleaseBusy,
+    settledRevision: agentRunSettledRevision,
+  } = agentRunController.state;
+  const {
+    refresh: refreshAgentRunStatus,
+    selectProject: selectAgentProject,
+    beginStream: beginAgentStream,
+    applyStreamEvent: applyAgentStreamEvent,
+    markTransportFailure: markAgentTransportFailure,
+    finishStream: finishAgentStream,
+    restoreHistoryRun: restoreAgentHistoryRun,
+    clearView: clearAgentRunView,
+    setDisplayStatus: setAgentStatus,
+    setExecutionContinuation: setAgentExecutionContinuation,
+    beginRelease: beginAgentRelease,
+    completeRelease: completeAgentRelease,
+    finishRelease: finishAgentRelease,
+  } = agentRunController;
   const [agentSessionMessages, setAgentSessionMessages] = useState<
     AgentSessionMessage[]
   >([]);
@@ -2213,6 +2214,7 @@ function DashboardShell() {
         to: targetJobId,
       };
       activeProjectIdRef.current = targetJobId;
+      selectAgentProject(targetJobId);
       setJobId(targetJobId);
       navigate(`/projects/${targetJobId}`, { replace: true });
       return targetJobId;
@@ -2787,62 +2789,6 @@ function DashboardShell() {
     );
   }, [canvasTaskState.tasks]);
 
-  const refreshAgentRunStatus = useCallback(
-    async (targetJobId?: string | null) => {
-      const id = targetJobId || jobId;
-      if (!id) {
-        setAgentSlotActive(false);
-        setAgentRunLifecycleStatus(null);
-        setAgentTransportDisconnected(false);
-        return null as AgentRunStatus | null;
-      }
-      try {
-        const status = await getAgentRunStatus(id);
-        if (id !== activeProjectIdRef.current) return status;
-        setAgentSlotActive(Boolean(status.active));
-        setAgentTransportDisconnected(false);
-        const selectedSessionId = activeAgentSessionIdRef.current;
-        const matchesSelectedSession =
-          !selectedSessionId || status.conversation_id === selectedSessionId;
-        if (matchesSelectedSession) {
-          setAgentRunLifecycleStatus(status.status || null);
-        }
-        if (
-          matchesSelectedSession &&
-          (status.input_tokens != null ||
-            status.output_tokens != null ||
-            status.media_estimated_cost_cny != null ||
-            status.media_settled_cost_cny != null ||
-            status.media_cost_unknown)
-        ) {
-          setAgentUsage({
-            input_tokens: Number(status.input_tokens || 0),
-            output_tokens: Number(status.output_tokens || 0),
-            media_task_count: Number(status.media_task_count || 0),
-            media_output_count: Number(status.media_output_count || 0),
-            media_estimated_cost_cny: status.media_estimated_cost_cny,
-            media_settled_cost_cny: status.media_settled_cost_cny,
-            media_cost_unknown: Boolean(status.media_cost_unknown),
-            llm_estimated_cost_cny: status.llm_estimated_cost_cny,
-            llm_cost_unknown: Boolean(status.llm_cost_unknown),
-          });
-        }
-        if (matchesSelectedSession && status.status === "waiting_task") {
-          setAgentStatus("媒体任务正在后台生成，完成后 Agent 会自动继续");
-        } else if (matchesSelectedSession && status.status === "resume_pending") {
-          setAgentStatus("媒体任务已完成，Agent 正在恢复本轮目标");
-        }
-        if (matchesSelectedSession && status.failure_stage) {
-          setAgentFailureStage(status.failure_stage);
-        }
-        return status;
-      } catch {
-        return null;
-      }
-    },
-    [jobId],
-  );
-
   const refreshJob = useCallback(
     async (id?: string) => {
       const target = (id ?? jobId).trim();
@@ -2967,7 +2913,7 @@ function DashboardShell() {
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [applyServerFreeGraph, jobId, refreshAgentRunStatus],
+    [applyServerFreeGraph, jobId, refreshAgentRunStatus, setAgentStatus],
   );
 
   const loadAgentSessions = useCallback(
@@ -3027,25 +2973,7 @@ function DashboardShell() {
         setAgentPendingApproval(restoredApproval);
         setAgentReply(null);
         const latestRun = detail.runs?.at(-1);
-        if (latestRun) {
-          setAgentRunLifecycleStatus(latestRun.status || null);
-          setAgentUsage({
-            input_tokens: Number(latestRun.input_tokens || 0),
-            output_tokens: Number(latestRun.output_tokens || 0),
-            media_task_count: Number(latestRun.media_task_count || 0),
-            media_output_count: Number(latestRun.media_output_count || 0),
-            media_estimated_cost_cny: latestRun.media_estimated_cost_cny,
-            media_settled_cost_cny: latestRun.media_settled_cost_cny,
-            media_cost_unknown: latestRun.media_cost_unknown,
-            llm_estimated_cost_cny: latestRun.llm_estimated_cost_cny,
-            llm_cost_unknown: latestRun.llm_cost_unknown,
-          });
-          setAgentFailureStage(latestRun.failure_stage || null);
-        } else {
-          setAgentRunLifecycleStatus(null);
-          setAgentUsage(null);
-          setAgentFailureStage(null);
-        }
+        restoreAgentHistoryRun(latestRun || null);
         setAgentStatus(
           restoredApproval
             ? "Agent 等待审批"
@@ -3062,42 +2990,14 @@ function DashboardShell() {
         }
       }
     },
-    [],
+    [restoreAgentHistoryRun, setAgentStatus],
   );
 
   useEffect(() => {
-    const wasActive = previousAgentSlotActiveRef.current;
-    previousAgentSlotActiveRef.current = agentSlotActive;
-    if (
-      wasActive &&
-      !agentSlotActive &&
-      jobId &&
-      activeAgentSessionIdRef.current
-    ) {
+    if (agentRunSettledRevision > 0 && jobId && activeAgentSessionIdRef.current) {
       void loadAgentSessions(jobId, activeAgentSessionIdRef.current);
     }
-  }, [agentSlotActive, jobId, loadAgentSessions]);
-
-  useEffect(() => {
-    if (!jobId || nav !== "canvas" || !agentSlotActive) return;
-    let cancelled = false;
-    let timer: number | undefined;
-    const poll = async () => {
-      const status = await refreshAgentRunStatus(jobId);
-      if (cancelled) return;
-      const delay = nextAgentRunPollDelay(
-        status,
-        document.visibilityState !== "hidden",
-      );
-      if (delay === null) return;
-      timer = window.setTimeout(poll, delay);
-    };
-    timer = window.setTimeout(poll, 1200);
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [agentSlotActive, jobId, nav, refreshAgentRunStatus]);
+  }, [agentRunSettledRevision, jobId, loadAgentSessions]);
 
   async function selectAgentSession(sessionId: string) {
     if (busy || !jobId || sessionId === activeAgentSessionIdRef.current) return;
@@ -3155,7 +3055,7 @@ function DashboardShell() {
       setAgentQuestionOptions([]);
       setAgentPendingApproval(null);
       setAgentReply(null);
-      setAgentStatus(null);
+      clearAgentRunView();
       return detail.session.id;
     } catch (err) {
       message.error(
@@ -3232,7 +3132,7 @@ function DashboardShell() {
       setAgentQuestionOptions([]);
       setAgentPendingApproval(null);
       setAgentReply(null);
-      setAgentStatus(null);
+      clearAgentRunView();
       setSkillBinding(null);
       return;
     }
@@ -3261,7 +3161,7 @@ function DashboardShell() {
       setAgentQuestionOptions([]);
       setAgentPendingApproval(null);
       setAgentReply(null);
-      setAgentStatus(null);
+      clearAgentRunView();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -3397,6 +3297,7 @@ function DashboardShell() {
   useEffect(() => {
     activeProjectIdRef.current = routeJobId;
     if (isNewProject) {
+      selectAgentProject("");
       projectAgentLlmSelectionRef.current = null;
       setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
       setJob(null);
@@ -3414,6 +3315,7 @@ function DashboardShell() {
       return;
     }
     if (!routeJobId) return;
+    selectAgentProject(routeJobId);
     if (routeJobId === jobId && job) return;
     canvasTasksRef.current = [];
     setCanvasTaskState({
@@ -3425,7 +3327,7 @@ function DashboardShell() {
     setJobId(routeJobId);
     void refreshJob(routeJobId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-load when route id changes
-  }, [routeJobId, isNewProject]);
+  }, [routeJobId, isNewProject, selectAgentProject]);
 
   useEffect(() => {
     agentSessionLoadSequence.current += 1;
@@ -3558,6 +3460,7 @@ function DashboardShell() {
     try {
       await deleteVideoJob(targetJobId);
       if (targetJobId === jobId || targetJobId === routeJobId) {
+        selectAgentProject("");
         setJob(null);
         setJobId("");
         setArtifacts([]);
@@ -3737,24 +3640,18 @@ function DashboardShell() {
 
   async function releaseStuckAgent() {
     if (!jobId || agentReleaseBusy) return;
-    setAgentReleaseBusy(true);
+    beginAgentRelease();
     try {
       const result = await releaseAgentRun(jobId);
       message.success(result.message);
-      setAgentSlotActive(false);
-      setAgentRunLifecycleStatus(null);
+      completeAgentRelease(result.released);
       setError(null);
-      setAgentStatus(
-        result.released > 0
-          ? "已释放卡住的 Agent 占用，可以重新发送"
-          : "当前没有占用中的 Agent 轮次",
-      );
       await refreshAgentRunStatus(jobId);
       await refreshJob(jobId);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setAgentReleaseBusy(false);
+      finishAgentRelease();
     }
   }
 
@@ -3778,18 +3675,12 @@ function DashboardShell() {
       ? agentQuestionOptions
       : [];
     setBusy(true);
-    setAgentRunLifecycleStatus("running");
-    setAgentTransportDisconnected(false);
-    setAgentExecutionContinuation(null);
     setAgentSessionsLoading(true);
     setAutoRefresh(false);
-    setAgentStatus("Agent 正在观察项目上下文…");
     setAgentQuestions([]);
     setAgentQuestionOptions([]);
     setAgentPendingApproval(null);
     setAgentReply(null);
-    setAgentUsage(null);
-    setAgentFailureStage(null);
     setAgentStreamEvents([]);
     setError(null);
     setSelectedNode(null);
@@ -3875,6 +3766,7 @@ function DashboardShell() {
         });
         userEditedCanvasRef.current = false;
         activeProjectIdRef.current = targetJobId;
+        selectAgentProject(targetJobId);
         try {
           localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
         } catch {
@@ -3905,6 +3797,8 @@ function DashboardShell() {
         }
       }
 
+      selectAgentProject(targetJobId);
+      beginAgentStream();
       let streamedSessionId = activeAgentSessionIdRef.current;
       await streamAgentMessage(
         targetJobId,
@@ -3917,13 +3811,10 @@ function DashboardShell() {
             event,
           };
           setAgentStreamEvents((current) => [...current, envelope]);
+          applyAgentStreamEvent(event);
           if (event.type === "session") {
-            setAgentTransportDisconnected(false);
             streamedSessionId = event.session_id || streamedSessionId;
             if (streamedSessionId) setActiveAgentSessionId(streamedSessionId);
-            setAgentStatus("Agent 已连接，正在读取项目上下文…");
-          } else if (event.type === "heartbeat") {
-            setAgentStatus(event.summary || "模型仍在生成回复…");
           } else if (event.type === "tool.result") {
             const continuation = executionContinuationForEvent(
               event,
@@ -3939,77 +3830,14 @@ function DashboardShell() {
               materializeReactMediaNode(targetJobId, event);
               void refreshAssets();
             }
-          } else if (event.type === "trace") {
-            setAgentStatus(event.summary || "Agent 正在处理…");
           } else if (event.type === "question") {
             setAgentQuestions(event.message ? [event.message] : []);
             setAgentQuestionOptions(event.options || []);
             setAgentPendingApproval(event.approval || null);
-            setAgentStatus(
-              event.question_kind === "approval" || event.approval
-                ? "Agent 等待审批"
-                : "Agent 等待你补充信息",
-            );
           } else if (event.type === "message.done") {
             setAgentReply(event.message || "");
-            setAgentStatus("Agent 已完成本轮处理");
-          } else if (event.type === "done") {
-            setAgentRunLifecycleStatus(
-              event.run_status || event.status || null,
-            );
-            if (event.usage) {
-              setAgentUsage({
-                input_tokens: Number(event.usage.input_tokens || 0),
-                output_tokens: Number(event.usage.output_tokens || 0),
-                media_task_count: Number(
-                  event.media_budget?.task_count || 0,
-                ),
-                media_output_count: Number(
-                  event.media_budget?.outputs_started ||
-                    event.media_budget?.runs_started ||
-                    0,
-                ),
-                media_estimated_cost_cny:
-                  event.media_budget?.known_cost_cny ?? null,
-                media_cost_unknown: Boolean(
-                  event.media_budget?.has_unknown_cost,
-                ),
-                llm_cost_unknown:
-                  Number(event.usage.input_tokens || 0) +
-                    Number(event.usage.output_tokens || 0) >
-                  0,
-              });
-            }
-            if (event.failure_stage) {
-              setAgentFailureStage(event.failure_stage);
-            }
-            setAgentStatus(
-              event.run_status === "waiting_task" ||
-                (event.status === "waiting" && event.wait_reason === "task")
-                ? "媒体任务正在后台生成，完成后 Agent 会自动继续"
-                : event.status === "waiting"
-                  ? "Agent 等待你确认"
-                : event.status === "limit"
-                  ? "Agent 已暂停，可继续执行"
-                  : event.status === "failed"
-                    ? "Agent 本轮失败"
-                    : "Agent 已完成本轮处理",
-            );
           } else if (event.type === "error") {
             setError(event.message || "Agent 执行失败");
-            if (event.failure_stage) {
-              setAgentFailureStage(event.failure_stage);
-            }
-            if (event.usage) {
-              setAgentUsage({
-                input_tokens: Number(event.usage.input_tokens || 0),
-                output_tokens: Number(event.usage.output_tokens || 0),
-              });
-            }
-            if (event.code === "agent_run_conflict") {
-              setAgentSlotActive(true);
-              setAgentRunLifecycleStatus("running");
-            }
           }
         },
         agentLlmSelection || undefined,
@@ -4035,20 +3863,12 @@ function DashboardShell() {
       const conflict = /已有 Agent|未结束的 Agent|agent_run_conflict/i.test(
         errText,
       );
-      setAgentTransportDisconnected(!stopped && !conflict);
-      setAgentStatus(
-        stopped
-          ? "已停止本轮 Agent；已入队的媒体任务需在任务面板单独取消"
-          : null,
-      );
+      markAgentTransportFailure(stopped, conflict);
       setAgentQuestions(submittedApproval ? submittedApprovalQuestions : []);
       setAgentQuestionOptions(submittedApproval ? submittedApprovalOptions : []);
       setAgentPendingApproval(submittedApproval);
       setAgentReply(null);
       setError(stopped ? null : errText);
-      if (!stopped && conflict) {
-        setAgentSlotActive(true);
-      }
       if (jobId) void refreshAgentRunStatus(jobId);
     } finally {
       if (agentStreamAbortController.current === streamController) {
@@ -4057,6 +3877,7 @@ function DashboardShell() {
       setBusy(false);
       setAutoRefresh(true);
       setAgentSessionsLoading(false);
+      finishAgentStream();
     }
   }
 
@@ -4076,20 +3897,14 @@ function DashboardShell() {
 
   function openProject(id: string) {
     activeProjectIdRef.current = id;
+    selectAgentProject(id);
     projectAgentLlmSelectionRef.current = null;
     setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
     setError(null);
-    setAgentStatus(null);
     setAgentQuestions([]);
     setAgentQuestionOptions([]);
     setAgentPendingApproval(null);
     setAgentReply(null);
-    setAgentUsage(null);
-    setAgentFailureStage(null);
-    setAgentSlotActive(false);
-    setAgentRunLifecycleStatus(null);
-    setAgentTransportDisconnected(false);
-    setAgentExecutionContinuation(null);
     setAgentSessions([]);
     setActiveAgentSessionId(null);
     setAgentSessionMessages([]);
@@ -4104,10 +3919,9 @@ function DashboardShell() {
 
   function newProject() {
     activeProjectIdRef.current = "";
+    selectAgentProject("");
     projectAgentLlmSelectionRef.current = null;
     setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
-    setAgentTransportDisconnected(false);
-    setAgentExecutionContinuation(null);
     // Fresh draft key → the canvas switches to an empty project.
     setDraftKey(`draft-${Date.now()}`);
     setJob(null);
@@ -4115,7 +3929,6 @@ function DashboardShell() {
     setArtifacts([]);
     setSelectedNode(null);
     setError(null);
-    setAgentStatus(null);
     setAgentQuestions([]);
     setAgentQuestionOptions([]);
     setAgentPendingApproval(null);
