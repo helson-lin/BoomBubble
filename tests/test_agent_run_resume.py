@@ -54,6 +54,8 @@ def test_resume_uses_agent_run_snapshot_without_following_current_binding():
     assert "run.skill_snapshot" in source
     assert "ConversationSkillBinding" not in source
     assert "CreativeSkillVersion" not in source
+    assert "turn_assets=" in source
+    assert 'get("turn_assets")' in source
 
 
 def test_resume_requires_matching_llm_provider_snapshot():

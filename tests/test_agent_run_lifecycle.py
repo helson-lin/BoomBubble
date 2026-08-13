@@ -50,6 +50,14 @@ def test_checkpoint_is_bounded_and_excludes_graph_or_media_payloads():
             "mutated_node_ids": [f"node-{index}" for index in range(80)],
             "run_node_ids": ["target"],
             "task_ids": ["task"],
+            "turn_assets": [
+                {"uri": "data:image/png;base64,private", "name": "private"},
+                {
+                    "uri": "https://cdn.example/reference.png?token=secret#preview",
+                    "name": "reference.png",
+                    "mime_type": "image/png",
+                },
+            ],
             "free_graph": {"nodes": ["must-not-persist"]},
             "data_url": "data:image/png;base64,private",
         },
@@ -65,6 +73,14 @@ def test_checkpoint_is_bounded_and_excludes_graph_or_media_payloads():
     assert len(checkpoint["turn_scope"]["mutated_node_ids"]) == 50
     assert "free_graph" not in checkpoint["turn_scope"]
     assert "data_url" not in checkpoint["turn_scope"]
+    assert checkpoint["turn_scope"]["turn_assets"] == [
+        {
+            "uri": "https://cdn.example/reference.png",
+            "name": "reference.png",
+            "mime_type": "image/png",
+            "kind": "",
+        }
+    ]
     assert checkpoint["pending_approval"]["token"] == "[redacted]"
 
 

@@ -1650,8 +1650,10 @@ async def test_generated_images_return_to_the_model_as_visual_inputs(monkeypatch
 
 async def test_visual_payload_budget_does_not_cache_rejected_data_urls(monkeypatch):
     images = [f"file:///private-{index}.png" for index in range(3)]
+    resolved: list[str] = []
 
     async def resolve_visual(uri, **_kwargs):
+        resolved.append(uri)
         return f"data:image/png;base64,{uri[-5:]}" + ("x" * 20)
 
     monkeypatch.setattr(react_agent, "provider_image_input", resolve_visual)
@@ -1670,7 +1672,57 @@ async def test_visual_payload_budget_does_not_cache_rejected_data_urls(monkeypat
 
     assert len(visual_inputs) == 1
     assert len(runtime._visual_input_cache) == 1
-    assert len(runtime.visual_input_warnings) == 2
+    assert len(runtime.visual_input_warnings) == 1
+    assert resolved == images[:2]
+
+
+async def test_visual_bytes_stay_out_of_model_text_and_audit_trace(monkeypatch):
+    captured: dict[str, object] = {}
+
+    async def resolve_visual(_uri, **_kwargs):
+        return "data:image/png;base64,cHJpdmF0ZS1ieXRlcw=="
+
+    async def fake_chat_structured(**kwargs):
+        captured.update(kwargs)
+        return ReactDecision(action="respond", message="已完成图片分析。"), {}
+
+    monkeypatch.setattr(react_agent, "provider_image_input", resolve_visual)
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat_structured)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="visual-descriptor-audit",
+        product_brief={},
+        conversation=[{"role": "user", "content": "请分析这张参考图"}],
+        job_meta={"free_graph": {"nodes": [], "edges": []}},
+        session=object(),
+        turn_assets=[
+            {
+                "uri": "file:///reference.png",
+                "name": "reference.png",
+                "mime_type": "image/png",
+                "kind": "image",
+            }
+        ],
+        execution_mode="analyze",
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert captured["image_urls"] == ["data:image/png;base64,cHJpdmF0ZS1ieXRlcw=="]
+    assert "data:image" not in str(captured["user"])
+    assert "user_explicit_attachment" in str(captured["user"])
+    visual_trace = next(
+        event
+        for event in events
+        if event.get("type") == "trace"
+        and event.get("stage") == "visual_input"
+        and event.get("status") == "success"
+    )
+    assert "data:image" not in str(visual_trace)
+    assert visual_trace["output"]["visual_inputs"][0]["selection_reason"] == (
+        "user_explicit_attachment"
+    )
 
 
 @pytest.mark.parametrize(

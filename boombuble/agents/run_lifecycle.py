@@ -20,6 +20,7 @@ from boombuble.agents.media_usage import (
     AgentMediaUsageSnapshot,
     aggregate_agent_media_usage,
 )
+from boombuble.agents.react_context import checkpoint_asset_refs
 from boombuble.agents.usage_persistence import AgentUsageAccumulator
 from boombuble.db.models import (
     AgentApproval,
@@ -159,6 +160,7 @@ def build_agent_checkpoint(
             "mutated_node_ids": ids("mutated_node_ids"),
             "run_node_ids": ids("run_node_ids"),
             "task_ids": ids("task_ids"),
+            "turn_assets": checkpoint_asset_refs(scope.get("turn_assets") or []),
         },
     }
     if pending_approval:

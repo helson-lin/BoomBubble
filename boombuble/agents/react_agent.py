@@ -39,6 +39,7 @@ from boombuble.agents.media_usage import (
     AgentMediaUsageSnapshot,
     build_media_reservation,
 )
+from boombuble.agents.react_context import VisualContextSelector, checkpoint_asset_refs
 from boombuble.agents.skill_runtime import (
     apply_skill_defaults,
     build_active_skill_context,
@@ -896,6 +897,7 @@ class ReactAgentRuntime:
                 "mutated_node_ids": sorted(self.turn_mutated_node_ids),
                 "run_node_ids": sorted(self.turn_run_node_ids),
                 "task_ids": sorted(self.turn_task_ids),
+                "turn_assets": checkpoint_asset_refs(self.turn_assets),
             },
             "skill_policy": capability_audit(
                 execution_mode=self.execution_mode,
@@ -1021,6 +1023,18 @@ class ReactAgentRuntime:
             include_visuals = step == 1 or bool(self.inspection_node_id)
             warning_count = len(self.visual_input_warnings)
             decision_visual_inputs = await self._visual_inputs() if include_visuals else []
+            decision_visual_descriptors = [
+                {key: value for key, value in item.items() if key != "url"}
+                for item in decision_visual_inputs
+            ]
+            if decision_visual_descriptors:
+                yield {
+                    "type": "trace",
+                    "stage": "visual_input",
+                    "status": "success",
+                    "summary": f"已按当前目标选择 {len(decision_visual_descriptors)} 个视觉输入。",
+                    "output": {"visual_inputs": decision_visual_descriptors},
+                }
             if len(self.visual_input_warnings) > warning_count:
                 yield {
                     "type": "trace",
@@ -1039,7 +1053,10 @@ class ReactAgentRuntime:
                     allowed_tools=self.allowed_tools,
                     allowed_node_kinds=self.allowed_node_kinds,
                 ),
-                "visual_inputs": decision_visual_inputs,
+                # Provider-readable URLs (including private data URLs) travel
+                # only through ``image_urls`` below. The text payload and the
+                # persisted trace receive auditable, byte-free descriptors.
+                "visual_inputs": decision_visual_descriptors,
                 "media_budget": {
                     "max_runs_this_turn": self.max_media_runs,
                     "runs_started": self.media_runs_started,
@@ -1476,7 +1493,7 @@ class ReactAgentRuntime:
 
         return [str(item["url"]) for item in await self._visual_inputs()]
 
-    async def _visual_inputs(self) -> list[dict[str, str]]:
+    async def _visual_inputs(self, *, inspection_only: bool = False) -> list[dict[str, str]]:
         """Map each visual input back to its project asset or canvas node.
 
         Generated images are deliberately fed back into the next decision so
@@ -1485,61 +1502,31 @@ class ReactAgentRuntime:
         an explicit image thumbnail/poster.
         """
 
-        candidates: list[dict[str, str]] = []
         assets = self.product_brief.get("assets")
         images = assets.get("images") if isinstance(assets, dict) else None
-        if isinstance(images, list):
-            for index, raw_uri in enumerate(images):
-                uri = str(raw_uri or "").strip()
-                if uri:
-                    candidates.append(
-                        {
-                            "source": "project_reference",
-                            "source_id": str(index),
-                            "uri": uri,
-                        }
-                    )
-
         graph = self.job_meta.get("free_graph") or {}
-        for node in graph.get("nodes") or []:
-            if not isinstance(node, dict) or str(node.get("status") or "") != "success":
-                continue
-            node_id = str(node.get("id") or "")
-            kind = str(node.get("kind") or "")
-            preview_kind = str(node.get("previewKind") or "")
-            uri = ""
-            if preview_kind == "image" or kind in {
-                "gen_image",
-                "image_asset",
-                "remove_background",
-                "outpaint",
-                "upscale",
-                "inpaint",
-            }:
-                uri = str(
-                    node.get("outputUri") or node.get("remoteUrl") or node.get("previewUrl") or ""
-                ).strip()
-            elif kind in {"gen_video", "video_asset"}:
-                uri = str(
-                    node.get("thumbnailUri") or node.get("posterUri") or node.get("coverUri") or ""
-                ).strip()
-            if uri:
-                candidates.append(
-                    {
-                        "source": "generated_node",
-                        "source_id": node_id,
-                        "kind": kind,
-                        "title": str(node.get("title") or ""),
-                        "uri": uri,
-                    }
-                )
+        goal = next(
+            (
+                str(item.get("content") or "")
+                for item in reversed(self.conversation)
+                if isinstance(item, dict) and item.get("role") == "user"
+            ),
+            "",
+        )
+        candidates = VisualContextSelector(
+            graph=graph if isinstance(graph, dict) else {},
+            project_images=images if isinstance(images, list) else [],
+            turn_assets=self.turn_assets,
+            goal=goal,
+            target_node_ids=self.turn_run_node_ids,
+            inspection_node_id=self.inspection_node_id,
+        ).select(inspection_only=inspection_only)
 
-        if self.inspection_node_id:
-            candidates.sort(key=lambda item: item.get("source_id") != self.inspection_node_id)
         unique: list[dict[str, str]] = []
         seen: set[str] = set()
         private_payload_chars = 0
-        for item in candidates:
+        for candidate in candidates:
+            item = dict(candidate)
             uri = item.pop("uri")
             try:
                 url = self._visual_input_cache.get(uri)
@@ -2423,10 +2410,7 @@ class ReactAgentRuntime:
                 }, []
             self.inspection_node_id = node_id
             kind = str(node.get("kind") or "")
-            visual = next(
-                (item for item in await self._visual_inputs() if item.get("source_id") == node_id),
-                None,
-            )
+            visual = next(iter(await self._visual_inputs(inspection_only=True)), None)
             return {
                 "message": (
                     "媒体已加入下一轮视觉检查"

@@ -267,6 +267,11 @@ async def resume_agent_run_from_checkpoint(
                 llm_config_version=prior_run_config_version,
                 llm_provider_snapshot=claimed_llm_provider_snapshot,
                 llm_provider_configs=llm_provider_configs,
+                turn_assets=[
+                    dict(item)
+                    for item in (checkpoint.get("turn_scope") or {}).get("turn_assets") or []
+                    if isinstance(item, dict)
+                ],
             )
             usage_accumulator.seed_runtime(runtime)
 
