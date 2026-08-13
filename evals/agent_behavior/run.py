@@ -12,6 +12,7 @@ from typing import Any
 
 from boombuble.llm.factory import get_llm_client
 from evals.agent_behavior.harness import (
+    IMPLEMENTATION_FILES,
     behavior_baseline_regressions,
     run_behavior_suite,
 )
@@ -30,7 +31,7 @@ def _git_metadata() -> tuple[str, str]:
             text=True,
         ).stdout.strip()
         state = subprocess.run(
-            ["git", "status", "--porcelain=v1"],
+            ["git", "diff", "--no-ext-diff", "--binary", "HEAD", "--", *IMPLEMENTATION_FILES],
             cwd=ROOT,
             check=True,
             capture_output=True,

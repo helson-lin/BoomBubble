@@ -251,4 +251,18 @@
 - `cd apps/dashboard && npm run lint`：通过；保留 7 个既有 Fast Refresh warning。
 - `cd apps/dashboard && npm run test:e2e`：`15 passed`，覆盖未运行草稿恢复、移动端 Agent 层级、分析→执行续跑和后台生命周期恢复。
 
-当 P0 全部完成、P1 必需门禁全绿、真实无费用链路和 Agent 恢复链路通过后，才可将当前 Agent 从“Beta/内测”提升为“生产候选”。
+### P1 完整收口复验（2026-08-13）
+
+- 行为评测实现 commit：`927b171`（`test: add agent behavior regression gate`）；版本化 baseline 绑定该实现、corpus、系统提示、价格和 Provider fingerprint。
+- `.venv/bin/ruff check .`：通过。
+- `APP_ENV=test .venv/bin/pytest -q`：`651 passed, 7 skipped`。
+- `cd apps/dashboard && npm test -- --run`：`161 passed`。
+- `cd apps/dashboard && npm run build`：通过；保留既有主 chunk 体积 warning。
+- `cd apps/dashboard && npm run lint`：通过；保留 7 个既有 Fast Refresh warning。
+- `cd apps/dashboard && npm run test:e2e`：`16 passed`；新增覆盖 Agent 状态轮询瞬时失败与项目切换 fence。
+- opt-in 真实链路：`RUN_REAL_INTEGRATION=1 ... pytest -q tests/test_real_worker_smoke.py`：`2 passed`，覆盖无费用 text Worker round-trip 和 Agent `waiting_task → resume_pending → completed`。
+- `APP_ENV=test .venv/bin/python scripts/check_migration_chain.py`：18 个 revision，head=`018`。
+- `python -m evals.agent_behavior.run --mode replay --baseline ... --fail-on-regression`：12/12 通过；工具选择正确率、无授权副作用率、任务完成率均为 `1.0`，未授权工具尝试 `0`，平均决策步数 `2.416667`，LLM 固定费率成本 `¥0.006048`，媒体结算成本 `¥1.86`，单次最大上下文 `18438` 字符。
+- 本节是本地最终复验记录，不替代 PR 上的必需 CI jobs；真实付费模型/Provider 的语义与质量仍须在具体模型或提示词变更时运行 cost-gated live 前后对比。
+
+截至本次复验，本文列出的 P0 与 P1 条目、必需发布门禁、真实无费用链路和可控 Provider 下的 Agent 恢复链路均已完成；当前 Agent 达到“生产候选”标准。真实付费 Provider live 评测属于具体发布配置验收，不进入常规 CI。

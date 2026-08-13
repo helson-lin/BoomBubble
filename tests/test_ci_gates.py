@@ -33,6 +33,7 @@ def test_release_workflow_exposes_every_required_gate():
         "tests/test_real_worker_smoke.py",
         "tests/test_agent_behavior_eval.py",
         "python -m evals.agent_behavior.run",
+        "evals/agent_behavior/baseline-v1.json",
         "--fail-on-regression",
         "npm run test:e2e",
     ):
