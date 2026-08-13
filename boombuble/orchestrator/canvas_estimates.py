@@ -29,7 +29,7 @@ def estimate_nodes(
             "gen_image": "image",
             "gen_video": "video",
             "tts": "tts",
-            "text": "llm",
+            "text": "local",
         }.get(kind, kind)
         provider = str(node.get("modelProvider") or node.get("provider") or "")
         rate = _rate_for(node, configs.get((provider, capability), {}))
@@ -46,14 +46,14 @@ def estimate_nodes(
         elif kind == "tts" and rate.get("per_1k_chars") is not None:
             text_length = len(str(node.get("prompt") or node.get("content") or ""))
             cost = float(rate["per_1k_chars"]) * max(text_length, 1) / 1000
-        elif kind == "text" and rate.get("per_1k_chars") is not None:
-            text_length = len(str(node.get("content") or node.get("prompt") or ""))
-            cost = float(rate["per_1k_chars"]) * max(text_length, 1) / 1000
-        seconds = (
-            float(rate["p50_seconds"]) * variants
-            if rate.get("p50_seconds") is not None
-            else None
-        )
+        elif kind == "text":
+            cost = 0.0
+        if kind == "text":
+            seconds = 0.0
+        elif rate.get("p50_seconds") is not None:
+            seconds = float(rate["p50_seconds"]) * variants
+        else:
+            seconds = None
         if cost is None:
             unknown_cost += 1
         else:

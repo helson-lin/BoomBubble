@@ -38,7 +38,7 @@ def _capability(kind: str) -> str:
         "gen_image": "image",
         "gen_video": "video",
         "tts": "tts",
-        "text": "llm",
+        "text": "local",
         "remove_background": "processing",
         "outpaint": "processing",
         "upscale": "processing",
@@ -258,7 +258,7 @@ def resolve_execution_request(
 
     capability = _capability(request.kind)
     if capability == "local":
-        return request
+        return request.model_copy(update={"provider": "local", "model": None})
     runtime = provider_runtime_snapshot().get(capability, {})
     pinned = provider_snapshot if isinstance(provider_snapshot, dict) else {}
     provider = (

@@ -2599,9 +2599,13 @@ async def run_free_node(
         "gen_image": "image",
         "gen_video": "video",
         "tts": "tts",
-        "text": "llm",
+        "text": "local",
     }.get(body.kind)
-    runtime_provider = provider_runtime_snapshot().get(capability, {}) if capability else {}
+    runtime_provider = (
+        provider_runtime_snapshot().get(capability, {})
+        if capability and capability != "local"
+        else {}
+    )
     effective_model = (
         body.image_model or (target_node or {}).get("model") or meta.get("image_model")
         if body.kind == "gen_image"

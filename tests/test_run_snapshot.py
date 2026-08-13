@@ -70,6 +70,35 @@ def test_snapshot_changes_when_execution_affecting_input_changes(monkeypatch):
     )
 
 
+def test_text_snapshot_is_explicitly_local_and_provider_free():
+    snapshot = build_run_snapshot(
+        NodeExecutionRequest(
+            job_id="job",
+            node_id="text",
+            kind="text",
+            content="deterministic body",
+            provider="deepseek",
+            model="must-not-survive",
+        )
+    )
+
+    assert snapshot["provider"] == {
+        "name": "local",
+        "capability": "local",
+        "model": None,
+        "adapter": None,
+        "config_version": 0,
+        "source": "local",
+        "config_id": None,
+        "verified_at_enqueue": True,
+        "base_url": None,
+        "config": {},
+        "adapter_config": {},
+    }
+    assert snapshot["request"]["provider"] == "local"
+    assert "model" not in snapshot["request"]
+
+
 def test_llm_provider_snapshot_preserves_public_numeric_token_rates(monkeypatch):
     monkeypatch.setattr(
         "boombuble.orchestrator.run_snapshot.provider_runtime_snapshot",

@@ -731,6 +731,8 @@ async def run_text(
         "message": f"文本已就绪（{len(text)} 字）",
         "preview": preview,
         "artifacts": [],
+        "provider_invoked": False,
+        "cost_cny": 0.0,
     }
 
 

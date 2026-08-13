@@ -78,11 +78,11 @@ jobs:
         env:
           POSTGRES_USER: boombuble
           POSTGRES_PASSWORD: boombuble
-          POSTGRES_DB: boombuble
+          POSTGRES_DB: boombuble_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U boombuble -d boombuble"
+          --health-cmd "pg_isready -U boombuble -d boombuble_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -98,8 +98,8 @@ jobs:
     env:
       APP_ENV: test
       RUN_REAL_INTEGRATION: "1"
-      DATABASE_URL: postgresql+asyncpg://boombuble:boombuble@localhost:5432/boombuble
-      REDIS_URL: redis://localhost:6379/0
+      DATABASE_URL: postgresql+asyncpg://boombuble:boombuble@localhost:5432/boombuble_test
+      REDIS_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6

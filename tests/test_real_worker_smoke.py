@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -28,6 +29,12 @@ pytestmark = pytest.mark.asyncio
 )
 async def test_real_api_outbox_worker_text_node_round_trip():
     """Exercise the public enqueue path and real worker without a paid provider."""
+
+    settings = get_settings()
+    database_name = urlsplit(settings.database_url).path.rstrip("/").rsplit("/", 1)[-1]
+    redis_db = urlsplit(settings.redis_url).path.rstrip("/").rsplit("/", 1)[-1]
+    if not database_name.endswith("_test") or redis_db != "15":
+        pytest.fail("real integration requires an isolated *_test database and Redis DB 15")
 
     suffix = uuid.uuid4().hex[:12]
     username = f"worker-smoke-{suffix}"
@@ -116,9 +123,7 @@ async def test_real_api_outbox_worker_text_node_round_trip():
                 assert outbox is not None
                 assert outbox.status == "sent"
 
-            redis = await create_pool(
-                RedisSettings.from_dsn(get_settings().redis_url)
-            )
+            redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
             arq_worker = Worker(
                 functions=[worker_module.run_canvas_task],
                 redis_pool=redis,
@@ -138,7 +143,10 @@ async def test_real_api_outbox_worker_text_node_round_trip():
             assert task_response.status_code == 200, task_response.text
             task_payload = task_response.json()
             assert task_payload["status"] == "success"
-            assert task_payload["cost_cny"] in {None, 0, 0.0}
+            assert task_payload["provider"] == "local"
+            assert task_payload["model"] is None
+            assert task_payload["cost_cny"] == 0.0
+            assert task_payload["output"]["provider_invoked"] is False
 
             graph_response = await client.get(
                 f"/api/v1/video-jobs/{job_id}/free-graph"

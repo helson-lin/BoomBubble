@@ -118,6 +118,21 @@ async def test_execute_node_dispatches_every_kind(monkeypatch, kind, runner_name
     assert "artifacts" not in result.output
 
 
+async def test_real_text_runner_reports_no_provider_and_zero_cost():
+    result = await execute_node(
+        NodeExecutionRequest(
+            job_id="job",
+            node_id="text",
+            kind="text",
+            content="确定性正文",
+        )
+    )
+
+    assert result.output["provider_invoked"] is False
+    assert result.output["cost_cny"] == 0.0
+    assert result.artifacts == []
+
+
 def test_normalize_image_uses_selected_variant_and_maps_artifacts():
     request = NodeExecutionRequest(job_id="job", node_id="image", kind="gen_image", variant_count=2)
     result = normalize_node_output(

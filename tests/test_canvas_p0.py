@@ -634,3 +634,15 @@ def test_estimates_use_configured_units_and_keep_unknowns_unknown():
     assert estimate["seconds"] is None
     assert estimate["unknown_cost_nodes"] == 1
     assert estimate["unknown_time_nodes"] == 1
+
+
+def test_text_estimate_is_explicitly_local_and_zero_cost():
+    estimate = estimate_nodes(
+        [{"id": "copy", "kind": "text", "content": "本地确定性正文"}],
+        {("deepseek", "llm"): {"pricing": {"per_1k_chars": 99}}},
+    )
+
+    assert estimate["cost_cny"] == 0.0
+    assert estimate["seconds"] == 0.0
+    assert estimate["unknown_cost_nodes"] == 0
+    assert estimate["unknown_time_nodes"] == 0
