@@ -37,7 +37,7 @@ from boombuble.db.models import (
 from boombuble.llm.base import ChatMessage, LLMClient, LLMResponse
 from boombuble.orchestrator.node_execution import NodeExecutionResult
 from boombuble.outbox import dispatch_pending_events
-from boombuble.provider_config import clear_provider_overrides
+from boombuble.provider_config import clear_provider_overrides, clear_runtime_caches
 from boombuble.security import hash_password
 
 pytestmark = pytest.mark.asyncio
@@ -274,6 +274,12 @@ async def test_real_api_outbox_worker_text_node_round_trip():
         if arq_worker is not None:
             await arq_worker.close()
         async with factory() as session:
+            if task_id is not None:
+                await session.execute(
+                    delete(OutboxEvent).where(
+                        OutboxEvent.aggregate_id == uuid.UUID(task_id)
+                    )
+                )
             if project_id is not None:
                 await session.execute(delete(Project).where(Project.id == project_id))
             if user_id is not None:
@@ -568,6 +574,15 @@ async def test_real_agent_wait_worker_resume_round_trip(monkeypatch: pytest.Monk
             project_id = None
     finally:
         async with factory() as session:
+            outbox_aggregate_ids = [
+                aggregate_id for aggregate_id in (task_id, run_id) if aggregate_id is not None
+            ]
+            if outbox_aggregate_ids:
+                await session.execute(
+                    delete(OutboxEvent).where(
+                        OutboxEvent.aggregate_id.in_(outbox_aggregate_ids)
+                    )
+                )
             if project_id is not None:
                 await session.execute(delete(Project).where(Project.id == project_id))
             if provider_ids:
@@ -578,6 +593,7 @@ async def test_real_agent_wait_worker_resume_round_trip(monkeypatch: pytest.Monk
                 await session.execute(delete(User).where(User.id == user_id))
             await session.commit()
         clear_provider_overrides()
+        clear_runtime_caches()
         await get_engine().dispose()
         get_engine.cache_clear()
         get_session_factory.cache_clear()
