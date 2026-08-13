@@ -12,7 +12,13 @@ def test_release_workflow_exposes_every_required_gate():
     e2e_workflow = E2E_WORKFLOW.read_text(encoding="utf-8")
     all_gates = workflow + e2e_workflow
 
-    for job in ("backend:", "dashboard:", "contracts:", "manual-canvas:"):
+    for job in (
+        "backend:",
+        "dashboard:",
+        "contracts:",
+        "manual-canvas:",
+        "real-worker-smoke:",
+    ):
         assert job in all_gates
     for command in (
         "python -m ruff check .",
@@ -22,12 +28,16 @@ def test_release_workflow_exposes_every_required_gate():
         "npm run lint",
         "python scripts/check_migration_chain.py",
         "tests/test_openapi.py",
+        "alembic upgrade head",
+        "tests/test_real_worker_smoke.py",
         "npm run test:e2e",
     ):
         assert command in all_gates
     assert "if: failure()" in e2e_workflow
     assert "playwright-report" in e2e_workflow
     assert "test-results/e2e" in e2e_workflow
+    assert "postgres:16-alpine" in workflow
+    assert "redis:7-alpine" in workflow
 
 
 def test_alembic_revisions_are_one_complete_linear_chain():
