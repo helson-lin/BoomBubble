@@ -57,6 +57,8 @@ export type CanvasPersistenceOptions<T> = {
   debounceMs?: number
   storagePrefix?: string
   now?: () => number
+  /** Identify an empty server graph so bootstrap responses cannot erase recovery data. */
+  isEmptyGraph?: (graph: T) => boolean
 }
 
 const DEFAULT_STORAGE_PREFIX = "boombuble:canvas-draft:"
@@ -81,6 +83,7 @@ export class CanvasPersistenceController<T> {
   private readonly debounceMs: number
   private readonly storagePrefix: string
   private readonly now: () => number
+  private readonly isEmptyGraph: (graph: T) => boolean
   private readonly listeners = new Set<(snapshot: CanvasPersistenceSnapshot<T>) => void>()
   private state: CanvasPersistenceSnapshot<T> = {
     projectId: null,
@@ -103,6 +106,18 @@ export class CanvasPersistenceController<T> {
     this.debounceMs = options.debounceMs ?? 500
     this.storagePrefix = options.storagePrefix ?? DEFAULT_STORAGE_PREFIX
     this.now = options.now ?? Date.now
+    this.isEmptyGraph =
+      options.isEmptyGraph ??
+      ((graph: T) => {
+        if (!graph || typeof graph !== "object") return false
+        const candidate = graph as { nodes?: unknown; edges?: unknown }
+        return (
+          Array.isArray(candidate.nodes) &&
+          Array.isArray(candidate.edges) &&
+          candidate.nodes.length === 0 &&
+          candidate.edges.length === 0
+        )
+      })
   }
 
   getSnapshot(): CanvasPersistenceSnapshot<T> {
@@ -172,6 +187,21 @@ export class CanvasPersistenceController<T> {
     if (
       this.state.baseRevision !== null &&
       server.revision < this.state.baseRevision
+    ) {
+      return
+    }
+    // A locally recovered graph can render before the first server refresh
+    // completes. During bootstrap the API may briefly return an empty legacy
+    // head at the same revision. Equal revisions should describe the same
+    // graph, so never let that response erase an already-visible local graph.
+    // A higher revision remains authoritative, preserving an intentional
+    // server-side clear.
+    if (
+      this.state.status === "saved" &&
+      this.state.baseRevision === server.revision &&
+      this.state.graph !== null &&
+      !this.isEmptyGraph(this.state.graph) &&
+      this.isEmptyGraph(server.graph)
     ) {
       return
     }

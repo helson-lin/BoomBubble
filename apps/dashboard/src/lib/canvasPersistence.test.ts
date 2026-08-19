@@ -225,6 +225,42 @@ describe("CanvasPersistenceController", () => {
     controller.dispose()
   })
 
+  it("keeps a recovered graph when an equal-revision empty bootstrap arrives", () => {
+    const recovered = server("recovered-image", 0).graph
+    const controller = new CanvasPersistenceController<Graph>({
+      adapter: { save: vi.fn() },
+      isEmptyGraph: (graph) => graph.nodes.length === 0 && graph.edges.length === 0,
+    })
+    controller.openProject("p", { graph: recovered, revision: 1 })
+
+    controller.reconcileServer("p", { graph: { nodes: [], edges: [] }, revision: 1 })
+
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "saved",
+      graph: recovered,
+      baseRevision: 1,
+    })
+    controller.dispose()
+  })
+
+  it("accepts a higher-revision empty server graph", () => {
+    const recovered = server("recovered-image", 0).graph
+    const controller = new CanvasPersistenceController<Graph>({
+      adapter: { save: vi.fn() },
+      isEmptyGraph: (graph) => graph.nodes.length === 0 && graph.edges.length === 0,
+    })
+    controller.openProject("p", { graph: recovered, revision: 1 })
+
+    controller.reconcileServer("p", { graph: { nodes: [], edges: [] }, revision: 2 })
+
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "saved",
+      graph: { nodes: [], edges: [] },
+      baseRevision: 2,
+    })
+    controller.dispose()
+  })
+
   it("ignores stale refreshes below the opened revision", () => {
     const local = server("local", 0).graph
     const controller = new CanvasPersistenceController<Graph>({
