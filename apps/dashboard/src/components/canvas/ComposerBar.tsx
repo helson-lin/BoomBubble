@@ -11,12 +11,14 @@ import {
   GripHorizontal,
   History,
   Loader2,
+  ListChecks,
   Minimize2,
   MessageSquarePlus,
   Minus,
   MoreHorizontal,
-  Paperclip,
+  Plus,
   Square,
+  WandSparkles,
   X,
   XCircle,
 } from "lucide-react";
@@ -194,6 +196,19 @@ const DOCK_SIDE_KEY = "boombuble.composer.dock-side";
 const DOCK_Y_KEY = "boombuble.composer.dock-y";
 type DockSide = "left" | "right";
 const DEFAULT_DOCK_Y = 76;
+
+const EMPTY_AGENT_STARTERS = [
+  {
+    id: "polish",
+    label: "优化创作提示",
+    draft: "帮我把当前创作想法整理成更清晰、可执行的提示词。",
+  },
+  {
+    id: "review",
+    label: "分析当前画布",
+    draft: "帮我分析当前画布，整理已有内容并建议下一步。",
+  },
+] as const;
 
 function formatSessionTime(value: string) {
   const date = new Date(value);
@@ -381,6 +396,7 @@ export function ComposerBar({
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const [startersVisible, setStartersVisible] = useState(true);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -415,6 +431,7 @@ export function ComposerBar({
     if (lastHistorySessionRef.current !== activeSessionId) {
       lastHistorySessionRef.current = activeSessionId;
       setDraft("");
+      setStartersVisible(true);
       setSessionMenuOpen(false);
     }
   }, [historyVersion, historyMessages, historyRuns, activeSessionId]);
@@ -725,9 +742,15 @@ export function ComposerBar({
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="glass-deep pointer-events-auto relative flex size-12 items-center justify-center rounded-full border border-white/10 shadow-lg shadow-black/30 transition hover:scale-105 hover:border-primary/35 hover:bg-white/[0.06] active:scale-95"
-          title={lifecycle ? `${lifecycle.label}：${lifecycle.detail}` : "展开创作 Agent"}
-          aria-label={lifecycle ? `展开创作 Agent，${lifecycle.label}` : "展开创作 Agent"}
+          className="glass-deep pointer-events-auto relative flex size-12 items-center justify-center rounded-full border border-border shadow-lg shadow-black/30 transition hover:scale-105 hover:border-primary/35 hover:bg-accent hover:text-accent-foreground active:scale-95"
+          title={
+            lifecycle
+              ? `${lifecycle.label}：${lifecycle.detail}`
+              : "展开创作 Agent"
+          }
+          aria-label={
+            lifecycle ? `展开创作 Agent，${lifecycle.label}` : "展开创作 Agent"
+          }
         >
           {busy ? (
             <Loader2 className="size-5 animate-spin text-primary" />
@@ -775,16 +798,16 @@ export function ComposerBar({
               ? undefined
               : compactViewport
                 ? { left: 12, right: 12, bottom: 12, top: "auto" }
-              : {
-                  left: dockSide === "left" ? 12 : "auto",
-                  right: dockSide === "right" ? 12 : "auto",
-                  top: dockY,
-                }
+                : {
+                    left: dockSide === "left" ? 12 : "auto",
+                    right: dockSide === "right" ? 12 : "auto",
+                    top: dockY,
+                  }
         }
       >
         <div
           className={cn(
-            "glass-deep pointer-events-auto relative flex flex-col overflow-visible rounded-xl border border-white/15 shadow-2xl shadow-black/35",
+            "pointer-events-auto relative flex flex-col overflow-hidden rounded-[22px] border border-border bg-card text-card-foreground shadow-[0_18px_50px_rgb(23_26_25/0.12)]",
             expanded || compactViewport
               ? "h-full w-full"
               : "h-full w-[min(28rem,92vw)]",
@@ -793,7 +816,7 @@ export function ComposerBar({
           {/* Drag the title area to move; releasing snaps to the nearest side. */}
           <div
             className={cn(
-              "flex shrink-0 items-center justify-between gap-2 border-b border-white/6 px-3 py-1.5 select-none touch-none sm:px-4",
+              "flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 py-2.5 select-none touch-none sm:px-4",
               expanded
                 ? "cursor-default"
                 : dragging
@@ -803,10 +826,13 @@ export function ComposerBar({
             onPointerDown={startDragging}
             title={expanded ? undefined : "拖动后吸附到左侧或右侧"}
           >
-            <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold text-foreground/85">
-              <GripHorizontal className="size-3.5 text-muted-foreground/70" />
-              <Bot className="size-3.5 text-primary" />
-              创作 Agent
+            <span className="flex min-w-0 shrink items-center gap-2 whitespace-nowrap text-[15px] font-medium tracking-tight text-foreground">
+              <GripHorizontal className="size-3.5 shrink-0 text-muted-foreground/70" />
+              <span className="truncate">
+                {hasConversation
+                  ? activeSession?.title || "创作 Agent"
+                  : "新对话"}
+              </span>
             </span>
             {lifecycle ? (
               <span
@@ -821,7 +847,7 @@ export function ComposerBar({
                   lifecycle.tone === "success" &&
                     "border-[color:var(--success)]/25 bg-[color:var(--success)]/10 text-[color:var(--success)]",
                   lifecycle.tone === "neutral" &&
-                    "border-white/10 bg-white/5 text-muted-foreground",
+                    "border-border bg-muted text-muted-foreground",
                 )}
                 title={lifecycle.detail}
                 role="status"
@@ -835,7 +861,7 @@ export function ComposerBar({
                 type="button"
                 onClick={() => setSessionMenuOpen((value) => !value)}
                 disabled={busy || sessionsLoading}
-                className="flex h-7 max-w-28 items-center gap-1 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-white/8 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+                className="flex h-7 max-w-28 items-center gap-1 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-45"
                 title={activeSession?.title || "Agent 会话记录"}
                 aria-label="选择 Agent 会话"
                 aria-expanded={sessionMenuOpen}
@@ -859,7 +885,7 @@ export function ComposerBar({
                   onNewSession?.();
                 }}
                 disabled={busy || sessionsLoading}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-40"
                 title="新建 Agent 会话"
                 aria-label="新建 Agent 会话"
               >
@@ -868,7 +894,7 @@ export function ComposerBar({
               <button
                 type="button"
                 onClick={() => setExpanded((value) => !value)}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
                 title={expanded ? "还原窗口" : "展开 Agent"}
                 aria-label={expanded ? "还原窗口" : "展开 Agent"}
               >
@@ -881,7 +907,7 @@ export function ComposerBar({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
                 title="收起 Agent"
                 aria-label="收起 Agent"
               >
@@ -891,8 +917,8 @@ export function ComposerBar({
           </div>
 
           {sessionMenuOpen && (
-            <div className="absolute left-3 right-3 top-10 z-50 overflow-hidden rounded-xl border border-white/12 bg-[color:var(--popover)] shadow-xl shadow-black/35">
-              <div className="flex items-center justify-between border-b border-white/8 px-3 py-2">
+            <div className="absolute left-3 right-3 top-10 z-50 overflow-hidden rounded-xl border border-border bg-[color:var(--popover)] shadow-xl shadow-black/35">
+              <div className="flex items-center justify-between border-b border-border px-3 py-2">
                 <span className="text-[11px] font-semibold text-foreground/85">
                   当前项目的会话
                 </span>
@@ -925,7 +951,7 @@ export function ComposerBar({
                           "flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
                           active
                             ? "bg-primary/10 text-foreground"
-                            : "text-foreground/80 hover:bg-white/[0.055]",
+                            : "text-foreground/80 hover:bg-accent hover:text-accent-foreground",
                         )}
                       >
                         <span className="min-w-0 flex-1">
@@ -970,6 +996,20 @@ export function ComposerBar({
             </div>
           ) : null}
 
+          {!hasConversation && (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8 text-center">
+              <div className="mb-5 flex size-16 items-center justify-center rounded-[22px] bg-primary/10 text-primary shadow-sm">
+                <Bot className="size-7" strokeWidth={1.6} />
+              </div>
+              <h2 className="max-w-[16rem] text-[17px] font-semibold leading-snug tracking-tight text-foreground">
+                创作 Agent，随时可以开始
+              </h2>
+              <p className="mt-2 max-w-[18rem] text-[12px] leading-relaxed text-muted-foreground">
+                描述目标后，我可以帮你改画布、跑节点、整理结果。你也可以先自己加节点。
+              </p>
+            </div>
+          )}
+
           {/* Keep only a compact, scrollable trace in the docked state. */}
           {hasConversation && (
             <div
@@ -983,7 +1023,7 @@ export function ComposerBar({
                 message.role === "trace" ? (
                   <details
                     key={`${message.id}-${index}`}
-                    className="group rounded-md bg-white/[0.025] px-2.5 py-1.5 text-[10px] text-muted-foreground"
+                    className="group rounded-md bg-muted/70 px-2.5 py-1.5 text-[10px] text-muted-foreground"
                   >
                     <summary className="flex cursor-pointer list-none items-center gap-2">
                       {toolStatusIcon(message.status)}
@@ -998,7 +1038,7 @@ export function ComposerBar({
                       )}
                     </summary>
                     {message.details && (
-                      <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap border-t border-white/6 pt-2 font-mono text-[9px] leading-relaxed text-muted-foreground/80">
+                      <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap border-t border-border pt-2 font-mono text-[9px] leading-relaxed text-muted-foreground/80">
                         {message.details}
                       </pre>
                     )}
@@ -1027,7 +1067,7 @@ export function ComposerBar({
                         "max-w-[82%] rounded-lg px-3 py-2 leading-relaxed",
                         message.role === "user"
                           ? "rounded-br-sm bg-primary/12 text-foreground"
-                          : "rounded-bl-sm bg-white/[0.055] text-foreground/85",
+                          : "rounded-bl-sm bg-muted text-foreground/85",
                       )}
                     >
                       <MarkdownText text={message.text || "…"} />
@@ -1067,7 +1107,7 @@ export function ComposerBar({
                         type="button"
                         onClick={() => submitApproval("reject")}
                         disabled={busy}
-                        className="rounded-md border border-white/10 bg-white/[0.035] px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition hover:border-destructive/35 hover:text-foreground disabled:opacity-40"
+                        className="rounded-md border border-border bg-muted px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition hover:border-destructive/35 hover:text-foreground disabled:opacity-40"
                       >
                         {agentQuestionOptions[1] || "取消操作"}
                       </button>
@@ -1086,7 +1126,7 @@ export function ComposerBar({
                             "rounded-md border px-2.5 py-1.5 text-left text-[11px] transition",
                             draft === option
                               ? "border-primary/40 bg-primary/10 text-foreground"
-                              : "border-white/10 bg-white/[0.035] text-muted-foreground hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground",
+                              : "border-border bg-muted text-muted-foreground hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground",
                           )}
                           title="选择后可编辑，发送才会确认"
                         >
@@ -1105,16 +1145,51 @@ export function ComposerBar({
             </div>
           )}
 
-          {/* Input shell: attachments strip always sits above the textarea. */}
+          {/* The composer follows the reference's two-level rhythm: starters,
+              then one focused input with tools anchored along its lower edge. */}
           <div
             className={cn(
-              "mt-auto flex min-h-0 flex-col px-4 pb-3 pt-1 sm:px-5",
+              "mt-auto flex min-h-0 flex-col rounded-[20px] bg-muted/70 p-1.5 shadow-[0_1px_0_oklch(1_0_0/0.55)_inset]",
+              expanded || compactViewport ? "mx-3 mb-3" : "mx-4 mb-4",
               expanded && "flex-1",
             )}
           >
+            {!hasConversation && startersVisible && (
+              <div className="flex min-h-11 items-center gap-1.5 px-1 pb-1.5">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {EMPTY_AGENT_STARTERS.map((starter) => (
+                    <button
+                      key={starter.id}
+                      type="button"
+                      onClick={() => {
+                        setDraft(starter.draft);
+                        answerRef.current?.focus();
+                      }}
+                      className="flex h-9 shrink-0 items-center gap-2 rounded-xl border border-border bg-background px-3 text-[12px] font-medium text-foreground/85 shadow-sm transition hover:border-primary/35 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      {starter.id === "polish" ? (
+                        <WandSparkles className="size-3.5" aria-hidden />
+                      ) : (
+                        <ListChecks className="size-3.5" aria-hidden />
+                      )}
+                      {starter.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStartersVisible(false)}
+                  className="flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  title="隐藏快捷建议"
+                  aria-label="隐藏快捷建议"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
             <div
               className={cn(
-                "relative flex flex-col overflow-visible rounded-xl border border-white/12 bg-black/25 transition focus-within:border-primary/45",
+                "relative flex flex-col overflow-visible rounded-[16px] border border-input bg-background shadow-[0_1px_0_oklch(1_0_0/0.8)_inset] transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-ring/35",
                 expanded ? "min-h-0 flex-1" : "",
               )}
             >
@@ -1129,109 +1204,20 @@ export function ComposerBar({
                   e.target.value = "";
                 }}
               />
-              {/* Attachment strip — always above the dialog input */}
-              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/6 px-2.5 py-2">
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  disabled={uploading || busy}
-                  className={cn(
-                    "flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40",
-                    imageList.length > 0 || documentAttachments.length > 0
-                      ? "border-primary/30 bg-primary/10 text-foreground"
-                      : "border-white/10 bg-white/[0.04] text-muted-foreground hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground",
-                  )}
-                  title="添加附件（图片、PDF、HTML、Markdown、文本）"
-                  aria-label="添加附件"
-                >
-                  {uploading ? (
-                    <Loader2 className="size-3.5 animate-spin text-primary" />
-                  ) : (
-                    <Paperclip className="size-3.5 text-primary" />
-                  )}
-                  <span className="font-medium">
-                    {uploading ? "上传中…" : "添加附件"}
-                  </span>
-                </button>
-                {imageList.length > 0 || documentAttachments.length > 0 ? (
-                  <>
-                    <ReferenceStack
-                      size="sm"
-                      references={imageList.slice(0, 5).map((uri, index) => ({
-                        id: `composer:${index}:${uri}`,
-                        source: uri,
-                        url: mediaUriUrl(uri),
-                        label: `参考图 ${index + 1}`,
-                        removable: true,
-                      }))}
-                      onPreview={(reference) =>
-                        setPreviewUri(reference.source || reference.url)
-                      }
-                      onRemove={(reference) => {
-                        if (!reference.source) return;
-                        onChange(
-                          "images",
-                          imageList
-                            .filter((uri) => uri !== reference.source)
-                            .join("\n"),
-                        );
-                      }}
-                    />
-                    {documentAttachments.map((attachment) => (
-                      <div
-                        key={attachment.uri}
-                        className="flex h-8 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] pl-2 pr-1 text-[10px] text-foreground/80"
-                        title={attachment.name}
-                      >
-                        <FileText className="size-3.5 shrink-0 text-primary" />
-                        <span className="min-w-0 truncate">
-                          {attachment.name}
-                        </span>
-                        <button
-                          type="button"
-                          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                          onClick={() =>
-                            onChange(
-                              "attachments",
-                              form.attachments.filter(
-                                (item) => item.uri !== attachment.uri,
-                              ),
-                            )
-                          }
-                          aria-label={`移除附件 ${attachment.name}`}
-                          title={`移除附件 ${attachment.name}`}
-                        >
-                          <XCircle className="size-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                    {imageList.length > 5 && (
-                      <span className="self-center text-[10px] text-muted-foreground">
-                        +{imageList.length - 5}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <span className="text-[10px] text-muted-foreground/70">
-                    图片 / PDF / 文档
-                  </span>
-                )}
-              </div>
-
               <AutoTextarea
                 ref={answerRef}
                 placeholder={
                   agentQuestions.length > 0
                     ? "回答 Agent 的追问，或继续补充你的目标…"
-                    : "描述你想完成的任务，例如：帮我整理这份会议记录，输出行动项和负责人…"
+                    : "描述你想完成的任务，Agent 会与画布一起协作…"
                 }
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                minRows={expanded ? 8 : 2}
+                minRows={expanded ? 8 : 3}
                 maxRows={expanded ? 18 : 10}
                 className={cn(
-                  "resize-none border-none bg-transparent px-3 py-2 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/55 focus-visible:outline-none focus-visible:ring-0",
-                  expanded ? "min-h-0 flex-1 text-base" : "min-h-12",
+                  "resize-none border-none bg-transparent px-4 pb-2 pt-3 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-0",
+                  expanded ? "min-h-0 flex-1 text-base" : "min-h-20",
                 )}
                 disabled={busy}
                 onKeyDown={(e) => {
@@ -1247,8 +1233,86 @@ export function ComposerBar({
                 tools | settings cluster ··· caption ··· more | send
                 One row; secondary actions and multi-line usage collapse.
               */}
-              <div className="flex shrink-0 items-center gap-1.5 border-t border-white/6 px-2.5 py-2">
-                {/* Primary tools: Skill only (attachments live above the input) */}
+              <div className="flex shrink-0 items-center gap-1 px-2.5 pb-2 pt-1">
+                <div className="flex min-w-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    disabled={uploading || busy}
+                    className={cn(
+                      "flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40",
+                      (imageList.length > 0 ||
+                        documentAttachments.length > 0) &&
+                        "bg-primary/10 text-primary",
+                    )}
+                    title="添加附件（图片、PDF、HTML、Markdown、文本）"
+                    aria-label="添加附件"
+                  >
+                    {uploading ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Plus className="size-5" />
+                    )}
+                  </button>
+                  {imageList.length > 0 || documentAttachments.length > 0 ? (
+                    <div className="flex max-w-40 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      <ReferenceStack
+                        size="sm"
+                        references={imageList.slice(0, 5).map((uri, index) => ({
+                          id: `composer:${index}:${uri}`,
+                          source: uri,
+                          url: mediaUriUrl(uri),
+                          label: `参考图 ${index + 1}`,
+                          removable: true,
+                        }))}
+                        onPreview={(reference) =>
+                          setPreviewUri(reference.source || reference.url)
+                        }
+                        onRemove={(reference) => {
+                          if (!reference.source) return;
+                          onChange(
+                            "images",
+                            imageList
+                              .filter((uri) => uri !== reference.source)
+                              .join("\n"),
+                          );
+                        }}
+                      />
+                      {documentAttachments.map((attachment) => (
+                        <div
+                          key={attachment.uri}
+                          className="flex h-8 max-w-36 shrink-0 items-center gap-1 rounded-lg bg-muted pl-2 pr-1 text-[10px] text-foreground/80"
+                          title={attachment.name}
+                        >
+                          <FileText className="size-3.5 shrink-0 text-primary" />
+                          <span className="truncate">{attachment.name}</span>
+                          <button
+                            type="button"
+                            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            onClick={() =>
+                              onChange(
+                                "attachments",
+                                form.attachments.filter(
+                                  (item) => item.uri !== attachment.uri,
+                                ),
+                              )
+                            }
+                            aria-label={`移除附件 ${attachment.name}`}
+                          >
+                            <XCircle className="size-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                      {imageList.length > 5 ? (
+                        <span className="shrink-0 text-[10px] text-muted-foreground">
+                          +{imageList.length - 5}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Skill remains one tap away, matching the reference's lower tool row. */}
                 <div className="relative shrink-0">
                   <button
                     type="button"
@@ -1261,7 +1325,7 @@ export function ComposerBar({
                     }}
                     disabled={busy || skillBusy || !skillProjectReady}
                     className={cn(
-                      "flex h-8 items-center gap-1 rounded-lg px-1.5 text-[11px] transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
+                      "flex h-8 items-center gap-1 rounded-lg px-1.5 text-[11px] transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
                       skillBinding?.name
                         ? "bg-primary/12 text-primary"
                         : "text-muted-foreground hover:text-foreground",
@@ -1290,8 +1354,8 @@ export function ComposerBar({
                     ) : null}
                   </button>
                   {skillMenuOpen && (
-                    <div className="absolute bottom-full left-0 z-50 mb-1.5 w-72 overflow-hidden rounded-xl border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] shadow-2xl shadow-black/50 backdrop-blur-xl">
-                      <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
+                    <div className="absolute bottom-full left-0 z-50 mb-1.5 w-72 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/50 backdrop-blur-xl">
+                      <div className="flex items-center justify-between border-b border-border px-2.5 py-1.5">
                         <span className="flex items-center gap-1.5 text-[11px] font-medium">
                           <SkillIcon
                             className="size-3.5 text-primary"
@@ -1301,7 +1365,7 @@ export function ComposerBar({
                         </span>
                         <button
                           type="button"
-                          className="rounded p-0.5 text-muted-foreground hover:bg-white/10"
+                          className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
                           onClick={() => setSkillMenuOpen(false)}
                           aria-label="关闭"
                         >
@@ -1352,7 +1416,7 @@ export function ComposerBar({
                                 key={skill.id}
                                 type="button"
                                 className={cn(
-                                  "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-white/8",
+                                  "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-accent hover:text-accent-foreground",
                                   skillBinding?.skill_id === skill.id &&
                                     "bg-primary/10",
                                 )}
@@ -1383,7 +1447,7 @@ export function ComposerBar({
                       {skillBinding?.skill_id && (
                         <button
                           type="button"
-                          className="w-full border-t border-white/8 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-white/6 hover:text-foreground"
+                          className="w-full border-t border-border px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-accent hover:text-accent-foreground"
                           onClick={() => {
                             onClearSkill?.();
                             setSkillMenuOpen(false);
@@ -1396,66 +1460,7 @@ export function ComposerBar({
                   )}
                 </div>
 
-                {/* Settings cluster: shared Select (mode + model) */}
-                <div className="glass-soft flex h-8 min-w-0 max-w-[14rem] shrink items-center rounded-lg p-0.5">
-                  <Select
-                    variant="toolbar"
-                    menuPlacement="top"
-                    className="w-[4.75rem] shrink-0"
-                    value={executionMode}
-                    onChange={(value) =>
-                      onExecutionModeChange?.(value as AgentExecutionMode)
-                    }
-                    disabled={busy}
-                    title="控制本轮 Agent 可以产生的最大影响"
-                    ariaLabel="选择 Agent 执行模式"
-                    options={[
-                      { value: "analyze", label: "分析" },
-                      { value: "draft", label: "起草" },
-                      { value: "execute", label: "执行" },
-                    ]}
-                  />
-                  <span
-                    className="mx-0.5 h-3.5 w-px shrink-0 bg-white/12"
-                    aria-hidden
-                  />
-                  <Select
-                    variant="toolbar"
-                    menuPlacement="top"
-                    className="min-w-0 flex-1"
-                    value={selectedAgentModel?.value || ""}
-                    onChange={(value) => {
-                      const selected = agentModelOptions.find(
-                        (option) => option.value === value,
-                      );
-                      if (selected) {
-                        onLlmSelectionChange?.({
-                          provider: selected.provider,
-                          model: selected.model,
-                        });
-                      }
-                    }}
-                    disabled={busy || agentModelOptions.length === 0}
-                    placeholder="无模型"
-                    title={
-                      selectedAgentModel
-                        ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
-                        : "没有已配置并可用的 LLM 模型"
-                    }
-                    ariaLabel="选择 Agent 模型"
-                    options={
-                      agentModelOptions.length === 0
-                        ? [{ value: "", label: "无模型", disabled: true }]
-                        : agentModelOptions.map((option) => ({
-                            value: option.value,
-                            label: option.model,
-                          }))
-                    }
-                  />
-                </div>
-
-                {/* One caption for status / failure / usage */}
-                <div className="min-w-0 flex-1 px-1">
+                <div className="min-w-0 flex-1 px-1.5">
                   {toolbarCaption ? (
                     <p
                       className={cn(
@@ -1477,38 +1482,102 @@ export function ComposerBar({
                   ) : null}
                 </div>
 
-                {/* Overflow: release stuck agent, mode hint */}
-                {showReleaseAction ? (
-                  <div className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSkillMenuOpen(false);
-                        setMoreMenuOpen((open) => !open);
-                      }}
-                      className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                      title="更多"
-                      aria-label="更多操作"
-                      aria-expanded={moreMenuOpen}
-                    >
-                      <MoreHorizontal className="size-3.5" />
-                    </button>
-                    {moreMenuOpen && (
-                      <div className="absolute bottom-full right-0 z-50 mb-1.5 w-52 overflow-hidden rounded-xl border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] py-1 shadow-2xl shadow-black/50 backdrop-blur-xl">
-                        <p className="px-3 py-1.5 text-[10px] text-muted-foreground">
-                          模式：{executionMode === "analyze"
-                            ? "仅分析"
-                            : executionMode === "draft"
-                              ? "仅起草"
-                              : "可执行"}
-                          {selectedAgentModel
-                            ? ` · ${selectedAgentModel.providerLabel}`
-                            : ""}
-                        </p>
+                {/* Model and execution controls stay available without competing
+                    with the primary add / Skill / send path. */}
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSkillMenuOpen(false);
+                      setMoreMenuOpen((open) => !open);
+                    }}
+                    className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    title="对话设置"
+                    aria-label="对话设置"
+                    aria-expanded={moreMenuOpen}
+                  >
+                    <MoreHorizontal className="size-4" />
+                  </button>
+                  {moreMenuOpen && (
+                    <div className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl">
+                      <p className="text-[11px] font-semibold text-foreground">
+                        对话设置
+                      </p>
+                      <div className="mt-3 space-y-3">
+                        <label className="block space-y-1.5">
+                          <span className="text-[10px] text-muted-foreground">
+                            执行模式
+                          </span>
+                          <Select
+                            variant="toolbar"
+                            menuPlacement="top"
+                            className="w-full rounded-lg bg-muted p-0.5"
+                            value={executionMode}
+                            onChange={(value) =>
+                              onExecutionModeChange?.(
+                                value as AgentExecutionMode,
+                              )
+                            }
+                            disabled={busy}
+                            title="控制本轮 Agent 可以产生的最大影响"
+                            ariaLabel="选择 Agent 执行模式"
+                            options={[
+                              { value: "analyze", label: "分析" },
+                              { value: "draft", label: "起草" },
+                              { value: "execute", label: "执行" },
+                            ]}
+                          />
+                        </label>
+                        <label className="block space-y-1.5">
+                          <span className="text-[10px] text-muted-foreground">
+                            Agent 模型
+                          </span>
+                          <Select
+                            variant="toolbar"
+                            menuPlacement="top"
+                            className="w-full rounded-lg bg-muted p-0.5"
+                            value={selectedAgentModel?.value || ""}
+                            onChange={(value) => {
+                              const selected = agentModelOptions.find(
+                                (option) => option.value === value,
+                              );
+                              if (selected) {
+                                onLlmSelectionChange?.({
+                                  provider: selected.provider,
+                                  model: selected.model,
+                                });
+                              }
+                            }}
+                            disabled={busy || agentModelOptions.length === 0}
+                            placeholder="无模型"
+                            title={
+                              selectedAgentModel
+                                ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
+                                : "没有已配置并可用的 LLM 模型"
+                            }
+                            ariaLabel="选择 Agent 模型"
+                            options={
+                              agentModelOptions.length === 0
+                                ? [
+                                    {
+                                      value: "",
+                                      label: "无模型",
+                                      disabled: true,
+                                    },
+                                  ]
+                                : agentModelOptions.map((option) => ({
+                                    value: option.value,
+                                    label: option.model,
+                                  }))
+                            }
+                          />
+                        </label>
+                      </div>
+                      {showReleaseAction ? (
                         <button
                           type="button"
                           disabled={agentReleaseBusy}
-                          className="flex w-full items-center px-3 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
+                          className="mt-3 flex w-full items-center rounded-lg border border-warning/20 px-2.5 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
                           onClick={() => {
                             onReleaseStuckAgent?.();
                             setMoreMenuOpen(false);
@@ -1521,17 +1590,17 @@ export function ComposerBar({
                               ? "停止后台 Agent"
                               : "释放卡住的 Agent"}
                         </button>
-                      </div>
-                    )}
-                  </div>
-                ) : null}
+                      ) : null}
+                    </div>
+                  )}
+                </div>
 
                 <Button
                   type="button"
                   onClick={busy ? onStop : submitMessage}
                   disabled={busy ? !onStop : !draft.trim()}
                   size="icon"
-                  className="size-9 shrink-0 rounded-lg bg-primary text-primary-foreground shadow-md shadow-black/25 hover:bg-primary/90 disabled:bg-white/15 disabled:text-white/35"
+                  className="size-10 shrink-0 rounded-full bg-primary text-primary-foreground shadow-sm transition hover:-translate-y-px hover:bg-primary/90 disabled:translate-y-0 disabled:bg-muted disabled:text-muted-foreground"
                   aria-label={
                     busy
                       ? "停止 Agent"
@@ -1550,7 +1619,7 @@ export function ComposerBar({
                   {busy ? (
                     <Square className="size-3.5 fill-current" />
                   ) : (
-                    <ArrowUp className="size-4" />
+                    <ArrowUp className="size-[18px]" />
                   )}
                 </Button>
               </div>
