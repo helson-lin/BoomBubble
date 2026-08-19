@@ -167,6 +167,14 @@ export class CanvasPersistenceController<T> {
       this.openProject(projectId, server)
       return
     }
+    // Refreshes can resolve out of order. Never let an older authoritative
+    // response replace a graph that was already opened at a newer revision.
+    if (
+      this.state.baseRevision !== null &&
+      server.revision < this.state.baseRevision
+    ) {
+      return
+    }
     const serverJson = JSON.stringify(server.graph)
     const localJson = this.state.graphJson
     if (this.state.status === "saved" || !localJson) {

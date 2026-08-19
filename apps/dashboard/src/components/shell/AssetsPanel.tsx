@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
+  ArrowLeft,
   Check,
   Download,
   ExternalLink,
@@ -810,9 +811,18 @@ function AssetLightbox({
     >
       {/* Toolbar */}
       <div
-        className="flex shrink-0 items-center justify-between gap-3 px-4 py-3"
+        className="flex shrink-0 items-center gap-3 px-4 py-3"
         onClick={(e) => e.stopPropagation()}
       >
+        <button
+          type="button"
+          title="返回资产列表"
+          onClick={onClose}
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/15"
+        >
+          <ArrowLeft className="size-3.5" />
+          返回资产列表
+        </button>
         <div className="min-w-0">
           <p className="chrome-on-media truncate text-sm font-medium">{asset.name}</p>
           <p className="chrome-on-media-muted truncate text-[11px]">
@@ -824,7 +834,7 @@ function AssetLightbox({
             <span className="opacity-70"> · Esc 关闭</span>
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {isVideo && (
             <button
               type="button"

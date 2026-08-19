@@ -835,7 +835,7 @@ function DashboardShell() {
   );
   // True only when the user edits the canvas — server-side Agent changes are
   // synced without a redundant normalized CanvasGraph revision write.
-  const userEditedCanvasRef = useRef(false);
+  const userEditedCanvasRef = useRef(initialFreeCanvas.dirty);
 
   useEffect(
     () =>
@@ -863,11 +863,7 @@ function DashboardShell() {
   );
 
   useEffect(() => {
-    if (
-      !userEditedCanvasRef.current ||
-      !jobId ||
-      layoutKeyRef.current !== layoutKey
-    )
+    if (!jobId || jobId !== layoutKey || layoutKeyRef.current !== layoutKey)
       return;
     const graph = {
       nodes: freeNodes,
@@ -880,6 +876,7 @@ function DashboardShell() {
         revision: canvasRevisionRef.current,
       });
     }
+    if (!userEditedCanvasRef.current) return;
     canvasPersistence.setGraph(graph);
   }, [canvasPersistence, freeNodes, freeEdges, jobId, layoutKey]);
 

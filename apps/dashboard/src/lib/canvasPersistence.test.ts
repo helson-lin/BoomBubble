@@ -225,6 +225,24 @@ describe("CanvasPersistenceController", () => {
     controller.dispose()
   })
 
+  it("ignores stale refreshes below the opened revision", () => {
+    const local = server("local", 0).graph
+    const controller = new CanvasPersistenceController<Graph>({
+      adapter: { save: vi.fn() },
+      debounceMs: 60_000,
+    })
+    controller.openProject("p", { graph: local, revision: 5 })
+
+    controller.reconcileServer("p", server("stale-empty", 4))
+
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "saved",
+      graph: local,
+      baseRevision: 5,
+    })
+    controller.dispose()
+  })
+
   it("rebases a dirty draft onto a server-owned runtime revision without conflict", async () => {
     vi.useFakeTimers()
     const save = vi.fn(async (request: CanvasSaveRequest<Graph>) => ({
