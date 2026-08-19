@@ -16,13 +16,11 @@ import {
   Layers3,
   Loader2,
   Lock,
-  LogOut,
   Map as MapIcon,
   Minus,
   Plus,
   RotateCcw,
   Scissors,
-  Server,
   Trash2,
   X,
 } from "lucide-react";
@@ -35,7 +33,6 @@ import {
   useLocation,
 } from "react-router-dom";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AuthGate } from "@/components/auth/AuthGate";
 import { LoginPage } from "@/components/auth/LoginPage";
@@ -119,7 +116,6 @@ import {
   getAgentSession,
   getFreeGraph,
   getVideoJob,
-  healthz,
   getCurrentUser,
   logout,
   isPreviewableMedia,
@@ -134,7 +130,6 @@ import {
   listTemplates,
   mediaUriUrl,
   unbindAgentSessionSkill,
-  renameVideoJob,
   restoreFreeGraphVersion,
   rerunVideoJob,
   retryCanvasTask,
@@ -536,11 +531,6 @@ function DashboardShell() {
   const [jobId, setJobId] = useState(routeJobId);
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactOut[]>([]);
-  const [apiHealth, setApiHealth] = useState<{
-    ok: boolean;
-    version?: string;
-    error?: string;
-  }>({ ok: false });
   const [loggingOut, setLoggingOut] = useState(false);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -666,11 +656,6 @@ function DashboardShell() {
     [],
   );
   const agentSessionLoadSequence = useRef(0);
-  const [projectNameDraft, setProjectNameDraft] = useState("");
-  const [editingProjectName, setEditingProjectName] = useState(false);
-  const [savingProjectName, setSavingProjectName] = useState(false);
-  const projectNameInputRef = useRef<HTMLInputElement>(null);
-  const projectNameCommitRef = useRef(false);
   const [agentStreamEvents, setAgentStreamEvents] = useState<Array<{
     sequence: number;
     event: AgentStreamEvent;
@@ -2660,21 +2645,6 @@ function DashboardShell() {
     window.addEventListener("pointercancel", up);
   }
 
-  const refreshHealth = useCallback(async () => {
-    try {
-      const h = await healthz();
-      setApiHealth({
-        ok: true,
-        version: h.version,
-      });
-    } catch (e) {
-      setApiHealth({
-        ok: false,
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  }, []);
-
   const applyServerFreeGraph = useCallback(
     (
       targetJobId: string,
@@ -3313,12 +3283,6 @@ function DashboardShell() {
   }, [applyAgentLlmCatalog]);
 
   useEffect(() => {
-    void refreshHealth();
-    const t = window.setInterval(() => void refreshHealth(), 10000);
-    return () => window.clearInterval(t);
-  }, [refreshHealth]);
-
-  useEffect(() => {
     getCurrentUser()
       .then((response) => setCurrentUserRole(response.user.role))
       .catch(() => setCurrentUserRole(null));
@@ -3397,8 +3361,6 @@ function DashboardShell() {
         loaded: false,
         lastSyncedAt: null,
       });
-      setProjectNameDraft("");
-      setEditingProjectName(false);
       return;
     }
     if (!routeJobId) return;
@@ -3431,17 +3393,6 @@ function DashboardShell() {
     void loadAgentSessions(routeJobId);
     void refreshSkillOptions();
   }, [routeJobId, isNewProject, loadAgentSessions]);
-
-  useEffect(() => {
-    if (!editingProjectName) return;
-    projectNameInputRef.current?.focus();
-    projectNameInputRef.current?.select();
-  }, [editingProjectName]);
-
-  useEffect(() => {
-    if (!job || editingProjectName) return;
-    setProjectNameDraft(job.project_name || "未命名项目");
-  }, [job, editingProjectName]);
 
   useEffect(() => {
     if (!jobId || !autoRefresh || terminal || nav !== "canvas") return;
@@ -3500,48 +3451,6 @@ function DashboardShell() {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  function beginProjectNameEdit() {
-    if (!jobId || savingProjectName) return;
-    projectNameCommitRef.current = false;
-    setProjectNameDraft(job?.project_name || "未命名项目");
-    setEditingProjectName(true);
-  }
-
-  function cancelProjectNameEdit() {
-    projectNameCommitRef.current = false;
-    setProjectNameDraft(job?.project_name || "未命名项目");
-    setEditingProjectName(false);
-  }
-
-  async function commitProjectNameEdit() {
-    if (!jobId || savingProjectName || projectNameCommitRef.current) return;
-    const next = projectNameDraft.trim();
-    if (!next) {
-      setError("项目名称不能为空");
-      projectNameInputRef.current?.focus();
-      return;
-    }
-    if (next === (job?.project_name || "未命名项目")) {
-      setEditingProjectName(false);
-      return;
-    }
-    projectNameCommitRef.current = true;
-    setSavingProjectName(true);
-    setError(null);
-    try {
-      const updated = await renameVideoJob(jobId, next);
-      setJob(updated);
-      setProjectNameDraft(updated.project_name || next);
-      setEditingProjectName(false);
-      void refreshProjects();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      projectNameCommitRef.current = false;
-      setSavingProjectName(false);
-    }
-  }
-
   async function handleDeleteProject(targetJobId: string) {
     setError(null);
     try {
@@ -3551,8 +3460,6 @@ function DashboardShell() {
         setJob(null);
         setJobId("");
         setArtifacts([]);
-        setProjectNameDraft("");
-        setEditingProjectName(false);
         navigate("/projects");
       }
       await refreshProjects();
@@ -4220,6 +4127,8 @@ function DashboardShell() {
 
       <AppSidebar
         active={nav === "canvas" ? "projects" : nav}
+        loggingOut={loggingOut}
+        onLogout={() => void handleLogout()}
         showSettings={currentUserRole === "admin"}
         onSelect={(key) => {
           if (key === "projects") {
@@ -4234,132 +4143,9 @@ function DashboardShell() {
         }}
       />
 
-      {/* top bar */}
-      <header
-        className={cn(
-          "absolute top-0 z-30 flex items-center justify-between gap-3 py-2.5",
-          showCanvas
-            ? "pointer-events-none left-0 w-fit bg-transparent pl-4 sm:pl-5"
-            : "glass inset-x-0 border-b border-white/10 pl-4 pr-4 sm:pl-5",
-        )}
-      >
-        <div
-          className={cn(
-            "flex items-center gap-2.5",
-            showCanvas && "pointer-events-auto",
-          )}
-        >
-          {/*<div className="flex size-9 items-center justify-center rounded-full">
-            <Sparkles className="size-4" />
-          </div>*/}
-          <div className="min-w-0">
-            {showCanvas && jobId ? (
-              editingProjectName ? (
-                <div className="flex items-center gap-1.5">
-                  <input
-                    ref={projectNameInputRef}
-                    value={projectNameDraft}
-                    maxLength={100}
-                    disabled={savingProjectName}
-                    aria-label="项目名称"
-                    onChange={(event) =>
-                      setProjectNameDraft(event.target.value)
-                    }
-                    onBlur={() => void commitProjectNameEdit()}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        void commitProjectNameEdit();
-                      } else if (event.key === "Escape") {
-                        event.preventDefault();
-                        cancelProjectNameEdit();
-                      }
-                    }}
-                    className="h-8 w-[min(52vw,360px)] min-w-0 rounded-lg border border-primary/45 bg-black/35 px-2.5 text-sm font-semibold tracking-tight text-foreground outline-none ring-2 ring-primary/15 placeholder:text-muted-foreground focus:border-primary/70"
-                    placeholder="输入项目名称"
-                  />
-                  {savingProjectName && (
-                    <Loader2 className="size-3.5 animate-spin text-primary" />
-                  )}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  title="修改项目名称"
-                  aria-label="修改项目名称"
-                  onClick={beginProjectNameEdit}
-                  className="group flex max-w-[min(60vw,440px)] items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-                >
-                  <h1 className="min-w-0 truncate text-sm font-semibold tracking-tight">
-                    {job?.project_name || "未命名项目"}
-                  </h1>
-                  <span className="shrink-0 text-[10px] text-muted-foreground/50 transition group-hover:text-primary">
-                    修改
-                  </span>
-                </button>
-              )
-            ) : (
-              <h1 className="text-sm font-semibold tracking-tight">
-                BoomBuble ·{" "}
-                {nav === "projects"
-                  ? "项目"
-                  : nav === "assets"
-                    ? "资产"
-                    : nav === "skills"
-                      ? "Skill"
-                      : nav === "settings"
-                        ? "设置"
-                        : "智能画布"}
-              </h1>
-            )}
-            <p className="text-[11px] text-muted-foreground">
-              {nav === "projects"
-                ? "管理全部成片任务"
-                : nav === "assets"
-                  ? "浏览上传的参考素材"
-                  : nav === "skills"
-                    ? "管理私有创作方法"
-                    : nav === "settings"
-                      ? "管理模型渠道与服务凭据"
-                      : ""}
-            </p>
-          </div>
-        </div>
-
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-2",
-            showCanvas && "hidden",
-          )}
-        >
-          {showCanvas && jobId && (
-            <Badge variant="outline" className="text-[10px]">
-              智能画布
-            </Badge>
-          )}
-          <Badge
-            variant={apiHealth.ok ? "success" : "danger"}
-            className="gap-1"
-          >
-            <Server className="size-3" />
-            {apiHealth.ok ? `API ${apiHealth.version}` : "API 离线"}
-          </Badge>
-          <button
-            type="button"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-white/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:opacity-50"
-            onClick={() => void handleLogout()}
-            disabled={loggingOut}
-            title="退出当前会话"
-          >
-            <LogOut className="size-3.5" />
-            {loggingOut ? "退出中" : "退出"}
-          </button>
-        </div>
-      </header>
-
       {/* Projects / Assets — frosted content shell */}
       {nav === "projects" && (
-        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
+        <div className="absolute bottom-0 left-16 right-0 top-0 z-20 p-3">
           <div className="glass h-full overflow-hidden rounded-lg">
             <ProjectsPanel
               projects={projects}
@@ -4375,7 +4161,7 @@ function DashboardShell() {
         </div>
       )}
       {nav === "assets" && (
-        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
+        <div className="absolute bottom-0 left-16 right-0 top-0 z-20 p-3">
           <div className="glass h-full overflow-hidden rounded-lg">
             <LazyChunkBoundary label="资产面板">
               <Suspense fallback={<PanelLoadingFallback />}>
@@ -4396,7 +4182,7 @@ function DashboardShell() {
         </div>
       )}
       {nav === "skills" && (
-        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
+        <div className="absolute bottom-0 left-16 right-0 top-0 z-20 p-3">
           <div className="glass h-full overflow-hidden rounded-lg">
             <LazyChunkBoundary label="Skill 面板">
               <Suspense fallback={<PanelLoadingFallback />}>
@@ -4410,7 +4196,7 @@ function DashboardShell() {
         </div>
       )}
       {nav === "settings" && (
-        <div className="absolute inset-0 top-[52px] z-20 px-3 pb-2 pt-6">
+        <div className="absolute bottom-0 left-16 right-0 top-0 z-20 p-3">
           <div className="glass h-full overflow-hidden rounded-lg">
             <LazyChunkBoundary label="Provider 设置">
               <Suspense fallback={<PanelLoadingFallback />}>
