@@ -51,6 +51,9 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain('data-port="out"')
     expect(html).not.toContain('data-port="in"')
     expect(html).not.toContain("打开配置")
+    expect(html).toContain('data-canvas-node-image="true"')
+    expect(html).not.toContain("media-load-overlay")
+    expect(html).not.toContain("chrome-fade-bottom")
   })
 
   it("does not show configured video duration before real metadata loads", () => {
@@ -143,6 +146,17 @@ describe("FreeNodeCard empty states", () => {
     })
     expect(html).toContain('data-run="success"')
     expect(html).toContain("已完成")
+    expect(html).not.toContain("chrome-fade-bottom")
+  })
+
+  it("keeps the bottom gradient only for video metadata chrome", () => {
+    const html = renderNode("gen_video", {
+      previewUrl: "/api/v1/media/result.mp4",
+      previewKind: "video",
+      status: "success",
+    })
+
+    expect(html).toContain("chrome-fade-bottom")
   })
 
   it("exposes a resize handle for text nodes when onResize is provided", () => {

@@ -27,7 +27,6 @@ import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { InlineTitle } from "@/components/ui/inline-title"
 import { LazyChunkBoundary } from "@/components/ui/lazy-chunk-boundary"
 import {
-  MediaImage,
   MediaLoadFallback,
   MediaLoadOverlay,
   videoLoadPhaseFromElement,
@@ -227,6 +226,29 @@ function NodeVideoPreview({
   )
 }
 
+/** Canvas images stay visually literal: no gradient loader over the artwork. */
+function NodeImagePreview({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => setFailed(false), [src])
+
+  if (failed) {
+    return <MediaLoadFallback label="图片预览不可用" />
+  }
+
+  return (
+    <img
+      src={src}
+      alt=""
+      loading="eager"
+      draggable={false}
+      data-canvas-node-image="true"
+      className="block size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
 /**
  * WeChat-style voice bar: tap the whole bar to play / pause.
  * Native <audio> is kept hidden; playback state is shown by the breathing
@@ -358,6 +380,15 @@ export function FreeNodeCard({
     src: string
     duration: number
   } | null>(null)
+  const [retainedPreview, setRetainedPreview] = useState<{
+    nodeId: string
+    url: string
+    kind: FreeNode["previewKind"]
+  } | null>(() =>
+    node.previewUrl
+      ? { nodeId: node.id, url: node.previewUrl, kind: node.previewKind }
+      : null,
+  )
   const [liveSize, setLiveSize] = useState<{
     width: number
     height: number
@@ -383,6 +414,26 @@ export function FreeNodeCard({
     // Drop ephemeral drag size once the graph has absorbed the commit.
     setLiveSize(null)
   }, [node.width, node.height])
+
+  useEffect(() => {
+    if (node.previewUrl) {
+      setRetainedPreview({
+        nodeId: node.id,
+        url: node.previewUrl,
+        kind: node.previewKind,
+      })
+      return
+    }
+    if (node.status !== "success") setRetainedPreview(null)
+  }, [node.id, node.previewKind, node.previewUrl, node.status])
+
+  const previewUrl =
+    node.previewUrl ||
+    (node.status === "success" && retainedPreview?.nodeId === node.id
+      ? retainedPreview.url
+      : null)
+  const previewKind = node.previewKind ||
+    (retainedPreview?.nodeId === node.id ? retainedPreview.kind : null)
 
   const icon =
     node.kind === "gen_image" || node.kind === "image_asset" ? (
@@ -430,7 +481,7 @@ export function FreeNodeCard({
     ? liveSize?.height ?? freeNodeHeight(node)
     : undefined
   const actualVideoDuration =
-    videoMetadata && videoMetadata.src === node.previewUrl
+    videoMetadata && videoMetadata.src === previewUrl
       ? videoMetadata.duration
       : null
   const videoDurationLabel =
@@ -461,7 +512,7 @@ export function FreeNodeCard({
       : undefined
   const showSuccessMark =
     node.status === "success" &&
-    Boolean(node.previewUrl || isTask || (isDocument && node.content))
+    Boolean(previewUrl || isTask || (isDocument && node.content))
 
   return (
     <div
@@ -697,7 +748,7 @@ export function FreeNodeCard({
               </Suspense>
             </LazyChunkBoundary>
           </div>
-        ) : isTask && !node.previewUrl ? (
+        ) : isTask && !previewUrl ? (
           /* Agent task node without media: status message body */
           <div
             className={cn(
@@ -753,11 +804,11 @@ export function FreeNodeCard({
               {node.content || node.message || "连接上游并运行节点"}
             </p>
           </div>
-        ) : node.previewUrl ? (
-          node.previewKind === "audio" ? (
+        ) : previewUrl ? (
+          previewKind === "audio" ? (
             /* TTS result: WeChat-style voice player */
             <div className="media-void-soft flex size-full items-center justify-center px-2">
-              <VoiceWavePlayer src={node.previewUrl} />
+              <VoiceWavePlayer src={previewUrl} />
             </div>
           ) : (
             <button
@@ -769,33 +820,30 @@ export function FreeNodeCard({
                 onPreview?.()
               }}
             >
-              {node.previewKind === "video" ? (
+              {previewKind === "video" ? (
                 <NodeVideoPreview
-                  src={node.previewUrl}
+                  src={previewUrl}
                   onDuration={(duration) => {
                     if (!Number.isFinite(duration) || duration <= 0) {
                       setVideoMetadata(null)
                       return
                     }
                     setVideoMetadata({
-                      src: node.previewUrl!,
+                      src: previewUrl,
                       duration,
                     })
                   }}
                 />
               ) : (
-                <MediaImage
-                  src={node.previewUrl}
-                  alt=""
-                  fit="cover"
-                  loading="eager"
-                  className="size-full"
-                  mediaClassName="transition duration-500 group-hover:scale-[1.03]"
-                />
+                <NodeImagePreview src={previewUrl} />
               )}
-              <span className="chrome-fade-bottom pointer-events-none absolute inset-0 z-[2] opacity-90" />
-              <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-[var(--scrim)] opacity-0 transition group-hover:opacity-100">
-                <Maximize2 className="size-4 chrome-on-media" />
+              {previewKind === "video" ? (
+                <span className="chrome-fade-bottom pointer-events-none absolute inset-0 z-[2] opacity-90" />
+              ) : null}
+              <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center opacity-0 transition group-hover:opacity-100">
+                <span className="flex size-8 items-center justify-center rounded-full bg-[var(--scrim)] backdrop-blur-sm">
+                  <Maximize2 className="size-4 chrome-on-media" />
+                </span>
               </span>
               {showSuccessMark && (
                 <span
@@ -805,7 +853,7 @@ export function FreeNodeCard({
                   <CheckCircle2 className="size-3" strokeWidth={2.2} />
                 </span>
               )}
-              {node.previewKind === "video" && videoDurationLabel && (
+              {previewKind === "video" && videoDurationLabel && (
                 <time
                   dateTime={`PT${actualVideoDuration}S`}
                   title={`实际时长 ${videoDurationLabel}`}
