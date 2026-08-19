@@ -92,7 +92,7 @@ function FreeEdges({ graph, wire }: { graph: FreeGraph; wire: WireState | null }
           d={p.d}
           fill="none"
           stroke={
-            p.draft ? "oklch(0.86 0.04 95 / 0.85)" : "oklch(1 0 0 / 0.28)"
+            p.draft ? "var(--canvas-edge-active)" : "var(--canvas-edge)"
           }
           strokeWidth={2}
           strokeDasharray={p.draft ? "5 4" : undefined}

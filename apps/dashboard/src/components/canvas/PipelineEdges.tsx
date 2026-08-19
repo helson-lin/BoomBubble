@@ -78,7 +78,7 @@ export function PipelineEdges({
           markerHeight="6"
           orient="auto-start-reverse"
         >
-          <path d="M 0 0 L 10 5 L 0 10 z" fill="oklch(1 0 0 / 0.25)" />
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--canvas-edge)" />
         </marker>
         <marker
           id="arrow-active"
@@ -89,7 +89,7 @@ export function PipelineEdges({
           markerHeight="6"
           orient="auto-start-reverse"
         >
-          <path d="M 0 0 L 10 5 L 0 10 z" fill="oklch(0.86 0.04 95 / 0.85)" />
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--canvas-edge-active)" />
         </marker>
       </defs>
       {paths.map((p) => (
@@ -98,11 +98,7 @@ export function PipelineEdges({
           d={p.d}
           fill="none"
           strokeWidth={p.active ? 2.2 : 1.5}
-          className={
-            p.active
-              ? "stroke-[oklch(0.86_0.04_95/0.55)]"
-              : "stroke-[oklch(1_0_0/0.12)]"
-          }
+          className={p.active ? "edge-stroke-active" : "edge-stroke"}
           markerEnd={p.active ? "url(#arrow-active)" : "url(#arrow)"}
         />
       ))}

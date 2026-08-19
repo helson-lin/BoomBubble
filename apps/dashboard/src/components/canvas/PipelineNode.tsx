@@ -253,7 +253,7 @@ export function PipelineNodeCard({
       }}
       style={{ left: x, top: y, width: w, height: h }}
       className={cn(
-            "glass-node absolute flex cursor-grab flex-col overflow-hidden rounded-md text-left transition active:cursor-grabbing",
+            "glass-node absolute flex cursor-grab flex-col overflow-hidden rounded-md border border-border text-left transition active:cursor-grabbing",
         "hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         "touch-none select-none",
         selected && "border-primary ring-2 ring-primary/35 z-10",
@@ -262,7 +262,7 @@ export function PipelineNodeCard({
       )}
     >
       {/* Header strip */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-white/6 px-2 py-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-2 py-1.5">
         <div
           className={cn(
             "flex size-6 shrink-0 items-center justify-center rounded-full",
@@ -296,7 +296,7 @@ export function PipelineNodeCard({
       {showMedia && media ? (
         <>
           <MediaBody media={media} />
-          <div className="shrink-0 border-t border-white/6 px-2 py-1">
+          <div className="shrink-0 border-t border-border px-2 py-1">
             <p className="line-clamp-1 text-[10px] text-muted-foreground">
               {message ||
                 (running
@@ -317,7 +317,7 @@ export function PipelineNodeCard({
             <img
               src={thumbUrl}
               alt=""
-              className="pointer-events-none size-7 shrink-0 rounded-md border border-white/10 object-cover"
+              className="pointer-events-none size-7 shrink-0 rounded-md border border-border object-cover"
               draggable={false}
             />
           ) : null}
