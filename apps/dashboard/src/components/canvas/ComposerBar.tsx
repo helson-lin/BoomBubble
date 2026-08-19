@@ -501,11 +501,6 @@ export function ComposerBar({
   }, [agentQuestions, busy]);
 
   useEffect(() => {
-    const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, agentReply, agentQuestions, agentStatus, busy]);
-
-  useEffect(() => {
     try {
       localStorage.setItem(AGENT_PANEL_OPEN_STORAGE_KEY, open ? "1" : "0");
     } catch {
@@ -652,6 +647,12 @@ export function ComposerBar({
     : failureLabel
       ? agentFailureStage || failureLabel
       : progressText || usageTitle;
+  const hasTimelineContent = hasConversation || Boolean(toolbarCaption);
+
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, agentReply, agentQuestions, toolbarCaption, busy]);
 
   function submitMessage() {
     const message = draft.trim();
@@ -1023,7 +1024,7 @@ export function ComposerBar({
             </div>
           ) : null}
 
-          {!hasConversation && (
+          {!hasTimelineContent && (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8 text-center">
               <div className="mb-5 flex size-16 items-center justify-center rounded-[22px] bg-primary/10 text-primary shadow-sm">
                 <Bot className="size-7" strokeWidth={1.6} />
@@ -1038,7 +1039,7 @@ export function ComposerBar({
           )}
 
           {/* Keep only a compact, scrollable trace in the docked state. */}
-          {hasConversation && (
+          {hasTimelineContent && (
             <div
               ref={logRef}
               className={cn(
@@ -1115,6 +1116,46 @@ export function ComposerBar({
                     />
                   </div>
                 )}
+              {toolbarCaption ? (
+                <div
+                  className="flex items-center gap-2 py-1 text-[11px] text-muted-foreground"
+                  title={toolbarCaptionTitle}
+                  role="status"
+                  aria-live="polite"
+                  data-testid="agent-timeline-status"
+                >
+                  {busy ? (
+                    <Loader2
+                      className="size-3.5 shrink-0 animate-spin text-primary"
+                      aria-hidden
+                    />
+                  ) : statusText ? (
+                    <XCircle
+                      className="size-3.5 shrink-0 text-destructive"
+                      aria-hidden
+                    />
+                  ) : failureLabel ? (
+                    <ShieldAlert
+                      className="size-3.5 shrink-0 text-warning"
+                      aria-hidden
+                    />
+                  ) : (
+                    <CheckCircle2
+                      className="size-3.5 shrink-0 text-[color:var(--success)]"
+                      aria-hidden
+                    />
+                  )}
+                  <span
+                    className={cn(
+                      "min-w-0 truncate",
+                      statusText && "text-destructive",
+                      !statusText && failureLabel && "text-warning",
+                    )}
+                  >
+                    {toolbarCaption}
+                  </span>
+                </div>
+              ) : null}
               {agentQuestions.length > 0 && (
                 <div className="pb-1">
                   <p className="text-xs leading-relaxed text-foreground/90">
@@ -1312,8 +1353,11 @@ export function ComposerBar({
                 </div>
               ) : null}
 
-              {/* Fixed tool rhythm: add, Skill, model, status, permission, send. */}
-              <div className="flex shrink-0 items-center gap-1 px-2.5 pb-2 pt-1">
+              {/* Input tools only: runtime feedback belongs to the timeline above. */}
+              <div
+                className="flex shrink-0 items-center gap-1 px-2.5 pb-2 pt-1"
+                data-testid="agent-composer-toolbar"
+              >
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
@@ -1329,7 +1373,7 @@ export function ComposerBar({
                   {uploading ? (
                     <Loader2 className="size-[18px] animate-spin" />
                   ) : (
-                    <Plus className="size-5" strokeWidth={1.8} />
+                    <Plus className="size-[18px]" strokeWidth={1.8} />
                   )}
                 </button>
 
@@ -1364,7 +1408,10 @@ export function ComposerBar({
                     {skillBusy ? (
                       <Loader2 className="size-[18px] animate-spin opacity-70" />
                     ) : (
-                      <GraduationCap className="size-5" strokeWidth={1.8} />
+                      <GraduationCap
+                        className="size-[18px]"
+                        strokeWidth={1.8}
+                      />
                     )}
                   </button>
                   {skillMenuOpen && (
@@ -1508,27 +1555,7 @@ export function ComposerBar({
                   }
                 />
 
-                <div className="min-w-0 flex-1">
-                  {toolbarCaption ? (
-                    <p
-                      className={cn(
-                        "truncate text-[10px] leading-4",
-                        statusText
-                          ? "text-destructive"
-                          : failureLabel
-                            ? "text-warning"
-                            : "text-muted-foreground/70",
-                      )}
-                      title={toolbarCaptionTitle}
-                      aria-live="polite"
-                    >
-                      {toolbarCaption}
-                      {busy && !statusText ? (
-                        <span className="ml-1 inline-block h-2 w-px animate-pulse bg-primary align-middle" />
-                      ) : null}
-                    </p>
-                  ) : null}
-                </div>
+                <div className="min-w-0 flex-1" aria-hidden="true" />
 
                 {/* Permission is an icon selector on the right, immediately
                     before the primary send action. */}
@@ -1545,7 +1572,10 @@ export function ComposerBar({
                     aria-label={`选择 Agent 权限，当前${currentExecutionMode.label}`}
                     aria-expanded={moreMenuOpen}
                   >
-                    <ExecutionModeIcon className="size-5" strokeWidth={1.8} />
+                    <ExecutionModeIcon
+                      className="size-[18px]"
+                      strokeWidth={1.8}
+                    />
                   </button>
                   {moreMenuOpen && (
                     <div
@@ -1650,7 +1680,7 @@ export function ComposerBar({
                   type="button"
                   onClick={busy ? onStop : submitMessage}
                   disabled={busy ? !onStop : !draft.trim()}
-                  className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition hover:-translate-y-px hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:translate-y-0 disabled:bg-muted disabled:text-muted-foreground"
+                  className="group flex size-10 shrink-0 items-center justify-center rounded-xl text-primary-foreground transition hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:translate-y-0"
                   aria-label={
                     busy
                       ? "停止 Agent"
@@ -1666,11 +1696,23 @@ export function ComposerBar({
                         : "发送给 Agent"
                   }
                 >
-                  {busy ? (
-                    <Square className="size-5 fill-current" strokeWidth={1.8} />
-                  ) : (
-                    <ArrowUp className="size-5" strokeWidth={1.8} />
-                  )}
+                  <span
+                    className={cn(
+                      "flex size-8 items-center justify-center rounded-full shadow-sm transition",
+                      busy || draft.trim()
+                        ? "bg-primary text-primary-foreground group-hover:bg-primary/90"
+                        : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {busy ? (
+                      <Square
+                        className="size-[18px] fill-current"
+                        strokeWidth={1.8}
+                      />
+                    ) : (
+                      <ArrowUp className="size-[18px]" strokeWidth={1.8} />
+                    )}
+                  </span>
                 </button>
               </div>
             </div>

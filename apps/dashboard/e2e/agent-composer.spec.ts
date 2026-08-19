@@ -25,20 +25,38 @@ test("Agent composer starters and compact tool row match the docked interaction"
   for (const button of iconButtons) {
     await expect(button).toHaveCSS("width", "40px")
     await expect(button).toHaveCSS("height", "40px")
-    await expect(button.locator("svg").first()).toHaveCSS("width", "20px")
-    await expect(button.locator("svg").first()).toHaveCSS("height", "20px")
+    await expect(button.locator("svg").first()).toHaveCSS("width", "18px")
+    await expect(button.locator("svg").first()).toHaveCSS("height", "18px")
   }
+
+  await expect(
+    page.getByTestId("agent-composer-toolbar").getByRole("status"),
+  ).toHaveCount(0)
 
   await page.getByRole("button", { name: "优化创作提示" }).click()
   await expect(input).toHaveValue(
     "帮我把当前创作想法整理成更清晰、可执行的提示词。",
   )
   await expect(page.getByRole("button", { name: "发送给 Agent" })).toBeEnabled()
+  const sendButton = page.getByRole("button", { name: "发送给 Agent" })
+  await expect(sendButton.locator("span")).toHaveCSS("width", "32px")
+  await expect(sendButton.locator("span")).toHaveCSS("height", "32px")
 
   await page.getByRole("button", { name: "隐藏快捷建议" }).click()
   await expect(page.getByRole("button", { name: "优化创作提示" })).toHaveCount(
     0,
   )
+
+  await input.fill("保持 Agent 等待")
+  await sendButton.click()
+  await expect(page.getByTestId("agent-timeline-status")).toContainText(
+    /Agent|项目上下文|当前画布/,
+  )
+  await expect(
+    page.getByTestId("agent-composer-toolbar").getByRole("status"),
+  ).toHaveCount(0)
+  await page.getByRole("button", { name: "停止 Agent" }).click()
+  await expect(page.getByRole("button", { name: "发送给 Agent" })).toBeVisible()
 
   await page.getByRole("button", { name: /选择 Agent 权限/ }).click()
   await expect(
