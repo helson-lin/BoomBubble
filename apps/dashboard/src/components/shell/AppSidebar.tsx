@@ -71,10 +71,11 @@ export function AppSidebar({
       aria-label="主导航"
     >
       <div
-        className="flex h-full w-16 origin-left flex-col overflow-hidden rounded-r-2xl border-y-0 border-l-0 border-r border-border/80 bg-background/95 shadow-[4px_0_18px_oklch(0_0_0/0.06)] backdrop-blur-xl transition-[width,box-shadow] duration-200 ease-out group-hover/sidebar:w-56 group-hover/sidebar:shadow-[16px_0_40px_oklch(0_0_0/0.16)] group-focus-within/sidebar:w-56 group-focus-within/sidebar:shadow-[16px_0_40px_oklch(0_0_0/0.16)]"
+        data-sidebar-surface="floating"
+        className="flex h-full w-16 origin-left flex-col overflow-hidden rounded-r-md bg-transparent shadow-none ring-1 ring-inset ring-transparent transition-[width,background-color,box-shadow] duration-200 ease-out group-hover/sidebar:w-56 group-hover/sidebar:bg-background/95 group-hover/sidebar:shadow-[14px_0_36px_oklch(0_0_0/0.14)] group-hover/sidebar:ring-border/70 group-hover/sidebar:backdrop-blur-xl group-focus-within/sidebar:w-56 group-focus-within/sidebar:bg-background/95 group-focus-within/sidebar:shadow-[14px_0_36px_oklch(0_0_0/0.14)] group-focus-within/sidebar:ring-border/70 group-focus-within/sidebar:backdrop-blur-xl"
       >
         <div className="flex h-16 shrink-0 items-center px-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-sm">
             <Sparkles className="size-[18px]" strokeWidth={1.8} />
           </span>
           <span
@@ -86,7 +87,8 @@ export function AppSidebar({
         </div>
 
         <nav
-          className="flex min-h-0 flex-1 flex-col justify-center gap-1.5 px-3 py-4"
+          data-sidebar-placement="top"
+          className="flex min-h-0 flex-1 flex-col justify-start gap-1 px-3 pb-4 pt-2"
         >
           {ITEMS.filter((item) => item.key !== "settings" || showSettings).map((item) => {
             const Icon = item.icon
@@ -100,11 +102,11 @@ export function AppSidebar({
                 aria-current={on ? "page" : undefined}
                 onClick={() => onSelect(item.key)}
                 className={cn(
-                  "group/item flex h-10 w-full min-w-0 items-center overflow-hidden rounded-xl border transition-[background-color,border-color,color,box-shadow]",
+                  "group/item flex h-10 w-full min-w-0 items-center overflow-hidden rounded-sm transition-colors",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   on
-                    ? "border-border bg-card text-foreground shadow-sm"
-                    : "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
                 )}
               >
                 <span className="flex size-10 shrink-0 items-center justify-center">
@@ -122,11 +124,11 @@ export function AppSidebar({
           })}
         </nav>
 
-        <div className="mx-3 shrink-0 space-y-1 border-t border-border/70 py-3">
+        <div className="mx-3 shrink-0 space-y-1 py-3 transition-shadow group-hover/sidebar:shadow-[inset_0_1px_0_var(--border)] group-focus-within/sidebar:shadow-[inset_0_1px_0_var(--border)]">
           <ThemeToggle
             compact
             compactLabel="外观"
-            className="h-10 w-full justify-start overflow-hidden rounded-xl"
+            className="h-10 w-full justify-start overflow-hidden rounded-sm"
             compactLabelClassName="min-w-0 max-w-0 -translate-x-1 whitespace-nowrap text-[13px] font-medium opacity-0 transition-[max-width,opacity,transform] duration-200 ease-out group-hover/sidebar:max-w-36 group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100 group-focus-within/sidebar:max-w-36 group-focus-within/sidebar:translate-x-0 group-focus-within/sidebar:opacity-100"
           />
           {onLogout && (
@@ -136,7 +138,7 @@ export function AppSidebar({
               aria-label="退出"
               disabled={loggingOut}
               onClick={onLogout}
-              className="flex h-10 w-full min-w-0 items-center overflow-hidden rounded-xl text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              className="flex h-10 w-full min-w-0 items-center overflow-hidden rounded-sm text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             >
               <span className="flex size-10 shrink-0 items-center justify-center">
                 {loggingOut ? (

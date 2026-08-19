@@ -27,7 +27,21 @@ describe("AppSidebar", () => {
     expect(html).toContain("w-16")
     expect(html).toContain("hover:w-56")
     expect(html).toContain("focus-within:w-56")
+    expect(html).toContain('data-sidebar-surface="floating"')
+    expect(html).toContain("bg-transparent")
+    expect(html).toContain("group-hover/sidebar:bg-background/95")
     expect(html).not.toContain("-translate-x-[calc(100%-10px)]")
+  })
+
+  it("places borderless navigation items directly below the brand", () => {
+    const html = renderSidebar()
+
+    expect(html).toContain('data-sidebar-placement="top"')
+    expect(html).toContain("justify-start")
+    expect(html).toContain("rounded-sm transition-colors")
+    expect(html).not.toContain("justify-center gap-1.5")
+    expect(html).not.toContain("rounded-xl border")
+    expect(html).not.toContain("space-y-1 border-t")
   })
 
   it("keeps labels in the navigation for hover, focus and assistive access", () => {
