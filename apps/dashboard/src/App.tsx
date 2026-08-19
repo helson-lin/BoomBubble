@@ -97,8 +97,14 @@ import {
 import { buildTimelineEditorClips } from "@/lib/timelineEditorModel";
 import {
   canvasGraphRevision,
+  hasMissingRecoveredMedia,
+  isCanvasHydrationComplete,
   mergeProfessionalDocumentResults,
   normalizeFreeGraph,
+  selectFreeGraphRecovery,
+  selectDisplayedFreeGraph,
+  selectFreeGraphForRefresh,
+  upsertFreeGraphNode,
 } from "@/lib/canvasGraphHydration";
 import { preferredVideoParameters } from "@/lib/videoModelCapabilities";
 import { resolveCanvasPorts } from "@/lib/canvasPorts";
@@ -343,16 +349,19 @@ function loadRecoveredFreeGraph(projectKey: string): {
   graph: FreeGraph;
   revision: number;
   dirty: boolean;
+  source: "snapshot" | "legacy" | "none";
 } {
   const recovery = readLocalSnapshot(projectKey);
-  if (recovery) {
-    return {
-      graph: normalizeFreeGraph(recovery.graph, projectKey),
-      revision: recovery.revision || 1,
-      dirty: Boolean(recovery.dirty),
-    };
-  }
-  return { graph: loadFreeGraph(projectKey), revision: 1, dirty: false };
+  const snapshotGraph = recovery
+    ? normalizeFreeGraph(recovery.graph, projectKey)
+    : null;
+  const legacyGraph = loadFreeGraph(projectKey);
+  return selectFreeGraphRecovery({
+    snapshotGraph,
+    snapshotRevision: recovery?.revision,
+    snapshotDirty: recovery?.dirty,
+    legacyGraph,
+  });
 }
 
 function loadHiddenNodes(projectKey: string): string[] {
@@ -525,7 +534,25 @@ function DashboardShell() {
   // Updated synchronously by project-opening actions so an in-flight refresh
   // from the previous project can never replace the newly selected canvas.
   const activeProjectIdRef = useRef(routeJobId);
-  activeProjectIdRef.current = routeJobId;
+  // Project navigation changes the route key before the incoming graph is
+  // installed. A null value is the write barrier for that transition.
+  const canvasHydrationKeyRef = useRef<string | null>(routeJobId || null);
+  // Every ordinary server refresh gets a monotonically increasing token. This
+  // keeps a slower visibility/task poll from applying an older graph after a
+  // newer refresh has already completed for the same project.
+  const canvasRefreshSequenceRef = useRef(0);
+  // A refresh can outlive a project switch even when the route eventually
+  // points back to the same project id. Keep a separate project epoch so a
+  // late response from the previous hydration pass cannot write into the new
+  // canvas during that transition.
+  const canvasProjectEpochRef = useRef(0);
+
+  const activateProjectTarget = useCallback((projectId: string) => {
+    if (activeProjectIdRef.current === projectId) return;
+    activeProjectIdRef.current = projectId;
+    canvasProjectEpochRef.current += 1;
+    canvasRefreshSequenceRef.current += 1;
+  }, []);
 
   const [form, setForm] = useState<ComposerForm>(DEFAULT_FORM);
   const [jobId, setJobId] = useState(routeJobId);
@@ -553,11 +580,12 @@ function DashboardShell() {
       return window.innerWidth >= 768;
     }
   });
-  const [agentComposerLoaded, setAgentComposerLoaded] = useState(agentPanelOpen);
+  const [agentComposerLoaded, setAgentComposerLoaded] =
+    useState(agentPanelOpen);
   const [agentSessions, setAgentSessions] = useState<AgentSessionSummary[]>([]);
-  const [activeAgentSessionId, setActiveAgentSessionId] = useState<string | null>(
-    null,
-  );
+  const [activeAgentSessionId, setActiveAgentSessionId] = useState<
+    string | null
+  >(null);
   const activeAgentSessionIdRef = useRef<string | null>(null);
   activeAgentSessionIdRef.current = activeAgentSessionId;
   const agentRunController = useAgentRunController({
@@ -594,7 +622,9 @@ function DashboardShell() {
   const [agentSessionMessages, setAgentSessionMessages] = useState<
     AgentSessionMessage[]
   >([]);
-  const [agentSessionRuns, setAgentSessionRuns] = useState<AgentRunHistory[]>([]);
+  const [agentSessionRuns, setAgentSessionRuns] = useState<AgentRunHistory[]>(
+    [],
+  );
   const [agentSessionHistoryVersion, setAgentSessionHistoryVersion] =
     useState(0);
   const [agentSessionsLoading, setAgentSessionsLoading] = useState(false);
@@ -604,7 +634,9 @@ function DashboardShell() {
   const [skillOptionsLoading, setSkillOptionsLoading] = useState(false);
 
   const [skillBusy, setSkillBusy] = useState(false);
-  const [agentLlmChannels, setAgentLlmChannels] = useState<LlmChannelItem[]>([]);
+  const [agentLlmChannels, setAgentLlmChannels] = useState<LlmChannelItem[]>(
+    [],
+  );
   const [agentLlmSelection, setAgentLlmSelection] =
     useState<AgentLlmSelection | null>(null);
   const agentLlmChannelsRef = useRef<LlmChannelItem[]>([]);
@@ -656,10 +688,12 @@ function DashboardShell() {
     [],
   );
   const agentSessionLoadSequence = useRef(0);
-  const [agentStreamEvents, setAgentStreamEvents] = useState<Array<{
-    sequence: number;
-    event: AgentStreamEvent;
-  }>>([]);
+  const [agentStreamEvents, setAgentStreamEvents] = useState<
+    Array<{
+      sequence: number;
+      event: AgentStreamEvent;
+    }>
+  >([]);
   const agentStreamSequence = useRef(0);
   const agentStreamAbortController = useRef<AbortController | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -699,7 +733,9 @@ function DashboardShell() {
   const [processingChannelOptions, setProcessingChannelOptions] = useState<
     MediaChannelItem[]
   >([]);
-  const [providerConfigs, setProviderConfigs] = useState<ProviderConfigItem[]>([]);
+  const [providerConfigs, setProviderConfigs] = useState<ProviderConfigItem[]>(
+    [],
+  );
   const [providerConfigsLoading, setProviderConfigsLoading] = useState(false);
   /** Path B: UGC master prompts for free-canvas gen_video presets */
   const [ugcTemplates, setUgcTemplates] = useState<TemplateItem[]>([]);
@@ -740,6 +776,33 @@ function DashboardShell() {
   const [zoom, setZoom] = useState(loadZoom);
   const layoutKey = routeJobId || jobId || draftKey;
   const [initialFreeCanvas] = useState(() => loadRecoveredFreeGraph(layoutKey));
+  // A new-project draft has no route id, but its locally generated draft key
+  // is already hydrated by the lazy initial snapshot on the first render.
+  if (
+    canvasHydrationKeyRef.current === routeJobId &&
+    routeJobId !== layoutKey
+  ) {
+    canvasHydrationKeyRef.current = layoutKey;
+  }
+  const canvasRecoveryRef = useRef<{
+    projectKey: string;
+    source: "snapshot" | "legacy" | "none";
+    protected: boolean;
+    graph: FreeGraph | null;
+  }>({
+    projectKey: layoutKey,
+    source: initialFreeCanvas.source,
+    protected:
+      initialFreeCanvas.source !== "none" &&
+      (initialFreeCanvas.graph.nodes.length > 0 ||
+        initialFreeCanvas.graph.edges.length > 0),
+    graph:
+      initialFreeCanvas.source !== "none" &&
+      (initialFreeCanvas.graph.nodes.length > 0 ||
+        initialFreeCanvas.graph.edges.length > 0)
+        ? initialFreeCanvas.graph
+        : null,
+  });
   // Deliberately advances only after the project-switch effect has loaded the
   // incoming canvas. Effects above that boundary must not write using a new
   // key while they still hold the outgoing project's graph.
@@ -770,8 +833,40 @@ function DashboardShell() {
   canvasRevisionRef.current = canvasRevision;
   const freeNodesRef = useRef(freeNodes);
   const freeEdgesRef = useRef(freeEdges);
-  freeNodesRef.current = freeNodes;
-  freeEdgesRef.current = freeEdges;
+  // Keep the imperative graph snapshot authoritative between React commits.
+  // Hydration, task polling, and Agent events can all run before the state
+  // update from a previous graph write has committed. Syncing these refs from
+  // render would then replay the old (often empty) state and make nodes blink
+  // out of the canvas. All graph writes below go through these wrappers so a
+  // functional update updates the ref in the same turn as React state.
+  const setFreeNodesSync = useCallback(
+    (
+      next:
+        | CanvasP0Node[]
+        | ((current: CanvasP0Node[]) => CanvasP0Node[]),
+    ) => {
+      const nextNodes =
+        typeof next === "function" ? next(freeNodesRef.current) : next;
+      freeNodesRef.current = nextNodes;
+      setFreeNodes(nextNodes);
+    },
+    [],
+  );
+  const setFreeEdgesSync = useCallback(
+    (next: FreeEdge[] | ((current: FreeEdge[]) => FreeEdge[])) => {
+      const nextEdges =
+        typeof next === "function" ? next(freeEdgesRef.current) : next;
+      freeEdgesRef.current = nextEdges;
+      setFreeEdges(nextEdges);
+    },
+    [],
+  );
+  const replaceFreeGraph = useCallback((graph: FreeGraph) => {
+    freeNodesRef.current = graph.nodes;
+    freeEdgesRef.current = graph.edges;
+    setFreeNodes(graph.nodes);
+    setFreeEdges(graph.edges);
+  }, []);
   const [canvasPersistence] = useState(
     () =>
       new CanvasPersistenceController<FreeGraph>({
@@ -786,7 +881,8 @@ function DashboardShell() {
                 revision: saved.revision,
               };
             } catch (error) {
-              const text = error instanceof Error ? error.message : String(error);
+              const text =
+                error instanceof Error ? error.message : String(error);
               if (!text.includes("canvas_revision_conflict")) throw error;
               const server = await getFreeGraph(projectId);
               throw new CanvasPersistenceConflictError({
@@ -808,15 +904,18 @@ function DashboardShell() {
   const localRecoveryNoticeRef = useRef<string | null>(null);
   const canvasEditSeqRef = useRef(0);
   const [historyTick, setHistoryTick] = useState(0);
-  const [canvasTaskState, setCanvasTaskState] = useState<CanvasTaskActivityState>({
-    tasks: [],
-    connection: navigator.onLine ? "online" : "offline",
-    loaded: false,
-    lastSyncedAt: null,
-  });
+  const [canvasTaskState, setCanvasTaskState] =
+    useState<CanvasTaskActivityState>({
+      tasks: [],
+      connection: navigator.onLine ? "online" : "offline",
+      loaded: false,
+      lastSyncedAt: null,
+    });
   const canvasTasksRef = useRef<CanvasTaskActivity[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
-  const [canvasVersions, setCanvasVersions] = useState<CanvasGraphVersion[]>([]);
+  const [canvasVersions, setCanvasVersions] = useState<CanvasGraphVersion[]>(
+    [],
+  );
   const [pendingCanvasRun, setPendingCanvasRun] = useState<{
     nodeIds: string[];
     rootNodeIds: string[];
@@ -840,16 +939,51 @@ function DashboardShell() {
   useEffect(
     () =>
       canvasPersistence.subscribe((snapshot) => {
-        setCanvasPersistenceState(snapshot);
-        if (
-          snapshot.projectId === activeProjectIdRef.current &&
-          snapshot.baseRevision !== null
-        ) {
+        const isActiveSnapshot =
+          snapshot.projectId === activeProjectIdRef.current;
+        const previous = lastPersistenceStatusRef.current;
+        if (isActiveSnapshot) setCanvasPersistenceState(snapshot);
+        if (isActiveSnapshot && snapshot.baseRevision !== null) {
           setCanvasRevision(snapshot.baseRevision);
         }
-        if (snapshot.status === "saved") userEditedCanvasRef.current = false;
-        const previous = lastPersistenceStatusRef.current;
-        lastPersistenceStatusRef.current = snapshot.status;
+        // A bootstrap openProject() also emits `saved`. Do not treat that
+        // event as confirmation of a recovered graph: its server payload may
+        // still be the stale head that the hydration guard deliberately kept
+        // off the canvas. Only a completed local save can release recovery.
+        const completedLocalSave =
+          previous === "saving" || previous === "unsaved";
+        if (
+          isActiveSnapshot &&
+          snapshot.status === "saved" &&
+          completedLocalSave
+        ) {
+          const recovery = canvasRecoveryRef.current;
+          const recoveryStillNeedsServerConfirmation =
+            recovery.projectKey === snapshot.projectId &&
+            recovery.protected &&
+            !(
+              snapshot.graph &&
+              typeof snapshot.graph === "object" &&
+              Array.isArray((snapshot.graph as FreeGraph).nodes) &&
+              Array.isArray((snapshot.graph as FreeGraph).edges) &&
+              ((snapshot.graph as FreeGraph).nodes.length > 0 ||
+                (snapshot.graph as FreeGraph).edges.length > 0)
+            );
+          if (!recoveryStillNeedsServerConfirmation) {
+            if (recovery.projectKey === snapshot.projectId) {
+              canvasRecoveryRef.current = {
+                ...recovery,
+                source: "none",
+                protected: false,
+                graph: null,
+              };
+            }
+            userEditedCanvasRef.current = false;
+          }
+        }
+        if (isActiveSnapshot) {
+          lastPersistenceStatusRef.current = snapshot.status;
+        }
         if (snapshot.status === "failed" && previous !== "failed") {
           message.error(`画布保存失败：${snapshot.error || "请稍后重试"}`);
         }
@@ -863,13 +997,33 @@ function DashboardShell() {
   );
 
   useEffect(() => {
-    if (!jobId || jobId !== layoutKey || layoutKeyRef.current !== layoutKey)
+    if (
+      !jobId ||
+      jobId !== layoutKey ||
+      layoutKeyRef.current !== layoutKey ||
+      !isCanvasHydrationComplete(
+        layoutKey,
+        canvasHydrationKeyRef.current,
+      )
+    )
       return;
     const graph = {
       nodes: freeNodes,
       edges: freeEdges,
       styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
     };
+    const recovery = canvasRecoveryRef.current;
+    if (
+      recovery.projectKey === jobId &&
+      recovery.protected &&
+      (graph.nodes.length > 0 || graph.edges.length > 0)
+    ) {
+      // The first render may come from a legacy/local recovery before the
+      // authoritative API head arrives. Do not register that recovery as a
+      // saved server graph; applyServerFreeGraph will bind it against the
+      // actual server revision and mark it dirty when necessary.
+      return;
+    }
     if (canvasPersistence.getSnapshot().projectId !== jobId) {
       canvasPersistence.openProject(jobId, {
         graph,
@@ -884,7 +1038,11 @@ function DashboardShell() {
     // On navigation, layoutKey changes one render before the incoming graph is
     // installed. Skipping that render prevents the outgoing graph from being
     // stored under the destination project's recovery key.
-    if (layoutKeyRef.current !== layoutKey) return;
+    if (
+      layoutKeyRef.current !== layoutKey ||
+      !isCanvasHydrationComplete(layoutKey, canvasHydrationKeyRef.current)
+    )
+      return;
     try {
       writeLocalSnapshot({
         schemaVersion: 1,
@@ -901,7 +1059,13 @@ function DashboardShell() {
     } catch {
       /* storage can be unavailable in private mode */
     }
-  }, [layoutKey, canvasRevision, canvasPersistenceState.status, freeNodes, freeEdges]);
+  }, [
+    layoutKey,
+    canvasRevision,
+    canvasPersistenceState.status,
+    freeNodes,
+    freeEdges,
+  ]);
   // Measured card heights so the inspector anchors below the right card.
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
   // Full-screen media preview opened from a free node's result.
@@ -1231,6 +1395,12 @@ function DashboardShell() {
   useEffect(() => {
     try {
       const k = layoutKeyRef.current;
+      if (
+        k !== layoutKey ||
+        !isCanvasHydrationComplete(layoutKey, canvasHydrationKeyRef.current)
+      ) {
+        return;
+      }
       localStorage.setItem(
         FREE_KEY(k),
         JSON.stringify({
@@ -1251,6 +1421,11 @@ function DashboardShell() {
   useEffect(() => {
     const prev = layoutKeyRef.current;
     if (prev === layoutKey) return;
+    // Invalidate every persistence effect before binding the incoming graph.
+    // The old graph is still in React state during this effect's first pass.
+    canvasHydrationKeyRef.current = null;
+    canvasProjectEpochRef.current += 1;
+    canvasRefreshSequenceRef.current += 1;
     try {
       localStorage.setItem(
         FREE_KEY(prev),
@@ -1269,30 +1444,44 @@ function DashboardShell() {
     const materialized = materializedDraftRef.current;
     if (materialized?.from === prev && materialized.to === layoutKey) {
       try {
-        localStorage.setItem(
-          LAYOUT_KEY(layoutKey),
-          JSON.stringify(layout),
-        );
+        localStorage.setItem(LAYOUT_KEY(layoutKey), JSON.stringify(layout));
         localStorage.setItem(
           HIDDEN_KEY(layoutKey),
           JSON.stringify(hiddenNodes),
         );
-        localStorage.setItem(
-          TITLES_KEY(layoutKey),
-          JSON.stringify(nodeTitles),
-        );
+        localStorage.setItem(TITLES_KEY(layoutKey), JSON.stringify(nodeTitles));
       } catch {
         /* ignore */
       }
       materializedDraftRef.current = null;
+      canvasRecoveryRef.current = {
+        projectKey: layoutKey,
+        source: "none",
+        protected: false,
+        graph: null,
+      };
       layoutKeyRef.current = layoutKey;
+      canvasHydrationKeyRef.current = layoutKey;
       return;
     }
     const recovery = loadRecoveredFreeGraph(layoutKey);
+    canvasRecoveryRef.current = {
+      projectKey: layoutKey,
+      source: recovery.source,
+      protected:
+        recovery.source !== "none" &&
+        (recovery.graph.nodes.length > 0 || recovery.graph.edges.length > 0),
+      graph:
+        recovery.source !== "none" &&
+        (recovery.graph.nodes.length > 0 || recovery.graph.edges.length > 0)
+          ? recovery.graph
+          : null,
+    };
     userEditedCanvasRef.current = recovery.dirty;
     canvasEditSeqRef.current = recovery.dirty ? 1 : 0;
-    setFreeNodes(recovery.graph.nodes);
-    setFreeEdges(recovery.graph.edges);
+    // Keep imperative readers in lockstep with the recovered render. Refresh
+    // and task callbacks may run before React commits the state update.
+    replaceFreeGraph(recovery.graph);
     setCanvasRevision(recovery.revision);
     undoStackRef.current = [];
     redoStackRef.current = [];
@@ -1304,8 +1493,9 @@ function DashboardShell() {
     setSelectedNode(null);
     setSelectedEdge(null);
     layoutKeyRef.current = layoutKey;
+    canvasHydrationKeyRef.current = layoutKey;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- switch only on key change
-  }, [layoutKey]);
+  }, [layoutKey, replaceFreeGraph]);
 
   // Escape closes overlays and clears canvas selection focus.
   useEffect(() => {
@@ -1354,10 +1544,7 @@ function DashboardShell() {
       ) {
         return;
       }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.key.toLowerCase() === "z"
-      ) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         if (event.shiftKey) redoCanvasEdit();
         else undoCanvasEdit();
@@ -1413,8 +1600,21 @@ function DashboardShell() {
     const now = Date.now();
     canvasEditSeqRef.current += 1;
     userEditedCanvasRef.current = true;
+    const recovery = canvasRecoveryRef.current;
+    if (recovery.protected) {
+      canvasRecoveryRef.current = {
+        ...recovery,
+        source: "none",
+        protected: false,
+        graph: null,
+      };
+    }
     const previous = lastHistoryEditRef.current;
-    if (coalesceMs > 0 && previous?.key === key && now - previous.at < coalesceMs) {
+    if (
+      coalesceMs > 0 &&
+      previous?.key === key &&
+      now - previous.at < coalesceMs
+    ) {
       lastHistoryEditRef.current = { key, at: now };
       return;
     }
@@ -1435,9 +1635,18 @@ function DashboardShell() {
     );
     const restored = restoreEditableSnapshot(snapshot, freeNodesRef.current);
     userEditedCanvasRef.current = true;
+    canvasRecoveryRef.current = {
+      ...canvasRecoveryRef.current,
+      source: "none",
+      protected: false,
+      graph: null,
+    };
     canvasEditSeqRef.current += 1;
-    setFreeNodes(restored.nodes);
-    setFreeEdges(restored.edges);
+    replaceFreeGraph({
+      nodes: restored.nodes,
+      edges: restored.edges,
+      styleLock: restored.nodes.find((node) => node.styleLock)?.styleLock,
+    });
     setSelectedFreeNode(null);
     setSelectedEdge(null);
     lastHistoryEditRef.current = null;
@@ -1452,9 +1661,18 @@ function DashboardShell() {
     );
     const restored = restoreEditableSnapshot(snapshot, freeNodesRef.current);
     userEditedCanvasRef.current = true;
+    canvasRecoveryRef.current = {
+      ...canvasRecoveryRef.current,
+      source: "none",
+      protected: false,
+      graph: null,
+    };
     canvasEditSeqRef.current += 1;
-    setFreeNodes(restored.nodes);
-    setFreeEdges(restored.edges);
+    replaceFreeGraph({
+      nodes: restored.nodes,
+      edges: restored.edges,
+      styleLock: restored.nodes.find((node) => node.styleLock)?.styleLock,
+    });
     setSelectedFreeNode(null);
     setSelectedEdge(null);
     lastHistoryEditRef.current = null;
@@ -1656,12 +1874,7 @@ function DashboardShell() {
     }
     for (const n of freeNodes) {
       if (
-        over(
-          n.x,
-          n.y,
-          freeNodeWidth(n),
-          freeNodeHeight(n, nodeHeights[n.id]),
-        )
+        over(n.x, n.y, freeNodeWidth(n), freeNodeHeight(n, nodeHeights[n.id]))
       )
         hit.push(n.id);
     }
@@ -1697,9 +1910,11 @@ function DashboardShell() {
       rememberCanvasEdit("delete-selection");
       userEditedCanvasRef.current = true;
       const deleting = new Set(deletableIds);
-      setFreeNodes((nodes) => nodes.filter((node) => !deleting.has(node.id)));
-      setFreeEdges((edges) =>
-        edges.filter((edge) => !deleting.has(edge.from) && !deleting.has(edge.to)),
+      setFreeNodesSync((nodes) => nodes.filter((node) => !deleting.has(node.id)));
+      setFreeEdgesSync((edges) =>
+        edges.filter(
+          (edge) => !deleting.has(edge.from) && !deleting.has(edge.to),
+        ),
       );
     }
     for (const id of agentIds) {
@@ -1718,9 +1933,10 @@ function DashboardShell() {
   function addFreeNode(kind: FreeNodeKind) {
     rememberCanvasEdit("add-node");
     userEditedCanvasRef.current = true;
-    const agentPanelWidth = agentPanelOpen && window.innerWidth >= 768
-      ? Math.min(28 * 16, window.innerWidth * 0.92) + 24
-      : 0;
+    const agentPanelWidth =
+      agentPanelOpen && window.innerWidth >= 768
+        ? Math.min(28 * 16, window.innerWidth * 0.92) + 24
+        : 0;
     const usableWidth = Math.max(
       FREE_NODE_W + 48,
       window.innerWidth - agentPanelWidth,
@@ -1728,10 +1944,7 @@ function DashboardShell() {
     const n = createFreeNode(
       kind,
       {
-        x: Math.max(
-          16,
-          (usableWidth / 2 - pan.x) / zoom - FREE_NODE_W / 2,
-        ),
+        x: Math.max(16, (usableWidth / 2 - pan.x) / zoom - FREE_NODE_W / 2),
         y: Math.max(
           16,
           (window.innerHeight / 2 - pan.y - 52) / zoom - FREE_NODE_H / 2,
@@ -1748,7 +1961,7 @@ function DashboardShell() {
         ),
       },
     );
-    setFreeNodes((prev) => [...prev, n]);
+    setFreeNodesSync((prev) => [...prev, n]);
     // 添加节点时不自动选中：配置面板只在点击节点卡片时打开（LiveArt 风格）
     setSelectedNode(null);
     setSelectedFreeNode(null);
@@ -1780,12 +1993,14 @@ function DashboardShell() {
         ),
       },
     );
-    setFreeNodes((nodes) => [...nodes, created.node]);
+    setFreeNodesSync((nodes) => [...nodes, created.node]);
     if (created.edge) {
-      setFreeEdges((edges) => [...edges, created.edge!]);
+      setFreeEdgesSync((edges) => [...edges, created.edge!]);
       message.success(`已创建并连接「${created.node.title}」`);
     } else {
-      message.success(`已创建「${created.node.title}」，请完成配置后接入时间线`);
+      message.success(
+        `已创建「${created.node.title}」，请完成配置后接入时间线`,
+      );
     }
     setSelectedNode(null);
     setMarqueeIds([]);
@@ -1844,7 +2059,7 @@ function DashboardShell() {
       }
       rememberCanvasEdit(`extract-keyframes:${sourceId}`);
       userEditedCanvasRef.current = true;
-      setFreeNodes((nodes) => [...nodes, ...keyframeNodes]);
+      setFreeNodesSync((nodes) => [...nodes, ...keyframeNodes]);
       setSelectedNode(null);
       setMarqueeIds([]);
       setSelectedFreeNode(keyframeNodes[0].id);
@@ -1911,7 +2126,7 @@ function DashboardShell() {
           },
         ),
       );
-      setFreeNodes((nodes) => [...nodes, ...imported]);
+      setFreeNodesSync((nodes) => [...nodes, ...imported]);
       setSelectedNode(null);
       setMarqueeIds([]);
       setSelectedFreeNode(imported.at(-1)?.id ?? null);
@@ -1934,7 +2149,7 @@ function DashboardShell() {
   ) {
     const current = freeNodesRef.current.find((node) => node.id === id);
     const keys = Object.keys(patch);
-    const runtimeOnly =
+  const runtimeOnly =
       options.runtime ||
       keys.every((key) =>
         [
@@ -1987,8 +2202,7 @@ function DashboardShell() {
       }
       return next;
     });
-    freeNodesRef.current = updated;
-    setFreeNodes(updated);
+    setFreeNodesSync(updated);
   }
 
   function deleteFreeNode(id: string) {
@@ -1999,8 +2213,8 @@ function DashboardShell() {
     }
     rememberCanvasEdit(`delete-node:${id}`);
     userEditedCanvasRef.current = true;
-    setFreeNodes((prev) => prev.filter((node) => node.id !== id));
-    setFreeEdges((prev) => prev.filter((e) => e.from !== id && e.to !== id));
+    setFreeNodesSync((prev) => prev.filter((node) => node.id !== id));
+    setFreeEdgesSync((prev) => prev.filter((e) => e.from !== id && e.to !== id));
     setSelectedFreeNode((cur) => (cur === id ? null : cur));
     setSelectedEdge(null);
   }
@@ -2040,7 +2254,7 @@ function DashboardShell() {
     }
     rememberCanvasEdit(`connect:${from}:${to}`);
     userEditedCanvasRef.current = true;
-    setFreeEdges((prev) => {
+    setFreeEdgesSync((prev) => {
       const graph = currentFreeGraph(prev);
       if (!canConnect(graph, from, to)) return prev;
       return [
@@ -2069,14 +2283,16 @@ function DashboardShell() {
     }
     rememberCanvasEdit(`delete-edge:${id}`);
     userEditedCanvasRef.current = true;
-    setFreeEdges((prev) => prev.filter((e) => e.id !== id));
+    setFreeEdgesSync((prev) => prev.filter((e) => e.id !== id));
     setSelectedEdge(null);
   }
 
   /** Pick a node type from the wire-drop menu; create + wire it in one step. */
   function spawnFromMenu(kind: FreeNodeKind) {
     if (!spawnMenu) return;
-    if (freeNodesRef.current.find((node) => node.id === spawnMenu.from)?.locked) {
+    if (
+      freeNodesRef.current.find((node) => node.id === spawnMenu.from)?.locked
+    ) {
       message.warning("节点已锁定，请先解锁再修改连线");
       setSpawnMenu(null);
       return;
@@ -2097,33 +2313,35 @@ function DashboardShell() {
         ),
       },
     );
-    const nextNodes = [...freeNodesRef.current, n];
-    freeNodesRef.current = nextNodes;
-    setFreeNodes(nextNodes);
-    setFreeEdges((prev) => {
+    const currentNodes = freeNodesRef.current;
+    const nextNodes = [...currentNodes, n];
+    const previousEdges = freeEdgesRef.current;
+    const nextEdges = (() => {
       const graph: FreeGraph = {
         nodes: nextNodes,
-        edges: prev,
+        edges: previousEdges,
         styleLock: nextNodes.find((item) => item.styleLock)?.styleLock,
       };
       const blocked = connectBlockedReason(graph, from, n.id);
       if (blocked) {
         // Node still appears so the user can rewire later; explain the miss.
-        queueMicrotask(() => message.warning(`节点已创建，但未连线：${blocked}`));
-        return prev;
+        queueMicrotask(() =>
+          message.warning(`节点已创建，但未连线：${blocked}`),
+        );
+        return previousEdges;
       }
       const source = nextNodes.find((node) => node.id === from);
       const ports = source
-        ? resolveCanvasPorts(source.kind, n.kind, prev, n.id)
+        ? resolveCanvasPorts(source.kind, n.kind, previousEdges, n.id)
         : null;
       if (!ports) {
         queueMicrotask(() =>
           message.warning("节点已创建，但目标输入端口不兼容或已被占用"),
         );
-        return prev;
+        return previousEdges;
       }
       return [
-        ...prev,
+        ...previousEdges,
         {
           id: `fe_${from}_${n.id}_${Date.now()}`,
           from,
@@ -2132,6 +2350,11 @@ function DashboardShell() {
           toPort: ports.toPort.name,
         },
       ];
+    })();
+    replaceFreeGraph({
+      nodes: nextNodes,
+      edges: nextEdges,
+      styleLock: nextNodes.find((item) => item.styleLock)?.styleLock,
     });
     setSelectedNode(null);
     setMarqueeIds([n.id]);
@@ -2163,7 +2386,10 @@ function DashboardShell() {
       const nodeEl = el?.closest?.("[data-free-node]") as HTMLElement | null;
       const toId = nodeEl?.getAttribute("data-free-node");
       if (!toId || toId === fromId) {
-        return { hoverTarget: null as string | null, hoverValid: null as boolean | null };
+        return {
+          hoverTarget: null as string | null,
+          hoverValid: null as boolean | null,
+        };
       }
       return {
         hoverTarget: toId,
@@ -2214,6 +2440,7 @@ function DashboardShell() {
   async function ensureCanvasJob(): Promise<string> {
     if (jobId) return jobId;
     const sourceDraftKey = layoutKeyRef.current;
+    const sourceProjectId = activeProjectIdRef.current;
     if (canvasJobPromiseRef.current?.draftKey === sourceDraftKey) {
       return canvasJobPromiseRef.current.promise;
     }
@@ -2236,12 +2463,13 @@ function DashboardShell() {
       const graph = {
         nodes: freeNodesRef.current,
         edges: freeEdgesRef.current,
-        styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
+        styleLock: freeNodesRef.current.find((node) => node.styleLock)
+          ?.styleLock,
       };
       const saved = await saveFreeGraph(targetJobId, graph);
       if (
         layoutKeyRef.current !== sourceDraftKey ||
-        activeProjectIdRef.current
+        activeProjectIdRef.current !== sourceProjectId
       ) {
         return targetJobId;
       }
@@ -2265,7 +2493,10 @@ function DashboardShell() {
         canvasPersistence.setGraph(latestGraph);
       }
       try {
-        localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(latestGraph));
+        localStorage.setItem(
+          FREE_KEY(targetJobId),
+          JSON.stringify(latestGraph),
+        );
       } catch {
         /* ignore storage quota / private-mode errors */
       }
@@ -2273,7 +2504,7 @@ function DashboardShell() {
         from: sourceDraftKey,
         to: targetJobId,
       };
-      activeProjectIdRef.current = targetJobId;
+      activateProjectTarget(targetJobId);
       selectAgentProject(targetJobId);
       setJobId(targetJobId);
       navigate(`/projects/${targetJobId}`, { replace: true });
@@ -2321,13 +2552,13 @@ function DashboardShell() {
       const result = await listFreeGraphVersions(jobId);
       setCanvasVersions(result.versions);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "版本列表加载失败");
+      message.error(
+        error instanceof Error ? error.message : "版本列表加载失败",
+      );
     }
   }
 
-  async function prepareCanvasRun(
-    scope: "all" | "downstream" | "selected",
-  ) {
+  async function prepareCanvasRun(scope: "all" | "downstream" | "selected") {
     const roots =
       scope === "downstream"
         ? selectedFreeNode
@@ -2355,7 +2586,9 @@ function DashboardShell() {
         estimate = await estimateFreeNodes(
           jobId,
           ordered.nodeIds,
-          freeNodesRef.current.filter((node) => ordered.nodeIds.includes(node.id)),
+          freeNodesRef.current.filter((node) =>
+            ordered.nodeIds.includes(node.id),
+          ),
         );
       } catch {
         message.info("渠道未配置估算费率，本次将显示未知费用和耗时");
@@ -2375,7 +2608,9 @@ function DashboardShell() {
     scope: "all" | "downstream" | "selected" = "selected",
     rootNodeIds: string[] = nodeIds,
   ) {
-    if (!canSubmitCanvasTasks({ online: navigator.onLine, paused: queuePaused })) {
+    if (
+      !canSubmitCanvasTasks({ online: navigator.onLine, paused: queuePaused })
+    ) {
       message.info(
         queuePaused
           ? "已暂停提交新任务；服务器中已派发的任务会继续运行"
@@ -2388,7 +2623,8 @@ function DashboardShell() {
       const graph = {
         nodes: freeNodesRef.current,
         edges: freeEdgesRef.current,
-        styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
+        styleLock: freeNodesRef.current.find((node) => node.styleLock)
+          ?.styleLock,
       };
       const persistence = canvasPersistence.getSnapshot();
       if (persistence.projectId === targetJobId) {
@@ -2421,10 +2657,14 @@ function DashboardShell() {
         { ...canvasTaskState, tasks: canvasTasksRef.current },
         response.tasks,
       ).tasks;
-      setCanvasTaskState((current) => reconcileCanvasTasks(current, response.tasks));
+      setCanvasTaskState((current) =>
+        reconcileCanvasTasks(current, response.tasks),
+      );
       message.success(`已提交 ${response.tasks.length} 个画布任务`);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "画布任务提交失败");
+      message.error(
+        error instanceof Error ? error.message : "画布任务提交失败",
+      );
     }
   }
 
@@ -2456,7 +2696,8 @@ function DashboardShell() {
         cancelled,
       ).tasks;
       setCanvasTaskState((current) => reconcileCanvasTasks(current, cancelled));
-      if (cancelled.length === 1) message.info(canvasCancellationMessage(cancelled[0]));
+      if (cancelled.length === 1)
+        message.info(canvasCancellationMessage(cancelled[0]));
       else
         message.info(
           `已取消 ${cancelled.length} 个平台任务；渠道可能仍在处理，但结果不会写回画布`,
@@ -2487,9 +2728,15 @@ function DashboardShell() {
 
   function toggleSelectedNodeLock() {
     if (!selectedFreeNode) return;
-    const node = freeNodesRef.current.find((item) => item.id === selectedFreeNode);
+    const node = freeNodesRef.current.find(
+      (item) => item.id === selectedFreeNode,
+    );
     if (!node) return;
-    updateFreeNode(node.id, { locked: !node.locked }, { historyKey: `lock:${node.id}` });
+    updateFreeNode(
+      node.id,
+      { locked: !node.locked },
+      { historyKey: `lock:${node.id}` },
+    );
     message.success(node.locked ? "节点已解锁" : "节点已锁定");
   }
 
@@ -2498,26 +2745,34 @@ function DashboardShell() {
     if (jobId && record.taskId) {
       try {
         const restored = await restoreCanvasHistoryResult(jobId, record.taskId);
-        updateFreeNode(selectedFreeNode, restored.node_patch as Partial<CanvasP0Node>, {
-          runtime: true,
-        });
+        updateFreeNode(
+          selectedFreeNode,
+          restored.node_patch as Partial<CanvasP0Node>,
+          {
+            runtime: true,
+          },
+        );
         message.success("已恢复历史结果，未调用模型渠道");
         return;
       } catch (error) {
-        message.error(error instanceof Error ? error.message : "恢复历史结果失败");
+        message.error(
+          error instanceof Error ? error.message : "恢复历史结果失败",
+        );
         return;
       }
     }
     const selected =
-      record.variants?.find((variant) => variant.id === record.selectedVariantId) ||
-      record.variants?.[0];
+      record.variants?.find(
+        (variant) => variant.id === record.selectedVariantId,
+      ) || record.variants?.[0];
     const restoredArtifactId = selected?.artifactId || record.artifactIds?.[0];
     updateFreeNode(
       selectedFreeNode,
       {
         status: "success",
         variants: record.variants,
-        selectedVariantId: selected?.id || record.selectedVariantId || undefined,
+        selectedVariantId:
+          selected?.id || record.selectedVariantId || undefined,
         artifactIds: record.artifactIds,
         outputUri: selected?.outputUri || record.outputUri || null,
         remoteUrl: selected?.remoteUrl || record.remoteUrl || null,
@@ -2551,7 +2806,9 @@ function DashboardShell() {
       setCanvasTaskState((current) => reconcileCanvasTasks(current, [task]));
       message.success("已按历史配置创建新的运行任务");
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "按历史配置重跑失败");
+      message.error(
+        error instanceof Error ? error.message : "按历史配置重跑失败",
+      );
     }
   }
 
@@ -2570,8 +2827,7 @@ function DashboardShell() {
         graph,
         revision: restored.revision,
       });
-      setFreeNodes(graph.nodes);
-      setFreeEdges(graph.edges);
+      replaceFreeGraph(graph);
       setCanvasRevision(restored.revision);
       message.success(`已将画布版本 v${version} 恢复为新的当前版本`);
       void refreshCanvasVersions();
@@ -2579,7 +2835,6 @@ function DashboardShell() {
       message.error(error instanceof Error ? error.message : "版本恢复失败");
     }
   }
-
 
   function retryCanvasSave() {
     void canvasPersistence.retry();
@@ -2591,8 +2846,13 @@ function DashboardShell() {
     if (!snapshot.graph || snapshot.baseRevision === null) return;
     const graph = normalizeFreeGraph(snapshot.graph, jobId);
     userEditedCanvasRef.current = false;
-    setFreeNodes(graph.nodes);
-    setFreeEdges(graph.edges);
+    canvasRecoveryRef.current = {
+      ...canvasRecoveryRef.current,
+      source: "none",
+      protected: false,
+      graph: null,
+    };
+    replaceFreeGraph(graph);
     setCanvasRevision(snapshot.baseRevision);
     message.info("已加载服务器版本，本地冲突草稿已放弃");
   }
@@ -2622,10 +2882,14 @@ function DashboardShell() {
         d.moved = true;
       }
       const z = zoomRef.current || 1;
-      updateFreeNode(d.id, {
-        x: d.nx + (ev.clientX - d.ox) / z,
-        y: d.ny + (ev.clientY - d.oy) / z,
-      }, { runtime: true });
+      updateFreeNode(
+        d.id,
+        {
+          x: d.nx + (ev.clientX - d.ox) / z,
+          y: d.ny + (ev.clientY - d.oy) / z,
+        },
+        { runtime: true },
+      );
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -2647,9 +2911,32 @@ function DashboardShell() {
       targetJobId: string,
       raw: unknown,
       revision?: number,
-      options: { runtimeUpdate?: boolean } = {},
+      options: {
+        runtimeUpdate?: boolean;
+        refreshSequence?: number;
+        projectEpoch?: number;
+      } = {},
     ): boolean => {
       if (targetJobId !== activeProjectIdRef.current) return false;
+      if (
+        options.projectEpoch !== undefined &&
+        options.projectEpoch !== canvasProjectEpochRef.current
+      ) {
+        return false;
+      }
+      if (options.refreshSequence === undefined) {
+        // Agent stream mutations are authoritative runtime updates. Invalidate
+        // an older polling response that may still be in flight, otherwise it
+        // can arrive afterward and replace the Agent graph at the same
+        // revision.
+        canvasRefreshSequenceRef.current += 1;
+      }
+      if (
+        options.refreshSequence !== undefined &&
+        options.refreshSequence !== canvasRefreshSequenceRef.current
+      ) {
+        return false;
+      }
       if (
         !raw ||
         typeof raw !== "object" ||
@@ -2657,6 +2944,7 @@ function DashboardShell() {
       )
         return false;
       let graph = normalizeFreeGraph(raw, targetJobId);
+      const serverGraph = graph;
       const serverReason = String((raw as { reason?: unknown }).reason || "");
       const runtimeRevision =
         options.runtimeUpdate ||
@@ -2664,11 +2952,137 @@ function DashboardShell() {
         serverReason === "history_restore";
       const activeQueueByNode = new Map(
         canvasTasksRef.current
-          .filter((task) => task.status === "pending" || task.status === "running")
+          .filter(
+            (task) => task.status === "pending" || task.status === "running",
+          )
           .map((task) => [task.node_id, task]),
       );
+      // Agent mutation events carry the authoritative revision inside their
+      // graph payload. Reading it here keeps autosave based on the new head
+      // instead of repeatedly writing against revision 1 and receiving 409.
+      const serverRevision = canvasGraphRevision(raw, revision);
+      const persistenceBeforeOpen = canvasPersistence.getSnapshot();
+      const renderedLocalGraph: FreeGraph = {
+        nodes: freeNodesRef.current,
+        edges: freeEdgesRef.current,
+        styleLock: freeNodesRef.current.find((node) => node.styleLock)
+          ?.styleLock,
+      };
+      // During the first route/task effects, React state and the imperative
+      // refs can briefly be empty even though the recovery snapshot is still
+      // the only copy containing the media nodes. Read that snapshot again at
+      // the point where a server response is about to be applied, but only
+      // while recovery is still protected. A user-cleared canvas releases the
+      // protection in rememberCanvasEdit(), so this cannot resurrect an
+      // intentional clear.
+      const recovery = canvasRecoveryRef.current;
+      const protectedGraph =
+        recovery.projectKey === targetJobId && recovery.protected
+          ? recovery.graph
+          : null;
+      const persistedRecovery =
+        recovery.projectKey === targetJobId && recovery.protected && !protectedGraph
+          ? loadRecoveredFreeGraph(targetJobId)
+          : null;
+      const recoveredGraph = protectedGraph || persistedRecovery?.graph || null;
+      const renderedIsUsable =
+        renderedLocalGraph.nodes.length > 0 || renderedLocalGraph.edges.length > 0;
+      const recoveredGraphWithData =
+        recoveredGraph &&
+        (recoveredGraph.nodes.length > 0 || recoveredGraph.edges.length > 0)
+          ? recoveredGraph
+          : null;
+      const protectedGraphShouldWin = Boolean(
+        recoveredGraphWithData &&
+          renderedIsUsable &&
+          hasMissingRecoveredMedia(recoveredGraphWithData, renderedLocalGraph),
+      );
+      const localGraph =
+        protectedGraphShouldWin && recoveredGraphWithData
+          ? recoveredGraphWithData
+          : renderedIsUsable
+            ? renderedLocalGraph
+            : recoveredGraphWithData || renderedLocalGraph;
+      const localRecovery =
+        canvasRecoveryRef.current.projectKey === targetJobId &&
+        canvasRecoveryRef.current.protected &&
+        (localGraph.nodes.length > 0 || localGraph.edges.length > 0);
+      const localRevision =
+        persistenceBeforeOpen.projectId === targetJobId &&
+        persistenceBeforeOpen.baseRevision !== null
+          ? persistenceBeforeOpen.baseRevision
+          : canvasRevisionRef.current;
+      const refreshSelection = selectFreeGraphForRefresh({
+        localGraph,
+        localRevision,
+        serverGraph,
+        serverRevision,
+        localRecovery,
+        preserveLocalOnEmpty: localRecovery,
+        serverReason,
+      });
+      graph = refreshSelection.graph;
+      if (localRecovery && !refreshSelection.preservedLocal) {
+        canvasRecoveryRef.current = {
+          projectKey: targetJobId,
+          source: "none",
+          protected: false,
+          graph: null,
+        };
+      }
+      const preservesLocalGraph =
+        refreshSelection.preservedLocal &&
+        (localGraph.nodes.length > 0 || localGraph.edges.length > 0);
+      // A recovered graph may already be rendered before the first API
+      // refresh finishes. Decide which graph is safe to bind before
+      // openProject() — reconcileServer() cannot protect this first bind.
+      const graphForInitialBind = userEditedCanvasRef.current
+        ? localGraph
+        : refreshSelection.graph;
+      const revisionForInitialBind = userEditedCanvasRef.current
+        ? localRevision
+        : refreshSelection.revision;
+      if (canvasPersistence.getSnapshot().projectId !== targetJobId) {
+        if (preservesLocalGraph) {
+          canvasPersistence.openProject(
+            targetJobId,
+            serverRevision >= localRevision
+              ? { graph: serverGraph, revision: serverRevision }
+              : { graph: localGraph, revision: localRevision },
+          );
+          canvasPersistence.setGraph(localGraph);
+        } else if (userEditedCanvasRef.current) {
+          canvasPersistence.openProject(targetJobId, {
+            graph: localGraph,
+            revision: revisionForInitialBind,
+          });
+          canvasPersistence.setGraph(localGraph);
+        } else {
+          canvasPersistence.openProject(targetJobId, {
+            graph: graphForInitialBind,
+            revision: revisionForInitialBind,
+          });
+        }
+      } else if (preservesLocalGraph) {
+        const current = canvasPersistence.getSnapshot();
+        if (
+          current.baseRevision === null ||
+          serverRevision > current.baseRevision
+        ) {
+          canvasPersistence.rebaseLocal(
+            targetJobId,
+            localGraph,
+            serverRevision,
+          );
+        } else if (current.status === "saved") {
+          canvasPersistence.setGraph(localGraph);
+        }
+      }
+
       if (activeQueueByNode.size > 0) {
-        graph.nodes = graph.nodes.map((serverNode) => {
+        graph = {
+          ...graph,
+          nodes: graph.nodes.map((serverNode) => {
           const task = activeQueueByNode.get(serverNode.id);
           if (!task) return serverNode;
           const restored = restoreEditableSnapshot(
@@ -2683,30 +3097,8 @@ function DashboardShell() {
               ? `${task.stage}${task.progress == null ? "" : ` ${Math.round(task.progress)}%`}`
               : "运行中…",
           };
-        });
-      }
-      // Agent mutation events carry the authoritative revision inside their
-      // graph payload. Reading it here keeps autosave based on the new head
-      // instead of repeatedly writing against revision 1 and receiving 409.
-      const serverRevision = canvasGraphRevision(raw, revision);
-      if (canvasPersistence.getSnapshot().projectId !== targetJobId) {
-        if (userEditedCanvasRef.current) {
-          const localGraph = {
-            nodes: freeNodesRef.current,
-            edges: freeEdgesRef.current,
-            styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
-          };
-          canvasPersistence.openProject(targetJobId, {
-            graph: localGraph,
-            revision: canvasRevisionRef.current,
-          });
-          canvasPersistence.setGraph(localGraph);
-        } else {
-          canvasPersistence.openProject(targetJobId, {
-            graph,
-            revision: serverRevision,
-          });
-        }
+          }),
+        };
       }
 
       const currentPersistence = canvasPersistence.getSnapshot();
@@ -2719,15 +3111,16 @@ function DashboardShell() {
             currentPersistence.serverRevision === serverRevision));
       let runtimeRebased = false;
       if (shouldRebaseRuntime) {
-        const authoritativeRuntimeGraph = graph;
-        const localGraph: FreeGraph = {
-          nodes: freeNodesRef.current,
-          edges: freeEdgesRef.current,
-          styleLock: freeNodesRef.current.find((node) => node.styleLock)?.styleLock,
-        };
-        graph = mergeServerRuntimeGraph(localGraph, graph);
-        graph = mergeProfessionalDocumentResults(graph, authoritativeRuntimeGraph);
-        if (JSON.stringify(graph) === JSON.stringify(normalizeFreeGraph(raw, targetJobId))) {
+        const authoritativeRuntimeGraph = serverGraph;
+        graph = mergeServerRuntimeGraph(localGraph, authoritativeRuntimeGraph);
+        graph = mergeProfessionalDocumentResults(
+          graph,
+          authoritativeRuntimeGraph,
+        );
+        if (
+          JSON.stringify(graph) ===
+          JSON.stringify(normalizeFreeGraph(raw, targetJobId))
+        ) {
           canvasPersistence.acceptServer(targetJobId, {
             graph,
             revision: serverRevision,
@@ -2753,41 +3146,87 @@ function DashboardShell() {
       }
       if (!runtimeRebased) {
         canvasPersistence.reconcileServer(targetJobId, {
-          graph,
+          graph: serverGraph,
           revision: serverRevision,
+        }, {
+          preserveLocalOnEmpty: localRecovery,
+          preserveLocalOnIncomplete: localRecovery,
+          isIncompleteServerGraph: hasMissingRecoveredMedia,
         });
       }
       const persistence = canvasPersistence.getSnapshot();
-      const displayGraph = normalizeFreeGraph(
-        persistence.graph || graph,
+      const selectedDisplayGraph = normalizeFreeGraph(
+        preservesLocalGraph ? localGraph : persistence.graph || graph,
         targetJobId,
       );
-      const hasLocalEdit = persistence.status !== "saved";
+      // Persistence can briefly settle on an empty server head after the
+      // image node is already visible (for example, a bootstrap read racing
+      // an autosave). Keep that rendered graph as the display source and
+      // re-enter the local-save path so the next save restores it durably.
+      const renderedDisplaySelection = selectDisplayedFreeGraph({
+        renderedGraph: renderedLocalGraph,
+        protectedGraph: recoveredGraph,
+        selectedGraph: selectedDisplayGraph,
+        preserveRenderedOnEmpty:
+          serverGraph.nodes.length === 0 && serverGraph.edges.length === 0,
+        preserveRenderedOnIncomplete:
+          !runtimeRevision &&
+          (localRecovery ||
+            preservesLocalGraph ||
+            hasMissingRecoveredMedia(renderedLocalGraph, serverGraph)),
+        authoritative: runtimeRevision,
+      });
+      const displayGraph = normalizeFreeGraph(
+        renderedDisplaySelection.graph,
+        targetJobId,
+      );
+      const hasLocalEdit =
+        preservesLocalGraph ||
+        renderedDisplaySelection.preservedRendered ||
+        persistence.status !== "saved";
       userEditedCanvasRef.current = hasLocalEdit;
-      setFreeNodes(displayGraph.nodes);
-      setFreeEdges(displayGraph.edges);
+      if (
+        renderedDisplaySelection.preservedRendered &&
+        persistence.graphJson !== JSON.stringify(displayGraph)
+      ) {
+        canvasPersistence.setGraph(displayGraph);
+      }
+      // Keep imperative reads in the same turn in sync with the rendered graph.
+      // Agent tool.result handling can materialize a media node immediately
+      // after this function, before React has committed the state update.
+      replaceFreeGraph(displayGraph);
       setCanvasRevision(persistence.baseRevision ?? serverRevision);
       if (hasLocalEdit && localRecoveryNoticeRef.current !== targetJobId) {
         localRecoveryNoticeRef.current = targetJobId;
         message.info("检测到本地画布草稿，已保留并等待保存或冲突处理");
       }
       try {
-        localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(displayGraph));
+        localStorage.setItem(
+          FREE_KEY(targetJobId),
+          JSON.stringify(displayGraph),
+        );
       } catch {
         /* ignore */
       }
       return !hasLocalEdit;
     },
-    [canvasPersistence],
+    [canvasPersistence, replaceFreeGraph],
   );
 
   const refreshCanvasActivity = useCallback(
-    async (id?: string) => {
+    async (id?: string, options: { refreshGraph?: boolean } = {}) => {
       const target = (id ?? jobId).trim();
       if (!target) return;
+      const refreshSequence = ++canvasRefreshSequenceRef.current;
+      const projectEpoch = canvasProjectEpochRef.current;
       try {
         const result = await listCanvasTasks(target);
-        if (target !== activeProjectIdRef.current) return;
+        if (
+          target !== activeProjectIdRef.current ||
+          refreshSequence !== canvasRefreshSequenceRef.current ||
+          projectEpoch !== canvasProjectEpochRef.current
+        )
+          return;
         const previous = new Map(
           canvasTasksRef.current.map((task) => [task.id, task.status]),
         );
@@ -2812,14 +3251,20 @@ function DashboardShell() {
         );
         canvasTasksRef.current = nextActivity.tasks;
         setCanvasTaskState(nextActivity);
-        if (hasCompletion) {
+        if (hasCompletion || options.refreshGraph) {
           const [graph, artifactResult] = await Promise.all([
             getFreeGraph(target),
             getJobArtifacts(target),
           ]);
-          if (target !== activeProjectIdRef.current) return;
+          if (
+            target !== activeProjectIdRef.current ||
+            refreshSequence !== canvasRefreshSequenceRef.current ||
+            projectEpoch !== canvasProjectEpochRef.current
+          )
+            return;
           applyServerFreeGraph(target, graph, graph.revision, {
-            runtimeUpdate: true,
+            refreshSequence,
+            projectEpoch,
           });
           setArtifacts(artifactResult.artifacts);
         }
@@ -2831,15 +3276,45 @@ function DashboardShell() {
   );
 
   useEffect(() => {
-    setFreeNodes((current) =>
-      reconcileCanvasNodeTaskStates(current, canvasTaskState.tasks),
+    const projectEpoch = canvasProjectEpochRef.current;
+    const recovery = canvasRecoveryRef.current;
+    const currentNodes = freeNodesRef.current;
+    const recovered =
+      recovery.projectKey === layoutKey && recovery.protected
+        ? loadRecoveredFreeGraph(layoutKey).graph
+        : null;
+    const persistenceGraph = canvasPersistence.getSnapshot().graph;
+    const persistedNodes =
+      canvasPersistence.getSnapshot().projectId === layoutKey &&
+      persistenceGraph &&
+      typeof persistenceGraph === "object" &&
+      Array.isArray((persistenceGraph as FreeGraph).nodes)
+        ? (persistenceGraph as FreeGraph).nodes
+        : null;
+    const nodesForReconcile =
+      currentNodes.length > 0
+        ? currentNodes
+        : recovered && recovery.protected
+          ? recovered.nodes
+          : persistedNodes || currentNodes;
+    // A task poll can run while project hydration is still settling. An empty
+    // candidate means there is no node state to reconcile; writing [] here
+    // would erase a graph that another hydration effect has just restored.
+    if (nodesForReconcile.length === 0) return;
+    const nextNodes = reconcileCanvasNodeTaskStates(
+      nodesForReconcile,
+      canvasTaskState.tasks,
     );
-  }, [canvasTaskState.tasks]);
+    if (projectEpoch !== canvasProjectEpochRef.current) return;
+    setFreeNodesSync(nextNodes);
+  }, [canvasPersistence, canvasTaskState.tasks, layoutKey, setFreeNodesSync]);
 
   const refreshJob = useCallback(
     async (id?: string) => {
       const target = (id ?? jobId).trim();
       if (!target) return;
+      const refreshSequence = ++canvasRefreshSequenceRef.current;
+      const projectEpoch = canvasProjectEpochRef.current;
       try {
         const [j, a, authoritativeGraph, activity] = await Promise.all([
           getVideoJob(target),
@@ -2849,7 +3324,12 @@ function DashboardShell() {
         ]);
         // Navigation may have happened while these requests were in flight.
         // Discarding the late response avoids cross-project canvas replacement.
-        if (target !== activeProjectIdRef.current) return;
+        if (
+          target !== activeProjectIdRef.current ||
+          refreshSequence !== canvasRefreshSequenceRef.current ||
+          projectEpoch !== canvasProjectEpochRef.current
+        )
+          return;
         setJob(j);
         setArtifacts(a.artifacts);
         const nextActivity = reconcileCanvasTasks(
@@ -2889,6 +3369,7 @@ function DashboardShell() {
           j.job_id,
           authoritativeGraph,
           authoritativeGraph.revision,
+          { refreshSequence, projectEpoch },
         );
         const plan = metadata.workflow_plan;
         const questions = Array.isArray(metadata.agent_questions)
@@ -2960,7 +3441,12 @@ function DashboardShell() {
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [applyServerFreeGraph, jobId, refreshAgentRunStatus, setAgentStatus],
+    [
+      applyServerFreeGraph,
+      jobId,
+      refreshAgentRunStatus,
+      setAgentStatus,
+    ],
   );
 
   const loadAgentSessions = useCallback(
@@ -3044,7 +3530,11 @@ function DashboardShell() {
     // Mid-stream reloads race live deltas and can wipe the streaming
     // message; the send flow reloads history once the stream settles.
     if (busy) return;
-    if (agentRunSettledRevision > 0 && jobId && activeAgentSessionIdRef.current) {
+    if (
+      agentRunSettledRevision > 0 &&
+      jobId &&
+      activeAgentSessionIdRef.current
+    ) {
       void loadAgentSessions(jobId, activeAgentSessionIdRef.current);
     }
     // `busy` is intentionally not a dependency: a settle event arriving
@@ -3069,9 +3559,7 @@ function DashboardShell() {
       setSkillOptions(result.skills);
     } catch (err) {
       setSkillOptions([]);
-      message.error(
-        err instanceof Error ? err.message : "加载 Skill 列表失败",
-      );
+      message.error(err instanceof Error ? err.message : "加载 Skill 列表失败");
     } finally {
       setSkillOptionsLoading(false);
     }
@@ -3080,9 +3568,7 @@ function DashboardShell() {
   async function ensureAgentSessionForSkill(): Promise<string | null> {
     if (activeAgentSessionIdRef.current) return activeAgentSessionIdRef.current;
     if (!jobId) {
-      message.warning(
-        "请先打开一个项目（新项目可先发送消息或运行画布创建）",
-      );
+      message.warning("请先打开一个项目（新项目可先发送消息或运行画布创建）");
       return null;
     }
     const targetJobId = jobId;
@@ -3112,9 +3598,7 @@ function DashboardShell() {
       clearAgentRunView();
       return detail.session.id;
     } catch (err) {
-      message.error(
-        err instanceof Error ? err.message : "创建 Agent 会话失败",
-      );
+      message.error(err instanceof Error ? err.message : "创建 Agent 会话失败");
       return null;
     } finally {
       if (loadSequence === agentSessionLoadSequence.current) {
@@ -3268,9 +3752,13 @@ function DashboardShell() {
       setForm((prev) => ({
         ...prev,
         image_model:
-          prev.image_model || mediaModels.defaults?.image_model || prev.image_model,
+          prev.image_model ||
+          mediaModels.defaults?.image_model ||
+          prev.image_model,
         video_model:
-          prev.video_model || mediaModels.defaults?.video_model || prev.video_model,
+          prev.video_model ||
+          mediaModels.defaults?.video_model ||
+          prev.video_model,
       }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -3339,11 +3827,17 @@ function DashboardShell() {
     if (nav === "settings" && currentUserRole === "admin") {
       void refreshProviderConfigs();
     }
-  }, [currentUserRole, nav, refreshProjects, refreshAssets, refreshProviderConfigs]);
+  }, [
+    currentUserRole,
+    nav,
+    refreshProjects,
+    refreshAssets,
+    refreshProviderConfigs,
+  ]);
 
   // Sync job from URL — survives refresh
   useEffect(() => {
-    activeProjectIdRef.current = routeJobId;
+    activateProjectTarget(routeJobId);
     if (isNewProject) {
       selectAgentProject("");
       projectAgentLlmSelectionRef.current = null;
@@ -3373,7 +3867,7 @@ function DashboardShell() {
     setJobId(routeJobId);
     void refreshJob(routeJobId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-load when route id changes
-  }, [routeJobId, isNewProject, selectAgentProject]);
+  }, [activateProjectTarget, routeJobId, isNewProject, selectAgentProject]);
 
   useEffect(() => {
     agentSessionLoadSequence.current += 1;
@@ -3422,12 +3916,7 @@ function DashboardShell() {
     if (!jobId || nav !== "canvas") return;
     const reconcile = () => {
       if (document.visibilityState === "hidden") return;
-      void getFreeGraph(jobId)
-        .then((graph) => applyServerFreeGraph(jobId, graph, graph.revision))
-        .catch(() => {
-          /* the persistent save state remains actionable while offline */
-        });
-      void refreshCanvasActivity(jobId);
+      void refreshCanvasActivity(jobId, { refreshGraph: true });
     };
     const markOffline = () =>
       setCanvasTaskState((current) => markCanvasTasksOffline(current));
@@ -3439,7 +3928,7 @@ function DashboardShell() {
       window.removeEventListener("offline", markOffline);
       document.removeEventListener("visibilitychange", reconcile);
     };
-  }, [applyServerFreeGraph, jobId, nav, refreshCanvasActivity]);
+  }, [jobId, nav, refreshCanvasActivity]);
 
   function updateField<K extends keyof ComposerForm>(
     key: K,
@@ -3609,24 +4098,23 @@ function DashboardShell() {
       remoteUrl: media?.remote_url ? String(media.remote_url) : null,
       referenceUris: lines(form.images),
     };
-    setFreeNodes((current) => {
-      const next = current.some((item) => item.id === nodeId)
-        ? current.map((item) => (item.id === nodeId ? node : item))
-        : [...current, node];
-      try {
-        localStorage.setItem(
-          FREE_KEY(targetJobId),
-          JSON.stringify({
-            nodes: next,
-            edges: freeEdges,
-            styleLock: next.find((item) => item.styleLock)?.styleLock,
-          }),
-        );
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
+    // A tool.result can contain the artifact before the authoritative server
+    // graph has been updated. Treat the materialized result as a local edit so
+    // an in-flight refresh cannot replace it with that older graph.
+    rememberCanvasEdit(`agent-result:${nodeId}`);
+    const nextGraph = upsertFreeGraphNode(
+      currentFreeGraph(),
+      node,
+    );
+    replaceFreeGraph(nextGraph);
+    if (canvasPersistence.getSnapshot().projectId === targetJobId) {
+      canvasPersistence.setGraph(nextGraph);
+    }
+    try {
+      localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(nextGraph));
+    } catch {
+      /* ignore */
+    }
   }
 
   async function releaseStuckAgent() {
@@ -3659,9 +4147,7 @@ function DashboardShell() {
     const submittedApproval = turnOptions.approval
       ? agentPendingApproval
       : null;
-    const submittedApprovalQuestions = submittedApproval
-      ? agentQuestions
-      : [];
+    const submittedApprovalQuestions = submittedApproval ? agentQuestions : [];
     const submittedApprovalOptions = submittedApproval
       ? agentQuestionOptions
       : [];
@@ -3756,7 +4242,7 @@ function DashboardShell() {
           revision: saved.revision,
         });
         userEditedCanvasRef.current = false;
-        activeProjectIdRef.current = targetJobId;
+        activateProjectTarget(targetJobId);
         selectAgentProject(targetJobId);
         try {
           localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
@@ -3856,7 +4342,9 @@ function DashboardShell() {
       );
       markAgentTransportFailure(stopped, conflict);
       setAgentQuestions(submittedApproval ? submittedApprovalQuestions : []);
-      setAgentQuestionOptions(submittedApproval ? submittedApprovalOptions : []);
+      setAgentQuestionOptions(
+        submittedApproval ? submittedApprovalOptions : [],
+      );
       setAgentPendingApproval(submittedApproval);
       setAgentReply(null);
       setError(stopped ? null : errText);
@@ -3887,7 +4375,7 @@ function DashboardShell() {
   }
 
   function openProject(id: string) {
-    activeProjectIdRef.current = id;
+    activateProjectTarget(id);
     selectAgentProject(id);
     projectAgentLlmSelectionRef.current = null;
     setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
@@ -3909,7 +4397,7 @@ function DashboardShell() {
   }
 
   function newProject() {
-    activeProjectIdRef.current = "";
+    activateProjectTarget("");
     selectAgentProject("");
     projectAgentLlmSelectionRef.current = null;
     setAgentLlmSelection(defaultAgentLlmSelectionRef.current);
@@ -4163,15 +4651,15 @@ function DashboardShell() {
             <LazyChunkBoundary label="资产面板">
               <Suspense fallback={<PanelLoadingFallback />}>
                 <AssetsPanel
-                assets={assets}
-                total={assetsTotal}
-                videoCount={assetsVideoCount}
-                imageCount={assetsImageCount}
-                loading={assetsLoading}
-                onRefresh={() => void refreshAssets()}
-                onOpenProject={(id) => void openProject(id)}
-                onDelete={handleDeleteAsset}
-                onDeleteMany={handleDeleteAssets}
+                  assets={assets}
+                  total={assetsTotal}
+                  videoCount={assetsVideoCount}
+                  imageCount={assetsImageCount}
+                  loading={assetsLoading}
+                  onRefresh={() => void refreshAssets()}
+                  onOpenProject={(id) => void openProject(id)}
+                  onDelete={handleDeleteAsset}
+                  onDeleteMany={handleDeleteAssets}
                 />
               </Suspense>
             </LazyChunkBoundary>
@@ -4277,8 +4765,8 @@ function DashboardShell() {
           aria-hidden
         />
         {canvasFileDragActive && (
-          <div className="pointer-events-none absolute inset-3 top-14 z-[90] flex items-center justify-center rounded-2xl border border-dashed border-primary/55 bg-[oklch(0.11_0.01_280/0.78)] backdrop-blur-sm">
-            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[oklch(0.17_0.012_280/0.96)] px-5 py-4 shadow-[0_18px_50px_oklch(0_0_0/0.5)]">
+          <div className="pointer-events-none absolute inset-3 top-14 z-[90] flex items-center justify-center rounded-2xl border border-dashed border-primary/55 bg-background/80 backdrop-blur-sm">
+            <div className="flex items-center gap-3 rounded-xl border border-border bg-popover text-popover-foreground px-5 py-4 shadow-[0_18px_50px_oklch(0_0_0/0.5)]">
               <span className="flex size-10 items-center justify-center rounded-lg bg-primary/12 text-primary">
                 <ImageIcon className="size-5" />
               </span>
@@ -4296,7 +4784,7 @@ function DashboardShell() {
         {canvasMediaUploading && (
           <div
             role="status"
-            className="pointer-events-none absolute left-1/2 top-16 z-[91] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.94)] px-3 py-2 text-[11px] text-foreground shadow-xl backdrop-blur-xl"
+            className="pointer-events-none absolute left-1/2 top-16 z-[91] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover text-popover-foreground px-3 py-2 text-[11px] text-foreground shadow-xl backdrop-blur-xl"
           >
             <Loader2 className="size-3.5 animate-spin text-primary" />
             正在导入画布素材…
@@ -4311,7 +4799,7 @@ function DashboardShell() {
         {showCanvas && agentCanvasView === "legacy_pipeline" && (
           <div
             role="status"
-            className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-lg border border-warning/20 bg-[oklch(0.16_0.02_80/0.92)] px-3 py-2 text-[10px] text-warning shadow-lg backdrop-blur-xl"
+            className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-lg border border-warning/20 bg-card text-card-foreground px-3 py-2 text-[10px] text-warning shadow-lg backdrop-blur-xl"
           >
             旧版流水线兼容视图 · 计划节点仅供查看，不属于当前 ReAct 画布工具
           </div>
@@ -4593,7 +5081,9 @@ function DashboardShell() {
                           ? "oklch(0.86 0.04 95 / 0.95)"
                           : "oklch(0.86 0.04 95 / 0.5)"
                     }
-                    strokeWidth={selected ? 2.5 : relatedToSelectedNode ? 2 : 1.5}
+                    strokeWidth={
+                      selected ? 2.5 : relatedToSelectedNode ? 2 : 1.5
+                    }
                     strokeLinecap="round"
                     className={cn(
                       "pointer-events-none transition-[opacity,stroke,stroke-width] duration-200 ease-out",
@@ -4821,7 +5311,7 @@ function DashboardShell() {
               <div
                 key={`p0-state-${node.id}`}
                 aria-label={node.locked ? "节点已锁定" : "已复用缓存结果"}
-                className="pointer-events-none absolute z-20 flex items-center gap-1 rounded-full border border-white/12 bg-[oklch(0.13_0.012_280/0.92)] px-1.5 py-0.5 text-[8px] font-medium text-primary shadow-lg backdrop-blur"
+                className="pointer-events-none absolute z-20 flex items-center gap-1 rounded-full border border-border bg-popover text-popover-foreground px-1.5 py-0.5 text-[8px] font-medium text-primary shadow-lg backdrop-blur"
                 style={{
                   left: node.x + freeNodeWidth(node) - 46,
                   top: node.y - 8,
@@ -4906,76 +5396,78 @@ function DashboardShell() {
               const py = node.y + (nodeHeights[node.id] ?? FREE_NODE_H) + 12;
               return (
                 <FreeNodeInspector
-                    node={node}
-                    imageModels={imageModelOptions}
-                    videoModels={videoModelOptions}
-                    imageChannels={imageChannelOptions}
-                    videoChannels={videoChannelOptions}
-                    processingChannels={processingChannelOptions}
-                    ugcTemplates={ugcTemplates}
-                    ugcSlots={{
-                      productName: form.product_name || undefined,
-                      painPoint:
-                        form.pain_points
-                          ?.split(/[,，\n]/)
-                          .map((s) => s.trim())
-                          .find(Boolean) || undefined,
-                      mainBenefit:
-                        form.selling_points
-                          ?.split(/[,，\n]/)
-                          .map((s) => s.trim())
-                          .find(Boolean) || undefined,
-                    }}
-                    x={px}
-                    y={py}
-                    width={panelW}
-                    anchorX={anchorX}
-                    upstreamReferences={upstreamReferences}
-                    onChange={(patch) => updateFreeNode(node.id, patch)}
-                    onAddReferences={async (files) => {
-                      const result = await uploadProductImages(files);
-                      return result.uris;
-                    }}
-                    onPreview={(reference: ReferenceStackItem) =>
-                      setMediaPreview({
-                        url: reference.url,
-                        kind: "image",
-                        title: reference.label,
-                      })
+                  node={node}
+                  imageModels={imageModelOptions}
+                  videoModels={videoModelOptions}
+                  imageChannels={imageChannelOptions}
+                  videoChannels={videoChannelOptions}
+                  processingChannels={processingChannelOptions}
+                  ugcTemplates={ugcTemplates}
+                  ugcSlots={{
+                    productName: form.product_name || undefined,
+                    painPoint:
+                      form.pain_points
+                        ?.split(/[,，\n]/)
+                        .map((s) => s.trim())
+                        .find(Boolean) || undefined,
+                    mainBenefit:
+                      form.selling_points
+                        ?.split(/[,，\n]/)
+                        .map((s) => s.trim())
+                        .find(Boolean) || undefined,
+                  }}
+                  x={px}
+                  y={py}
+                  width={panelW}
+                  anchorX={anchorX}
+                  upstreamReferences={upstreamReferences}
+                  onChange={(patch) => updateFreeNode(node.id, patch)}
+                  onAddReferences={async (files) => {
+                    const result = await uploadProductImages(files);
+                    return result.uris;
+                  }}
+                  onPreview={(reference: ReferenceStackItem) =>
+                    setMediaPreview({
+                      url: reference.url,
+                      kind: "image",
+                      title: reference.label,
+                    })
+                  }
+                  onRemoveReference={(reference) => {
+                    if (reference.id.startsWith("upstream:")) {
+                      const parentId = reference.id.slice("upstream:".length);
+                      rememberCanvasEdit(
+                        `remove-reference:${parentId}:${node.id}`,
+                      );
+                      setFreeEdgesSync((edges) =>
+                        edges.filter(
+                          (edge) =>
+                            !(edge.from === parentId && edge.to === node.id),
+                        ),
+                      );
+                      return;
                     }
-                    onRemoveReference={(reference) => {
-                      if (reference.id.startsWith("upstream:")) {
-                        const parentId = reference.id.slice("upstream:".length);
-                        rememberCanvasEdit(`remove-reference:${parentId}:${node.id}`);
-                        setFreeEdges((edges) =>
-                          edges.filter(
-                            (edge) =>
-                              !(edge.from === parentId && edge.to === node.id),
-                          ),
-                        );
-                        return;
-                      }
-                      if (reference.source) {
-                        updateField(
-                          "images",
-                          lines(form.images)
-                            .filter((uri) => uri !== reference.source)
-                            .join("\n"),
-                        );
-                      }
-                    }}
-                    onRun={(id, patch) => {
-                      if (patch) updateFreeNode(id, patch);
-                      void enqueueCanvasRun([id], true, "selected");
-                    }}
-                    onClose={() => setSelectedFreeNode(null)}
+                    if (reference.source) {
+                      updateField(
+                        "images",
+                        lines(form.images)
+                          .filter((uri) => uri !== reference.source)
+                          .join("\n"),
+                      );
+                    }
+                  }}
+                  onRun={(id, patch) => {
+                    if (patch) updateFreeNode(id, patch);
+                    void enqueueCanvasRun([id], true, "selected");
+                  }}
+                  onClose={() => setSelectedFreeNode(null)}
                 />
               );
             })()}
         </div>
 
         {showCanvas && (
-          <div className="absolute bottom-4 left-4 z-20 hidden flex-col items-start gap-2 sm:flex">
+          <div className="absolute bottom-4 left-18 z-20 hidden flex-col items-start gap-2 sm:flex">
             <CanvasMinimap
               nodes={minimapNodes}
               edges={minimapEdges}
@@ -4986,12 +5478,12 @@ function DashboardShell() {
               collapsed={minimapCollapsed}
             />
             <div className="flex w-[220px] items-center gap-2">
-              <div className="glass-soft flex min-w-0 flex-1 flex-row items-center justify-between gap-0.5 rounded-xl border border-white/12 p-1 shadow-[0_12px_36px_oklch(0_0_0/0.42)]">
+              <div className="glass-soft flex min-w-0 flex-1 flex-row items-center justify-between gap-0.5 rounded-xl border border-border p-1 shadow-[0_12px_36px_oklch(0_0_0/0.42)]">
                 <button
                   type="button"
                   title="缩小"
                   onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
-                  className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-white/10"
+                  className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-accent hover:text-accent-foreground"
                 >
                   <Minus className="size-4" />
                 </button>
@@ -5002,16 +5494,16 @@ function DashboardShell() {
                   type="button"
                   title="放大"
                   onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
-                  className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-white/10"
+                  className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-accent hover:text-accent-foreground"
                 >
                   <Plus className="size-4" />
                 </button>
-                <span className="mx-0.5 h-4 w-px bg-white/10" />
+                <span className="mx-0.5 h-4 w-px bg-border" />
                 <button
                   type="button"
                   title="重置布局与缩放"
                   onClick={resetLayout}
-                  className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
+                  className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
                 >
                   <RotateCcw className="size-3.5" />
                 </button>
@@ -5027,7 +5519,7 @@ function DashboardShell() {
                 className={cn(
                   "flex size-10 items-center justify-center rounded-full border shadow-[0_12px_36px_oklch(0_0_0/0.42)] backdrop-blur-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
                   minimapCollapsed
-                    ? "border-white/12 bg-[oklch(0.12_0.012_280/0.9)] text-muted-foreground hover:border-primary/45 hover:text-primary"
+                    ? "border-border bg-muted text-muted-foreground hover:border-primary/45 hover:text-primary"
                     : "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15",
                 )}
               >
@@ -5048,14 +5540,14 @@ function DashboardShell() {
           if (total < 2 && agentCount === 0) return null;
           return (
             <div className="absolute bottom-20 left-1/2 z-30 -translate-x-1/2">
-              <div className="glass-deep flex items-center gap-2 rounded-lg border border-white/12 px-3.5 py-2 shadow-lg shadow-black/30">
+              <div className="glass-deep flex items-center gap-2 rounded-lg border border-border px-3.5 py-2 shadow-lg shadow-black/30">
                 <span className="text-[11px] text-foreground/90">
                   已选 {total} 个节点
                 </span>
                 <span className="text-[10px] text-muted-foreground">
                   Delete 删除
                 </span>
-                <span className="h-3 w-px bg-white/10" />
+                <span className="h-3 w-px bg-border" />
                 <button
                   type="button"
                   onClick={() =>
@@ -5090,40 +5582,41 @@ function DashboardShell() {
             freeNodes.length,
             visibleCanvasNodes.length,
           ) && (
-          <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center px-6">
-            <div className="canvas-empty-hint pointer-events-auto max-w-sm rounded-2xl px-6 py-5 text-center">
-              <p className="text-[15px] font-semibold tracking-tight text-foreground">
-                空白工作室
-              </p>
-              <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-                从底部添加工具，或直接拖入图片 / 视频。媒体是主角，节点只是工作台。
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => addFreeNode("gen_image")}
-                  className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
-                >
-                  生图
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addFreeNode("gen_video")}
-                  className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
-                >
-                  生视频
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addFreeNode("text")}
-                  className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
-                >
-                  文本
-                </button>
+            <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center px-6">
+              <div className="canvas-empty-hint pointer-events-auto max-w-sm rounded-2xl px-6 py-5 text-center">
+                <p className="text-[15px] font-semibold tracking-tight text-foreground">
+                  空白工作室
+                </p>
+                <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+                  从底部添加工具，或直接拖入图片 /
+                  视频。媒体是主角，节点只是工作台。
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => addFreeNode("gen_image")}
+                    className="rounded-lg border border-border bg-muted px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                  >
+                    生图
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addFreeNode("gen_video")}
+                    className="rounded-lg border border-border bg-muted px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                  >
+                    生视频
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addFreeNode("text")}
+                    className="rounded-lg border border-border bg-muted px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                  >
+                    文本
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
         {/* Node palette — quiet dock, not a second control plane */}
         {showCanvas && (
@@ -5132,7 +5625,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("gen_image")}
-                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-accent hover:text-accent-foreground"
                 title="添加生图节点"
                 aria-label="添加生图节点"
               >
@@ -5142,7 +5635,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("gen_video")}
-                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-accent hover:text-accent-foreground"
                 title="添加生视频节点"
                 aria-label="添加生视频节点"
               >
@@ -5152,7 +5645,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("tts")}
-                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-accent hover:text-accent-foreground"
                 title="添加 TTS 配音节点"
                 aria-label="添加 TTS 配音节点"
               >
@@ -5162,7 +5655,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("text")}
-                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-accent hover:text-accent-foreground"
                 title="添加文本节点"
                 aria-label="添加文本节点"
               >
@@ -5172,7 +5665,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => addFreeNode("timeline")}
-                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
+                className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-accent hover:text-accent-foreground"
                 title="添加时间线成片节点"
                 aria-label="添加时间线成片节点"
               >
@@ -5192,34 +5685,38 @@ function DashboardShell() {
                       current === "processing" ? null : "processing",
                     )
                   }
-                  className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
+                  className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-accent hover:text-accent-foreground"
                 >
                   <Layers3 className="size-3.5 text-primary" />
                   <span className="hidden sm:inline">素材处理</span>
                 </button>
                 {nodePaletteMenu === "processing" && (
-                  <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-xl border border-white/12 p-1 shadow-xl">
-                  {(
-                    [
-                      ["remove_background", "抠图", "本地处理"],
-                      ["outpaint", "扩图", "本地 / RunningHub"],
-                      ["upscale", "超分", "本地 / RunningHub"],
-                      ["inpaint", "局部重绘", "本地 / RunningHub"],
-                    ] as const
-                  ).map(([kind, label, hint]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => {
-                        addFreeNode(kind);
-                        setNodePaletteMenu(null);
-                      }}
-                      className="block w-full rounded-md px-2.5 py-2 text-left transition hover:bg-white/10"
-                    >
-                      <span className="block text-[11px] text-foreground">{label}</span>
-                      <span className="block text-[9px] text-muted-foreground">{hint}</span>
-                    </button>
-                  ))}
+                  <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-xl border border-border p-1 shadow-xl">
+                    {(
+                      [
+                        ["remove_background", "抠图", "本地处理"],
+                        ["outpaint", "扩图", "本地 / RunningHub"],
+                        ["upscale", "超分", "本地 / RunningHub"],
+                        ["inpaint", "局部重绘", "本地 / RunningHub"],
+                      ] as const
+                    ).map(([kind, label, hint]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => {
+                          addFreeNode(kind);
+                          setNodePaletteMenu(null);
+                        }}
+                        className="block w-full rounded-md px-2.5 py-2 text-left transition hover:bg-accent hover:text-accent-foreground"
+                      >
+                        <span className="block text-[11px] text-foreground">
+                          {label}
+                        </span>
+                        <span className="block text-[9px] text-muted-foreground">
+                          {hint}
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -5236,19 +5733,23 @@ function DashboardShell() {
                       current === "professional" ? null : "professional",
                     )
                   }
-                  className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-white/10"
+                  className="flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-medium text-foreground/90 transition hover:bg-accent hover:text-accent-foreground"
                 >
                   <MapIcon className="size-3.5 text-primary" />
                   <span className="hidden sm:inline">专业制作</span>
                 </button>
                 {nodePaletteMenu === "professional" && (
-                  <div className="glass-deep absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-white/12 p-1 shadow-xl">
+                  <div className="glass-deep absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-border p-1 shadow-xl">
                     {(
                       [
                         ["script_breakdown", "脚本拆解", "正文 → 场景与节拍"],
                         ["storyboard", "专业分镜", "拆解 → 连续镜头与字幕"],
                         ["media_qa", "媒体质检", "实测时长 / 画幅 / 音轨"],
-                        ["variant_experiment", "变体实验", "绑定真实候选与指标"],
+                        [
+                          "variant_experiment",
+                          "变体实验",
+                          "绑定真实候选与指标",
+                        ],
                         ["publish_video", "发布交付", "QA 门禁的项目内下载"],
                       ] as const
                     ).map(([kind, label, hint]) => (
@@ -5259,7 +5760,7 @@ function DashboardShell() {
                           addFreeNode(kind);
                           setNodePaletteMenu(null);
                         }}
-                        className="block w-full rounded-md px-2.5 py-2 text-left transition hover:bg-white/10"
+                        className="block w-full rounded-md px-2.5 py-2 text-left transition hover:bg-accent hover:text-accent-foreground"
                       >
                         <span className="block text-[11px] text-foreground">
                           {label}
@@ -5295,12 +5796,17 @@ function DashboardShell() {
         <button
           type="button"
           onClick={() => setAgentPanelVisibility(true)}
-          className="fixed bottom-5 right-5 z-[70] inline-flex size-11 items-center justify-center rounded-full border border-white/10 bg-[color:var(--panel)] text-foreground shadow-xl backdrop-blur-xl transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-          title={agentStatus ? `展开创作 Agent：${agentStatus}` : "展开创作 Agent"}
-          aria-label={agentStatus ? `展开创作 Agent，${agentStatus}` : "展开创作 Agent"}
+          className="fixed bottom-5 right-5 z-[70] inline-flex size-11 items-center justify-center rounded-full border border-border bg-[color:var(--panel)] text-foreground shadow-xl backdrop-blur-xl transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          title={
+            agentStatus ? `展开创作 Agent：${agentStatus}` : "展开创作 Agent"
+          }
+          aria-label={
+            agentStatus ? `展开创作 Agent，${agentStatus}` : "展开创作 Agent"
+          }
         >
           <Bot className="size-5" />
-          {(agentSlotActive || agentRunLifecycleStatus === "resume_pending") && (
+          {(agentSlotActive ||
+            agentRunLifecycleStatus === "resume_pending") && (
             <span className="absolute right-0 top-0 size-2.5 rounded-full bg-[color:var(--warning)] ring-2 ring-[color:var(--panel)]" />
           )}
         </button>
@@ -5309,69 +5815,71 @@ function DashboardShell() {
       {showComposer && agentComposerLoaded && (
         <LazyChunkBoundary
           label="创作 Agent"
-          className="fixed bottom-5 right-5 z-[70] flex min-h-24 w-64 flex-col items-center justify-center gap-2 rounded-xl border border-white/10 bg-[color:var(--panel)] p-4 text-center shadow-xl backdrop-blur-xl"
+          className="fixed bottom-5 right-5 z-[70] flex min-h-24 w-64 flex-col items-center justify-center gap-2 rounded-xl border border-border bg-[color:var(--panel)] p-4 text-center shadow-xl backdrop-blur-xl"
         >
           <Suspense
             fallback={
-              <div className="fixed bottom-5 right-5 z-[70] inline-flex h-11 items-center gap-2 rounded-full border border-white/10 bg-[color:var(--panel)] px-4 text-xs text-muted-foreground shadow-xl backdrop-blur-xl">
+              <div className="fixed bottom-5 right-5 z-[70] inline-flex h-11 items-center gap-2 rounded-full border border-border bg-[color:var(--panel)] px-4 text-xs text-muted-foreground shadow-xl backdrop-blur-xl">
                 <Loader2 className="size-4 animate-spin" />
                 正在载入 Agent
               </div>
             }
           >
             <ComposerBar
-          open={agentPanelOpen}
-          form={form}
-          onChange={updateField}
-          onSend={(message, options) => void onSend(message, options)}
-          onStop={stopAgent}
-          onReleaseStuckAgent={
-            jobId ? () => void releaseStuckAgent() : undefined
-          }
-          agentSlotActive={agentSlotActive}
-          agentRunStatus={agentRunLifecycleStatus}
-          agentTransportDisconnected={agentTransportDisconnected}
-          agentReleaseBusy={agentReleaseBusy}
-          agentUsage={agentUsage}
-          agentFailureStage={agentFailureStage}
-          skillBinding={skillBinding}
-          skillOptions={skillOptions}
-          skillLoading={skillOptionsLoading}
-          skillBusy={skillBusy || agentSessionsLoading}
-          skillProjectReady={Boolean(jobId)}
-          onPrepareSkillMenu={() => void prepareSkillMenu()}
-          onSelectSkill={(skillId) => void selectSkillForSession(skillId)}
-          onClearSkill={() => void clearSkillForSession()}
-          onUpload={(f) => void onUpload(f)}
-          busy={busy}
-          uploading={uploading}
-          error={error}
-          agentStatus={agentStatus}
-          agentReply={agentReply}
-          agentQuestions={agentQuestions}
-          agentQuestionOptions={agentQuestionOptions}
-          pendingApproval={agentPendingApproval}
-          executionMode={agentExecutionMode}
-          onExecutionModeChange={setAgentExecutionMode}
-          executionContinuation={agentExecutionContinuation}
-          onContinueExecution={continueAgentInExecuteMode}
-          onOpenChange={setAgentPanelVisibility}
-          sessions={agentSessions}
-          activeSessionId={activeAgentSessionId}
-          sessionsLoading={agentSessionsLoading}
-          historyMessages={agentSessionMessages}
-          historyRuns={agentSessionRuns}
-          historyVersion={agentSessionHistoryVersion}
-          onSelectSession={(sessionId) => void selectAgentSession(sessionId)}
-          onNewSession={() => void startAgentSession()}
-          llmChannels={agentLlmChannels}
-          llmSelection={agentLlmSelection}
-          onLlmSelectionChange={(selection) => {
-            projectAgentLlmSelectionRef.current = selection;
-            setAgentLlmSelection(selection);
-          }}
-          streamEvents={agentStreamEvents}
-          toolCalls={agentToolCalls}
+              open={agentPanelOpen}
+              form={form}
+              onChange={updateField}
+              onSend={(message, options) => void onSend(message, options)}
+              onStop={stopAgent}
+              onReleaseStuckAgent={
+                jobId ? () => void releaseStuckAgent() : undefined
+              }
+              agentSlotActive={agentSlotActive}
+              agentRunStatus={agentRunLifecycleStatus}
+              agentTransportDisconnected={agentTransportDisconnected}
+              agentReleaseBusy={agentReleaseBusy}
+              agentUsage={agentUsage}
+              agentFailureStage={agentFailureStage}
+              skillBinding={skillBinding}
+              skillOptions={skillOptions}
+              skillLoading={skillOptionsLoading}
+              skillBusy={skillBusy || agentSessionsLoading}
+              skillProjectReady={Boolean(jobId)}
+              onPrepareSkillMenu={() => void prepareSkillMenu()}
+              onSelectSkill={(skillId) => void selectSkillForSession(skillId)}
+              onClearSkill={() => void clearSkillForSession()}
+              onUpload={(f) => void onUpload(f)}
+              busy={busy}
+              uploading={uploading}
+              error={error}
+              agentStatus={agentStatus}
+              agentReply={agentReply}
+              agentQuestions={agentQuestions}
+              agentQuestionOptions={agentQuestionOptions}
+              pendingApproval={agentPendingApproval}
+              executionMode={agentExecutionMode}
+              onExecutionModeChange={setAgentExecutionMode}
+              executionContinuation={agentExecutionContinuation}
+              onContinueExecution={continueAgentInExecuteMode}
+              onOpenChange={setAgentPanelVisibility}
+              sessions={agentSessions}
+              activeSessionId={activeAgentSessionId}
+              sessionsLoading={agentSessionsLoading}
+              historyMessages={agentSessionMessages}
+              historyRuns={agentSessionRuns}
+              historyVersion={agentSessionHistoryVersion}
+              onSelectSession={(sessionId) =>
+                void selectAgentSession(sessionId)
+              }
+              onNewSession={() => void startAgentSession()}
+              llmChannels={agentLlmChannels}
+              llmSelection={agentLlmSelection}
+              onLlmSelectionChange={(selection) => {
+                projectAgentLlmSelectionRef.current = selection;
+                setAgentLlmSelection(selection);
+              }}
+              streamEvents={agentStreamEvents}
+              toolCalls={agentToolCalls}
             />
           </Suspense>
         </LazyChunkBoundary>
@@ -5384,12 +5892,7 @@ function DashboardShell() {
           const canSpawn = (kind: FreeNodeKind) =>
             Boolean(
               fromKind &&
-                resolveCanvasPorts(
-                  fromKind,
-                  kind,
-                  freeEdges,
-                  "__new_node__",
-                ),
+              resolveCanvasPorts(fromKind, kind, freeEdges, "__new_node__"),
             );
           const items: {
             kind: FreeNodeKind;
@@ -5484,12 +5987,12 @@ function DashboardShell() {
           ];
           return (
             <div
-              className="animate-spawn-pop fixed z-[120] max-h-96 w-48 overflow-y-auto rounded-lg border border-white/12 bg-[oklch(0.16_0.012_280/0.97)] shadow-2xl shadow-black/50 backdrop-blur-xl"
+              className="animate-spawn-pop fixed z-[120] max-h-96 w-48 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/50 backdrop-blur-xl"
               style={{ left: spawnMenu.sx, top: spawnMenu.sy }}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
             >
-              <p className="border-b border-white/8 px-2.5 py-1.5 text-[10px] text-muted-foreground">
+              <p className="border-b border-border px-2.5 py-1.5 text-[10px] text-muted-foreground">
                 从「{fromNode?.title ?? "节点"}」连接新节点
               </p>
               {items.map((item) => (
@@ -5502,14 +6005,14 @@ function DashboardShell() {
                     "group flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] transition",
                     item.disabled
                       ? "cursor-not-allowed text-muted-foreground/50"
-                      : "text-foreground hover:bg-white/10",
+                      : "text-foreground hover:bg-accent hover:text-accent-foreground",
                   )}
                 >
                   <span
                     className={cn(
                       "flex size-5 shrink-0 items-center justify-center rounded-full transition",
                       item.disabled
-                        ? "bg-white/5 text-muted-foreground/40"
+                        ? "bg-muted text-muted-foreground/40"
                         : "bg-primary/15 text-primary group-hover:bg-primary/25",
                     )}
                   >
@@ -5538,7 +6041,7 @@ function DashboardShell() {
               <button
                 type="button"
                 onClick={() => setSpawnMenu(null)}
-                className="w-full border-t border-white/8 px-2.5 py-1 text-left text-[10px] text-muted-foreground transition hover:bg-white/5"
+                className="w-full border-t border-border px-2.5 py-1 text-left text-[10px] text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
               >
                 取消
               </button>
@@ -5555,17 +6058,17 @@ function DashboardShell() {
           onClick={() => setDeleteTarget(null)}
         >
           <div
-            className="animate-spawn-pop glass-deep w-80 overflow-hidden rounded-lg border border-white/12 shadow-2xl shadow-black/50"
+            className="animate-spawn-pop glass-deep w-80 overflow-hidden rounded-lg border border-border shadow-2xl shadow-black/50"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/8 px-3">
+            <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
               <span className="flex items-center gap-1.5 text-[11px] font-semibold">
                 <Trash2 className="size-3.5 text-destructive" />
                 删除节点
               </span>
               <button
                 type="button"
-                className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10"
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
                 onClick={() => setDeleteTarget(null)}
                 aria-label="关闭"
               >
@@ -5580,7 +6083,7 @@ function DashboardShell() {
                 关联的连线会一并移除；Agent 计划节点可通过「重置布局」恢复。
               </p>
             </div>
-            <div className="flex justify-end gap-1.5 border-t border-white/8 px-3 py-2">
+            <div className="flex justify-end gap-1.5 border-t border-border px-3 py-2">
               <Button
                 variant="ghost"
                 size="sm"

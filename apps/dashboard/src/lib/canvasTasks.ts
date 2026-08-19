@@ -135,6 +135,50 @@ function completedNodePatch(
   return patch as Partial<FreeNode>
 }
 
+function hasMediaResult(node: FreeNode): boolean {
+  return Boolean(
+    (node.artifactIds && node.artifactIds.length > 0) ||
+      node.previewUrl ||
+      node.outputUri ||
+      node.remoteUrl ||
+      node.variants?.some(
+        (variant) =>
+          variant.artifactId ||
+          variant.previewUrl ||
+          variant.outputUri ||
+          variant.remoteUrl,
+      ),
+  )
+}
+
+/**
+ * Some task payloads use sparse runtime patches and serialize absent media
+ * fields as null/[]. Do not let that representation erase a result that is
+ * already rendered on the node; a later authoritative graph refresh can
+ * still replace it when it contains a real result.
+ */
+function preserveExistingMediaResultPatch(
+  node: FreeNode,
+  patch: Partial<FreeNode>,
+): Partial<FreeNode> {
+  if (!hasMediaResult(node)) return patch
+  const next = { ...patch } as Record<string, unknown>
+  for (const key of ["previewUrl", "outputUri", "remoteUrl", "artifactId"]) {
+    const value = next[key]
+    if (value === null || value === undefined || value === "") delete next[key]
+  }
+  if (Array.isArray(next.artifactIds) && next.artifactIds.length === 0) {
+    delete next.artifactIds
+  }
+  if (Array.isArray(next.variants) && next.variants.length === 0) {
+    delete next.variants
+  }
+  if (next.previewKind === null || next.previewKind === undefined) {
+    delete next.previewKind
+  }
+  return next as Partial<FreeNode>
+}
+
 /**
  * Keep the canvas node's visible runtime state aligned with durable server
  * tasks. The task result is a second completion source when graph refresh is
@@ -169,12 +213,15 @@ export function reconcileCanvasNodeTaskStates(
     }
     if (task.status === "success" || task.status === "cached") {
       const patch = completedNodePatch(task)
+      const safePatch = patch
+        ? preserveExistingMediaResultPatch(node, patch)
+        : null
       return {
         ...node,
-        ...patch,
+        ...safePatch,
         status: "success",
         message:
-          (typeof patch?.message === "string" && patch.message) ||
+          (typeof safePatch?.message === "string" && safePatch.message) ||
           (task.status === "cached" ? "已使用缓存结果" : "生成完成"),
       }
     }

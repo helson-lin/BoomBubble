@@ -133,6 +133,40 @@ describe("canvas task activity", () => {
     })
   })
 
+  it("does not clear an existing image result with an empty success patch", () => {
+    const existing = {
+      ...imageNode("running"),
+      artifactIds: ["artifact-existing"],
+      previewUrl: "/artifact-existing.png",
+      previewKind: "image" as const,
+    }
+    const [node] = reconcileCanvasNodeTaskStates(
+      [existing],
+      [
+        task("1", "success", {
+          output: {
+            node_patch: {
+              id: "node-1",
+              status: "success",
+              artifactIds: [],
+              previewUrl: null,
+              outputUri: null,
+              remoteUrl: null,
+              previewKind: null,
+            },
+          },
+        }),
+      ],
+    )
+
+    expect(node).toMatchObject({
+      status: "success",
+      artifactIds: ["artifact-existing"],
+      previewUrl: "/artifact-existing.png",
+      previewKind: "image",
+    })
+  })
+
   it.each(["pending", "running"] as const)(
     "keeps an unfinished %s image task unfinished",
     (status) => {

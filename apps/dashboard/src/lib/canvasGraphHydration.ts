@@ -8,6 +8,18 @@ import {
   type FreeNodeKind,
 } from "@/lib/freeCanvas"
 
+/** Add or replace one locally materialized result without dropping the graph wiring. */
+export function upsertFreeGraphNode(graph: FreeGraph, node: FreeNode): FreeGraph {
+  const nodes = graph.nodes.some((current) => current.id === node.id)
+    ? graph.nodes.map((current) => (current.id === node.id ? node : current))
+    : [...graph.nodes, node]
+  return {
+    ...graph,
+    nodes,
+    styleLock: nodes.find((current) => current.styleLock)?.styleLock,
+  }
+}
+
 /** Read the optimistic canvas revision from either an explicit API field or a graph payload. */
 export function canvasGraphRevision(
   raw: unknown,
@@ -23,6 +35,341 @@ export function canvasGraphRevision(
     }
   }
   return 1
+}
+
+export type FreeGraphRefreshSelection = {
+  graph: FreeGraph
+  revision: number
+  preservedLocal: boolean
+}
+
+export type FreeGraphDisplaySelection = {
+  graph: FreeGraph
+  preservedRendered: boolean
+}
+
+export type FreeGraphRecoverySelection = {
+  graph: FreeGraph
+  revision: number
+  dirty: boolean
+  source: "snapshot" | "legacy" | "none"
+}
+
+/**
+ * A graph may only be persisted after the current project's incoming graph
+ * has been installed. During navigation React renders the new project key
+ * one pass before the project-switch effect replaces the old graph; treating
+ * that pass as hydrated can write the old (or empty) graph under the new key.
+ */
+export function isCanvasHydrationComplete(
+  projectKey: string,
+  hydratedProjectKey: string | null,
+) {
+  return Boolean(projectKey) && hydratedProjectKey === projectKey
+}
+
+function isEmptyFreeGraph(graph: FreeGraph) {
+  return graph.nodes.length === 0 && graph.edges.length === 0
+}
+
+function nonEmptyString(value: unknown): string | null {
+  const result = typeof value === "string" ? value.trim() : ""
+  return result || null
+}
+
+function nodeArtifactIds(node: FreeNode): string[] {
+  const raw = (node as FreeNode & { artifactId?: unknown }).artifactId
+  const ids = Array.isArray(node.artifactIds) ? node.artifactIds : []
+  return [
+    ...new Set(
+      [...ids, raw]
+        .map(nonEmptyString)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ]
+}
+
+function nodeMediaUrls(node: FreeNode): string[] {
+  return [node.previewUrl, node.outputUri, node.remoteUrl]
+    .map(nonEmptyString)
+    .filter((value): value is string => Boolean(value))
+}
+
+function variantHasMediaResult(
+  variant: NonNullable<FreeNode["variants"]>[number],
+) {
+  return Boolean(
+    nonEmptyString(variant.artifactId) ||
+      nonEmptyString(variant.previewUrl) ||
+      nonEmptyString(variant.outputUri) ||
+      nonEmptyString(variant.remoteUrl),
+  )
+}
+
+/** Whether a media node contains a result that can be rendered or reopened. */
+export function hasUsableMediaResult(node: FreeNode): boolean {
+  return (
+    nodeArtifactIds(node).length > 0 ||
+    nodeMediaUrls(node).length > 0 ||
+    Boolean(node.variants?.some(variantHasMediaResult))
+  )
+}
+
+function hasMissingMediaResult(
+  localNode: FreeNode,
+  serverNode: FreeNode,
+): boolean {
+  if (
+    inferPreviewKind(serverNode.kind, serverNode.previewKind) !==
+    inferPreviewKind(localNode.kind, localNode.previewKind)
+  ) {
+    return true
+  }
+
+  const localArtifacts = nodeArtifactIds(localNode)
+  const serverArtifacts = new Set(nodeArtifactIds(serverNode))
+  if (localArtifacts.some((id) => !serverArtifacts.has(id))) return true
+
+  const localVariants = localNode.variants || []
+  if (localVariants.length > 0) {
+    const serverVariants = serverNode.variants || []
+    if (serverVariants.length === 0) return true
+    const serverById = new Map(serverVariants.map((variant) => [variant.id, variant]))
+    for (const localVariant of localVariants) {
+      const serverVariant = serverById.get(localVariant.id)
+      if (!serverVariant) return true
+      if (
+        variantHasMediaResult(localVariant) &&
+        !variantHasMediaResult(serverVariant)
+      ) {
+        return true
+      }
+      if (
+        localVariant.artifactId &&
+        localVariant.artifactId !== serverVariant.artifactId
+      ) {
+        return true
+      }
+    }
+  }
+
+  // A server node with an empty runtime payload is commonly returned while
+  // the durable graph is still catching up. Keep a locally rendered result
+  // until the server has a result of its own; URL differences are allowed
+  // because artifact URLs may contain cache-busting query parameters.
+  return hasUsableMediaResult(localNode) && !hasUsableMediaResult(serverNode)
+}
+
+/** Detect a recovered media result that a refresh would silently lose. */
+export function hasMissingRecoveredMedia(
+  localGraph: FreeGraph,
+  serverGraph: FreeGraph,
+) {
+  const serverById = new Map(serverGraph.nodes.map((node) => [node.id, node]))
+  return localGraph.nodes.some((localNode) => {
+    if (inferPreviewKind(localNode.kind, localNode.previewKind) === null) {
+      return false
+    }
+    const serverNode = serverById.get(localNode.id)
+    return !serverNode || hasMissingMediaResult(localNode, serverNode)
+  })
+}
+
+/**
+ * Select the safest local recovery candidate when two storage generations
+ * exist. A blank P0 snapshot can be the result of an earlier hydration race,
+ * while the legacy key still contains the last visible media nodes. Keep the
+ * non-empty candidate so a startup write cannot turn a recoverable canvas into
+ * an empty one.
+ */
+export function selectFreeGraphRecovery({
+  snapshotGraph,
+  snapshotRevision = 1,
+  snapshotDirty = false,
+  legacyGraph,
+}: {
+  snapshotGraph: FreeGraph | null
+  snapshotRevision?: number
+  snapshotDirty?: boolean
+  legacyGraph: FreeGraph
+}): FreeGraphRecoverySelection {
+  const revision = Math.max(1, Math.floor(snapshotRevision || 1))
+  const snapshotIsUsable = Boolean(snapshotGraph && !isEmptyFreeGraph(snapshotGraph))
+  const legacyIsUsable = !isEmptyFreeGraph(legacyGraph)
+
+  if (snapshotIsUsable) {
+    return {
+      graph: snapshotGraph as FreeGraph,
+      revision,
+      dirty: Boolean(snapshotDirty),
+      source: "snapshot",
+    }
+  }
+  if (legacyIsUsable) {
+    return {
+      graph: legacyGraph,
+      revision,
+      dirty: Boolean(snapshotDirty),
+      source: "legacy",
+    }
+  }
+  if (snapshotGraph) {
+    return {
+      graph: snapshotGraph,
+      revision,
+      dirty: Boolean(snapshotDirty),
+      source: "snapshot",
+    }
+  }
+  return {
+    graph: legacyGraph,
+    revision,
+    dirty: false,
+    source: legacyIsUsable ? "legacy" : "none",
+  }
+}
+
+/**
+ * Pick the graph that may be rendered when a refresh races local recovery.
+ *
+ * The API can briefly return an empty head while a recovered graph is already
+ * visible. An older response must also never replace a newer local snapshot.
+ * During the initial recovery window, every empty server response is
+ * ambiguous: an earlier hydration race may already have written an empty
+ * autosave/edit head while the recovered local graph is still the only copy
+ * containing the media nodes. Once the user edits the recovered canvas,
+ * localRecovery is cleared and a newer empty server graph is accepted as an
+ * intentional clear.
+ */
+export function selectFreeGraphForRefresh({
+  localGraph,
+  localRevision,
+  serverGraph,
+  serverRevision,
+  localRecovery = false,
+  preserveLocalOnEmpty = false,
+  serverReason: _serverReason = "",
+}: {
+  localGraph: FreeGraph
+  localRevision: number
+  serverGraph: FreeGraph
+  serverRevision: number
+  localRecovery?: boolean
+  /** Keep the currently rendered graph while an empty refresh is ambiguous. */
+  preserveLocalOnEmpty?: boolean
+  serverReason?: string
+}): FreeGraphRefreshSelection {
+  const normalizedLocalRevision = Math.max(1, Math.floor(localRevision || 1))
+  const normalizedServerRevision = Math.max(
+    1,
+    Math.floor(serverRevision || 1),
+  )
+  const localIsUsable = !isEmptyFreeGraph(localGraph)
+  const serverIsEmpty = isEmptyFreeGraph(serverGraph)
+  const isAuthoritativeRuntimeUpdate =
+    _serverReason === "generation_result" || _serverReason === "history_restore"
+  const preservesRecoveredBootstrap =
+    localRecovery && localIsUsable && serverIsEmpty
+  const preservesRecoveredStaleHead =
+    localRecovery &&
+    localIsUsable &&
+    !isAuthoritativeRuntimeUpdate &&
+    normalizedServerRevision <= normalizedLocalRevision
+  // A normalized head is not necessarily the graph that was visible before
+  // this page opened. In particular, a late autosave/edit head can be newer
+  // than the local recovery revision while still predating a materialized
+  // image node that was written only to the local snapshot. The reason is
+  // not a reliable freshness signal here: ordinary heads are reported as
+  // `edit` or `autosave`, while the authoritative runtime paths use their own
+  // reasons. Keep the recovered media until an authoritative runtime update
+  // or a server head containing it confirms the node.
+  const preservesRecoveredMediaFromStaleHead =
+    localRecovery &&
+    localIsUsable &&
+    !isAuthoritativeRuntimeUpdate &&
+    hasMissingRecoveredMedia(localGraph, serverGraph)
+  const preservesDisplayedGraph =
+    preserveLocalOnEmpty && localIsUsable && serverIsEmpty
+
+  if (
+    normalizedServerRevision < normalizedLocalRevision ||
+    (normalizedServerRevision === normalizedLocalRevision &&
+      localIsUsable &&
+      serverIsEmpty) ||
+    preservesRecoveredBootstrap ||
+    preservesRecoveredStaleHead ||
+    preservesRecoveredMediaFromStaleHead ||
+    preservesDisplayedGraph
+  ) {
+    return {
+      graph: localGraph,
+      revision: normalizedLocalRevision,
+      preservedLocal: true,
+    }
+  }
+
+  return {
+    graph: serverGraph,
+    revision: normalizedServerRevision,
+    preservedLocal: false,
+  }
+}
+
+/**
+ * Choose the graph that is safe to hand to React after persistence reconcile.
+ *
+ * The persistence controller can legitimately expose an empty server head for
+ * one refresh while the canvas already contains a usable graph. That empty
+ * snapshot must not win over the graph the user can currently see while local
+ * recovery or a runtime edit is still protected. An explicit local clear
+ * reaches this function with an empty rendered graph, so it remains clearable.
+ */
+export function selectDisplayedFreeGraph({
+  renderedGraph,
+  protectedGraph = null,
+  selectedGraph,
+  preserveRenderedOnEmpty = false,
+  preserveRenderedOnIncomplete = false,
+  authoritative = false,
+}: {
+  renderedGraph: FreeGraph
+  /** Last known non-empty recovery graph, retained outside React state. */
+  protectedGraph?: FreeGraph | null
+  selectedGraph: FreeGraph
+  preserveRenderedOnEmpty?: boolean
+  /** Keep recovered media while the server graph still lacks its result. */
+  preserveRenderedOnIncomplete?: boolean
+  /** Runtime result/history restore is allowed to replace recovered media. */
+  authoritative?: boolean
+}): FreeGraphDisplaySelection {
+  const renderedIsUsable = !isEmptyFreeGraph(renderedGraph)
+  const protectedIsUsable = Boolean(
+    protectedGraph && !isEmptyFreeGraph(protectedGraph),
+  )
+  const recoveryCandidates = [
+    ...(renderedIsUsable ? [renderedGraph] : []),
+    ...(protectedIsUsable && protectedGraph ? [protectedGraph] : []),
+  ]
+  if (
+    preserveRenderedOnEmpty &&
+    recoveryCandidates.length > 0 &&
+    isEmptyFreeGraph(selectedGraph)
+  ) {
+    return { graph: recoveryCandidates[0], preservedRendered: true }
+  }
+  if (
+    preserveRenderedOnIncomplete &&
+    !authoritative &&
+    recoveryCandidates.some((candidate) =>
+      hasMissingRecoveredMedia(candidate, selectedGraph),
+    )
+  ) {
+    const candidate = recoveryCandidates.find((current) =>
+      hasMissingRecoveredMedia(current, selectedGraph),
+    )
+    if (candidate) return { graph: candidate, preservedRendered: true }
+  }
+  return { graph: selectedGraph, preservedRendered: false }
 }
 
 function durableMediaPreview(

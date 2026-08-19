@@ -225,6 +225,32 @@ describe("CanvasPersistenceController", () => {
     controller.dispose()
   })
 
+  it("keeps a locally materialized media result when refresh returns the older graph", () => {
+    const controller = new CanvasPersistenceController<Graph>({
+      adapter: { save: vi.fn() },
+      debounceMs: 60_000,
+    })
+    controller.openProject("p", server("base", 4))
+    const local = {
+      nodes: [
+        { id: "base" },
+        { id: "generated-image", prompt: "生成结果" },
+      ],
+      edges: [],
+    }
+
+    controller.setGraph(local)
+    controller.reconcileServer("p", server("base", 4))
+
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "unsaved",
+      graph: local,
+      graphJson: JSON.stringify(local),
+      baseRevision: 4,
+    })
+    controller.dispose()
+  })
+
   it("keeps a recovered graph when an equal-revision empty bootstrap arrives", () => {
     const recovered = server("recovered-image", 0).graph
     const controller = new CanvasPersistenceController<Graph>({
@@ -257,6 +283,28 @@ describe("CanvasPersistenceController", () => {
       status: "saved",
       graph: { nodes: [], edges: [] },
       baseRevision: 2,
+    })
+    controller.dispose()
+  })
+
+  it("can keep the displayed graph during an ambiguous empty refresh", () => {
+    const recovered = server("recovered-image", 0).graph
+    const controller = new CanvasPersistenceController<Graph>({
+      adapter: { save: vi.fn() },
+      isEmptyGraph: (graph) => graph.nodes.length === 0 && graph.edges.length === 0,
+    })
+    controller.openProject("p", { graph: recovered, revision: 1 })
+
+    controller.reconcileServer(
+      "p",
+      { graph: { nodes: [], edges: [] }, revision: 2 },
+      { preserveLocalOnEmpty: true },
+    )
+
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "saved",
+      graph: recovered,
+      baseRevision: 1,
     })
     controller.dispose()
   })

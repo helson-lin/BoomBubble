@@ -177,7 +177,15 @@ export class CanvasPersistenceController<T> {
   }
 
   /** Reconcile a refresh without ever replacing an unresolved local edit. */
-  reconcileServer(projectId: string, server: CanvasServerRevision<T>): void {
+  reconcileServer(
+    projectId: string,
+    server: CanvasServerRevision<T>,
+    options: {
+      preserveLocalOnEmpty?: boolean
+      preserveLocalOnIncomplete?: boolean
+      isIncompleteServerGraph?: (local: T, server: T) => boolean
+    } = {},
+  ): void {
     if (this.state.projectId !== projectId) {
       this.openProject(projectId, server)
       return
@@ -198,10 +206,13 @@ export class CanvasPersistenceController<T> {
     // server-side clear.
     if (
       this.state.status === "saved" &&
-      this.state.baseRevision === server.revision &&
       this.state.graph !== null &&
       !this.isEmptyGraph(this.state.graph) &&
-      this.isEmptyGraph(server.graph)
+      ((this.isEmptyGraph(server.graph) &&
+        (options.preserveLocalOnEmpty ||
+          this.state.baseRevision === server.revision)) ||
+        (options.preserveLocalOnIncomplete &&
+          options.isIncompleteServerGraph?.(this.state.graph, server.graph)))
     ) {
       return
     }
