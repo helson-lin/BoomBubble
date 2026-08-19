@@ -12,6 +12,22 @@ test("Agent composer starters and compact tool row match the docked interaction"
   await expect(page.getByRole("button", { name: "分析当前画布" })).toBeVisible()
   await expect(page.getByRole("button", { name: "添加附件" })).toBeVisible()
   await expect(page.getByRole("button", { name: "选择 Skill" })).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: "选择 Agent 模型" }),
+  ).toBeVisible()
+
+  const iconButtons = [
+    page.getByRole("button", { name: "添加附件" }),
+    page.getByRole("button", { name: "选择 Skill" }),
+    page.getByRole("button", { name: /选择 Agent 权限/ }),
+    page.getByRole("button", { name: "发送给 Agent" }),
+  ]
+  for (const button of iconButtons) {
+    await expect(button).toHaveCSS("width", "40px")
+    await expect(button).toHaveCSS("height", "40px")
+    await expect(button.locator("svg").first()).toHaveCSS("width", "20px")
+    await expect(button.locator("svg").first()).toHaveCSS("height", "20px")
+  }
 
   await page.getByRole("button", { name: "优化创作提示" }).click()
   await expect(input).toHaveValue(
@@ -24,9 +40,8 @@ test("Agent composer starters and compact tool row match the docked interaction"
     0,
   )
 
-  await page.getByRole("button", { name: "对话设置" }).click()
-  await expect(page.getByText("对话设置", { exact: true })).toBeVisible()
-  await expect(
-    page.getByRole("button", { name: "选择 Agent 执行模式" }),
-  ).toBeVisible()
+  await page.getByRole("button", { name: /选择 Agent 权限/ }).click()
+  await expect(page.getByText("Agent 权限", { exact: true })).toBeVisible()
+  await page.getByText("可执行", { exact: true }).click()
+  await expect(page.getByRole("button", { name: /当前可执行/ })).toBeVisible()
 })

@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   ChevronDown,
   Circle,
+  Eye,
   Expand,
   FileText,
+  GraduationCap,
   GripHorizontal,
   History,
   Loader2,
@@ -15,7 +17,8 @@ import {
   Minimize2,
   MessageSquarePlus,
   Minus,
-  MoreHorizontal,
+  Pencil,
+  Play,
   Plus,
   Square,
   WandSparkles,
@@ -24,7 +27,6 @@ import {
 } from "lucide-react";
 
 import { AutoTextarea } from "@/components/ui/auto-textarea";
-import { Button } from "@/components/ui/button";
 import { MarkdownText } from "@/components/ui/markdown";
 import { ReferenceStack } from "@/components/ui/reference-stack";
 import { Select } from "@/components/ui/select";
@@ -207,6 +209,27 @@ const EMPTY_AGENT_STARTERS = [
     id: "review",
     label: "分析当前画布",
     draft: "帮我分析当前画布，整理已有内容并建议下一步。",
+  },
+] as const;
+
+const EXECUTION_MODE_OPTIONS = [
+  {
+    value: "analyze",
+    label: "仅分析",
+    description: "读取上下文并给出建议，不修改画布",
+    Icon: Eye,
+  },
+  {
+    value: "draft",
+    label: "可起草",
+    description: "可以准备画布修改，执行前仍需确认",
+    Icon: Pencil,
+  },
+  {
+    value: "execute",
+    label: "可执行",
+    description: "允许 Agent 按本轮请求修改和运行画布",
+    Icon: Play,
   },
 ] as const;
 
@@ -555,6 +578,10 @@ export function ComposerBar({
       option.provider === llmSelection?.provider &&
       option.model === llmSelection?.model,
   );
+  const currentExecutionMode =
+    EXECUTION_MODE_OPTIONS.find((option) => option.value === executionMode) ??
+    EXECUTION_MODE_OPTIONS[0];
+  const ExecutionModeIcon = currentExecutionMode.Icon;
   const usageCaption = useMemo(() => {
     if (!agentUsage) return null;
     const parts: string[] = [];
@@ -1228,89 +1255,83 @@ export function ComposerBar({
                 }}
               />
 
-              {/*
-                Bottom toolbar (Operate):
-                tools | settings cluster ··· caption ··· more | send
-                One row; secondary actions and multi-line usage collapse.
-              */}
-              <div className="flex shrink-0 items-center gap-1 px-2.5 pb-2 pt-1">
-                <div className="flex min-w-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    disabled={uploading || busy}
-                    className={cn(
-                      "flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40",
-                      (imageList.length > 0 ||
-                        documentAttachments.length > 0) &&
-                        "bg-primary/10 text-primary",
-                    )}
-                    title="添加附件（图片、PDF、HTML、Markdown、文本）"
-                    aria-label="添加附件"
-                  >
-                    {uploading ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Plus className="size-5" />
-                    )}
-                  </button>
-                  {imageList.length > 0 || documentAttachments.length > 0 ? (
-                    <div className="flex max-w-40 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                      <ReferenceStack
-                        size="sm"
-                        references={imageList.slice(0, 5).map((uri, index) => ({
-                          id: `composer:${index}:${uri}`,
-                          source: uri,
-                          url: mediaUriUrl(uri),
-                          label: `参考图 ${index + 1}`,
-                          removable: true,
-                        }))}
-                        onPreview={(reference) =>
-                          setPreviewUri(reference.source || reference.url)
-                        }
-                        onRemove={(reference) => {
-                          if (!reference.source) return;
+              {imageList.length > 0 || documentAttachments.length > 0 ? (
+                <div className="flex items-center gap-1.5 overflow-x-auto px-3 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <ReferenceStack
+                    size="sm"
+                    references={imageList.slice(0, 5).map((uri, index) => ({
+                      id: `composer:${index}:${uri}`,
+                      source: uri,
+                      url: mediaUriUrl(uri),
+                      label: `参考图 ${index + 1}`,
+                      removable: true,
+                    }))}
+                    onPreview={(reference) =>
+                      setPreviewUri(reference.source || reference.url)
+                    }
+                    onRemove={(reference) => {
+                      if (!reference.source) return;
+                      onChange(
+                        "images",
+                        imageList
+                          .filter((uri) => uri !== reference.source)
+                          .join("\n"),
+                      );
+                    }}
+                  />
+                  {documentAttachments.map((attachment) => (
+                    <div
+                      key={attachment.uri}
+                      className="flex h-8 max-w-40 shrink-0 items-center gap-1 rounded-lg bg-muted pl-2 pr-1 text-[10px] text-foreground/80"
+                      title={attachment.name}
+                    >
+                      <FileText className="size-3.5 shrink-0 text-primary" />
+                      <span className="truncate">{attachment.name}</span>
+                      <button
+                        type="button"
+                        className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        onClick={() =>
                           onChange(
-                            "images",
-                            imageList
-                              .filter((uri) => uri !== reference.source)
-                              .join("\n"),
-                          );
-                        }}
-                      />
-                      {documentAttachments.map((attachment) => (
-                        <div
-                          key={attachment.uri}
-                          className="flex h-8 max-w-36 shrink-0 items-center gap-1 rounded-lg bg-muted pl-2 pr-1 text-[10px] text-foreground/80"
-                          title={attachment.name}
-                        >
-                          <FileText className="size-3.5 shrink-0 text-primary" />
-                          <span className="truncate">{attachment.name}</span>
-                          <button
-                            type="button"
-                            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                            onClick={() =>
-                              onChange(
-                                "attachments",
-                                form.attachments.filter(
-                                  (item) => item.uri !== attachment.uri,
-                                ),
-                              )
-                            }
-                            aria-label={`移除附件 ${attachment.name}`}
-                          >
-                            <XCircle className="size-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                      {imageList.length > 5 ? (
-                        <span className="shrink-0 text-[10px] text-muted-foreground">
-                          +{imageList.length - 5}
-                        </span>
-                      ) : null}
+                            "attachments",
+                            form.attachments.filter(
+                              (item) => item.uri !== attachment.uri,
+                            ),
+                          )
+                        }
+                        aria-label={`移除附件 ${attachment.name}`}
+                      >
+                        <XCircle className="size-3.5" />
+                      </button>
                     </div>
+                  ))}
+                  {imageList.length > 5 ? (
+                    <span className="shrink-0 text-[10px] text-muted-foreground">
+                      +{imageList.length - 5}
+                    </span>
                   ) : null}
                 </div>
+              ) : null}
+
+              {/* Fixed tool rhythm: add, Skill, model, status, permission, send. */}
+              <div className="flex shrink-0 items-center gap-1 px-2.5 pb-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={uploading || busy}
+                  className={cn(
+                    "flex size-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40",
+                    (imageList.length > 0 || documentAttachments.length > 0) &&
+                      "bg-primary/10 text-primary",
+                  )}
+                  title="添加附件（图片、PDF、HTML、Markdown、文本）"
+                  aria-label="添加附件"
+                >
+                  {uploading ? (
+                    <Loader2 className="size-[18px] animate-spin" />
+                  ) : (
+                    <Plus className="size-5" strokeWidth={1.8} />
+                  )}
+                </button>
 
                 {/* Skill remains one tap away, matching the reference's lower tool row. */}
                 <div className="relative shrink-0">
@@ -1325,7 +1346,7 @@ export function ComposerBar({
                     }}
                     disabled={busy || skillBusy || !skillProjectReady}
                     className={cn(
-                      "flex h-8 items-center gap-1 rounded-lg px-1.5 text-[11px] transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
+                      "flex size-10 items-center justify-center rounded-xl transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
                       skillBinding?.name
                         ? "bg-primary/12 text-primary"
                         : "text-muted-foreground hover:text-foreground",
@@ -1340,18 +1361,11 @@ export function ComposerBar({
                     aria-label="选择 Skill"
                     aria-expanded={skillMenuOpen}
                   >
-                    <SkillIcon
-                      className="size-3.5 text-primary"
-                      strokeWidth={1.9}
-                    />
-                    {skillBinding?.name ? (
-                      <span className="max-w-[4.5rem] truncate font-medium">
-                        {skillBinding.name}
-                      </span>
-                    ) : null}
                     {skillBusy ? (
-                      <Loader2 className="size-3 animate-spin opacity-70" />
-                    ) : null}
+                      <Loader2 className="size-[18px] animate-spin opacity-70" />
+                    ) : (
+                      <GraduationCap className="size-5" strokeWidth={1.8} />
+                    )}
                   </button>
                   {skillMenuOpen && (
                     <div className="absolute bottom-full left-0 z-50 mb-1.5 w-72 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/50 backdrop-blur-xl">
@@ -1460,7 +1474,41 @@ export function ComposerBar({
                   )}
                 </div>
 
-                <div className="min-w-0 flex-1 px-1.5">
+                <Select
+                  variant="toolbar"
+                  menuPlacement="top"
+                  className="w-[7.5rem] shrink-0 rounded-xl bg-muted/70 p-1"
+                  value={selectedAgentModel?.value || ""}
+                  onChange={(value) => {
+                    const selected = agentModelOptions.find(
+                      (option) => option.value === value,
+                    );
+                    if (selected) {
+                      onLlmSelectionChange?.({
+                        provider: selected.provider,
+                        model: selected.model,
+                      });
+                    }
+                  }}
+                  disabled={busy || agentModelOptions.length === 0}
+                  placeholder="无模型"
+                  title={
+                    selectedAgentModel
+                      ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
+                      : "没有已配置并可用的 LLM 模型"
+                  }
+                  ariaLabel="选择 Agent 模型"
+                  options={
+                    agentModelOptions.length === 0
+                      ? [{ value: "", label: "无模型", disabled: true }]
+                      : agentModelOptions.map((option) => ({
+                          value: option.value,
+                          label: option.model,
+                        }))
+                  }
+                />
+
+                <div className="min-w-0 flex-1">
                   {toolbarCaption ? (
                     <p
                       className={cn(
@@ -1482,8 +1530,8 @@ export function ComposerBar({
                   ) : null}
                 </div>
 
-                {/* Model and execution controls stay available without competing
-                    with the primary add / Skill / send path. */}
+                {/* Permission is an icon selector on the right, immediately
+                    before the primary send action. */}
                 <div className="relative shrink-0">
                   <button
                     type="button"
@@ -1491,93 +1539,64 @@ export function ComposerBar({
                       setSkillMenuOpen(false);
                       setMoreMenuOpen((open) => !open);
                     }}
-                    className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                    title="对话设置"
-                    aria-label="对话设置"
+                    disabled={busy}
+                    className="flex size-10 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
+                    title={`Agent 权限：${currentExecutionMode.label}`}
+                    aria-label={`选择 Agent 权限，当前${currentExecutionMode.label}`}
                     aria-expanded={moreMenuOpen}
                   >
-                    <MoreHorizontal className="size-4" />
+                    <ExecutionModeIcon className="size-5" strokeWidth={1.8} />
                   </button>
                   {moreMenuOpen && (
-                    <div className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl">
+                    <div className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl">
                       <p className="text-[11px] font-semibold text-foreground">
-                        对话设置
+                        Agent 权限
                       </p>
-                      <div className="mt-3 space-y-3">
-                        <label className="block space-y-1.5">
-                          <span className="text-[10px] text-muted-foreground">
-                            执行模式
-                          </span>
-                          <Select
-                            variant="toolbar"
-                            menuPlacement="top"
-                            className="w-full rounded-lg bg-muted p-0.5"
-                            value={executionMode}
-                            onChange={(value) =>
-                              onExecutionModeChange?.(
-                                value as AgentExecutionMode,
-                              )
-                            }
-                            disabled={busy}
-                            title="控制本轮 Agent 可以产生的最大影响"
-                            ariaLabel="选择 Agent 执行模式"
-                            options={[
-                              { value: "analyze", label: "分析" },
-                              { value: "draft", label: "起草" },
-                              { value: "execute", label: "执行" },
-                            ]}
-                          />
-                        </label>
-                        <label className="block space-y-1.5">
-                          <span className="text-[10px] text-muted-foreground">
-                            Agent 模型
-                          </span>
-                          <Select
-                            variant="toolbar"
-                            menuPlacement="top"
-                            className="w-full rounded-lg bg-muted p-0.5"
-                            value={selectedAgentModel?.value || ""}
-                            onChange={(value) => {
-                              const selected = agentModelOptions.find(
-                                (option) => option.value === value,
-                              );
-                              if (selected) {
-                                onLlmSelectionChange?.({
-                                  provider: selected.provider,
-                                  model: selected.model,
-                                });
-                              }
-                            }}
-                            disabled={busy || agentModelOptions.length === 0}
-                            placeholder="无模型"
-                            title={
-                              selectedAgentModel
-                                ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
-                                : "没有已配置并可用的 LLM 模型"
-                            }
-                            ariaLabel="选择 Agent 模型"
-                            options={
-                              agentModelOptions.length === 0
-                                ? [
-                                    {
-                                      value: "",
-                                      label: "无模型",
-                                      disabled: true,
-                                    },
-                                  ]
-                                : agentModelOptions.map((option) => ({
-                                    value: option.value,
-                                    label: option.model,
-                                  }))
-                            }
-                          />
-                        </label>
+                      <div className="mt-1.5 space-y-1">
+                        {EXECUTION_MODE_OPTIONS.map((option) => {
+                          const ModeIcon = option.Icon;
+                          const active = option.value === executionMode;
+                          return (
+                            <button
+                              key={option.value}
+                              type="button"
+                              className={cn(
+                                "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                active && "bg-primary/10 text-foreground",
+                              )}
+                              onClick={() => {
+                                onExecutionModeChange?.(option.value);
+                                setMoreMenuOpen(false);
+                              }}
+                            >
+                              <ModeIcon
+                                className={cn(
+                                  "mt-0.5 size-4 shrink-0",
+                                  active
+                                    ? "text-primary"
+                                    : "text-muted-foreground",
+                                )}
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center justify-between gap-2 text-[11px] font-medium">
+                                  {option.label}
+                                  {active ? (
+                                    <Check className="size-3.5 text-primary" />
+                                  ) : null}
+                                </span>
+                                <span className="mt-0.5 block text-[10px] leading-relaxed text-muted-foreground">
+                                  {option.description}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                       {showReleaseAction ? (
                         <button
                           type="button"
                           disabled={agentReleaseBusy}
-                          className="mt-3 flex w-full items-center rounded-lg border border-warning/20 px-2.5 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
+                          className="mt-2 flex w-full items-center rounded-lg border border-warning/20 px-2.5 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
                           onClick={() => {
                             onReleaseStuckAgent?.();
                             setMoreMenuOpen(false);
@@ -1595,12 +1614,11 @@ export function ComposerBar({
                   )}
                 </div>
 
-                <Button
+                <button
                   type="button"
                   onClick={busy ? onStop : submitMessage}
                   disabled={busy ? !onStop : !draft.trim()}
-                  size="icon"
-                  className="size-10 shrink-0 rounded-full bg-primary text-primary-foreground shadow-sm transition hover:-translate-y-px hover:bg-primary/90 disabled:translate-y-0 disabled:bg-muted disabled:text-muted-foreground"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition hover:-translate-y-px hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:translate-y-0 disabled:bg-muted disabled:text-muted-foreground"
                   aria-label={
                     busy
                       ? "停止 Agent"
@@ -1617,11 +1635,11 @@ export function ComposerBar({
                   }
                 >
                   {busy ? (
-                    <Square className="size-3.5 fill-current" />
+                    <Square className="size-5 fill-current" strokeWidth={1.8} />
                   ) : (
-                    <ArrowUp className="size-[18px]" />
+                    <ArrowUp className="size-5" strokeWidth={1.8} />
                   )}
-                </Button>
+                </button>
               </div>
             </div>
           </div>
