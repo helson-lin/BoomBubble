@@ -12,9 +12,11 @@ import {
   Loader2,
   Maximize,
   RefreshCw,
+  RotateCcw,
   Trash2,
   X,
   ZoomIn,
+  ZoomOut,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -759,21 +761,72 @@ function AssetLightbox({
   const isVideo = asset.kind === "video"
   const [mediaFailed, setMediaFailed] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [imageZoom, setImageZoom] = useState(1)
+  const [imagePan, setImagePan] = useState({ x: 0, y: 0 })
+  const [draggingImage, setDraggingImage] = useState(false)
   const playerRef = useRef<MediaPlayerHandle>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const imageDragRef = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    pan: { x: number; y: number }
+  } | null>(null)
+
+  const clampImageZoom = (value: number) =>
+    Math.min(4, Math.max(1, Math.round(value * 4) / 4))
+
+  const clampImagePan = (pan: { x: number; y: number }, zoom: number) => {
+    const stage = stageRef.current
+    if (!stage || zoom <= 1) return { x: 0, y: 0 }
+    const maxX = (stage.clientWidth * (zoom - 1)) / 2
+    const maxY = (stage.clientHeight * (zoom - 1)) / 2
+    return {
+      x: Math.min(maxX, Math.max(-maxX, pan.x)),
+      y: Math.min(maxY, Math.max(-maxY, pan.y)),
+    }
+  }
+
+  function setImageZoomAround(nextZoom: number) {
+    const next = clampImageZoom(nextZoom)
+    setImageZoom(next)
+    setImagePan((current) => clampImagePan(current, next))
+  }
+
+  function resetImageView() {
+    setImageZoom(1)
+    setImagePan({ x: 0, y: 0 })
+  }
 
   useEffect(() => {
     const prev = document.body.style.overflow
     document.body.style.overflow = "hidden"
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose()
+      if (isVideo) return
+      if (e.key === "+" || e.key === "=") {
+        e.preventDefault()
+        setImageZoomAround(imageZoom + 0.25)
+      } else if (e.key === "-") {
+        e.preventDefault()
+        setImageZoomAround(imageZoom - 0.25)
+      } else if (e.key === "0") {
+        e.preventDefault()
+        resetImageView()
+      }
     }
     window.addEventListener("keydown", onKey)
     return () => {
       document.body.style.overflow = prev
       window.removeEventListener("keydown", onKey)
     }
-  }, [onClose])
+  }, [imageZoom, isVideo, onClose])
+
+  useEffect(() => {
+    setMediaFailed(false)
+    resetImageView()
+    setDraggingImage(false)
+  }, [asset.url])
 
   useEffect(() => {
     if (!isVideo) return
@@ -831,7 +884,10 @@ function AssetLightbox({
             {asset.size_bytes
               ? ` · ${formatBytes(asset.size_bytes)}`
               : ""}
-            <span className="opacity-70"> · Esc 关闭</span>
+            <span className="opacity-70">
+              · Esc 关闭
+              {!isVideo && " · 滚轮缩放 · 拖拽平移"}
+            </span>
           </p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -845,6 +901,53 @@ function AssetLightbox({
               <Maximize className="size-3.5" />
               全屏
             </button>
+          )}
+          {!isVideo && (
+            <div
+              className="flex h-9 items-center gap-0.5 rounded-md bg-white/10 p-0.5"
+              role="group"
+              aria-label="图片缩放"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <button
+                type="button"
+                title="缩小图片"
+                aria-label="缩小图片"
+                onClick={() => setImageZoomAround(imageZoom - 0.25)}
+                disabled={imageZoom <= 1}
+                className="inline-flex size-8 items-center justify-center rounded-[5px] text-white transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-35"
+              >
+                <ZoomOut className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                title="重置图片视图"
+                aria-label={`重置图片视图，当前 ${Math.round(imageZoom * 100)}%`}
+                onClick={resetImageView}
+                className="min-w-12 rounded-[5px] px-1.5 text-[10px] font-medium tabular-nums text-white transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {Math.round(imageZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                title="放大图片"
+                aria-label="放大图片"
+                onClick={() => setImageZoomAround(imageZoom + 0.25)}
+                disabled={imageZoom >= 4}
+                className="inline-flex size-8 items-center justify-center rounded-[5px] text-white transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-35"
+              >
+                <ZoomIn className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                title="重置图片视图"
+                aria-label="重置图片视图"
+                onClick={resetImageView}
+                className="inline-flex size-8 items-center justify-center rounded-[5px] text-white transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <RotateCcw className="size-3" />
+              </button>
+            </div>
           )}
           {onOpenProject && (
             <button
@@ -916,8 +1019,54 @@ function AssetLightbox({
       {/* Stage */}
       <div
         ref={stageRef}
-        className="relative flex min-h-0 flex-1 items-center justify-center p-3 sm:p-6"
+        className={cn(
+          "media-void relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6",
+          !isVideo && imageZoom > 1 && !draggingImage
+            ? "cursor-grab"
+            : !isVideo && imageZoom > 1
+              ? "cursor-grabbing"
+              : "",
+        )}
         onClick={(e) => e.stopPropagation()}
+        onWheel={(event) => {
+          if (isVideo) return
+          event.preventDefault()
+          setImageZoomAround(imageZoom - Math.sign(event.deltaY) * 0.25)
+        }}
+        onPointerDown={(event) => {
+          if (isVideo || imageZoom <= 1 || event.button !== 0) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          imageDragRef.current = {
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            pan: imagePan,
+          }
+          setDraggingImage(true)
+        }}
+        onPointerMove={(event) => {
+          const drag = imageDragRef.current
+          if (!drag || drag.pointerId !== event.pointerId) return
+          setImagePan(
+            clampImagePan(
+              {
+                x: drag.pan.x + event.clientX - drag.x,
+                y: drag.pan.y + event.clientY - drag.y,
+              },
+              imageZoom,
+            ),
+          )
+        }}
+        onPointerUp={(event) => {
+          if (imageDragRef.current?.pointerId !== event.pointerId) return
+          imageDragRef.current = null
+          setDraggingImage(false)
+          event.currentTarget.releasePointerCapture(event.pointerId)
+        }}
+        onPointerCancel={() => {
+          imageDragRef.current = null
+          setDraggingImage(false)
+        }}
       >
         {mediaFailed ? (
           <MediaPlaceholder />
@@ -933,18 +1082,31 @@ function AssetLightbox({
             muted
             playsInline
             preload="auto"
-            className="max-h-full max-w-full rounded-lg shadow-2xl"
+            className="max-h-full max-w-full rounded-lg"
             onError={() => setMediaFailed(true)}
           />
         ) : (
-          <MediaImage
-            src={asset.url}
-            alt={asset.name}
-            fit="contain"
-            className="flex max-h-full max-w-full items-center justify-center rounded-lg shadow-2xl"
-            mediaClassName="h-auto max-h-full w-auto max-w-full object-center"
-            onError={() => setMediaFailed(true)}
-          />
+          <div
+            className="flex size-full items-center justify-center"
+            onDoubleClick={() =>
+              setImageZoomAround(imageZoom > 1 ? 1 : 2)
+            }
+            style={{
+              transform: `translate3d(${imagePan.x}px, ${imagePan.y}px, 0) scale(${imageZoom})`,
+              transformOrigin: "center",
+              transition: draggingImage ? "none" : "transform 180ms ease-out",
+            }}
+          >
+            <MediaImage
+              src={asset.url}
+              alt={asset.name}
+              fit="contain"
+              loading="eager"
+              className="size-full"
+              mediaClassName="pointer-events-none"
+              onError={() => setMediaFailed(true)}
+            />
+          </div>
         )}
       </div>
     </div>
