@@ -135,73 +135,75 @@ html.dark {
 /* Daylight studio — light operate surface, same champagne accent */
 html.light {
   color-scheme: light;
-  --background: oklch(0.96 0.008 280);
-  --foreground: oklch(0.2 0.016 280);
+  /* Cool gray-green paper after Laper: white plates on a quieter field.
+     Champagne stays the brand accent — do not import Laper forest green. */
+  --background: oklch(0.993 0.002 165);
+  --foreground: oklch(0.214 0.005 174);
 
-  --card: oklch(0.995 0.003 280);
-  --card-foreground: oklch(0.2 0.016 280);
-  --card-glass: oklch(1 0 0 / 0.86);
+  --card: oklch(1 0.001 165);
+  --card-foreground: oklch(0.214 0.005 174);
+  --card-glass: oklch(1 0.001 165 / 0.92);
 
-  --popover: oklch(0.995 0.003 280 / 0.97);
-  --popover-foreground: oklch(0.2 0.016 280);
+  --popover: oklch(1 0.001 165 / 0.98);
+  --popover-foreground: oklch(0.214 0.005 174);
 
   --primary: oklch(0.72 0.055 90);
   --primary-foreground: oklch(0.16 0.01 280);
 
-  --secondary: oklch(0.93 0.01 280);
-  --secondary-foreground: oklch(0.24 0.016 280);
+  --secondary: oklch(0.971 0.0025 165);
+  --secondary-foreground: oklch(0.24 0.008 174);
 
-  --muted: oklch(0.93 0.01 280);
-  --muted-foreground: oklch(0.4 0.02 280);
+  --muted: oklch(0.971 0.0025 165);
+  --muted-foreground: oklch(0.548 0.011 172);
 
-  --accent: oklch(0.935 0.014 95);
-  --accent-foreground: oklch(0.22 0.02 280);
+  --accent: oklch(0.971 0.0025 165);
+  --accent-foreground: oklch(0.22 0.008 174);
 
   --destructive: oklch(0.55 0.19 25);
 
-  --border: oklch(0.3 0.02 280 / 0.24);
-  --input: oklch(0.3 0.02 280 / 0.26);
+  --border: oklch(0.927 0.005 165);
+  --input: oklch(0.879 0.009 169);
   --ring: oklch(0.62 0.06 90 / 0.45);
 
   --success: oklch(0.48 0.12 155);
   --warning: oklch(0.62 0.13 85);
 
-  --canvas-bg: oklch(0.9 0.01 280);
-  --canvas-dot: oklch(0.28 0.016 280 / 0.16);
-  --canvas-edge: oklch(0.3 0.02 280 / 0.4);
+  --canvas-bg: oklch(0.94 0.005 165);
+  --canvas-dot: oklch(0.55 0.01 170 / 0.22);
+  --canvas-edge: oklch(0.55 0.01 170 / 0.45);
   --canvas-edge-active: oklch(0.62 0.06 90 / 0.88);
-  --node-surface: oklch(0.995 0.003 280);
-  --node-surface-elevated: oklch(1 0 0);
-  --node-empty: oklch(0.945 0.008 280);
+  --node-surface: oklch(1 0.001 165);
+  --node-surface-elevated: oklch(1 0.001 165);
+  --node-empty: oklch(0.983 0.0025 165);
 
-  --node-border: oklch(0.3 0.02 280 / 0.3);
-  --glass-border: oklch(0.28 0.018 280 / 0.2);
-  --glass-border-soft: oklch(0.28 0.018 280 / 0.16);
-  --glass-border-deep: oklch(0.28 0.018 280 / 0.24);
-  --glass-soft-bg: oklch(1 0 0 / 0.86);
-  --glass-deep-bg: oklch(1 0 0 / 0.92);
-  --shadow-elevated: 0 1px 0 oklch(1 0 0 / 0.88) inset,
-    0 10px 28px oklch(0.32 0.02 280 / 0.14);
+  --node-border: oklch(0.879 0.009 169);
+  --glass-border: oklch(0.927 0.005 165);
+  --glass-border-soft: oklch(0.927 0.005 165 / 0.85);
+  --glass-border-deep: oklch(0.879 0.009 169);
+  --glass-soft-bg: oklch(1 0.001 165 / 0.9);
+  --glass-deep-bg: oklch(1 0.001 165 / 0.96);
+  --shadow-elevated: 0 1px 0 oklch(1 0 0 / 0.9) inset,
+    0 10px 28px rgb(23 26 25 / 0.08);
   --shadow-glass-soft: 0 1px 0 oklch(1 0 0 / 0.92) inset,
-    0 6px 18px oklch(0.32 0.02 280 / 0.12);
+    0 6px 18px rgb(23 26 25 / 0.06);
   --shadow-glass-deep: 0 1px 0 oklch(1 0 0 / 0.95) inset,
-    0 16px 40px oklch(0.32 0.02 280 / 0.16);
+    0 16px 40px rgb(23 26 25 / 0.1);
   /* Light canvas needs a graphite lift. The dark-mode "no drop shadow" rule
      exists because black voids smear; paper needs a plate edge. */
   --shadow-node: inset 0 1px 0 oklch(1 0 0 / 0.92),
-    0 1px 2px oklch(0.3 0.02 280 / 0.08),
-    0 10px 24px oklch(0.32 0.02 280 / 0.12);
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 0 1px rgb(0 0 0 / 0.05);
   --shadow-node-selected: inset 0 1px 0 oklch(1 0 0 / 0.95),
-    0 1px 2px oklch(0.3 0.02 280 / 0.1),
-    0 12px 28px oklch(0.32 0.02 280 / 0.14);
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 0 1px rgb(0 0 0 / 0.08);
 
-  --scrim: oklch(0.32 0.016 280 / 0.32);
-  --scrim-heavy: oklch(0.96 0.008 280 / 0.92);
-  --hover-fill: oklch(0.22 0.016 280 / 0.08);
-  --media-void: oklch(0.92 0.008 280);
-  --media-void-soft: oklch(0.3 0.014 280 / 0.14);
-  --chrome-on-media: oklch(0.2 0.016 280);
-  --chrome-on-media-muted: oklch(0.3 0.016 280 / 0.72);
+  --scrim: oklch(0.214 0.005 174 / 0.28);
+  --scrim-heavy: oklch(0.993 0.002 165 / 0.92);
+  --hover-fill: oklch(0.214 0.005 174 / 0.06);
+  --media-void: oklch(0.956 0.0025 165);
+  --media-void-soft: oklch(0.214 0.005 174 / 0.1);
+  --chrome-on-media: oklch(0.214 0.005 174);
+  --chrome-on-media-muted: oklch(0.214 0.005 174 / 0.62);
   --chrome-fade-bottom: linear-gradient(
     to top,
     oklch(1 0 0 / 0.94) 0%,
@@ -209,13 +211,13 @@ html.light {
     transparent 100%
   );
   --media-load-mid: oklch(0.98 0.008 95 / 0.65);
-  --media-load-deep: oklch(0.9 0.01 280 / 0.92);
-  --media-load-dot: oklch(0.4 0.02 280 / 0.22);
+  --media-load-deep: oklch(0.94 0.005 165 / 0.92);
+  --media-load-dot: oklch(0.548 0.011 172 / 0.28);
   --minimap-panel: oklch(1 0 0 / 0.94);
-  --minimap-scene: oklch(0.9 0.01 280 / 0.96);
-  --minimap-grid: oklch(0.28 0.016 280 / 0.14);
-  --minimap-node: oklch(0.5 0.02 280 / 0.32);
-  --minimap-node-stroke: oklch(0.28 0.016 280 / 0.28);
+  --minimap-scene: oklch(0.94 0.005 165 / 0.96);
+  --minimap-grid: oklch(0.55 0.01 170 / 0.16);
+  --minimap-node: oklch(0.55 0.01 170 / 0.28);
+  --minimap-node-stroke: oklch(0.55 0.01 170 / 0.32);
   --minimap-edge: oklch(0.62 0.06 90 / 0.45);
   --minimap-viewport-fill: oklch(0.72 0.055 90 / 0.1);
   --minimap-viewport-stroke: oklch(0.55 0.07 90 / 0.95);
@@ -951,7 +953,7 @@ body {
 }
 
 .glass-node-media {
-  background: var(--node-empty);
+  background: var(--node-surface);
 }
 
 .project-cover-card {
@@ -1314,28 +1316,28 @@ html.light .app-ambient {
   background:
     radial-gradient(
       900px 520px at 12% 8%,
-      oklch(0.84 0.03 95 / 0.22),
+      oklch(0.86 0.03 95 / 0.16),
       transparent 58%
     ),
     radial-gradient(
       720px 480px at 88% 18%,
-      oklch(0.88 0.018 280 / 0.28),
+      oklch(0.94 0.008 165 / 0.45),
       transparent 55%
     ),
     radial-gradient(
       640px 420px at 70% 90%,
-      oklch(0.86 0.02 250 / 0.16),
+      oklch(0.92 0.01 165 / 0.28),
       transparent 50%
     ),
     var(--background);
 }
 
 html.light *::-webkit-scrollbar-thumb {
-  background: oklch(0.3 0.02 280 / 0.22);
+  background: oklch(0.55 0.01 170 / 0.28);
 }
 
 html.light *::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.3 0.02 280 / 0.32);
+  background: oklch(0.55 0.01 170 / 0.4);
 }
 
 /* —— Canvas —— */
