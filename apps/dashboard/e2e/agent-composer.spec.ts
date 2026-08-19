@@ -41,7 +41,30 @@ test("Agent composer starters and compact tool row match the docked interaction"
   )
 
   await page.getByRole("button", { name: /选择 Agent 权限/ }).click()
-  await expect(page.getByText("Agent 权限", { exact: true })).toBeVisible()
-  await page.getByText("可执行", { exact: true }).click()
-  await expect(page.getByRole("button", { name: /当前可执行/ })).toBeVisible()
+  await expect(
+    page.getByText("应允许 Agent 做什么？", { exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole("menuitemradio").filter({ hasText: "仅分析" }),
+  ).toHaveAttribute("aria-checked", "true")
+  await page.getByText("完全访问权限", { exact: true }).click()
+  await expect(
+    page.getByRole("button", { name: /当前完全访问权限/ }),
+  ).toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole("button", { name: /选择 Agent 权限/ }).click()
+  const permissionMenuFitsViewport = await page
+    .getByRole("menu")
+    .evaluate((menu) => {
+      const rect = menu.parentElement?.getBoundingClientRect()
+      return Boolean(
+        rect &&
+          rect.left >= 0 &&
+          rect.right <= window.innerWidth &&
+          rect.top >= 0 &&
+          rect.bottom <= window.innerHeight,
+      )
+    })
+  expect(permissionMenuFitsViewport).toBe(true)
 })

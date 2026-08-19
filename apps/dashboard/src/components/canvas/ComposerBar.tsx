@@ -18,8 +18,8 @@ import {
   MessageSquarePlus,
   Minus,
   Pencil,
-  Play,
   Plus,
+  ShieldAlert,
   Square,
   WandSparkles,
   X,
@@ -216,20 +216,20 @@ const EXECUTION_MODE_OPTIONS = [
   {
     value: "analyze",
     label: "仅分析",
-    description: "读取上下文并给出建议，不修改画布",
+    description: "只读取画布并给出分析、诊断或建议",
     Icon: Eye,
   },
   {
     value: "draft",
-    label: "可起草",
-    description: "可以准备画布修改，执行前仍需确认",
+    label: "起草内容",
+    description: "可交付完整脚本、提示词或方案，不修改画布",
     Icon: Pencil,
   },
   {
     value: "execute",
-    label: "可执行",
-    description: "允许 Agent 按本轮请求修改和运行画布",
-    Icon: Play,
+    label: "完全访问权限",
+    description: "可在本轮目标范围内修改画布并运行节点",
+    Icon: ShieldAlert,
   },
 ] as const;
 
@@ -1548,21 +1548,35 @@ export function ComposerBar({
                     <ExecutionModeIcon className="size-5" strokeWidth={1.8} />
                   </button>
                   {moreMenuOpen && (
-                    <div className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl">
-                      <p className="text-[11px] font-semibold text-foreground">
-                        Agent 权限
-                      </p>
-                      <div className="mt-1.5 space-y-1">
+                    <div
+                      className={cn(
+                        "animate-spawn-pop z-50 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl",
+                        compactViewport
+                          ? "fixed inset-x-4 bottom-4 w-auto origin-bottom"
+                          : "absolute bottom-full right-0 mb-2 w-[min(22rem,calc(100vw-2rem))] origin-bottom-right",
+                      )}
+                    >
+                      <div className="border-b border-border px-4 py-3">
+                        <p className="text-[12px] font-medium text-muted-foreground">
+                          应允许 Agent 做什么？
+                        </p>
+                      </div>
+                      <div className="space-y-0.5 p-1.5" role="menu">
                         {EXECUTION_MODE_OPTIONS.map((option) => {
                           const ModeIcon = option.Icon;
                           const active = option.value === executionMode;
+                          const elevated = option.value === "execute";
                           return (
                             <button
                               key={option.value}
                               type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
                               className={cn(
-                                "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                                active && "bg-primary/10 text-foreground",
+                                "flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                elevated
+                                  ? "text-warning hover:text-warning"
+                                  : "text-foreground hover:text-accent-foreground",
                               )}
                               onClick={() => {
                                 onExecutionModeChange?.(option.value);
@@ -1571,20 +1585,38 @@ export function ComposerBar({
                             >
                               <ModeIcon
                                 className={cn(
-                                  "mt-0.5 size-4 shrink-0",
-                                  active
-                                    ? "text-primary"
-                                    : "text-muted-foreground",
+                                  "mt-0.5 size-5 shrink-0",
+                                  elevated
+                                    ? "text-warning"
+                                    : active
+                                      ? "text-primary"
+                                      : "text-muted-foreground",
                                 )}
+                                strokeWidth={1.8}
                               />
                               <span className="min-w-0 flex-1">
-                                <span className="flex items-center justify-between gap-2 text-[11px] font-medium">
-                                  {option.label}
+                                <span className="flex items-center justify-between gap-3 text-[13px] font-medium leading-5">
+                                  <span>{option.label}</span>
                                   {active ? (
-                                    <Check className="size-3.5 text-primary" />
+                                    <Check
+                                      className={cn(
+                                        "size-4 shrink-0",
+                                        elevated
+                                          ? "text-warning"
+                                          : "text-foreground",
+                                      )}
+                                      strokeWidth={2}
+                                    />
                                   ) : null}
                                 </span>
-                                <span className="mt-0.5 block text-[10px] leading-relaxed text-muted-foreground">
+                                <span
+                                  className={cn(
+                                    "block text-[11px] leading-[1.45]",
+                                    elevated
+                                      ? "text-warning/80"
+                                      : "text-muted-foreground",
+                                  )}
+                                >
                                   {option.description}
                                 </span>
                               </span>
@@ -1596,7 +1628,7 @@ export function ComposerBar({
                         <button
                           type="button"
                           disabled={agentReleaseBusy}
-                          className="mt-2 flex w-full items-center rounded-lg border border-warning/20 px-2.5 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
+                          className="mx-1.5 mb-1.5 flex w-[calc(100%-0.75rem)] items-center rounded-xl border border-warning/20 px-3 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
                           onClick={() => {
                             onReleaseStuckAgent?.();
                             setMoreMenuOpen(false);
