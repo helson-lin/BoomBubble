@@ -17,6 +17,8 @@ import { ThemeToggle } from "@/components/theme/ThemeToggle"
 import { getCurrentUser, login } from "@/lib/api"
 import { message } from "@/lib/message"
 
+import "./LoginPage.css"
+
 const STUDIO_POINTS = [
   {
     Icon: Layers3,
@@ -70,58 +72,56 @@ export function LoginPage() {
   }
 
   return (
-    <main className="auth-page canvas-dot-grid">
-      <div className="auth-shell glass-deep">
-        <section className="auth-intro" aria-labelledby="auth-intro-title">
-          <div className="auth-intro-glow" aria-hidden />
-
-          <div className="auth-brand" aria-label="BoomBuble">
-            <span className="auth-mark" aria-hidden>
+    <main className="login-page canvas-dot-grid">
+      <div className="login-shell">
+        <section className="login-story" aria-labelledby="login-story-title">
+          <div className="login-brand" aria-label="BoomBuble">
+            <span className="login-mark" aria-hidden>
               <Sparkles size={16} strokeWidth={2.1} />
             </span>
-            <div className="auth-brand-text">
-              <span className="auth-brand-name">BoomBuble</span>
-              <span className="auth-brand-tag">AI 创作工作室</span>
+            <div className="login-brand-text">
+              <span className="login-brand-name">BoomBuble</span>
+              <span className="login-brand-tag">AI 创作工作室</span>
             </div>
           </div>
 
-          <div className="auth-intro-copy">
-            <h2 id="auth-intro-title">关灯，继续创作</h2>
+          <div className="login-story-copy">
+            <h2 id="login-story-title">继续你的创作</h2>
             <p>
               画布、节点与资产在同一工作区。Agent
               是可选助手，不是进入创作的前置条件。
             </p>
           </div>
 
-          <ul className="auth-points" aria-label="产品能力">
+          <ul className="login-points" aria-label="产品能力">
             {STUDIO_POINTS.map(({ Icon, label, detail }) => (
               <li key={label}>
-                <span className="auth-point-icon" aria-hidden>
+                <span className="login-point-icon" aria-hidden>
                   <Icon size={15} strokeWidth={1.9} />
                 </span>
-                <span className="auth-point-body">
-                  <span className="auth-point-label">{label}</span>
-                  <span className="auth-point-detail">{detail}</span>
+                <span className="login-point-body">
+                  <span className="login-point-label">{label}</span>
+                  <span className="login-point-detail">{detail}</span>
                 </span>
               </li>
             ))}
           </ul>
         </section>
 
-        <section className="auth-panel" aria-labelledby="auth-title">
-          <div className="mb-1 flex justify-end">
-            <ThemeToggle />
+        <section className="login-panel" aria-labelledby="login-title">
+          <div className="login-panel-toolbar">
+            <ThemeToggle className="login-theme-toggle" />
           </div>
-          <div className="auth-heading">
-            <h1 id="auth-title">登录</h1>
-            <p>进入项目、资产与画布工作区。</p>
+          <div className="login-heading">
+            <h1 id="login-title">欢迎回来</h1>
+            <p>登录后继续访问项目、资产与创作画布。</p>
           </div>
 
-          <form onSubmit={submit} className="auth-form" noValidate>
-            <div className="auth-field">
-              <label htmlFor="auth-username">账号</label>
+          <form onSubmit={submit} className="login-form" noValidate>
+            <div className="login-field">
+              <label htmlFor="login-username">账号</label>
               <input
-                id="auth-username"
+                id="login-username"
                 name="username"
                 autoFocus
                 required
@@ -134,15 +134,16 @@ export function LoginPage() {
                 placeholder="输入账号"
                 aria-invalid={Boolean(error)}
                 aria-required="true"
+                aria-describedby={error ? "login-error" : undefined}
                 disabled={busy}
               />
             </div>
 
-            <div className="auth-field">
-              <label htmlFor="auth-password">密码</label>
-              <div className="auth-password-wrap">
+            <div className="login-field">
+              <label htmlFor="login-password">密码</label>
+              <div className="login-password-wrap">
                 <input
-                  id="auth-password"
+                  id="login-password"
                   name="password"
                   type={showPassword ? "text" : "password"}
                   required
@@ -155,11 +156,11 @@ export function LoginPage() {
                   placeholder="输入密码"
                   aria-invalid={Boolean(error)}
                   aria-required="true"
-                  aria-describedby={error ? "auth-error" : undefined}
+                  aria-describedby={error ? "login-error" : undefined}
                   disabled={busy}
                 />
                 <button
-                  className="auth-password-toggle"
+                  className="login-password-toggle"
                   type="button"
                   onClick={() => setShowPassword((visible) => !visible)}
                   aria-label={showPassword ? "隐藏密码" : "显示密码"}
@@ -172,14 +173,14 @@ export function LoginPage() {
             </div>
 
             {error && (
-              <p className="auth-error" id="auth-error" role="alert">
+              <p className="login-error" id="login-error" role="alert">
                 <CircleAlert size={15} aria-hidden />
                 <span>{error}</span>
               </p>
             )}
 
             <button
-              className="auth-submit"
+              className="login-submit"
               disabled={busy || !username.trim() || !password}
               type="submit"
             >
@@ -192,7 +193,7 @@ export function LoginPage() {
                 <>
                   <span>进入工作区</span>
                   <ArrowRight
-                    className="auth-submit-arrow"
+                    className="login-submit-arrow"
                     size={16}
                     aria-hidden
                   />
@@ -201,8 +202,8 @@ export function LoginPage() {
             </button>
           </form>
 
-          <div className="auth-footnote">
-            <span className="auth-footnote-icon" aria-hidden>
+          <div className="login-footnote">
+            <span className="login-footnote-icon" aria-hidden>
               <Lock size={12} strokeWidth={2.2} />
             </span>
             <p>会话以安全 Cookie 保存在本机。</p>
