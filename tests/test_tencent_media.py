@@ -116,6 +116,48 @@ async def test_tokenhub_v3_submits_and_polls(monkeypatch):
     assert calls[1][1] == {"model": "hy-image-v3.0", "id": "job-1"}
 
 
+async def test_tokenhub_reports_nested_tencent_error(monkeypatch):
+    class Response:
+        status_code = 200
+        text = ""
+
+        @staticmethod
+        def json():
+            return {
+                "Response": {
+                    "Error": {
+                        "Code": "MissingParameter",
+                        "Message": "missing X-TC-Version",
+                    }
+                }
+            }
+
+    class Client:
+        def __init__(self, **_: object):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_: object):
+            return None
+
+        async def post(self, *_: object, **__: object):
+            return Response()
+
+    monkeypatch.setattr("boombuble.media.tencent_image.httpx.AsyncClient", Client)
+    client = TencentTokenHubImageClient(api_key="tokenhub-key")
+
+    try:
+        await client.generate("测试错误")
+    except RuntimeError as exc:
+        assert str(exc) == (
+            "Tencent TokenHub image API MissingParameter: missing X-TC-Version"
+        )
+    else:
+        raise AssertionError("expected nested Tencent API error")
+
+
 async def test_aiart_v3_uses_tc3_job_api_and_reference_values(monkeypatch):
     calls: list[tuple[str, dict]] = []
     client = TencentAiartImageClient(

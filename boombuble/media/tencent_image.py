@@ -45,7 +45,7 @@ class TencentTokenHubImageClient:
                 root = root[: -len(suffix)]
         self.api_root = root if root.endswith("/v1") else f"{root}/v1"
         self.model = model
-        self.version = version
+        self.version = str(version or "2023-09-01").strip() or "2023-09-01"
         self.timeout_sec = timeout_sec
         self.poll_interval_sec = poll_interval_sec
         self.poll_timeout_sec = poll_timeout_sec
@@ -84,6 +84,13 @@ class TencentTokenHubImageClient:
             raise RuntimeError(f"Tencent TokenHub image HTTP {response.status_code}: {data}")
         if not isinstance(data, dict):
             raise RuntimeError(f"Tencent TokenHub image unexpected response: {type(data)}")
+        response = data.get("Response")
+        if isinstance(response, dict) and isinstance(response.get("Error"), dict):
+            error = response["Error"]
+            raise RuntimeError(
+                "Tencent TokenHub image API "
+                f"{error.get('Code')}: {error.get('Message')}"
+            )
         return data
 
     @staticmethod
