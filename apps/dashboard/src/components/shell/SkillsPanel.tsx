@@ -1164,9 +1164,9 @@ export function SkillsPanel({
                 加载 Skill…
               </div>
             ) : skills.length === 0 ? (
-              <div className="mx-auto flex max-w-5xl flex-col gap-6 border-y border-border/70 bg-gradient-to-r from-primary/[0.045] via-transparent to-transparent px-3 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-9">
+              <div className="flex flex-col gap-5 px-1 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-2 sm:py-10">
                 <div className="flex min-w-0 items-start gap-4">
-                  <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/[0.09] text-primary">
+                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/[0.09] text-primary">
                     <ImagePlus className="size-[17px]" strokeWidth={1.6} />
                   </span>
                   <div className="min-w-0">

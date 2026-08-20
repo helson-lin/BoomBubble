@@ -313,9 +313,9 @@ export function AssetsPanel({
             加载资产…
           </div>
         ) : assets.length === 0 ? (
-          <div className="mx-auto flex max-w-5xl items-center border-y border-border/70 bg-gradient-to-r from-primary/[0.045] via-transparent to-transparent px-3 py-8 sm:px-6 sm:py-9">
+          <div className="flex items-center px-1 py-8 sm:px-2 sm:py-10">
             <div className="flex min-w-0 items-start gap-4">
-              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/[0.09] text-primary">
+              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/[0.09] text-primary">
                 <ImageIcon className="size-[17px]" strokeWidth={1.6} />
               </span>
               <div className="min-w-0">
