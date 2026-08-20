@@ -69,7 +69,7 @@ function CircleBtn({
       onClick={onClick}
       className={cn(
         "glass-soft inline-flex size-9 items-center justify-center rounded-md transition",
-        "text-foreground hover:bg-white/10",
+        "text-foreground hover:bg-accent hover:text-accent-foreground",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         "disabled:pointer-events-none disabled:opacity-40",
       )}
@@ -193,7 +193,7 @@ export function AssetsPanel({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/8 px-4 py-3 sm:px-6">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-6">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold tracking-tight">资产</h2>
           <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
@@ -235,7 +235,7 @@ export function AssetsPanel({
             type="button"
             onClick={toggleAllFiltered}
             disabled={selectableFiltered.length === 0 || deleting}
-            className="glass-soft rounded-md px-2.5 py-2 text-[11px] font-medium text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            className="glass-soft rounded-md px-2.5 py-2 text-[11px] font-medium text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             {allFilteredSelected ? "取消全选" : "全选当前"}
           </button>
@@ -245,7 +245,7 @@ export function AssetsPanel({
                 type="button"
                 onClick={() => setSelectedIds(new Set())}
                 disabled={deleting}
-                className="rounded-md px-2 py-2 text-[11px] font-medium text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
+                className="rounded-md px-2 py-2 text-[11px] font-medium text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
               >
                 清空选择
               </button>
@@ -288,7 +288,7 @@ export function AssetsPanel({
                   "flex size-7 items-center justify-center rounded-md text-[11px] font-semibold transition",
                   cols === n
                     ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
                 )}
               >
                 {n}
@@ -313,14 +313,30 @@ export function AssetsPanel({
             加载资产…
           </div>
         ) : assets.length === 0 ? (
-          <div className="flex min-h-[280px] items-center justify-center">
-            <ImageIcon
-              aria-label="暂无资产"
-              className="size-8 text-muted-foreground/35"
-            />
+          <div className="mx-auto flex max-w-5xl items-center border-y border-border/70 bg-gradient-to-r from-primary/[0.045] via-transparent to-transparent px-3 py-8 sm:px-6 sm:py-9">
+            <div className="flex min-w-0 items-start gap-4">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/[0.09] text-primary">
+                <ImageIcon className="size-[17px]" strokeWidth={1.6} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[16px] font-semibold tracking-tight text-foreground">
+                  素材会在这里汇集
+                </p>
+                <p className="mt-1.5 max-w-xl text-[12px] leading-relaxed text-muted-foreground">
+                  在项目中生成或上传图片、视频，完成后的素材会自动收纳到资产库，随时可以预览和复用。
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[10px] text-muted-foreground/75">
+                  <span>生成或上传</span>
+                  <span className="text-border" aria-hidden="true">·</span>
+                  <span>预览整理</span>
+                  <span className="text-border" aria-hidden="true">·</span>
+                  <span>回到画布复用</span>
+                </div>
+              </div>
+            </div>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl border border-dashed border-white/12 px-6 py-12 text-center">
+          <div className="mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl border border-dashed border-border px-6 py-12 text-center">
             <ImageIcon className="size-7 text-muted-foreground/60" />
             <p className="mt-3 text-sm font-medium">没有匹配的{filter === "video" ? "视频" : "图片"}</p>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -392,10 +408,10 @@ export function AssetsPanel({
           onClick={() => !deleting && setDeleteTargets([])}
         >
           <div
-            className="glass-deep w-full max-w-sm overflow-hidden rounded-lg border border-white/12 shadow-2xl shadow-black/50"
+            className="glass-deep w-full max-w-sm overflow-hidden rounded-lg border border-border shadow-lg"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-white/8 px-4 py-3">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <span className="flex items-center gap-2 text-sm font-semibold">
                 <Trash2 className="size-4 text-destructive" />
                 {deleteTargets.length > 1 ? "批量删除资产" : "删除资产"}
@@ -406,7 +422,7 @@ export function AssetsPanel({
                 aria-label="关闭"
                 disabled={deleting}
                 onClick={() => setDeleteTargets([])}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
               >
                 <X className="size-4" />
               </button>
@@ -426,12 +442,12 @@ export function AssetsPanel({
                 </p>
               )}
             </div>
-            <div className="flex justify-end gap-2 border-t border-white/8 px-4 py-3">
+            <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
               <button
                 type="button"
                 disabled={deleting}
                 onClick={() => setDeleteTargets([])}
-                className="rounded-md px-3 py-1.5 text-xs text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
+                className="rounded-md px-3 py-1.5 text-xs text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
               >
                 取消
               </button>
@@ -692,7 +708,7 @@ function AssetCard({
         </div>
       </div>
 
-      <div className="flex h-7 shrink-0 items-center border-t border-white/8 px-1.5">
+      <div className="flex h-7 shrink-0 items-center border-t border-border px-1.5">
         {hasProject && a.job_id ? (
           <button
             type="button"
@@ -700,7 +716,7 @@ function AssetCard({
             onClick={() => onOpenProject?.(a.job_id!)}
             className={cn(
               "flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-0.5 text-left",
-              "text-[10px] text-muted-foreground transition hover:bg-white/8 hover:text-primary",
+              "text-[10px] text-muted-foreground transition hover:bg-accent hover:text-primary",
             )}
           >
             <FolderOpen className="size-3 shrink-0 opacity-80" />
@@ -737,8 +753,8 @@ function AssetCard({
 
 function MediaPlaceholder() {
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[linear-gradient(160deg,oklch(0.22_0.015_280),oklch(0.16_0.01_280))] text-muted-foreground/70">
-      <span className="flex size-10 items-center justify-center rounded-full border border-white/10 bg-white/5">
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted text-muted-foreground/70">
+      <span className="flex size-10 items-center justify-center rounded-full border border-border bg-card">
         <ImageOff className="size-5" strokeWidth={1.5} />
       </span>
       <span className="text-[10px]">预览不可用</span>

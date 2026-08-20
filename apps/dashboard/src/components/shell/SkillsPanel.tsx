@@ -136,7 +136,7 @@ function CircleBtn({
       onClick={onClick}
       className={cn(
         "glass-soft inline-flex size-9 items-center justify-center rounded-md transition",
-        "text-foreground hover:bg-white/10",
+        "text-foreground hover:bg-accent hover:text-accent-foreground",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         "disabled:pointer-events-none disabled:opacity-40",
       )}
@@ -467,7 +467,7 @@ export function SkillsPanel({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/8 px-4 py-3 sm:px-6">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-6">
         <div className="min-w-0">
           {editor && draft ? (
             <>
@@ -475,7 +475,7 @@ export function SkillsPanel({
                 <button
                   type="button"
                   onClick={closeEditor}
-                  className="glass-soft inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
+                  className="glass-soft inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
                   title="返回列表"
                   aria-label="返回列表"
                 >
@@ -595,7 +595,7 @@ export function SkillsPanel({
                       "flex size-7 items-center justify-center rounded-md text-[11px] font-semibold transition",
                       cols === n
                         ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
+                        : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
                     )}
                   >
                     {n}
@@ -633,7 +633,7 @@ export function SkillsPanel({
       </div>
 
       {error && !editor && (
-        <p className="shrink-0 border-b border-white/8 px-4 py-2 text-[11px] text-destructive sm:px-6">
+        <p className="shrink-0 border-b border-border px-4 py-2 text-[11px] text-destructive sm:px-6">
           {error}
         </p>
       )}
@@ -657,7 +657,7 @@ export function SkillsPanel({
                 className={cn(
                   "space-y-2 rounded-lg border p-3",
                   coverAssetId
-                    ? "border-white/8"
+                    ? "border-border"
                     : "border-destructive/35 bg-destructive/[0.06]",
                 )}
               >
@@ -673,7 +673,7 @@ export function SkillsPanel({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-start gap-3">
-                  <div className="relative size-24 shrink-0 overflow-hidden rounded-lg border border-white/12 bg-black/30">
+                  <div className="relative size-24 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
                     {coverAsset?.url ? (
                       <img
                         src={coverAsset.url}
@@ -735,7 +735,7 @@ export function SkillsPanel({
                 </div>
               </section>
 
-              <section className="space-y-2 rounded-lg border border-white/8 p-3">
+              <section className="space-y-2 rounded-lg border border-border p-3">
                 <h4 className="text-[12px] font-medium">基础信息</h4>
                 <label className="block text-[11px] text-muted-foreground">
                   名称
@@ -797,7 +797,7 @@ export function SkillsPanel({
                 </label>
               </section>
 
-              <section className="space-y-2 rounded-lg border border-white/8 p-3">
+              <section className="space-y-2 rounded-lg border border-border p-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h4 className="text-[12px] font-medium">创作方法</h4>
                   <p className="text-[10px] text-muted-foreground">
@@ -839,7 +839,7 @@ export function SkillsPanel({
                 </label>
               </section>
 
-              <section className="space-y-2 rounded-lg border border-white/8 p-3">
+              <section className="space-y-2 rounded-lg border border-border p-3">
                 <h4 className="text-[12px] font-medium">能力与节点</h4>
                 <div className="flex flex-wrap gap-1.5">
                   {CAPABILITY_OPTIONS.map((item) => {
@@ -861,7 +861,7 @@ export function SkillsPanel({
                           "rounded-md border px-2 py-1 text-[10px] transition",
                           on
                             ? "border-primary/40 bg-primary/15 text-foreground"
-                            : "border-white/10 text-muted-foreground hover:border-white/20",
+                            : "border-border text-muted-foreground hover:border-primary/30",
                         )}
                       >
                         {item.label}
@@ -889,7 +889,7 @@ export function SkillsPanel({
                           "rounded-md border px-2 py-1 text-[10px] transition",
                           on
                             ? "border-primary/40 bg-primary/15 text-foreground"
-                            : "border-white/10 text-muted-foreground hover:border-white/20",
+                            : "border-border text-muted-foreground hover:border-primary/30",
                         )}
                       >
                         {item.label}
@@ -899,7 +899,7 @@ export function SkillsPanel({
                 </div>
               </section>
 
-              <section className="space-y-2 rounded-lg border border-white/8 p-3">
+              <section className="space-y-2 rounded-lg border border-border p-3">
                 <h4 className="text-[12px] font-medium">风格</h4>
                 <div className="flex flex-wrap gap-1.5">
                   {(["none", "suggested", "locked"] as const).map((mode) => (
@@ -921,7 +921,7 @@ export function SkillsPanel({
                         "rounded-md border px-2 py-1 text-[10px]",
                         (draft.style?.mode || "none") === mode
                           ? "border-primary/40 bg-primary/15"
-                          : "border-white/10 text-muted-foreground",
+                          : "border-border text-muted-foreground",
                       )}
                     >
                       {mode === "none"
@@ -988,7 +988,7 @@ export function SkillsPanel({
                 </label>
               </section>
 
-              <section className="space-y-2 rounded-lg border border-white/8 p-3">
+              <section className="space-y-2 rounded-lg border border-border p-3">
                 <h4 className="text-[12px] font-medium">参考素材</h4>
                 <p className="text-[11px] text-muted-foreground">
                   只能选择当前有权的资产；运行时会重新鉴权。
@@ -1020,7 +1020,7 @@ export function SkillsPanel({
                             "max-w-[140px] truncate rounded-md border px-2 py-1 text-[10px]",
                             on
                               ? "border-primary/40 bg-primary/15"
-                              : "border-white/10 text-muted-foreground",
+                              : "border-border text-muted-foreground",
                           )}
                         >
                           {asset.name || id.slice(0, 8)}
@@ -1031,7 +1031,7 @@ export function SkillsPanel({
                 )}
               </section>
 
-              <section className="space-y-2 rounded-lg border border-white/8 p-3">
+              <section className="space-y-2 rounded-lg border border-border p-3">
                 <h4 className="text-[12px] font-medium">成本策略（只能更严）</h4>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[11px] text-muted-foreground">
@@ -1077,7 +1077,7 @@ export function SkillsPanel({
                 </div>
               </section>
 
-              <section className="space-y-2 rounded-lg border border-white/8 p-3">
+              <section className="space-y-2 rounded-lg border border-border p-3">
                 <h4 className="text-[12px] font-medium">校验面板</h4>
                 <p className="text-[11px] text-muted-foreground">
                   零费用纯校验：不调用 LLM、不创建媒体任务。
@@ -1119,7 +1119,7 @@ export function SkillsPanel({
                               "rounded-md border px-2 py-1.5 text-[11px]",
                               issue.level === "error"
                                 ? "border-destructive/30 bg-destructive/10 text-destructive"
-                                : "border-white/10 bg-white/[0.03] text-muted-foreground",
+                                : "border-border bg-muted/60 text-muted-foreground",
                             )}
                           >
                             <span className="font-medium">
@@ -1134,7 +1134,7 @@ export function SkillsPanel({
                         ))}
                       </ul>
                     )}
-                    <pre className="max-h-40 overflow-auto rounded-md border border-white/8 bg-black/30 p-2 text-[10px] leading-relaxed text-muted-foreground">
+                    <pre className="max-h-40 overflow-auto rounded-md border border-border bg-muted p-2 text-[10px] leading-relaxed text-muted-foreground">
                       {validation.context_summary}
                     </pre>
                   </div>
@@ -1142,7 +1142,7 @@ export function SkillsPanel({
               </section>
 
               {editor.versions.length > 0 && (
-                <section className="space-y-1 rounded-lg border border-white/8 p-3">
+                <section className="space-y-1 rounded-lg border border-border p-3">
                   <h4 className="text-[12px] font-medium">已发布版本</h4>
                   <ul className="space-y-1 text-[11px] text-muted-foreground">
                     {editor.versions.map((version) => (
@@ -1164,14 +1164,30 @@ export function SkillsPanel({
                 加载 Skill…
               </div>
             ) : skills.length === 0 ? (
-              <div className="mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl border border-dashed border-white/12 px-6 py-14 text-center">
-                <p className="text-sm font-medium">暂无 Skill</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  点击右上角「新建」创建草稿，完善后发布并在画布 Agent 中绑定。
-                </p>
+              <div className="mx-auto flex max-w-5xl flex-col gap-6 border-y border-border/70 bg-gradient-to-r from-primary/[0.045] via-transparent to-transparent px-3 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-9">
+                <div className="flex min-w-0 items-start gap-4">
+                  <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/[0.09] text-primary">
+                    <ImagePlus className="size-[17px]" strokeWidth={1.6} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[16px] font-semibold tracking-tight text-foreground">
+                      把常用创作方法保存下来
+                    </p>
+                    <p className="mt-1.5 max-w-xl text-[12px] leading-relaxed text-muted-foreground">
+                      创建一个 Skill，配置它能调用的能力，发布后就能在画布 Agent 中重复使用。
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[10px] text-muted-foreground/75">
+                      <span>创建草稿</span>
+                      <span className="text-border" aria-hidden="true">·</span>
+                      <span>配置能力</span>
+                      <span className="text-border" aria-hidden="true">·</span>
+                      <span>发布并复用</span>
+                    </div>
+                  </div>
+                </div>
                 <Button
                   size="sm"
-                  className="mt-4"
+                  className="min-h-9 shrink-0 self-start rounded-xl px-4 sm:self-center"
                   onClick={() => void handleCreate()}
                   disabled={busyId === "create"}
                 >
@@ -1239,7 +1255,7 @@ function SkillCard({
         "glass-soft hover:border-primary/40",
       )}
     >
-      <div className="relative aspect-square overflow-hidden bg-black/50">
+      <div className={cn("relative aspect-square overflow-hidden", coverUrl ? "bg-black/50" : "bg-muted")}>
         <button
           type="button"
           onClick={onOpen}
@@ -1254,12 +1270,14 @@ function SkillCard({
               className="absolute inset-0 size-full object-cover transition duration-300 group-hover:scale-[1.04]"
             />
           ) : (
-            <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/40 text-muted-foreground">
+            <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-muted text-muted-foreground">
               <ImagePlus className="size-7 opacity-50" />
               <span className="text-[10px]">缺封面</span>
             </span>
           )}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/75 to-transparent" />
+          {coverUrl && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/75 to-transparent" />
+          )}
           <div className="absolute left-1.5 top-1.5">
             <Badge
               variant={statusVariant(skill.status)}
@@ -1279,22 +1297,32 @@ function SkillCard({
             </div>
           )}
           <div className="absolute inset-x-0 bottom-0 px-1.5 pb-1.5 pt-4">
-            <p className="truncate text-[10px] font-medium leading-tight text-white drop-shadow">
+            <p
+              className={cn(
+                "truncate text-[10px] font-medium leading-tight",
+                coverUrl ? "text-white drop-shadow" : "text-card-foreground",
+              )}
+            >
               {skill.name}
             </p>
-            <p className="truncate text-[9px] text-white/75">
+            <p
+              className={cn(
+                "truncate text-[9px]",
+                coverUrl ? "text-white/75" : "text-muted-foreground",
+              )}
+            >
               v{skill.current_version} · r{skill.draft_revision}
             </p>
           </div>
         </button>
       </div>
-      <div className="flex h-7 shrink-0 items-center gap-0.5 border-t border-white/8 px-1">
+      <div className="flex h-7 shrink-0 items-center gap-0.5 border-t border-border px-1">
         <button
           type="button"
           title="复制"
           disabled={busy}
           onClick={onDuplicate}
-          className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition hover:bg-white/8 hover:text-foreground disabled:opacity-40"
+          className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
         >
           <Copy className="size-3" />
         </button>
@@ -1304,7 +1332,7 @@ function SkillCard({
             title="禁用"
             disabled={busy}
             onClick={onDisable}
-            className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition hover:bg-white/8 hover:text-foreground disabled:opacity-40"
+            className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
           >
             <Power className="size-3" />
           </button>
