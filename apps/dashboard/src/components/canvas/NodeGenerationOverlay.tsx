@@ -55,6 +55,7 @@ export function NodeGenerationOverlay({
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(true)
+  const [errorDetailsOpen, setErrorDetailsOpen] = useState(false)
   const mediaNode = node.kind === "gen_image" || node.kind === "gen_video"
   const activeState = node.status === "running" || node.status === "failed"
 
@@ -78,6 +79,15 @@ export function NodeGenerationOverlay({
       document.removeEventListener("visibilitychange", updateVisibility)
     }
   }, [node.status])
+
+  useEffect(() => {
+    if (!errorDetailsOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setErrorDetailsOpen(false)
+    }
+    document.addEventListener("keydown", closeOnEscape)
+    return () => document.removeEventListener("keydown", closeOnEscape)
+  }, [errorDetailsOpen])
 
   if (!mediaNode || !activeState) return null
 
@@ -104,8 +114,7 @@ export function NodeGenerationOverlay({
           height: cardHeight,
         }}
       >
-        <button
-          type="button"
+        <div
           title={detail}
           aria-label="打开失败节点配置"
           className={cn(
@@ -128,37 +137,44 @@ export function NodeGenerationOverlay({
             </span>
             <ArrowUpRight className="size-3.5 text-muted-foreground transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
           </span>
-          <span className="absolute left-1/2 top-1/2 z-[2] flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-[var(--scrim)] text-destructive backdrop-blur-sm transition duration-200 hover:border-destructive/35 focus-within:border-destructive/35">
-            <span
-              tabIndex={0}
-              role="img"
-              aria-label={`错误详情：${detail}`}
-              title={detail}
-              className="flex size-full items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
-            >
-              <CircleAlert className="size-5" strokeWidth={1.6} />
-            </span>
-          </span>
+          <button
+            type="button"
+            aria-label={errorDetailsOpen ? "关闭错误详情" : "打开错误详情"}
+            aria-expanded={errorDetailsOpen}
+            aria-controls="node-generation-error-details"
+            className="absolute left-1/2 top-1/2 z-[2] flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-[var(--scrim)] text-destructive backdrop-blur-sm transition duration-200 hover:border-destructive/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
+            onClick={(event) => {
+              event.stopPropagation()
+              setErrorDetailsOpen((open) => !open)
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <CircleAlert className="size-5" strokeWidth={1.6} />
+          </button>
           <span className="absolute inset-x-3 bottom-3 z-[1]">
             <span className="block truncate text-[11px] font-medium text-foreground/90">
               {summary}
             </span>
             <span className="mt-1 block text-[9px] text-muted-foreground">
-              悬浮感叹号查看错误详情
+              点击感叹号查看错误详情
             </span>
           </span>
-        </button>
-        <span
-          role="tooltip"
-          className="pointer-events-none absolute bottom-[calc(50%+2rem)] left-1/2 z-30 w-64 -translate-x-1/2 rounded-lg border border-border/80 bg-popover px-3 py-2 text-left text-[10px] leading-snug text-popover-foreground opacity-0 shadow-lg transition duration-150 group-hover/error:opacity-100 group-focus-within/error:opacity-100"
-        >
-          <span className="mb-1 block text-[10px] font-medium text-destructive">
-            错误详情
-          </span>
-          <span className="block max-h-20 overflow-hidden break-words">
-            {detail}
-          </span>
-        </span>
+        </div>
+        {errorDetailsOpen && (
+          <div
+            id="node-generation-error-details"
+            role="dialog"
+            aria-label="错误详情"
+            className="absolute bottom-[calc(50%+2rem)] left-1/2 z-30 w-64 -translate-x-1/2 rounded-lg border border-border/80 bg-popover px-3 py-2 text-left text-[10px] leading-snug text-popover-foreground shadow-lg"
+          >
+            <span className="mb-1 block text-[10px] font-medium text-destructive">
+              错误详情
+            </span>
+            <span className="block max-h-20 overflow-hidden break-words">
+              {detail}
+            </span>
+          </div>
+        )}
       </div>
     )
   }

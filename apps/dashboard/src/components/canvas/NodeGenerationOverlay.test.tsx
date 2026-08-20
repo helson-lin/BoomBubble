@@ -67,7 +67,7 @@ describe("NodeGenerationOverlay", () => {
     expect(html).not.toContain("media-load-overlay")
   })
 
-  it("reveals the specific failure reason when the error icon is hovered or focused", () => {
+  it("exposes the specific failure reason through a click-controlled detail panel", () => {
     const detail = "ResourceUnavailable.NotExist: 当前服务未开通，请检查渠道配置"
     const html = renderOverlay({
       status: "failed",
@@ -76,10 +76,12 @@ describe("NodeGenerationOverlay", () => {
 
     expect(html).toContain("渠道服务尚未开通")
     expect(html).toContain(detail)
-    expect(html).toContain('role="tooltip"')
-    expect(html).toContain("group-hover/error:opacity-100")
-    expect(html).toContain("bottom-[calc(50%+2rem)]")
-    expect(html).toContain("悬浮感叹号查看错误详情")
+    expect(html).toContain('aria-label="打开错误详情"')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('aria-controls="node-generation-error-details"')
+    expect(html).not.toContain('role="tooltip"')
+    expect(html).not.toContain("group-hover/error:opacity-100")
+    expect(html).toContain("点击感叹号查看错误详情")
   })
 
   it("normalizes multiline errors in the hover detail", () => {
