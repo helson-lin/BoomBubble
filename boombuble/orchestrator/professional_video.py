@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import tempfile
 import uuid
 from pathlib import Path
@@ -21,12 +20,6 @@ from boombuble.schemas.professional_video import (
     MediaQAReportV1,
     PublishManifestV1,
     PublishVideoConfigV1,
-    ScriptBreakdownConfigV1,
-    ScriptBreakdownV1,
-    ScriptSceneV1,
-    StoryboardConfigV1,
-    StoryboardShotV1,
-    StoryboardV1,
     VariantCandidateV1,
     VariantExperimentConfigV1,
     VariantExperimentV1,
@@ -35,8 +28,6 @@ from boombuble.storage import get_storage
 
 PROFESSIONAL_VIDEO_NODE_KINDS = frozenset(
     {
-        "script_breakdown",
-        "storyboard",
         "media_qa",
         "variant_experiment",
         "publish_video",
@@ -51,8 +42,6 @@ _PUBLISH_VIDEO_TYPES = {
     ".mkv": "video/x-matroska",
 }
 _OPERATION_CONFIG_MODELS = {
-    "script_breakdown": ScriptBreakdownConfigV1,
-    "storyboard": StoryboardConfigV1,
     "media_qa": MediaQAConfigV1,
     "variant_experiment": VariantExperimentConfigV1,
     "publish_video": PublishVideoConfigV1,
@@ -170,162 +159,11 @@ async def _load_json(item: dict[str, Any]) -> tuple[dict[str, Any], bytes]:
     return value, raw
 
 
-def _clamped_int(value: Any, *, default: int, low: int, high: int) -> int:
-    try:
-        return max(low, min(high, int(value)))
-    except (TypeError, ValueError):
-        return default
-
-
 def _clamped_float(value: Any, *, default: float, low: float, high: float) -> float:
     try:
         return max(low, min(high, float(value)))
     except (TypeError, ValueError):
         return default
-
-
-def _split_script(text: str, max_scenes: int) -> list[str]:
-    pieces = [
-        item.strip()
-        for item in re.split(r"(?:\r?\n)+|(?<=[。！？!?])", text.strip())
-        if item.strip()
-    ]
-    if not pieces:
-        raise ValueError("脚本拆解需要正文或上游文本输入")
-    if len(pieces) <= max_scenes:
-        return pieces
-    grouped: list[str] = []
-    for index in range(max_scenes):
-        start = round(index * len(pieces) / max_scenes)
-        end = round((index + 1) * len(pieces) / max_scenes)
-        grouped.append(" ".join(pieces[start:end]).strip())
-    return [item for item in grouped if item]
-
-
-def _timeline_ranges(texts: list[str], duration: float) -> list[tuple[float, float]]:
-    weights = [max(1, len(re.sub(r"\s+", "", text))) for text in texts]
-    total = sum(weights)
-    ranges: list[tuple[float, float]] = []
-    cursor = 0.0
-    for index, weight in enumerate(weights):
-        end = duration if index == len(weights) - 1 else cursor + duration * weight / total
-        end = round(end, 3)
-        ranges.append((round(cursor, 3), end))
-        cursor = end
-    ranges[-1] = (ranges[-1][0], duration)
-    return ranges
-
-
-def _script_breakdown(
-    *,
-    job_id: str,
-    text: str,
-    duration_sec: int | None,
-    operation_config: dict[str, Any],
-) -> ScriptBreakdownV1:
-    structured = operation_config.get("breakdown")
-    if isinstance(structured, dict):
-        return ScriptBreakdownV1.model_validate(structured)
-    duration = _clamped_float(
-        operation_config.get("target_duration_sec", duration_sec or 30),
-        default=30.0,
-        low=1.0,
-        high=3600.0,
-    )
-    max_scenes = _clamped_int(
-        operation_config.get("max_scenes", 8), default=8, low=1, high=32
-    )
-    pieces = _split_script(text, max_scenes)
-    configured_characters = operation_config.get("characters")
-    characters = list(
-        dict.fromkeys(
-            str(item).strip()
-            for item in (configured_characters if isinstance(configured_characters, list) else [])
-            if str(item).strip()
-        )
-    )[:64]
-    scenes = [
-        ScriptSceneV1(
-            scene_id=f"scene_{index + 1:02d}",
-            start=start,
-            end=end,
-            beat=(piece[:80] if len(piece) > 80 else piece),
-            narration=piece,
-            characters=characters,
-        )
-        for index, (piece, (start, end)) in enumerate(
-            zip(pieces, _timeline_ranges(pieces, duration), strict=True)
-        )
-    ]
-    return ScriptBreakdownV1(
-        job_id=job_id,
-        source_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
-        target_duration_sec=duration,
-        characters=characters,
-        scenes=scenes,
-    )
-
-
-def _storyboard_from_breakdown(
-    *,
-    job_id: str,
-    breakdown: ScriptBreakdownV1,
-    operation_config: dict[str, Any],
-) -> StoryboardV1:
-    structured = operation_config.get("storyboard")
-    if isinstance(structured, dict):
-        storyboard = StoryboardV1.model_validate(structured)
-        scene_ids = {scene.scene_id for scene in breakdown.scenes}
-        if any(shot.source_scene_id not in scene_ids for shot in storyboard.shots):
-            raise ValueError("分镜引用了不存在的脚本场景")
-        return storyboard
-    shot_size = str(operation_config.get("default_shot_size") or "medium")[:80]
-    camera_motion = str(operation_config.get("default_camera_motion") or "slow_push")[:120]
-    shots = [
-        StoryboardShotV1(
-            shot_id=f"shot_{index + 1:02d}",
-            source_scene_id=scene.scene_id,
-            start=scene.start,
-            end=scene.end,
-            shot_size=shot_size,
-            action=scene.beat,
-            visual_prompt=scene.narration,
-            camera_motion=camera_motion,
-            subtitle=(
-                scene.narration
-                if len(scene.narration) <= 500
-                else f"{scene.narration[:499]}…"
-            ),
-        )
-        for index, scene in enumerate(breakdown.scenes)
-    ]
-    canonical_source = _json_bytes(breakdown.model_dump(mode="json"))
-    return StoryboardV1(
-        job_id=job_id,
-        source_sha256=hashlib.sha256(canonical_source).hexdigest(),
-        target_duration_sec=breakdown.target_duration_sec,
-        shots=shots,
-    )
-
-
-def _srt_timestamp(seconds: float) -> str:
-    millis = max(0, round(seconds * 1000))
-    hours, remainder = divmod(millis, 3_600_000)
-    minutes, remainder = divmod(remainder, 60_000)
-    secs, ms = divmod(remainder, 1000)
-    return f"{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}"
-
-
-def _storyboard_srt(storyboard: StoryboardV1) -> str:
-    blocks = [
-        (
-            f"{index + 1}\n{_srt_timestamp(shot.start)} --> "
-            f"{_srt_timestamp(shot.end)}\n{shot.subtitle}"
-        )
-        for index, shot in enumerate(storyboard.shots)
-        if shot.subtitle
-    ]
-    return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
 def _qa_check(
@@ -696,92 +534,12 @@ async def run_professional_video_node(
     operation_config: dict[str, Any],
     duration_sec: int | None = None,
 ) -> dict[str, Any]:
-    """Run one of the five professional capabilities with local, auditable output."""
+    """Run one of the remaining professional capabilities with auditable output."""
 
     if kind not in PROFESSIONAL_VIDEO_NODE_KINDS:
         raise ValueError(f"unsupported professional-video node: {kind}")
     operation_config = _validated_operation_config(kind, operation_config)
     inputs = _input_items(input_media, parent_uris)
-    if kind == "script_breakdown":
-        breakdown = _script_breakdown(
-            job_id=job_id,
-            text=prompt,
-            duration_sec=duration_sec,
-            operation_config=operation_config,
-        )
-        document = breakdown.model_dump(mode="json")
-        uri = await _persist_json(
-            job_id=job_id,
-            version=version,
-            node_id=node_id,
-            label="breakdown",
-            value=document,
-        )
-        message = f"脚本已拆解 · {len(breakdown.scenes)} 个场景"
-        return {
-            "ok": True,
-            "kind": kind,
-            "node_id": node_id,
-            "document": {"local_uri": uri, "value": document},
-            "provider_invoked": False,
-            "cost_cny": 0.0,
-            "artifacts": [
-                _artifact(ArtifactType.BREAKDOWN.value, uri, summary=message, preview=document)
-            ],
-            "message": message,
-        }
-    if kind == "storyboard":
-        breakdown_item = next(
-            (item for item in inputs if item.get("port") == "breakdown"),
-            None,
-        )
-        if breakdown_item is not None:
-            raw_breakdown, _ = await _load_json(breakdown_item)
-        else:
-            try:
-                raw_breakdown = json.loads(prompt)
-            except json.JSONDecodeError as exc:
-                raise ValueError("分镜节点需要连接脚本拆解产物") from exc
-        breakdown = ScriptBreakdownV1.model_validate(raw_breakdown)
-        storyboard = _storyboard_from_breakdown(
-            job_id=job_id,
-            breakdown=breakdown,
-            operation_config=operation_config,
-        )
-        document = storyboard.model_dump(mode="json")
-        uri = await _persist_json(
-            job_id=job_id,
-            version=version,
-            node_id=node_id,
-            label="storyboard",
-            value=document,
-        )
-        srt = _storyboard_srt(storyboard)
-        subtitle_uri = await get_storage().put_bytes(
-            f"jobs/{job_id}/v{version}/free/{node_id}_{uuid.uuid4().hex[:12]}.srt",
-            srt.encode("utf-8"),
-            content_type="application/x-subrip",
-        )
-        message = f"分镜已生成 · {len(storyboard.shots)} 个镜头"
-        return {
-            "ok": True,
-            "kind": kind,
-            "node_id": node_id,
-            "document": {"local_uri": uri, "value": document},
-            "subtitle": {"local_uri": subtitle_uri, "line_count": len(storyboard.shots)},
-            "provider_invoked": False,
-            "cost_cny": 0.0,
-            "artifacts": [
-                _artifact(ArtifactType.STORYBOARD.value, uri, summary=message, preview=document),
-                _artifact(
-                    ArtifactType.SUBTITLE.value,
-                    subtitle_uri,
-                    summary="分镜字幕",
-                    preview={"line_count": len(storyboard.shots)},
-                ),
-            ],
-            "message": message,
-        }
     if kind == "media_qa":
         return await _run_media_qa(
             job_id=job_id,

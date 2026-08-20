@@ -215,7 +215,7 @@ class FreeNodeRunRequest(BaseModel):
 
     node_id: str
     kind: str = Field(
-        pattern="^(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint|script_breakdown|storyboard|media_qa|variant_experiment|publish_video)$"
+        pattern="^(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint|media_qa|variant_experiment|publish_video)$"
     )
     prompt: str = ""
     # Text nodes use content for the actual readable body. prompt remains a
@@ -327,7 +327,7 @@ class FreeGraphNodeIn(BaseModel):
     # Optional on update (merge patch); defaults to text on create.
     kind: str | None = Field(
         default=None,
-        pattern="^(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint|script_breakdown|storyboard|media_qa|variant_experiment|publish_video)$",
+        pattern="^(gen_image|gen_video|tts|text|subtitle|bgm|timeline|remove_background|outpaint|upscale|inpaint|media_qa|variant_experiment|publish_video)$",
     )
     title: str | None = None
     prompt: str = ""

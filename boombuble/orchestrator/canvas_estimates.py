@@ -7,14 +7,12 @@ from typing import Any
 LOCAL_ZERO_COST_KINDS = frozenset(
     {
         "text",
-        "script_breakdown",
-        "storyboard",
         "media_qa",
         "variant_experiment",
         "publish_video",
     }
 )
-LOCAL_ZERO_TIME_KINDS = frozenset({"text", "script_breakdown", "storyboard"})
+LOCAL_ZERO_TIME_KINDS = frozenset({"text"})
 
 
 def _rate_for(node: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:

@@ -19,8 +19,6 @@ NodeKind = Literal[
     "outpaint",
     "upscale",
     "inpaint",
-    "script_breakdown",
-    "storyboard",
     "media_qa",
     "variant_experiment",
     "publish_video",
@@ -130,8 +128,6 @@ def normalize_node_output(
         "outpaint": "image",
         "upscale": "image",
         "inpaint": "image",
-        "script_breakdown": None,
-        "storyboard": None,
         "media_qa": None,
         "variant_experiment": None,
         "publish_video": "video",
@@ -159,8 +155,6 @@ def normalize_node_output(
     if request.kind == "text":
         patch["content"] = str(output.get("text") or request.content or request.prompt)
     elif request.kind in {
-        "script_breakdown",
-        "storyboard",
         "media_qa",
         "variant_experiment",
     }:

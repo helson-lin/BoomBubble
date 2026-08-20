@@ -24,8 +24,6 @@ PORT_TYPES = {
     "bgm",
     "voice",
     "mask",
-    "breakdown",
-    "storyboard",
     "qa",
     "experiment",
 }
@@ -52,8 +50,6 @@ NODE_OUTPUTS: dict[str, tuple[Port, ...]] = {
     "outpaint": (Port("image", "image"),),
     "upscale": (Port("image", "image"),),
     "inpaint": (Port("image", "image"),),
-    "script_breakdown": (Port("breakdown", "breakdown"),),
-    "storyboard": (Port("storyboard", "storyboard"),),
     "media_qa": (Port("qa", "qa"),),
     "variant_experiment": (Port("experiment", "experiment"),),
     "publish_video": (Port("video", "video"),),
@@ -81,8 +77,6 @@ NODE_INPUTS: dict[str, tuple[Port, ...]] = {
     "outpaint": (Port("image", "image"),),
     "upscale": (Port("image", "image"),),
     "inpaint": (Port("image", "image"), Port("mask", "mask")),
-    "script_breakdown": (Port("text", "text"),),
-    "storyboard": (Port("breakdown", "breakdown"),),
     "media_qa": (Port("video", "video"),),
     "variant_experiment": (Port("video", "video", True),),
     "publish_video": (
@@ -105,7 +99,6 @@ PORT_COMPATIBILITY: dict[str, tuple[str, ...]] = {
     "bgm": ("bgm",),
     "subtitle": ("subtitle",),
     "breakdown": ("breakdown",),
-    "storyboard": ("storyboard",),
     "qa": ("qa",),
     "experiment": ("experiment",),
 }

@@ -30,24 +30,8 @@ describe("buildCanvasNodeRunRequest", () => {
     expect(request.operation_config).toEqual({ scale_factor: 2 })
   })
 
-  it("runs professional nodes locally and preserves script content", () => {
-    const script = createFreeNode("script_breakdown", { x: 0, y: 0 })
-    script.prompt = "第一场：展示痛点"
-    script.content = '{"schema_version":"script-breakdown/v1"}'
-    const request = buildCanvasNodeRunRequest({ node: script, graph: {} })
-
-    expect(request).toMatchObject({
-      kind: "script_breakdown",
-      prompt: "第一场：展示痛点",
-      operation_config: { target_duration_sec: 30, max_scenes: 8 },
-    })
-    expect(request.content).toBeUndefined()
-    expect(request.provider).toBeUndefined()
-    expect(request.model_provider).toBeUndefined()
-    expect(request.aspect_ratio).toBeUndefined()
-
+  it("runs remaining professional nodes locally", () => {
     for (const kind of [
-      "storyboard",
       "media_qa",
       "variant_experiment",
       "publish_video",

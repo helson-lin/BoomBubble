@@ -56,8 +56,7 @@
 
 | 节点 | 确定输入 | 真实输出与边界 |
 |---|---|---|
-| `script_breakdown` | 正文、目标时长、最大场景数 | `script-breakdown/v1` JSON；场景从 0 开始连续覆盖目标时长 |
-| `storyboard` | 一份 `script-breakdown/v1` | `storyboard/v1` JSON 与 SRT；镜头必须引用真实脚本场景 |
+| Agent 对话 | 剧本、角色、道具、场景和分镜需求 | Agent 直接返回结构化拆解与制作建议；不创建专业制作拆解节点 |
 | `media_qa` | 一个真实视频 | `media-qa/v1`；由 FFprobe/FFmpeg 测量解码、时长、尺寸、画幅和音轨，失败报告仍可审计 |
 | `variant_experiment` | 至少两个内容不同的真实视频、可选真实指标 | `variant-experiment/v1`；不生成媒体、不虚构指标，指标完整时才给 winner |
 | `publish_video` | 一个视频、该视频通过态 QA、可选实验报告 | 不可变视频交付与 `publish-manifest/v1`；仅 `project_download`，不会外部投放 |
@@ -76,8 +75,7 @@
 demo 全量 + 真实替换：
   GENERATE_SCRIPT     → LLMScriptAgent         （LLM 脚本）
   COMPLIANCE_REVIEW   → LLMComplianceAgent     （LLM 合规）
-  BREAKDOWN_SCRIPT    → LLMBreakdownAgent      （LLM 拆解）
-  GENERATE_STORYBOARD → LLMStoryboardAgent     （LLM 分镜）
+  Agent 对话           → Script/Storyboard Agent（直接完成剧本、角色、道具和分镜规划）
   SYNTHESIZE_VOICE    → TencentVoiceAgent      （腾讯 TTS）
   PROCESS_ASSETS      → VolcAssetAgent         （Seedream 生图）
   COMPOSE_VIDEO       → VolcRenderAgent        （Seedance 图生视频）

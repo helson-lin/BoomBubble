@@ -124,31 +124,23 @@ describe("timeline defaults", () => {
 })
 
 describe("professional video node defaults", () => {
-  it("creates all five auditable capabilities without provider configuration", () => {
+  it("creates remaining auditable capabilities without provider configuration", () => {
     const nodes = [
-      createFreeNode("script_breakdown", { x: 0, y: 0 }),
-      createFreeNode("storyboard", { x: 0, y: 0 }),
       createFreeNode("media_qa", { x: 0, y: 0 }),
       createFreeNode("variant_experiment", { x: 0, y: 0 }),
       createFreeNode("publish_video", { x: 0, y: 0 }),
     ]
 
     expect(nodes.map((node) => node.title)).toEqual([
-      "脚本拆解",
-      "专业分镜",
       "媒体质检",
       "变体实验",
       "发布交付",
     ])
     expect(nodes[0].operationConfig).toMatchObject({
-      target_duration_sec: 30,
-      max_scenes: 8,
-    })
-    expect(nodes[2].operationConfig).toMatchObject({
       expected_aspect_ratio: "9:16",
       require_audio: false,
     })
-    expect(nodes[4].operationConfig).toEqual({ target: "project_download" })
+    expect(nodes[2].operationConfig).toEqual({ target: "project_download" })
     for (const node of nodes) {
       expect(node.provider).toBeUndefined()
       expect(node.model).toBeUndefined()

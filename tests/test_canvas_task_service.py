@@ -272,55 +272,6 @@ def test_variant_experiment_receives_every_real_upstream_variant_with_provenance
     ]
 
 
-def test_script_breakdown_rerun_keeps_source_prompt_separate_from_document_result():
-    job = SimpleNamespace(
-        id=uuid.uuid4(),
-        current_version=1,
-        meta={},
-        product_brief={},
-    )
-    node = {
-        "id": "breakdown",
-        "kind": "script_breakdown",
-        "prompt": "原始脚本正文",
-        "content": '{"schema_version":"script-breakdown/v1"}',
-        "outputUri": "file:///breakdown.json",
-    }
-
-    request = CanvasTaskService.request_from_node(
-        job=job,
-        graph={"nodes": [node], "edges": []},
-        node=node,
-    )
-
-    assert request.prompt == "原始脚本正文"
-    assert request.content is None
-
-
-def test_script_breakdown_migrates_an_unrun_legacy_content_draft():
-    job = SimpleNamespace(
-        id=uuid.uuid4(),
-        current_version=1,
-        meta={},
-        product_brief={},
-    )
-    node = {
-        "id": "breakdown",
-        "kind": "script_breakdown",
-        "prompt": "",
-        "content": "旧草稿正文",
-    }
-
-    request = CanvasTaskService.request_from_node(
-        job=job,
-        graph={"nodes": [node], "edges": []},
-        node=node,
-    )
-
-    assert request.prompt == "旧草稿正文"
-    assert request.content is None
-
-
 def test_server_execution_scope_orders_authoritative_graph_and_rejects_forgery():
     graph = {
         "nodes": [

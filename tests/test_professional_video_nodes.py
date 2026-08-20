@@ -17,7 +17,6 @@ from boombuble.orchestrator.node_execution import NodeExecutionRequest, execute_
 from boombuble.schemas.enums import ArtifactType, TaskStatus
 from boombuble.schemas.professional_video import (
     MediaQAReportV1,
-    ScriptBreakdownV1,
     VariantExperimentV1,
 )
 from boombuble.storage.base import LocalStorage
@@ -62,47 +61,6 @@ def professional_storage(tmp_path, monkeypatch):
 async def test_professional_nodes_execute_through_shared_worker_contract(
     tmp_path, professional_storage
 ):
-    script = await execute_node(
-        NodeExecutionRequest(
-            job_id="job",
-            version=3,
-            node_id="breakdown",
-            kind="script_breakdown",
-            content="前三秒展示痛点。随后演示商品核心卖点。最后给出行动引导。",
-            operation_config={"target_duration_sec": 12, "max_scenes": 8},
-        )
-    )
-    assert script.kind == "script_breakdown"
-    assert script.output["provider_invoked"] is False
-    assert script.output["cost_cny"] == 0.0
-    assert script.node_patch["previewKind"] is None
-    breakdown = json.loads(script.node_patch["content"])
-    assert len(breakdown["scenes"]) == 3
-    assert breakdown["scenes"][0]["start"] == 0
-    assert breakdown["scenes"][-1]["end"] == 12
-    breakdown_uri = script.artifacts[0]["uri"]
-
-    storyboard = await execute_node(
-        NodeExecutionRequest(
-            job_id="job",
-            version=3,
-            node_id="storyboard",
-            kind="storyboard",
-            input_media=[{"uri": breakdown_uri, "port": "breakdown"}],
-            operation_config={
-                "default_shot_size": "close_up",
-                "default_camera_motion": "slow_push",
-            },
-        )
-    )
-    board = json.loads(storyboard.node_patch["content"])
-    assert len(board["shots"]) == 3
-    assert board["shots"][0]["source_scene_id"] == "scene_01"
-    assert {item["artifact_type"] for item in storyboard.artifacts} == {
-        "storyboard",
-        "subtitle",
-    }
-
     source_a = tmp_path / "a.mp4"
     source_b = tmp_path / "b.mp4"
     await _video(source_a, color="blue")
@@ -221,25 +179,7 @@ async def test_publish_rejects_failed_or_mismatched_qa(tmp_path, professional_st
         )
 
 
-def test_professional_document_schemas_reject_gaps_and_duplicate_candidates():
-    with pytest.raises(ValidationError, match="continuous timeline"):
-        ScriptBreakdownV1.model_validate(
-            {
-                "job_id": "job",
-                "source_sha256": "0" * 64,
-                "target_duration_sec": 4,
-                "scenes": [
-                    {
-                        "scene_id": "one",
-                        "start": 1,
-                        "end": 4,
-                        "beat": "开场",
-                        "narration": "正文",
-                    }
-                ],
-            }
-        )
-
+def test_professional_document_schemas_reject_invalid_evidence_and_candidates():
     with pytest.raises(ValidationError, match="passed must match"):
         MediaQAReportV1.model_validate(
             {
@@ -280,9 +220,7 @@ def test_professional_document_schemas_reject_gaps_and_duplicate_candidates():
         )
 
 
-async def test_professional_config_is_strict_and_long_narration_has_safe_subtitle(
-    professional_storage,
-):
+async def test_professional_config_is_strict():
     with pytest.raises(ValidationError, match="require_audio"):
         await execute_node(
             NodeExecutionRequest(
@@ -292,27 +230,6 @@ async def test_professional_config_is_strict_and_long_narration_has_safe_subtitl
                 operation_config={"require_audio": "false"},
             )
         )
-
-    long_text = "长" * 600
-    breakdown = await execute_node(
-        NodeExecutionRequest(
-            job_id="job",
-            node_id="breakdown",
-            kind="script_breakdown",
-            prompt=long_text,
-            operation_config={"target_duration_sec": 8, "max_scenes": 1},
-        )
-    )
-    storyboard = await execute_node(
-        NodeExecutionRequest(
-            job_id="job",
-            node_id="storyboard",
-            kind="storyboard",
-            input_media=[{"uri": breakdown.artifacts[0]["uri"], "port": "breakdown"}],
-        )
-    )
-    assert len(json.loads(storyboard.node_patch["content"])["shots"][0]["subtitle"]) == 500
-
 
 async def test_probe_decodes_frames_and_rejects_a_truncated_video(tmp_path):
     source = tmp_path / "complete.mp4"
@@ -398,9 +315,6 @@ async def test_publish_requires_real_qa_artifact_and_successful_producer():
 
 def test_professional_ports_form_a_typed_publish_chain():
     nodes = [
-        {"id": "copy", "kind": "text"},
-        {"id": "breakdown", "kind": "script_breakdown"},
-        {"id": "storyboard", "kind": "storyboard"},
         {"id": "video-a", "kind": "gen_video"},
         {"id": "video-b", "kind": "gen_video"},
         {"id": "qa", "kind": "media_qa"},
@@ -410,8 +324,6 @@ def test_professional_ports_form_a_typed_publish_chain():
     _, edges = validate_and_normalize_graph(
         nodes,
         [
-            {"from": "copy", "to": "breakdown"},
-            {"from": "breakdown", "to": "storyboard"},
             {"from": "video-a", "to": "qa"},
             {"from": "video-a", "to": "experiment"},
             {"from": "video-b", "to": "experiment"},
@@ -421,8 +333,6 @@ def test_professional_ports_form_a_typed_publish_chain():
         ],
     )
     assert [edge["toPort"] for edge in edges] == [
-        "text",
-        "breakdown",
         "video",
         "video",
         "video",
@@ -437,8 +347,6 @@ def test_professional_local_nodes_have_zero_cost_and_truthful_time_estimates():
         [
             {"id": kind, "kind": kind}
             for kind in (
-                "script_breakdown",
-                "storyboard",
                 "media_qa",
                 "variant_experiment",
                 "publish_video",

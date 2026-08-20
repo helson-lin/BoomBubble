@@ -717,8 +717,6 @@ export function FreeNodeInspector({
     missingVideoReference ||
     processingProviderUnavailable;
   const isProfessionalNode = [
-    "script_breakdown",
-    "storyboard",
     "media_qa",
     "variant_experiment",
     "publish_video",
@@ -883,7 +881,7 @@ export function FreeNodeInspector({
               placeholder="描述你想生成的画面内容，@引用素材"
               className="min-h-24 text-[13px] leading-relaxed"
             />
-          ) : ["text", "tts", "subtitle", "script_breakdown"].includes(
+          ) : ["text", "tts", "subtitle"].includes(
               node.kind,
             ) ? (
             <AutoTextarea
@@ -902,8 +900,6 @@ export function FreeNodeInspector({
               placeholder={
                 node.kind === "subtitle"
                   ? "每行一条字幕，运行后生成 SRT…"
-                  : node.kind === "script_breakdown"
-                    ? "粘贴脚本正文，或连接上游文本节点…"
                   : node.kind === "text"
                     ? "输入文本内容…"
                     : "输入配音文案…"
@@ -913,7 +909,6 @@ export function FreeNodeInspector({
               className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
             />
           ) : [
-              "storyboard",
               "media_qa",
               "variant_experiment",
               "publish_video",
@@ -1208,94 +1203,6 @@ export function FreeNodeInspector({
                   placeholder="选择音色"
                   className="w-24 shrink-0"
                   ariaLabel="音色"
-                  variant="toolbar"
-                />
-              </>
-            )}
-
-            {node.kind === "script_breakdown" && (
-              <>
-                <Select
-                  value={String(
-                    node.operationConfig?.target_duration_sec ?? 30,
-                  )}
-                  onChange={(value) =>
-                    onChange({
-                      operationConfig: {
-                        ...node.operationConfig,
-                        target_duration_sec: Number(value),
-                      },
-                    })
-                  }
-                  options={[15, 30, 45, 60].map((value) => ({
-                    value: String(value),
-                    label: `${value} 秒`,
-                  }))}
-                  className="w-20 shrink-0"
-                  ariaLabel="脚本目标时长"
-                  variant="toolbar"
-                />
-                <Select
-                  value={String(node.operationConfig?.max_scenes ?? 8)}
-                  onChange={(value) =>
-                    onChange({
-                      operationConfig: {
-                        ...node.operationConfig,
-                        max_scenes: Number(value),
-                      },
-                    })
-                  }
-                  options={[4, 8, 12, 16].map((value) => ({
-                    value: String(value),
-                    label: `最多 ${value} 场`,
-                  }))}
-                  className="w-24 shrink-0"
-                  ariaLabel="最大场景数"
-                  variant="toolbar"
-                />
-              </>
-            )}
-
-            {node.kind === "storyboard" && (
-              <>
-                <Select
-                  value={node.operationConfig?.default_shot_size ?? "medium"}
-                  onChange={(value) =>
-                    onChange({
-                      operationConfig: {
-                        ...node.operationConfig,
-                        default_shot_size: value,
-                      },
-                    })
-                  }
-                  options={[
-                    { value: "wide", label: "全景" },
-                    { value: "medium", label: "中景" },
-                    { value: "close_up", label: "特写" },
-                  ]}
-                  className="w-20 shrink-0"
-                  ariaLabel="默认景别"
-                  variant="toolbar"
-                />
-                <Select
-                  value={
-                    node.operationConfig?.default_camera_motion ?? "slow_push"
-                  }
-                  onChange={(value) =>
-                    onChange({
-                      operationConfig: {
-                        ...node.operationConfig,
-                        default_camera_motion: value,
-                      },
-                    })
-                  }
-                  options={[
-                    { value: "static", label: "固定" },
-                    { value: "slow_push", label: "缓慢推进" },
-                    { value: "pan", label: "平移" },
-                  ]}
-                  className="w-24 shrink-0"
-                  ariaLabel="默认运镜"
                   variant="toolbar"
                 />
               </>

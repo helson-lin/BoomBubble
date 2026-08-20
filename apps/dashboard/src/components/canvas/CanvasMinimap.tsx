@@ -95,8 +95,6 @@ function nodeLabel(node: MinimapNode) {
   if (node.kind === "gen_video") return "生视频节点"
   if (node.kind === "tts") return "TTS 节点"
   if (node.kind === "timeline") return "时间线节点"
-  if (node.kind === "script_breakdown") return "脚本拆解节点"
-  if (node.kind === "storyboard") return "专业分镜节点"
   if (node.kind === "media_qa") return "媒体质检节点"
   if (node.kind === "variant_experiment") return "变体实验节点"
   if (node.kind === "publish_video") return "发布交付节点"

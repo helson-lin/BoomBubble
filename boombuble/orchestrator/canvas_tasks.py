@@ -323,8 +323,6 @@ def _refresh_request_dependencies(
             include_all_variants=request.kind == "variant_experiment",
             include_artifact_provenance=request.kind
             in {
-                "script_breakdown",
-                "storyboard",
                 "media_qa",
                 "variant_experiment",
                 "publish_video",
@@ -632,8 +630,6 @@ class CanvasTaskService:
                 include_all_variants=kind == "variant_experiment",
                 include_artifact_provenance=kind
                 in {
-                    "script_breakdown",
-                    "storyboard",
                     "media_qa",
                     "variant_experiment",
                     "publish_video",
@@ -664,15 +660,6 @@ class CanvasTaskService:
             if uri and str(uri) not in parent_uris:
                 parent_uris.append(str(uri))
         prompt = str(node.get("prompt") or "")
-        if (
-            kind == "script_breakdown"
-            and not prompt
-            and node.get("content")
-            and not node.get("outputUri")
-        ):
-            # Compatibility for drafts created before professional document
-            # output was separated from the editable source prompt.
-            prompt = str(node["content"])
         if not prompt and parent_texts and kind != "text":
             prompt = parent_texts[0]
         meta = dict(job.meta or {})

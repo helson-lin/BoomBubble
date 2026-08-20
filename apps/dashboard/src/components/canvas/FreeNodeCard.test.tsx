@@ -141,8 +141,6 @@ describe("FreeNodeCard empty states", () => {
   })
 
   it.each([
-    ["script_breakdown", "等待拆解脚本"],
-    ["storyboard", "等待生成分镜"],
     ["media_qa", "等待质检视频"],
     ["variant_experiment", "等待绑定变体"],
   ] as const)("renders %s as a document capability", (kind, expected) => {

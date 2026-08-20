@@ -39,8 +39,6 @@ NodeKind = Literal[
     "outpaint",
     "upscale",
     "inpaint",
-    "script_breakdown",
-    "storyboard",
     "media_qa",
     "variant_experiment",
     "publish_video",

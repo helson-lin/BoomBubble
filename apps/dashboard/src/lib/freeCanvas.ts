@@ -16,8 +16,6 @@ export type FreeNodeKind =
   | "outpaint"
   | "upscale"
   | "inpaint"
-  | "script_breakdown"
-  | "storyboard"
   | "media_qa"
   | "variant_experiment"
   | "publish_video"
@@ -78,8 +76,6 @@ export type FreeNodeOperationConfig = {
   variables?: Record<string, unknown>
   metrics?: Record<string, unknown>
   target?: "project_download"
-  breakdown?: Record<string, unknown>
-  storyboard?: Record<string, unknown>
   /** Preferred ordered segments (supports multi-cut from one source). */
   timeline_segments?: TimelineSegment[]
   /** Legacy source order; still written for older readers. */
@@ -319,8 +315,6 @@ export function freeNodeLabel(kind: FreeNodeKind): string {
     outpaint: "扩图",
     upscale: "超分",
     inpaint: "局部重绘",
-    script_breakdown: "脚本拆解",
-    storyboard: "专业分镜",
     media_qa: "媒体质检",
     variant_experiment: "变体实验",
     publish_video: "发布交付",
@@ -341,16 +335,9 @@ export function isMediaAssetNode(
 export function isDocumentNodeKind(
   kind: FreeNodeKind,
 ): kind is
-  | "script_breakdown"
-  | "storyboard"
   | "media_qa"
   | "variant_experiment" {
-  return [
-    "script_breakdown",
-    "storyboard",
-    "media_qa",
-    "variant_experiment",
-  ].includes(kind)
+  return ["media_qa", "variant_experiment"].includes(kind)
 }
 
 export function isProfessionalVideoNode(kind: FreeNodeKind): boolean {
@@ -442,14 +429,7 @@ export function createFreeNode(
                 ? { repair_radius: 24 }
                 : kind === "bgm"
                   ? { bgm_volume: 0.2 }
-                  : kind === "script_breakdown"
-                    ? { target_duration_sec: 30, max_scenes: 8 }
-                    : kind === "storyboard"
-                      ? {
-                          default_shot_size: "medium",
-                          default_camera_motion: "slow_push",
-                        }
-                      : kind === "media_qa"
+                    : kind === "media_qa"
                         ? {
                             expected_aspect_ratio: "9:16",
                             require_audio: false,

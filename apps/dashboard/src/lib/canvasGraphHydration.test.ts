@@ -483,8 +483,6 @@ describe("normalizeFreeGraph", () => {
     ["inpaint", "image"],
     ["text", null],
     ["subtitle", null],
-    ["script_breakdown", null],
-    ["storyboard", null],
     ["media_qa", null],
     ["variant_experiment", null],
   ] as const)("infers %s preview as %s", (kind, previewKind) => {
@@ -589,6 +587,23 @@ describe("normalizeFreeGraph", () => {
     })
   })
 
+  it("converts stored object URIs into browser preview URLs without an artifact id", () => {
+    const graph = normalizeFreeGraph({
+      nodes: [
+        {
+          id: "image",
+          kind: "gen_image",
+          outputUri:
+            "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn_l9k2iik_a25d7912b52b.jpg",
+        },
+      ],
+      edges: [],
+    })
+    expect(graph.nodes[0].previewUrl).toBe(
+      "/api/v1/media?uri=s3%3A%2F%2Fboombubble%2Fjobs%2Fd9a50574-b085-4a44-82e6-e5cf20cb5f2a%2Fv1%2Ffree%2Ffn_l9k2iik_a25d7912b52b.jpg",
+    )
+  })
+
   it("prefers durable artifact content over output and signed remote URLs", () => {
     const graph = normalizeFreeGraph(
       {
@@ -610,7 +625,7 @@ describe("normalizeFreeGraph", () => {
     )
   })
 
-  it("hydrates professional documents without treating JSON as media and keeps typed ports", () => {
+  it("drops removed professional breakdown nodes from historical graphs", () => {
     const graph = normalizeFreeGraph(
       {
         nodes: [
@@ -636,20 +651,8 @@ describe("normalizeFreeGraph", () => {
       "job-1",
     )
 
-    expect(graph.nodes[0]).toMatchObject({
-      prompt: "脚本正文",
-      content: undefined,
-      previewKind: null,
-      previewUrl: null,
-      outputUri: "jobs/breakdown.json",
-    })
-    expect(graph.edges[0]).toEqual({
-      id: "professional-edge",
-      from: "breakdown",
-      to: "storyboard",
-      fromPort: "breakdown",
-      toPort: "breakdown",
-    })
+    expect(graph.nodes).toEqual([])
+    expect(graph.edges).toEqual([])
   })
 
   it("keeps local editable fields while applying a completed server document", () => {

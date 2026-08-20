@@ -16,19 +16,6 @@ class _StrictModel(BaseModel):
     )
 
 
-class ScriptBreakdownConfigV1(_StrictModel):
-    target_duration_sec: float = Field(default=30, gt=0, le=3600)
-    max_scenes: int = Field(default=8, ge=1, le=32)
-    characters: list[str] = Field(default_factory=list, max_length=64)
-    breakdown: dict[str, Any] | None = None
-
-
-class StoryboardConfigV1(_StrictModel):
-    default_shot_size: str = Field(default="medium", min_length=1, max_length=80)
-    default_camera_motion: str = Field(default="slow_push", max_length=120)
-    storyboard: dict[str, Any] | None = None
-
-
 class MediaQAConfigV1(_StrictModel):
     expected_aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
     require_audio: bool = False
@@ -51,85 +38,6 @@ class VariantExperimentConfigV1(_StrictModel):
 
 class PublishVideoConfigV1(_StrictModel):
     target: Literal["project_download"] = "project_download"
-
-
-class ScriptSceneV1(_StrictModel):
-    scene_id: str = Field(min_length=1, max_length=120)
-    start: float = Field(ge=0)
-    end: float = Field(gt=0)
-    beat: str = Field(min_length=1, max_length=240)
-    narration: str = Field(min_length=1, max_length=2000)
-    characters: list[str] = Field(default_factory=list, max_length=24)
-    location: str = Field(default="", max_length=240)
-
-    @model_validator(mode="after")
-    def end_after_start(self) -> ScriptSceneV1:
-        if self.end <= self.start:
-            raise ValueError("scene end must be greater than start")
-        return self
-
-
-class ScriptBreakdownV1(_StrictModel):
-    schema_version: Literal["script-breakdown/v1"] = "script-breakdown/v1"
-    job_id: str = Field(min_length=1, max_length=120)
-    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    target_duration_sec: float = Field(gt=0, le=3600)
-    characters: list[str] = Field(default_factory=list, max_length=64)
-    scenes: list[ScriptSceneV1] = Field(min_length=1, max_length=32)
-
-    @model_validator(mode="after")
-    def continuous_timeline(self) -> ScriptBreakdownV1:
-        ids = [scene.scene_id for scene in self.scenes]
-        if len(ids) != len(set(ids)):
-            raise ValueError("scene_id values must be unique")
-        previous = 0.0
-        for scene in self.scenes:
-            if abs(scene.start - previous) > 0.02:
-                raise ValueError("scenes must form a continuous timeline starting at zero")
-            previous = scene.end
-        if abs(previous - self.target_duration_sec) > 0.02:
-            raise ValueError("scenes must cover target_duration_sec")
-        return self
-
-
-class StoryboardShotV1(_StrictModel):
-    shot_id: str = Field(min_length=1, max_length=120)
-    source_scene_id: str = Field(min_length=1, max_length=120)
-    start: float = Field(ge=0)
-    end: float = Field(gt=0)
-    shot_size: str = Field(min_length=1, max_length=80)
-    action: str = Field(min_length=1, max_length=1000)
-    visual_prompt: str = Field(min_length=1, max_length=4000)
-    camera_motion: str = Field(default="static", max_length=120)
-    subtitle: str = Field(default="", max_length=500)
-
-    @model_validator(mode="after")
-    def end_after_start(self) -> StoryboardShotV1:
-        if self.end <= self.start:
-            raise ValueError("shot end must be greater than start")
-        return self
-
-
-class StoryboardV1(_StrictModel):
-    schema_version: Literal["storyboard/v1"] = "storyboard/v1"
-    job_id: str = Field(min_length=1, max_length=120)
-    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    target_duration_sec: float = Field(gt=0, le=3600)
-    shots: list[StoryboardShotV1] = Field(min_length=1, max_length=96)
-
-    @model_validator(mode="after")
-    def continuous_timeline(self) -> StoryboardV1:
-        ids = [shot.shot_id for shot in self.shots]
-        if len(ids) != len(set(ids)):
-            raise ValueError("shot_id values must be unique")
-        previous = 0.0
-        for shot in self.shots:
-            if abs(shot.start - previous) > 0.02:
-                raise ValueError("shots must form a continuous timeline starting at zero")
-            previous = shot.end
-        if abs(previous - self.target_duration_sec) > 0.02:
-            raise ValueError("shots must cover target_duration_sec")
-        return self
 
 
 class MediaProbeV1(_StrictModel):

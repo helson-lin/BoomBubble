@@ -66,10 +66,6 @@ function TimelineLoadingFallback() {
 
 /** Agent task node icons — maps workflow_plan task ids to lucide glyphs. */
 const TASK_ICONS: Record<string, typeof Bot> = {
-  breakdown_script: GitBranch,
-  scene_breakdown: ClipboardList,
-  prop_breakdown: Package,
-  generate_storyboard: Clapperboard,
   generate_script: ClipboardList,
   compliance_review: CheckCircle2,
   validate_product: Package,
@@ -128,23 +124,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待合成视频",
       running: "成片合成中…",
       failed: "成片合成失败",
-    }
-  }
-  if (kind === "script_breakdown") {
-    return {
-      Icon: GitBranch,
-      idle: "等待拆解脚本",
-      running: "脚本拆解中…",
-      failed: "脚本拆解失败",
-    }
-  }
-  if (kind === "storyboard") {
-    return {
-      Icon: Clapperboard,
-      idle: "等待生成分镜",
-      running: "分镜生成中…",
-      failed: "分镜生成失败",
-    }
+    };
   }
   if (kind === "media_qa") {
     return {
@@ -570,10 +550,6 @@ export function FreeNodeCard({
       <AudioLines className="size-3" />
     ) : node.kind === "text" || node.kind === "subtitle" ? (
       <FileText className="size-3" />
-    ) : node.kind === "script_breakdown" ? (
-      <GitBranch className="size-3" />
-    ) : node.kind === "storyboard" ? (
-      <Clapperboard className="size-3" />
     ) : node.kind === "media_qa" ? (
       <CheckCircle2 className="size-3" />
     ) : node.kind === "variant_experiment" ? (

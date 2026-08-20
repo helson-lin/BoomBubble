@@ -101,22 +101,6 @@ describe("FreeNodeInspector processing providers", () => {
 })
 
 describe("FreeNodeInspector professional video capabilities", () => {
-  it("configures script breakdown without requiring an Agent", () => {
-    const html = renderInspector({
-      kind: "script_breakdown",
-      title: "脚本拆解",
-      prompt: "第一场",
-      content: '{"scenes":[]}',
-      operationConfig: { target_duration_sec: 30, max_scenes: 8 },
-    })
-
-    expect(html).toContain("第一场")
-    expect(html).not.toContain("{&quot;scenes&quot;:[]}")
-    expect(html).toContain("30 秒")
-    expect(html).toContain("最多 8 场")
-    expect(html).toContain('aria-label="运行专业节点"')
-  })
-
   it("exposes measured QA requirements", () => {
     const html = renderInspector({
       kind: "media_qa",

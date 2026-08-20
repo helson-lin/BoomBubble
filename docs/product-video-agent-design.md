@@ -4,7 +4,7 @@
 
 ## 概述
 
-本文档给出商品营销视频这一能力域的目标工程方案。理想形态运行在通用 ReAct Agent 入口之下：用户先用自然语言描述目标，Agent 根据真实画布上下文选择已经注册的稳定 capability。脚本拆解、分镜、媒体 QA、变体实验和项目内发布已经产品化为真实画布节点；商品解析、合规、自动投放等其余名称仍是待产品化边界，在注册为真实工具或节点之前，当前 Agent 不能调用或声称已执行它们。[cite:5][cite:10]
+本文档给出商品营销视频这一能力域的目标工程方案。理想形态运行在通用 ReAct Agent 入口之下：用户先用自然语言描述目标，Agent 根据真实画布上下文选择已经注册的稳定 capability。剧本拆解、角色/道具整理和分镜规划由 Agent 直接完成；专业制作画布只保留媒体 QA、变体实验和项目内发布等需要可审计执行的生产节点。[cite:5][cite:10]
 
 该方案适用于商品推荐视频、数字人口播视频、短剧带货视频和参数对比类视频。相较于单体式“一个大模型做全流程”，ReAct 控制面与独立能力执行器更适合处理素材校验、失败重试、并行生成、质量评分和多版本 A/B 测试。[cite:5][cite:11]
 
@@ -16,20 +16,20 @@
 |---|---|
 | 画布查询、节点创建/更新、typed-port 连线、执行、媒体检查、受审批删除/恢复 | 当前 ReAct 已注册；以 `agent-tools.md` 为准 |
 | 图片、视频、TTS、文本和时间线处理 | 通过真实画布节点与 durable CanvasTask 执行 |
-| `script_breakdown`、`storyboard`、`media_qa`、`variant_experiment`、`publish_video` | 当前真实画布节点；手动与 Agent 共用 CanvasTask/Worker。发布仅生成项目内下载，不外投 |
+| `media_qa`、`variant_experiment`、`publish_video` | 当前真实画布节点；手动与 Agent 共用 CanvasTask/Worker。发布仅生成项目内下载，不外投 |
 | 固定商品 Pipeline 的商品校验、合规、媒体生成、TTS 和 FFmpeg 合成 | 兼容运行域已具备部分/全部实现，但不属于 ReAct 工具注册表 |
 | Product Parser、独立 Compliance、外部 Publisher 与自动投放 | 蓝图能力；未注册前不得在产品文案或 Agent 回复中冒充已执行 |
 
 ### 已产品化的最小专业链路
 
 ```text
-text → script_breakdown → storyboard
+Agent（剧本/角色/道具/分镜）→ 生图/生视频 → media_qa → variant_experiment → publish_video
 video → media_qa ───────────────┐
 video variants → variant_experiment ─→ publish_video → project_download
 ```
 
-- 五个节点通过通用 `canvas_add_node` / `canvas_connect` / `canvas_run_node` 被 Agent 编排，并不是五个新的顶层 ReAct 工具。
-- 脚本拆解、分镜、QA、实验和发布文档都有严格版本化 schema；产物可回放、可审计。
+- 三个专业制作节点通过通用 `canvas_add_node` / `canvas_connect` / `canvas_run_node` 被 Agent 编排，并不是新的顶层 ReAct 工具。
+- QA、实验和发布文档都有严格版本化 schema；产物可回放、可审计。剧本拆解与分镜结果属于 Agent 对话产物，不再作为专业制作节点暴露。
 - QA 读取真实媒体解码信息；实验只绑定真实候选和用户/系统提供的真实指标；发布必须匹配已通过 QA，连接完成态实验时必须发布胜出候选。
 - 这些本地确定性步骤不调用 Provider、费用为 0；上游生图、生视频和 TTS 仍按各 Provider 的真实价格与审批规则执行。
 - `publish_video` 只复制不可变项目交付并生成 manifest，不调用任何外部平台 API。

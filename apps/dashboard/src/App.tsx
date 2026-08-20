@@ -5745,8 +5745,6 @@ function DashboardShell() {
                   <div className="glass-deep absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-border p-1 shadow-xl">
                     {(
                       [
-                        ["script_breakdown", "脚本拆解", "正文 → 场景与节拍"],
-                        ["storyboard", "专业分镜", "拆解 → 连续镜头与字幕"],
                         ["media_qa", "媒体质检", "实测时长 / 画幅 / 音轨"],
                         [
                           "variant_experiment",
@@ -5932,18 +5930,6 @@ function DashboardShell() {
               label: "时间线成片",
               hint: "剪辑为最终视频",
               disabled: !canSpawn("timeline"),
-            },
-            {
-              kind: "script_breakdown",
-              label: "脚本拆解",
-              hint: "拆成场景与节拍",
-              disabled: !canSpawn("script_breakdown"),
-            },
-            {
-              kind: "storyboard",
-              label: "专业分镜",
-              hint: "生成连续镜头",
-              disabled: !canSpawn("storyboard"),
             },
             {
               kind: "media_qa",

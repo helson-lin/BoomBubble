@@ -428,8 +428,6 @@ export function inferPreviewKind(
       return "image"
     case "text":
     case "subtitle":
-    case "script_breakdown":
-    case "storyboard":
     case "media_qa":
     case "variant_experiment":
       return null
@@ -487,8 +485,6 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
           "outpaint",
           "upscale",
           "inpaint",
-          "script_breakdown",
-          "storyboard",
           "media_qa",
           "variant_experiment",
           "publish_video",
@@ -524,13 +520,6 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
       const nodeRemoteUrl = stringOrNull(
         firstDefined(node, "remoteUrl", "remote_url"),
       )
-      const legacyScriptSource =
-        kind === "script_breakdown" &&
-        !String(node.prompt || "").trim() &&
-        !nodeOutputUri &&
-        typeof node.content === "string"
-          ? node.content
-          : null
       const variants = Array.isArray(node.variants)
         ? (node.variants as Array<Record<string, unknown>>)
             .filter((variant) => Boolean(variant) && typeof variant === "object")
@@ -578,11 +567,9 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
         id: String(node.id),
         kind,
         title: String(node.title || "节点"),
-        prompt: legacyScriptSource || String(node.prompt || ""),
+        prompt: String(node.prompt || ""),
         content:
-          legacyScriptSource !== null
-            ? undefined
-            : typeof node.content === "string"
+          typeof node.content === "string"
             ? node.content
             : kind === "text"
               ? String(node.prompt || "")

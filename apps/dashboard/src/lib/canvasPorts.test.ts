@@ -69,18 +69,7 @@ describe("canvas ports", () => {
     })
   })
 
-  it("wires the typed professional-video chain and preserves multiple candidates", () => {
-    expect(
-      resolveCanvasPorts("text", "script_breakdown", [], "breakdown"),
-    ).toMatchObject({ toPort: { name: "text", type: "text" } })
-    expect(
-      resolveCanvasPorts(
-        "script_breakdown",
-        "storyboard",
-        [],
-        "storyboard",
-      ),
-    ).toMatchObject({ toPort: { name: "breakdown", type: "breakdown" } })
+  it("wires the remaining professional-video chain and preserves multiple candidates", () => {
     expect(resolveCanvasPorts("gen_video", "media_qa", [], "qa")).toMatchObject({
       toPort: { name: "video", type: "video" },
     })
