@@ -45,6 +45,7 @@ from boombuble.db.models import (
     AgentRun,
     AgentRunTask,
     Asset,
+    CanvasGraph,
     Conversation,
     ConversationSkillBinding,
     CreativeSkill,
@@ -502,7 +503,64 @@ def _canvas_base_revision(raw: Any) -> int:
     return revision
 
 
-def _project_cover(job) -> tuple[str | None, str | None, int]:
+def _graph_image_uri(project) -> str | None:
+    """Return the newest usable image URI from the project's canvas graph."""
+
+    def node_time(item: Any) -> float:
+        value = getattr(item, "updated_at", None) or getattr(item, "created_at", None)
+        return value.timestamp() if value is not None else 0.0
+
+    graphs = sorted(
+        list(getattr(project, "canvas_graphs", None) or []),
+        key=lambda item: int(getattr(item, "version", 0) or 0),
+        reverse=True,
+    )
+    for graph in graphs:
+        nodes = sorted(
+            list(getattr(graph, "nodes", None) or []),
+            key=node_time,
+            reverse=True,
+        )
+        for stored in nodes:
+            kind = str(getattr(stored, "node_type", "") or "")
+            if kind not in {"image_asset", "gen_image"}:
+                continue
+            node = dict(getattr(stored, "config_json", None) or {})
+            candidates: list[Any] = []
+            variants = node.get("variants")
+            if isinstance(variants, list):
+                selected_id = str(node.get("selectedVariantId") or "")
+                selected = next(
+                    (
+                        item
+                        for item in variants
+                        if isinstance(item, dict)
+                        and str(item.get("id") or "") == selected_id
+                    ),
+                    None,
+                )
+                candidates.extend([selected, *variants] if selected else variants)
+            candidates.append(node)
+            for candidate in candidates:
+                if not isinstance(candidate, dict):
+                    continue
+                if str(candidate.get("status") or "success") not in {"success", "completed", "done", "idle"}:
+                    continue
+                for key in (
+                    "previewUrl",
+                    "preview_url",
+                    "outputUri",
+                    "output_uri",
+                    "remoteUrl",
+                    "remote_url",
+                ):
+                    value = candidate.get(key)
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+    return None
+
+
+def _project_cover(job, project=None) -> tuple[str | None, str | None, int]:
     """Return (cover_uri, cover_url, image_count) for dashboard cards.
 
     Prefers what the project *produced* (cover/poster artifact first, then the
@@ -531,6 +589,11 @@ def _project_cover(job) -> tuple[str | None, str | None, int]:
             ):
                 cover_uri = uri
                 break
+    # Free-canvas projects keep their generated/uploaded images in the latest
+    # CanvasGraph, not in the legacy artifact list. Use one before falling
+    # back to the original product input image.
+    if not cover_uri and project is not None:
+        cover_uri = _graph_image_uri(project)
     # Fall back to the first product input image.
     if not cover_uri:
         for img in images:
@@ -539,7 +602,13 @@ def _project_cover(job) -> tuple[str | None, str | None, int]:
                 break
     cover_url: str | None = None
     if cover_uri:
-        if cover_uri.startswith("http://") or cover_uri.startswith("https://"):
+        configured_storage_base = (get_settings().storage_public_base_url or "").strip().rstrip("/")
+        is_configured_storage_url = bool(configured_storage_base) and cover_uri.split(
+            "?", 1
+        )[0].startswith(f"{configured_storage_base}/")
+        if (
+            cover_uri.startswith("http://") or cover_uri.startswith("https://")
+        ) and not is_configured_storage_url:
             cover_url = cover_uri
         else:
             from urllib.parse import quote
@@ -560,7 +629,7 @@ def _project_name(job) -> str:
 
 def _project_summary(project, job) -> ProjectSummary:
     name = str(project.name or _project_name(job)).strip() or "未命名项目"
-    cover_uri, cover_url, image_count = _project_cover(job)
+    cover_uri, cover_url, image_count = _project_cover(job, project)
     return ProjectSummary(
         project_id=str(project.id),
         job_id=str(job.id),
@@ -802,7 +871,10 @@ async def list_video_jobs(
                 ProjectMember.user_id.is_not(None),
             )
         )
-        .options(selectinload(Project.jobs).selectinload(VideoJob.artifacts))
+        .options(
+            selectinload(Project.jobs).selectinload(VideoJob.artifacts),
+            selectinload(Project.canvas_graphs).selectinload(CanvasGraph.nodes),
+        )
         .order_by(Project.updated_at.desc())
         .offset(max(0, offset))
         .limit(max(1, min(limit, 200)))

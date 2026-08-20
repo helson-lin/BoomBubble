@@ -55,6 +55,61 @@ def test_agent_event_audit_payload_preserves_top_level_failure_state():
     }
 
 
+def test_project_cover_uses_latest_canvas_image_node(monkeypatch):
+    monkeypatch.setattr(
+        routes_jobs,
+        "get_settings",
+        lambda: SimpleNamespace(storage_public_base_url=""),
+    )
+    project = SimpleNamespace(
+        canvas_graphs=[
+            SimpleNamespace(
+                version=4,
+                nodes=[
+                    SimpleNamespace(
+                        node_type="gen_image",
+                        updated_at=datetime.now(UTC),
+                        config_json={
+                            "status": "success",
+                            "outputUri": "s3://boombubble/jobs/project/cover.jpg",
+                        },
+                    )
+                ],
+            )
+        ]
+    )
+    job = SimpleNamespace(product_brief={}, artifacts=[])
+
+    uri, url, count = routes_jobs._project_cover(job, project)
+
+    assert uri == "s3://boombubble/jobs/project/cover.jpg"
+    assert url == "/api/v1/media?uri=s3%3A%2F%2Fboombubble%2Fjobs%2Fproject%2Fcover.jpg"
+    assert count == 0
+
+
+def test_project_cover_proxies_configured_private_oss_domain(monkeypatch):
+    monkeypatch.setattr(
+        routes_jobs,
+        "get_settings",
+        lambda: SimpleNamespace(storage_public_base_url="https://oss.helson-lin.cn"),
+    )
+    job = SimpleNamespace(
+        product_brief={
+            "assets": {
+                "images": [
+                    "https://oss.helson-lin.cn/jobs/project/cover.jpg",
+                ]
+            }
+        },
+        artifacts=[],
+    )
+
+    uri, url, _ = routes_jobs._project_cover(job)
+
+    assert uri == "https://oss.helson-lin.cn/jobs/project/cover.jpg"
+    assert url == "/api/v1/media?uri=https%3A%2F%2Foss.helson-lin.cn%2Fjobs%2Fproject%2Fcover.jpg"
+
+
 def test_agent_session_summary_uses_first_user_and_latest_message():
     timestamp = datetime.now(UTC)
     conversation = SimpleNamespace(id=uuid.uuid4(), created_at=timestamp, updated_at=timestamp)
