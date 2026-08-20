@@ -56,7 +56,7 @@
 
 | 节点 | 确定输入 | 真实输出与边界 |
 |---|---|---|
-| Agent 对话 | 剧本、角色、道具、场景和分镜需求 | Agent 直接返回结构化拆解与制作建议；不创建专业制作拆解节点 |
+| Agent 对话 | 剧本、角色、道具、场景和分镜需求 | 未要求落画布时直接返回结构化拆解；明确要求角色卡、道具卡或场景卡时，使用多个独立 text 节点保存可编辑卡片，场景卡保留 `duration_sec=15`；不创建旧的专业制作拆解 workflow 节点 |
 | `media_qa` | 一个真实视频 | `media-qa/v1`；由 FFprobe/FFmpeg 测量解码、时长、尺寸、画幅和音轨，失败报告仍可审计 |
 | `variant_experiment` | 至少两个内容不同的真实视频、可选真实指标 | `variant-experiment/v1`；不生成媒体、不虚构指标，指标完整时才给 winner |
 | `publish_video` | 一个视频、该视频通过态 QA、可选实验报告 | 不可变视频交付与 `publish-manifest/v1`；仅 `project_download`，不会外部投放 |

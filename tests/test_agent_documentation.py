@@ -28,6 +28,9 @@ def test_tool_inventory_matches_durable_canvas_execution_and_storage():
     assert "FFmpeg 混流成片（待接）" not in inventory
     assert "画布持久化于 `job.meta.free_graph`" not in inventory
 
+    assert "多个独立 text 节点" in inventory
+    assert "`duration_sec=15`" in inventory
+
 
 def test_product_video_design_cannot_be_mistaken_for_registered_tools():
     design = _read("product-video-agent-design.md")
@@ -35,6 +38,14 @@ def test_product_video_design_cannot_be_mistaken_for_registered_tools():
     assert "专业能力蓝图，不是当前工具清单" in design
     assert "未注册前不得" in design
     assert "当前 ReAct 已注册；以 `agent-tools.md` 为准" in design
+
+
+def test_runtime_documents_require_editable_script_breakdown_cards():
+    runtime = _read("agent-runtime.md")
+
+    assert "多个独立 text 画布节点" in runtime
+    assert "角色/道具/场景不得合并" in runtime
+    assert "`duration_sec=15`" in runtime
 
 
 def test_historical_todos_link_to_current_corrections():

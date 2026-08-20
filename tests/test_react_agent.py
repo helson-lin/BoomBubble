@@ -117,6 +117,46 @@ def test_react_decision_enforces_per_tool_input_contracts():
         )
 
 
+def test_script_breakdown_cards_require_independent_text_nodes_and_scene_duration():
+    assert "多个独立的 text 节点" in react_agent.REACT_SYSTEM
+    assert "角色、道具和场景不可合并" in react_agent.REACT_SYSTEM
+    assert "duration_sec=15" in react_agent.REACT_SYSTEM
+
+    cards = [
+        ReactDecision(
+            action="tool",
+            tool_name="canvas_add_node",
+            tool_input={
+                "kind": "text",
+                "title": "角色卡 · 林默",
+                "content": "身份：调查记者",
+            },
+        ),
+        ReactDecision(
+            action="tool",
+            tool_name="canvas_add_node",
+            tool_input={
+                "kind": "text",
+                "title": "道具卡 · 旧钥匙",
+                "content": "功能：打开地下室铁门",
+            },
+        ),
+        ReactDecision(
+            action="tool",
+            tool_name="canvas_add_node",
+            tool_input={
+                "kind": "text",
+                "title": "场景卡 01 · 雨夜街道",
+                "content": "时间：深夜；动作：林默追踪黑影",
+                "duration_sec": 15,
+            },
+        ),
+    ]
+
+    assert [card.tool_input["kind"] for card in cards] == ["text", "text", "text"]
+    assert cards[2].tool_input["duration_sec"] == 15
+
+
 def test_large_canvas_context_stays_structured_and_bounded():
     nodes = [
         {

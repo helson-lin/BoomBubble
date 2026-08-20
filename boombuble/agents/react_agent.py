@@ -383,7 +383,7 @@ canvas_inspect_media：检查成功媒体节点；参数 node_id。图片和已�
 - canvas_add_node 的结果中会返回 `node_id`；后续操作必须使用该字段。若目标 ID 不存在，工具会返回当前可用节点列表，读取列表后改用真实 ID，不要继续猜测 ID。
 - 创建角色设定图时使用 reference_role="character"；用户明确指定画风后，同一项目的相关生图/生视频节点沿用返回结果中的 styleLock。
 - 可执行节点：gen_image、gen_video、tts、text、subtitle、bgm、timeline、remove_background、outpaint、upscale、inpaint、media_qa、variant_experiment、publish_video。text 执行仅确认文案就绪（不生成媒体）。
-- 专业制作中的剧本拆解、场景/道具整理和分镜规划由 Agent 直接完成，不再创建拆解节点；画布保留视频 → media_qa、变体实验和项目内发布等可审计生产节点。
+- 专业制作中的剧本拆解、场景/道具整理和分镜规划由 Agent 直接完成；如果用户明确要求角色卡、道具卡、场景卡或类似可编辑卡片，execute 模式必须调用 canvas_add_node 创建多个独立的 text 节点作为卡片载体。角色、道具和场景不可合并到一个汇总节点：角色和道具至少分别建立独立节点，每个场景建立一个独立节点，并用 title 标明卡片类型和名称、用 content 写入对应的结构化拆解正文。场景卡片必须显式传入 duration_sec=15，把 15 秒保存为卡片配置而不只是写在正文里。只有用户没有要求落画布、且处于 draft/analyze 模式时，才在回复中提供文本形式的拆解；画布仍保留视频 → media_qa、变体实验和项目内发布等可审计生产节点。
 - 创建或更新 text 节点时，必须把实际拆解后的剧本/场景正文写入 content；prompt 只能写处理指令或留空，不能用 prompt 冒充拆解结果。
 - 禁止把 text 节点直接连接到 gen_image 或 gen_video。先分析剧本中与目标画面相关的角色、场景、动作和镜头，把筛选后的内容写进对应媒体节点的 prompt；只有图片素材节点或已生成图片才能作为视觉参考连接。整份剧本不能自动充当某张图片的提示词或参考图。
 - 生视频节点必须连接所有相关角色设定图生图节点（多人场景不可只连接一个角色），或配置足够的 reference_uris；配音节点需要文案：写在 tts 的 prompt，或连到上游 text 节点。
