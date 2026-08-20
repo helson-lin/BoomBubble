@@ -36,7 +36,10 @@ function LoaderGrid({
       {delays.map((delay, index) => (
         <span
           key={index}
-          className={cn("size-[4px] bg-foreground", round ? "rounded-full" : "rounded-[1px]")}
+          className={cn(
+            "agent-thinking-grid-cell size-[4px] bg-primary",
+            round ? "rounded-full" : "rounded-[1px]",
+          )}
           style={{
             opacity: delay === null ? 0.07 : 0.15,
             animation: delay === null ? "none" : `agent-pixel-on ${duration}ms ease-in-out ${delay}ms infinite`,
@@ -166,7 +169,7 @@ export function AgentThinking({
 
   return (
     <div
-      className="flex w-fit max-w-full items-center gap-2.5 rounded-[10px] border border-border/60 bg-muted/35 px-2.5 py-2"
+      className="agent-execution-status agent-execution-status-running flex w-full max-w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2"
       role="status"
       aria-live="polite"
       data-testid="agent-thinking"

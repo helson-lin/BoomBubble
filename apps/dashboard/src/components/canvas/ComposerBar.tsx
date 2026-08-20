@@ -1111,7 +1111,7 @@ export function ComposerBar({
                   />
                 ) : (
                   <div
-                    className="flex items-center gap-2 py-1 text-[11px] text-muted-foreground"
+                    className="agent-execution-status flex items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-[11px] text-muted-foreground"
                     title={toolbarCaptionTitle}
                     role="status"
                     aria-live="polite"
