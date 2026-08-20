@@ -5,7 +5,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  Circle,
   Eye,
   Expand,
   FileText,
@@ -28,6 +27,8 @@ import {
 
 import { AutoTextarea } from "@/components/ui/auto-textarea";
 import {
+  AgentThinkingTrace,
+  AgentToolChip,
   AgentThinking,
   StreamingAgentMessage,
 } from "@/components/ui/agent-stream";
@@ -158,21 +159,6 @@ function applyAgentStreamEvent(
     return next;
   }
   return messages;
-}
-
-function toolStatusIcon(status: AgentToolCall["status"]) {
-  switch (status) {
-    case "running":
-      return <Loader2 className="size-3 animate-spin text-primary" />;
-    case "success":
-      return <CheckCircle2 className="size-3 text-[color:var(--success)]" />;
-    case "failed":
-      return <XCircle className="size-3 text-destructive" />;
-    case "skipped":
-      return <Minus className="size-3 text-muted-foreground/50" />;
-    default:
-      return <Circle className="size-3 text-muted-foreground/40" />;
-  }
 }
 
 export type ComposerForm = {
@@ -1053,39 +1039,28 @@ export function ComposerBar({
             >
               {messages.map((message, index) =>
                 message.role === "trace" ? (
-                  <details
+                  <AgentThinkingTrace
                     key={`${message.id}-${index}`}
-                    className="group rounded-md bg-muted/70 px-2.5 py-1.5 text-[10px] text-muted-foreground"
-                  >
-                    <summary className="flex cursor-pointer list-none items-center gap-2">
-                      {toolStatusIcon(message.status)}
-                      <span className="font-medium text-foreground/75">
-                        {message.label}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">
-                        {message.text}
-                      </span>
-                      {message.details && (
-                        <span className="text-muted-foreground/50">详情</span>
-                      )}
-                    </summary>
-                    {message.details && (
-                      <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap border-t border-border pt-2 font-mono text-[9px] leading-relaxed text-muted-foreground/80">
-                        {message.details}
-                      </pre>
-                    )}
-                  </details>
+                    label={message.label}
+                    text={message.text}
+                    details={message.details}
+                    status={
+                      message.status === "pending" || message.status === "cancelled" || message.status === "cached"
+                        ? "planned"
+                        : message.status
+                    }
+                  />
                 ) : message.role === "tool" ? (
-                  <div
+                  <AgentToolChip
                     key={`tool-${index}`}
-                    className="flex items-center gap-2 text-[11px] text-muted-foreground"
-                  >
-                    {toolStatusIcon(message.status)}
-                    <span className="font-medium text-foreground/80">
-                      {message.label}
-                    </span>
-                    <span className="truncate">{message.text}</span>
-                  </div>
+                    label={message.label}
+                    text={message.text}
+                    status={
+                      message.status === "pending" || message.status === "cancelled" || message.status === "cached"
+                        ? "planned"
+                        : message.status
+                    }
+                  />
                 ) : (
                   <div
                     key={`${message.role}-${index}`}
@@ -1166,9 +1141,8 @@ export function ComposerBar({
               ) : null}
               {agentQuestions.length > 0 && (
                 <div className="pb-1">
-                  <p className="text-xs leading-relaxed text-foreground/90">
-                    {agentQuestions[0]}
-                  </p>
+                  <div className="rounded-[14px] border border-warning/20 bg-warning/[0.06] px-3 py-2.5">
+                    <p className="text-xs leading-relaxed text-foreground/90">{agentQuestions[0]}</p>
                   {pendingApproval ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       <button
@@ -1211,6 +1185,7 @@ export function ComposerBar({
                       ))}
                     </div>
                   ) : null}
+                  </div>
                   <p className="mt-1.5 text-[10px] text-muted-foreground/65">
                     {pendingApproval
                       ? "确认仅对当前操作与画布版本生效；发送失败时可直接重试"

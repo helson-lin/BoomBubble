@@ -30,6 +30,8 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -1117,6 +1119,43 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .dot-blink {
     animation: none;
+  }
+}
+
+/* Beautiful UI-style 3x3 wavefront loader used by the Agent thinking state. */
+@keyframes agent-pixel-on {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes agent-thinking-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+.agent-thinking-shimmer {
+  background: linear-gradient(90deg, hsl(var(--muted-foreground)) 35%, hsl(var(--foreground)) 50%, hsl(var(--muted-foreground)) 65%);
+  background-size: 200% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: agent-thinking-shimmer 1.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-thinking-shimmer {
+    animation: none;
+    background: none;
+    color: hsl(var(--muted-foreground));
+  }
+  .agent-thinking-grid-cell {
+    animation: none !important;
   }
 }
 
