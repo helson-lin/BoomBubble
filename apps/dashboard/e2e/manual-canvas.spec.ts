@@ -50,6 +50,42 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content, status: "success" })
 })
 
+test("text node inline editor fills the card body", async ({ page, request }) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+  await page.getByRole("button", { name: "添加文本节点" }).click()
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
+
+  const node = page.locator("[data-free-node]").first()
+  await expect(node).toBeVisible()
+  await node.locator(".node-empty-surface").dblclick()
+
+  const editor = page.getByRole("textbox", { name: "编辑文本节点内容" })
+  await expect(editor).toBeVisible()
+
+  const plate = node.locator(".glass-node")
+  const header = plate.locator(".cursor-grab").first()
+  const [plateBox, headerBox, editorBox] = await Promise.all([
+    plate.boundingBox(),
+    header.boundingBox(),
+    editor.boundingBox(),
+  ])
+  expect(plateBox && headerBox && editorBox).toBeTruthy()
+  if (!plateBox || !headerBox || !editorBox) return
+
+  const headerBottom = headerBox.y + headerBox.height
+  const plateRight = plateBox.x + plateBox.width
+  const plateBottom = plateBox.y + plateBox.height
+  const editorRight = editorBox.x + editorBox.width
+  const editorBottom = editorBox.y + editorBox.height
+
+  expect(Math.abs(editorBox.y - headerBottom)).toBeLessThan(6)
+  expect(Math.abs(editorBox.x - plateBox.x)).toBeLessThan(6)
+  expect(Math.abs(editorRight - plateRight)).toBeLessThan(6)
+  expect(Math.abs(editorBottom - plateBottom)).toBeLessThan(6)
+  expect(editorBox.height).toBeGreaterThan(plateBox.height * 0.7)
+})
+
 test("an edited draft survives refresh before any node runs", async ({ page, request }) => {
   const content = "E2E：未运行草稿已自动落库"
   await request.post("http://127.0.0.1:18100/__e2e/reset")

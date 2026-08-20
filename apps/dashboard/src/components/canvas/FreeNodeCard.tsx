@@ -829,7 +829,7 @@ export function FreeNodeCard({
           "min-h-0 flex-1",
           isTimeline
             ? "px-2 pb-2 pt-0.5"
-            : overlayChrome
+            : overlayChrome || (editingText && isText)
               ? // Full-bleed; plate overflow-hidden keeps corners under the border
                 "min-h-0 overflow-hidden p-0"
               : "px-1.5 pb-1.5 pt-0.5",
@@ -1008,7 +1008,12 @@ export function FreeNodeCard({
           (node.kind === "subtitle" && Boolean(node.content)) ? (
           /* Text and completed subtitle nodes render their readable content. */
           <div
-            className="node-empty-surface flex size-full min-h-0 items-start justify-start overflow-hidden rounded-lg p-2.5"
+            className={cn(
+              "node-empty-surface relative size-full min-h-0 overflow-hidden",
+              editingText && isText
+                ? "rounded-none border border-primary/50 ring-1 ring-primary/15"
+                : "flex items-start justify-start rounded-lg p-2.5",
+            )}
             onDoubleClick={(event) => {
               if (!isText || !onContentChange) return
               event.preventDefault()
@@ -1036,7 +1041,7 @@ export function FreeNodeCard({
                     commitTextEdit()
                   }
                 }}
-                className="min-h-0 w-full flex-1 resize-none rounded-md border border-primary/50 bg-background/90 p-2 text-[11px] leading-relaxed text-foreground outline-none ring-1 ring-primary/15"
+                className="absolute inset-0 size-full resize-none border-0 bg-transparent p-2.5 text-[11px] leading-relaxed text-foreground outline-none"
                 aria-label="编辑文本节点内容"
               />
             ) : (
