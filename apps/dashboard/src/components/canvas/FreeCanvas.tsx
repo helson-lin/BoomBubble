@@ -134,14 +134,14 @@ function NodeTypeMenu({
 }) {
   return (
     <div
-      className="fixed z-50 w-52 overflow-hidden rounded-md border border-white/12 bg-[oklch(0.16_0.012_280/0.96)] shadow-2xl backdrop-blur-xl"
+      className="fixed z-50 w-52 overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-2xl backdrop-blur-xl"
       style={{ left: menu.sx, top: menu.sy }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
+      <div className="flex items-center justify-between border-b border-border px-2.5 py-1.5">
         <span className="text-[10px] text-muted-foreground">添加节点</span>
-        <button type="button" className="rounded p-0.5 hover:bg-white/10" onClick={onClose}>
+        <button type="button" className="rounded p-0.5 hover:bg-accent hover:text-accent-foreground" onClick={onClose}>
           <X className="size-3.5" />
         </button>
       </div>
@@ -155,7 +155,7 @@ function NodeTypeMenu({
           <button
             key={o.kind}
             type="button"
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-white/8"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-accent hover:text-accent-foreground"
             onClick={() => onPick(o.kind)}
           >
             <span className="flex size-7 items-center justify-center rounded-md bg-muted">
@@ -252,7 +252,7 @@ function FreeNodeCard({
       }}
     >
       {/* Header */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-white/6 px-2 py-1">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-2 py-1">
         <div className="flex size-5 items-center justify-center rounded-md bg-muted text-muted-foreground">
           <Icon className="size-3" />
         </div>
@@ -266,7 +266,7 @@ function FreeNodeCard({
             type="button"
             data-no-drag
             title="放大预览"
-            className="rounded p-0.5 text-muted-foreground hover:bg-white/10"
+            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
             onClick={(e) => {
               e.stopPropagation()
               onPreview(node)
@@ -279,7 +279,7 @@ function FreeNodeCard({
           type="button"
           data-no-drag
           title="删除"
-          className="rounded p-0.5 text-muted-foreground hover:bg-white/10"
+          className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
           onClick={(e) => {
             e.stopPropagation()
             onDelete(node.id)
@@ -372,7 +372,7 @@ function FreeNodeCard({
       </div>
 
       {/* Params + prompt + run */}
-      <div className="shrink-0 space-y-1 border-t border-white/6 p-1.5" data-no-drag>
+      <div className="shrink-0 space-y-1 border-t border-border p-1.5" data-no-drag>
         <div className="grid grid-cols-2 gap-1">
           <Select
             value={node.model || models[0]?.id || ""}
@@ -445,7 +445,7 @@ function FreeNodeCard({
                   ? "视频 prompt…"
                   : "生图 prompt…"
           }
-          className="w-full rounded-md border border-input bg-black/30 px-1.5 py-1 text-[10px] leading-snug"
+          className="w-full rounded-md border border-input bg-muted px-1.5 py-1 text-[10px] leading-snug"
           onClick={(e) => e.stopPropagation()}
         />
         <Button
@@ -514,11 +514,30 @@ export function FreeCanvas({
     title: string
   } | null>(null)
   const graphRef = useRef(graph)
+  const knownNodeIds = useRef<Set<string> | null>(null)
   // Keep ref in sync when parent hydrates graph (job open) — but persist()
   // also writes here first so concurrent node updates never lose each other.
   useEffect(() => {
     graphRef.current = graph
   }, [graph])
+
+  // Agent mutations arrive through the graph refresh path. Bring the first
+  // newly-created card into the user's current viewport instead of leaving
+  // it somewhere off-screen on the canvas.
+  useEffect(() => {
+    const currentIds = new Set(graph.nodes.map((node) => node.id))
+    const previousIds = knownNodeIds.current
+    knownNodeIds.current = currentIds
+    if (!previousIds) return
+    const added = graph.nodes.find((node) => !previousIds.has(node.id))
+    if (!added) return
+    requestAnimationFrame(() => {
+      const element = scrollRef.current?.querySelector<HTMLElement>(
+        `[data-free-node="${CSS.escape(added.id)}"]`,
+      )
+      element?.scrollIntoView({ block: "nearest", inline: "nearest" })
+    })
+  }, [graph.nodes])
 
   const drag = useRef<{
     id: string

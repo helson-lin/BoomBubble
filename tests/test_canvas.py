@@ -114,6 +114,22 @@ async def test_agent_nodes_without_positions_get_non_overlapping_layout():
     assert positions == [(48.0, 56.0), (304.0, 56.0)]
 
 
+async def test_agent_text_cards_use_distinct_slots_next_to_existing_graph():
+    job = _make_job()
+    session = _FakeSession(job)
+    svc = CanvasService(session)
+
+    await svc.upsert_node(job.id, {"kind": "gen_image", "x": 48, "y": 56})
+    first = await svc.upsert_node(job.id, {"kind": "text", "title": "角色卡"})
+    second = await svc.upsert_node(job.id, {"kind": "text", "title": "场景卡"})
+
+    cards = [node for node in second["nodes"] if node["kind"] == "text"]
+    assert len(cards) == 2
+    assert cards[0]["x"] != cards[1]["x"] or cards[0]["y"] != cards[1]["y"]
+    assert cards[0]["x"] >= 304.0
+    assert cards[1]["x"] >= 304.0
+
+
 async def test_connect_and_delete_edge():
     job = _make_job()
     session = _FakeSession(job)

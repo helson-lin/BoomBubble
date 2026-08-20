@@ -75,6 +75,51 @@ DEFAULT_TITLES = {
     "variant_experiment": "变体实验",
     "publish_video": "发布交付",
 }
+
+
+def _default_node_position(nodes: list[dict[str, Any]], kind: str) -> tuple[float, float]:
+    """Find a nearby free slot for a node created without layout coordinates.
+
+    Agent-created nodes used to be placed at ``48 + count * 256`` on one
+    horizontal line. That made long text cards overlap and eventually put new
+    cards far outside the user's current canvas area. Keep the layout local to
+    the existing graph and use the same rough card metrics as the free canvas.
+    """
+
+    if not nodes:
+        return 48.0, 56.0
+
+    node_w = 320.0 if kind == "text" else 208.0
+    node_h = 200.0 if kind == "text" else 277.0
+    gap = 48.0
+    min_y = min(float(item.get("y") or 56.0) for item in nodes)
+    max_right = max(
+        float(item.get("x") or 48.0)
+        + float(item.get("width") or (320.0 if item.get("kind") == "text" else 208.0))
+        for item in nodes
+    )
+    column_step = node_w + gap
+    row_step = node_h + 40.0
+
+    # Prefer a short stack beside the current graph, then start another
+    # column. Every candidate is checked against the actual persisted cards.
+    for column in range(0, max(3, len(nodes) + 1)):
+        x = max_right + gap + column * column_step
+        for row in range(0, max(3, len(nodes) + 1)):
+            y = min_y + row * row_step
+            overlaps = any(
+                x < float(item.get("x") or 48.0)
+                + float(item.get("width") or (320.0 if item.get("kind") == "text" else 208.0))
+                and x + node_w > float(item.get("x") or 48.0)
+                and y < float(item.get("y") or 56.0)
+                + float(item.get("height") or (200.0 if item.get("kind") == "text" else 277.0))
+                and y + node_h > float(item.get("y") or 56.0)
+                for item in nodes
+            )
+            if not overlaps:
+                return x, y
+
+    return max_right + gap, min_y
 # snake_case API fields → camelCase free-graph node fields (frontend format)
 _FIELD_MAP: dict[str, str] = {
     "aspect_ratio": "aspectRatio",
@@ -1289,8 +1334,9 @@ class CanvasService:
             node.setdefault("title", DEFAULT_TITLES.get(node["kind"], node["kind"]))
             # Agent tool calls generally omit layout. Give each new node a
             # visible, non-overlapping default position.
-            node.setdefault("x", 48.0 + len(graph["nodes"]) * 256.0)
-            node.setdefault("y", 56.0)
+            default_x, default_y = _default_node_position(graph["nodes"], str(node["kind"]))
+            node.setdefault("x", default_x)
+            node.setdefault("y", default_y)
             node.setdefault("prompt", "")
             if node.get("kind") in ("gen_image", "gen_video"):
                 node.setdefault("variantCount", 1)
