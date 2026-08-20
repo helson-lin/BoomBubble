@@ -77,8 +77,9 @@ class Settings(BaseSettings):
     r2_bucket: str = "boombuble"
 
     # Public access base URL for object storage (e.g. R2 custom domain
-    # "https://media.example.com"). When set, s3://bucket/key URIs are served
-    # directly from the CDN instead of proxied through the API.
+    # "https://media.example.com"). When set, uploaded objects persist this
+    # HTTPS prefix instead of s3://. Aliyun OSS can also derive
+    # https://{bucket}.{endpoint-host}/{key} without this setting.
     storage_public_base_url: str = ""
 
     @property

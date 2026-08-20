@@ -10,10 +10,17 @@ from boombuble.api import routes_media
 from boombuble.media import uri_resolver
 
 
-def _settings_with(public_base: str):
+def _settings_with(public_base: str, **overrides):
     from boombuble.config import Settings
 
-    return Settings(storage_public_base_url=public_base)
+    values = {
+        "storage_backend": "local",
+        "s3_endpoint_url": "http://localhost:9000",
+        "s3_bucket": "boombuble",
+        "storage_public_base_url": public_base,
+        **overrides,
+    }
+    return Settings(**values)
 
 
 def test_public_url_r2_custom_domain(monkeypatch):
@@ -50,6 +57,33 @@ def test_public_url_rejects_unsafe_provider_fetch_targets(uri):
 def test_public_url_unconfigured_returns_none(monkeypatch):
     monkeypatch.setattr(uri_resolver, "get_settings", lambda: _settings_with(""))
     assert uri_resolver.public_url("s3://boombuble/jobs/j1/x/1.jpg") is None
+
+
+def test_public_url_oss_virtual_host(monkeypatch):
+    from boombuble.config import Settings
+
+    monkeypatch.setattr(
+        uri_resolver,
+        "get_settings",
+        lambda: Settings(
+            storage_backend="s3",
+            s3_endpoint_url="https://oss-cn-shanghai.aliyuncs.com",
+            s3_bucket="boombubble",
+            s3_region="cn-shanghai",
+            s3_addressing_style="auto",
+            storage_public_base_url="",
+        ),
+    )
+    assert (
+        uri_resolver.public_url("s3://boombubble/jobs/j1/x/1.jpg")
+        == "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/j1/x/1.jpg"
+    )
+    assert (
+        uri_resolver.public_url(
+            "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/j1/x/1.jpg"
+        )
+        == "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/j1/x/1.jpg"
+    )
 
 
 def test_consume_url_falls_back_to_api_proxy(monkeypatch):

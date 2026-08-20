@@ -110,15 +110,15 @@ R2_BUCKET=boombuble
 ```
 
 > R2 的 Access Key 在 Cloudflare 控制台 → R2 → 管理 R2 API 令牌 创建；Bucket 需提前创建。
-> 媒体预览通过 API 代理（`/api/v1/media?uri=...`）拉取，无需配置 R2 公网访问域名。
+> 未绑定自定义域时，对象仍会以 `s3://` 写入，前端通过 `/api/v1/media?uri=...` 代理预览。
 
 **R2 自定义域名（公网直出，推荐）**：R2 Bucket → 设置 → 自定义域 绑定域名后设置
 `STORAGE_PUBLIC_BASE_URL`（如 `https://media.example.com`）。此后：
 
-- 上传接口返回 `urls`（`https://media.example.com/<key>`），可直接交给 LLM / Agent / 其他 API
+- 上传和生成结果直接把 `https://media.example.com/<key>` 写入 `artifacts.uri` / `assets.uri`
+- 前端可直接加载该 HTTPS 地址，无需服务端再把 `s3://` 转成可访问 URL
 - 生图/生视频的上游参考图优先走 CDN URL 直传模型（避免 base64 膨胀）
-- `/api/v1/media` 与 artifact 预览对 `s3://` URI 返回 302 跳转到 CDN
-- Agent 上下文的项目素材（`assets.images`）自动转换为可访问 URL 再交给 LLM
+- 旧的 `s3://` 行仍可读；`/api/v1/media` 继续作为私有对象和本地文件的回退代理
 
 未配置时自动回退：API 代理 URL / data URL，功能不受影响。
 
@@ -139,7 +139,10 @@ STORAGE_PUBLIC_BASE_URL=
 
 `S3_ADDRESSING_STYLE=auto` 会对阿里云 OSS 使用 virtual-hosted-style，对本地
 MinIO 等其他 S3 兼容服务保留 path-style；也可以显式设置为 `virtual` 或 `path`。
-Bucket 建议保持私有，媒体继续通过 `/api/v1/media` 由 BoomBuble 做权限校验和代理。
+未设置 `STORAGE_PUBLIC_BASE_URL` 时，OSS 对象会直接按公网域名写入，例如
+`https://boombubble.oss-cn-shanghai.aliyuncs.com/<key>`。Bucket 需要对该域名
+可读（公共读或 CDN），前端才能直接加载；本地 MinIO / 私有 R2 仍会写入 `s3://`
+并由 `/api/v1/media` 代理。
 
 ### 3. 数据库迁移
 

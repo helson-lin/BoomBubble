@@ -2,16 +2,153 @@
 
 from __future__ import annotations
 
+import ipaddress
 import shutil
 from abc import ABC, abstractmethod
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
 
 log = get_logger(__name__)
+
+
+def s3_addressing_style_for_endpoint(
+    endpoint_url: str | None, addressing_style: str
+) -> str:
+    """Resolve ``auto`` to virtual-hosted OSS or path-style everywhere else."""
+
+    if addressing_style != "auto":
+        return addressing_style
+    host = urlparse(endpoint_url or "").hostname or ""
+    return "virtual" if host.endswith(".aliyuncs.com") else "path"
+
+
+def object_public_url(
+    key: str,
+    *,
+    bucket: str,
+    endpoint_url: str | None = None,
+    public_base_url: str = "",
+    addressing_style: str = "path",
+) -> str:
+    """Browser-facing object URL for a stored key."""
+
+    object_key = key.lstrip("/")
+    custom = (public_base_url or "").strip().rstrip("/")
+    if custom:
+        return f"{custom}/{object_key}" if object_key else custom
+
+    parsed = urlparse(endpoint_url or "")
+    host = parsed.hostname or ""
+    scheme = (parsed.scheme or "https").lower()
+    if scheme not in {"http", "https"}:
+        scheme = "https"
+    style = s3_addressing_style_for_endpoint(endpoint_url, addressing_style)
+    if not host:
+        return f"https://{bucket}.s3.amazonaws.com/{object_key}"
+    if style == "virtual":
+        virtual_host = host if host.startswith(f"{bucket}.") else f"{bucket}.{host}"
+        return f"{scheme}://{virtual_host}/{object_key}"
+    return f"{scheme}://{host}/{bucket}/{object_key}"
+
+
+def object_key_from_uri(
+    uri: str,
+    *,
+    bucket: str = "",
+    endpoint_url: str | None = None,
+    public_base_url: str = "",
+) -> str:
+    """Extract an object key from s3://, public HTTPS, path-style, or bare keys."""
+
+    value = str(uri).strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        return value.lstrip("/")
+
+    parsed = urlparse(value)
+    scheme = (parsed.scheme or "").lower()
+    path = unquote(parsed.path or "").lstrip("/")
+    if scheme == "s3":
+        return path
+    if scheme not in {"http", "https"}:
+        return path or value.lstrip("/")
+
+    host = (parsed.hostname or "").lower().rstrip(".")
+    public = (public_base_url or "").strip()
+    if public:
+        public_parsed = urlparse(public if "://" in public else f"https://{public}")
+        public_host = (public_parsed.hostname or "").lower().rstrip(".")
+        public_prefix = (public_parsed.path or "").strip("/")
+        if host == public_host:
+            if not public_prefix:
+                return path
+            prefix = f"{public_prefix}/"
+            if path.startswith(prefix):
+                return path[len(prefix):]
+            if path == public_prefix:
+                return ""
+
+    endpoint_host = (urlparse(endpoint_url or "").hostname or "").lower().rstrip(".")
+    if bucket:
+        virtual_host = f"{bucket}.{endpoint_host}" if endpoint_host else ""
+        if host and (host == virtual_host or host.startswith(f"{bucket}.")):
+            return path
+        if endpoint_host and host == endpoint_host:
+            prefix = f"{bucket}/"
+            if path.startswith(prefix):
+                return path[len(prefix):]
+            if path == bucket:
+                return ""
+        prefix = f"{bucket}/"
+        if path.startswith(prefix):
+            return path[len(prefix):]
+    return path
+
+
+def _is_persistable_public_url(url: str) -> bool:
+    parsed = urlparse(url)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    if host.endswith(".r2.cloudflarestorage.com"):
+        return False
+    if "internal" in host.split("."):
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return False
+
+
+def persist_object_uri(
+    key: str,
+    *,
+    bucket: str,
+    endpoint_url: str | None = None,
+    public_base_url: str = "",
+    addressing_style: str = "path",
+) -> str:
+    """URI written to artifacts/assets: public HTTPS when possible, else s3://."""
+
+    object_key = key.lstrip("/")
+    derived = object_public_url(
+        object_key,
+        bucket=bucket,
+        endpoint_url=endpoint_url,
+        public_base_url=public_base_url,
+        addressing_style=addressing_style,
+    )
+    if _is_persistable_public_url(derived):
+        return derived
+    return f"s3://{bucket}/{object_key}"
 
 
 class StorageBackend(ABC):
@@ -98,11 +235,17 @@ class S3Storage(StorageBackend):
         bucket: str,
         region: str = "us-east-1",
         addressing_style: str = "path",
+        public_base_url: str = "",
     ) -> None:
         import boto3
         from botocore.config import Config
 
         self.bucket = bucket
+        self._endpoint_url = endpoint_url
+        self._public_base_url = (public_base_url or "").strip().rstrip("/")
+        self._addressing_style = s3_addressing_style_for_endpoint(
+            endpoint_url, addressing_style
+        )
         self._client = boto3.client(
             "s3",
             endpoint_url=endpoint_url,
@@ -111,7 +254,7 @@ class S3Storage(StorageBackend):
             region_name=region,
             config=Config(
                 signature_version="s3v4",
-                s3={"addressing_style": addressing_style},
+                s3={"addressing_style": self._addressing_style},
                 # Alibaba Cloud OSS does not support boto3's default
                 # streaming checksum trailer (AwsChunkedEncoding).
                 request_checksum_calculation="when_required",
@@ -120,13 +263,24 @@ class S3Storage(StorageBackend):
         )
 
     def _uri(self, key: str) -> str:
-        return f"s3://{self.bucket}/{key.lstrip('/')}"
+        return persist_object_uri(
+            key,
+            bucket=self.bucket,
+            endpoint_url=self._endpoint_url,
+            public_base_url=self._public_base_url,
+            addressing_style=self._addressing_style,
+        )
 
-    @staticmethod
-    def _key_from_uri(uri: str) -> str:
-        if uri.startswith("s3://"):
-            return urlparse(uri).path.lstrip("/")
-        return uri.lstrip("/")
+    def _key_from_uri(self, uri: str) -> str:
+        key = object_key_from_uri(
+            uri,
+            bucket=self.bucket,
+            endpoint_url=self._endpoint_url,
+            public_base_url=self._public_base_url,
+        )
+        if not key:
+            raise ValueError("storage URI is missing an object key")
+        return key
 
     async def put_bytes(self, key: str, data: bytes, content_type: str | None = None) -> str:
         extra = {"ContentType": content_type} if content_type else {}
@@ -184,15 +338,13 @@ def get_storage() -> StorageBackend:
             secret_key=settings.r2_secret_key,
             bucket=settings.r2_bucket,
             region="auto",
+            public_base_url=settings.storage_public_base_url,
         )
     if settings.storage_backend == "s3":
         log.info("storage_backend", backend="s3", bucket=settings.s3_bucket)
-        addressing_style = settings.s3_addressing_style
-        if addressing_style == "auto":
-            endpoint_host = urlparse(settings.s3_endpoint_url or "").hostname or ""
-            addressing_style = (
-                "virtual" if endpoint_host.endswith(".aliyuncs.com") else "path"
-            )
+        addressing_style = s3_addressing_style_for_endpoint(
+            settings.s3_endpoint_url, settings.s3_addressing_style
+        )
         return S3Storage(
             endpoint_url=settings.s3_endpoint_url,
             access_key=settings.s3_access_key,
@@ -200,6 +352,7 @@ def get_storage() -> StorageBackend:
             bucket=settings.s3_bucket,
             region=settings.s3_region,
             addressing_style=addressing_style,
+            public_base_url=settings.storage_public_base_url,
         )
     log.info("storage_backend", backend="local", root=settings.storage_local_root)
     return LocalStorage(settings.storage_local_root)

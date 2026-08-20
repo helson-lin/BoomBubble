@@ -1,8 +1,9 @@
 """Storage URI → externally consumable URL resolution.
 
-Uploaded references / attachments live in object storage (s3://… or file://…).
-LLMs, Agents and third-party APIs need a real URL instead of a storage key, so
-every consumer resolves URIs through this module:
+Uploaded references / attachments live in object storage. New object-store
+writes persist a public HTTPS URL when one is known; older rows may still use
+s3:// or file://. LLMs, Agents and third-party APIs need a real URL instead of
+a storage key, so every consumer resolves URIs through this module:
 
 - http(s)://          → as-is (already public)
 - s3:// + custom CDN  → https://<STORAGE_PUBLIC_BASE_URL>/<key>  (e.g. R2 custom domain)
@@ -21,6 +22,7 @@ from PIL import Image, UnidentifiedImageError
 
 from boombuble.config import get_settings
 from boombuble.storage import get_storage
+from boombuble.storage.base import persist_object_uri
 
 MAX_PROVIDER_IMAGE_BYTES = 8 * 1024 * 1024
 _PROVIDER_IMAGE_MIME = {
@@ -52,17 +54,39 @@ def validate_public_https_url(uri: str) -> str:
 
 
 def public_url(uri: str | None) -> str | None:
-    """CDN/public URL for a storage URI when a public base is configured."""
+    """CDN/public URL for a storage URI when a public object URL is known."""
     if not uri:
         return None
     if uri.startswith(("http://", "https://")):
         return validate_public_https_url(uri)
     settings = get_settings()
-    base = (settings.storage_public_base_url or "").strip().rstrip("/")
-    if base and uri.startswith("s3://"):
+    if not uri.startswith("s3://"):
+        return None
+    if settings.storage_backend not in {"s3", "r2"}:
+        base = (settings.storage_public_base_url or "").strip().rstrip("/")
+        if not base:
+            return None
         key = urlparse(uri).path.lstrip("/")
-        if key:
-            return validate_public_https_url(f"{base}/{key}")
+        return validate_public_https_url(f"{base}/{key}") if key else None
+    key = urlparse(uri).path.lstrip("/")
+    if not key:
+        return None
+    derived = persist_object_uri(
+        key,
+        bucket=settings.s3_bucket if settings.storage_backend == "s3" else settings.r2_bucket,
+        endpoint_url=(
+            settings.s3_endpoint_url
+            if settings.storage_backend == "s3"
+            else settings.r2_endpoint
+        ),
+        public_base_url=settings.storage_public_base_url,
+        addressing_style=settings.s3_addressing_style,
+    )
+    if derived.startswith(("http://", "https://")):
+        try:
+            return validate_public_https_url(derived)
+        except ValueError:
+            return None
     return None
 
 

@@ -109,3 +109,125 @@ def test_get_storage_r2_missing_credentials_raises(monkeypatch):
     storage_base.get_storage.cache_clear()
     with pytest.raises(RuntimeError, match="R2 storage requires"):
         storage_base.get_storage()
+
+
+class _MemoryS3Client:
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    def put_object(self, *, Bucket, Key, Body, **kwargs):
+        self.objects[Key] = Body
+        return {}
+
+    def upload_file(self, *, Filename, Bucket, Key, ExtraArgs=None):
+        from pathlib import Path
+
+        self.objects[Key] = Path(Filename).read_bytes()
+        return {}
+
+    def get_object(self, *, Bucket, Key):
+        class _Body:
+            def __init__(self, data: bytes) -> None:
+                self._data = data
+
+            def read(self):
+                return self._data
+
+            def close(self):
+                return None
+
+            def iter_chunks(self, chunk_size=1024 * 1024):
+                yield self._data
+
+        data = self.objects[Key]
+        return {"Body": _Body(data), "ContentLength": len(data)}
+
+
+def _s3_store(**kwargs) -> S3Storage:
+    values = {
+        "endpoint_url": "https://oss-cn-shanghai.aliyuncs.com",
+        "access_key": "ak",
+        "secret_key": "sk",
+        "bucket": "boombubble",
+        "region": "cn-shanghai",
+        "addressing_style": "virtual",
+        **kwargs,
+    }
+    store = S3Storage.__new__(S3Storage)
+    store.bucket = values["bucket"]
+    store._endpoint_url = values["endpoint_url"]
+    store._public_base_url = (values.get("public_base_url") or "").strip().rstrip("/")
+    store._addressing_style = storage_base.s3_addressing_style_for_endpoint(
+        values["endpoint_url"], values["addressing_style"]
+    )
+    store._client = _MemoryS3Client()
+    return store
+
+
+@pytest.mark.asyncio
+async def test_s3_put_persists_oss_public_url():
+    store = _s3_store()
+    uri = await store.put_bytes("jobs/j1/hello.png", b"png", content_type="image/png")
+    assert uri == "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/j1/hello.png"
+    assert await store.get_bytes(uri) == b"png"
+    assert await store.get_bytes("s3://boombubble/jobs/j1/hello.png") == b"png"
+
+
+@pytest.mark.asyncio
+async def test_s3_put_persists_configured_public_base_url():
+    store = _s3_store(
+        endpoint_url="https://acct123.r2.cloudflarestorage.com",
+        bucket="r2bkt",
+        region="auto",
+        addressing_style="path",
+        public_base_url="https://media.example.com",
+    )
+    uri = await store.put_bytes("jobs/j1/hello.png", b"png", content_type="image/png")
+    assert uri == "https://media.example.com/jobs/j1/hello.png"
+    assert store._key_from_uri(uri) == "jobs/j1/hello.png"
+    assert await store.get_bytes(uri) == b"png"
+
+
+@pytest.mark.asyncio
+async def test_s3_put_keeps_s3_uri_for_private_minio():
+    store = _s3_store(
+        endpoint_url="http://localhost:9000",
+        bucket="bkt",
+        region="us-east-1",
+        addressing_style="path",
+    )
+    uri = await store.put_bytes("jobs/j1/hello.png", b"png", content_type="image/png")
+    assert uri == "s3://bkt/jobs/j1/hello.png"
+    assert await store.get_bytes(uri) == b"png"
+
+
+def test_object_key_from_public_and_legacy_uris():
+    key = storage_base.object_key_from_uri(
+        "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/j1/hello.png",
+        bucket="boombubble",
+        endpoint_url="https://oss-cn-shanghai.aliyuncs.com",
+    )
+    assert key == "jobs/j1/hello.png"
+    assert (
+        storage_base.object_key_from_uri(
+            "s3://boombubble/jobs/j1/hello.png",
+            bucket="boombubble",
+        )
+        == "jobs/j1/hello.png"
+    )
+    assert (
+        storage_base.object_key_from_uri(
+            "http://localhost:9000/bkt/jobs/j1/hello.png",
+            bucket="bkt",
+            endpoint_url="http://localhost:9000",
+        )
+        == "jobs/j1/hello.png"
+    )
+    assert (
+        storage_base.object_key_from_uri(
+            "https://media.example.com/jobs/j1/hello.png",
+            bucket="r2bkt",
+            public_base_url="https://media.example.com",
+        )
+        == "jobs/j1/hello.png"
+    )

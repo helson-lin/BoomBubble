@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from boombuble.config import get_settings
 from boombuble.db.models import Artifact, Asset, VideoJob
+from boombuble.storage.base import object_key_from_uri
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov"}
@@ -41,16 +42,30 @@ def asset_kind(uri: str, artifact_type: str | None = None) -> str:
 
 
 def storage_key(uri: str) -> str | None:
-    if uri.startswith("s3://"):
-        return uri.split("/", 3)[-1]
-    if uri.startswith("file://"):
+    value = str(uri or "").strip()
+    if not value:
+        return None
+    if value.startswith("file://"):
         root = Path(get_settings().storage_local_root).resolve()
-        path = Path(uri[7:]).resolve()
+        path = Path(value[7:]).resolve()
         try:
             return str(path.relative_to(root))
         except ValueError:
             return None
-    return uri.lstrip("/") or None
+    settings = get_settings()
+    if value.startswith(("s3://", "http://", "https://")):
+        key = object_key_from_uri(
+            value,
+            bucket=settings.s3_bucket if settings.storage_backend == "s3" else settings.r2_bucket,
+            endpoint_url=(
+                settings.s3_endpoint_url
+                if settings.storage_backend == "s3"
+                else settings.r2_endpoint
+            ),
+            public_base_url=settings.storage_public_base_url,
+        )
+        return key or None
+    return value.lstrip("/") or None
 
 
 def checksum_bytes(data: bytes) -> str:
