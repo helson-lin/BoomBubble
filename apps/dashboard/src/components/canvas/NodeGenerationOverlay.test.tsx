@@ -66,4 +66,25 @@ describe("NodeGenerationOverlay", () => {
     expect(html).not.toContain("正在生成图片")
     expect(html).not.toContain("media-load-overlay")
   })
+
+  it("shows the specific failure reason inside the failed node", () => {
+    const detail = "ResourceUnavailable.NotExist: 当前服务未开通，请检查渠道配置"
+    const html = renderOverlay({
+      status: "failed",
+      message: detail,
+    })
+
+    expect(html).toContain("渠道服务尚未开通")
+    expect(html).toContain(detail)
+    expect(html).toContain("点击查看完整错误并检查渠道与模型")
+  })
+
+  it("keeps multiline errors readable in the node", () => {
+    const html = renderOverlay({
+      status: "failed",
+      message: "请求失败\nmodel=demo\n原因：参数不兼容",
+    })
+
+    expect(html).toContain("请求失败 model=demo 原因：参数不兼容")
+  })
 })

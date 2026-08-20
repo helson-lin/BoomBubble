@@ -87,7 +87,9 @@ export function NodeGenerationOverlay({
   const count = Math.max(1, node.variantCount || 1)
 
   if (node.status === "failed") {
-    const detail = String(node.message || "生成服务未返回结果").trim()
+    const detail = String(node.message || "生成服务未返回结果")
+      .replace(/\s+/g, " ")
+      .trim()
     const summary = failureSummary(detail)
     return (
       <div
@@ -133,8 +135,14 @@ export function NodeGenerationOverlay({
             <span className="block truncate text-[11px] font-medium text-foreground/90">
               {summary}
             </span>
-            <span className="mt-0.5 block text-[10px] text-muted-foreground">
-              点击检查渠道与模型
+            <span
+              className="mt-1 block line-clamp-2 break-words text-[10px] leading-snug text-destructive/85"
+              title={detail}
+            >
+              {detail}
+            </span>
+            <span className="mt-1 block text-[9px] text-muted-foreground">
+              点击查看完整错误并检查渠道与模型
             </span>
           </span>
         </button>
