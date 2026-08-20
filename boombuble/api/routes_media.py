@@ -77,6 +77,12 @@ def _content_disposition(filename: str, *, attachment: bool) -> str:
     return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
 
 
+def _is_configured_storage_url(uri: str) -> bool:
+    """Whether an HTTPS URI points at our possibly-private object domain."""
+    configured = (get_settings().storage_public_base_url or "").strip().rstrip("/")
+    return bool(configured) and uri.split("?", 1)[0].startswith(f"{configured}/")
+
+
 async def _serve_uri(
     uri: str,
     *,
@@ -94,7 +100,11 @@ async def _serve_uri(
     # keep authenticated s3:// / R2 objects on this same-origin route and read
     # them with the configured storage credentials. Only already-public remote
     # HTTPS URIs are safe to redirect directly.
-    if not as_download and uri.startswith(("http://", "https://")):
+    if (
+        not as_download
+        and uri.startswith(("http://", "https://"))
+        and not _is_configured_storage_url(uri)
+    ):
         public = public_url(uri)
         if public:
             return RedirectResponse(public, status_code=302)

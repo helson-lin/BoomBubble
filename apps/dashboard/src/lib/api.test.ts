@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   apiErrorMessageFromText,
   bindAgentSessionSkill,
+  browserMediaUrl,
   buildAgentMessagePayload,
   createCreativeSkill,
   emptyCreativeSkillManifest,
@@ -13,6 +14,46 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe("browserMediaUrl", () => {
+  it("keeps public HTTPS and same-origin URLs intact", () => {
+    expect(
+      browserMediaUrl(
+        "https://cdn.example.com/jobs/d9/v1/free/fn.jpg",
+      ),
+    ).toBe("https://cdn.example.com/jobs/d9/v1/free/fn.jpg")
+    expect(
+      browserMediaUrl(
+        "https://cdn.example.com/jobs/d9/v1/free/fn-2.jpg",
+      ),
+    ).toBe(
+      "https://cdn.example.com/jobs/d9/v1/free/fn-2.jpg",
+    )
+    expect(browserMediaUrl("/api/v1/media?uri=jobs%2Ffn.jpg")).toBe(
+      "/api/v1/media?uri=jobs%2Ffn.jpg",
+    )
+  })
+
+  it("proxies object-storage URIs the browser cannot load", () => {
+    expect(
+      browserMediaUrl(
+        "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn_l9k2iik_a25d7912b52b.jpg",
+      ),
+    ).toBe(
+      "/api/v1/media?uri=s3%3A%2F%2Fboombubble%2Fjobs%2Fd9a50574-b085-4a44-82e6-e5cf20cb5f2a%2Fv1%2Ffree%2Ffn_l9k2iik_a25d7912b52b.jpg",
+    )
+    expect(browserMediaUrl("file:///data/storage/fn.jpg")).toBe(
+      "/api/v1/media?uri=file%3A%2F%2F%2Fdata%2Fstorage%2Ffn.jpg",
+    )
+    expect(
+      browserMediaUrl(
+        "https://oss.helson-lin.cn/jobs/d9/v4/free/fn.jpg?preview_retry=2",
+      ),
+    ).toBe(
+      "/api/v1/media?uri=https%3A%2F%2Foss.helson-lin.cn%2Fjobs%2Fd9%2Fv4%2Ffree%2Ffn.jpg%3Fpreview_retry%3D2",
+    )
+  })
 })
 
 describe("apiErrorMessageFromText", () => {

@@ -59,6 +59,32 @@ def test_public_url_unconfigured_returns_none(monkeypatch):
     assert uri_resolver.public_url("s3://boombuble/jobs/j1/x/1.jpg") is None
 
 
+def test_public_url_oss_custom_domain(monkeypatch):
+    from boombuble.config import Settings
+
+    monkeypatch.setattr(
+        uri_resolver,
+        "get_settings",
+        lambda: Settings(
+            storage_backend="s3",
+            s3_endpoint_url="https://oss-cn-shanghai.aliyuncs.com",
+            s3_bucket="boombubble",
+            s3_region="cn-shanghai",
+            s3_addressing_style="auto",
+            storage_public_base_url="https://oss.helson-lin.cn",
+        ),
+    )
+    assert (
+        uri_resolver.public_url(
+            "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn.jpg"
+        )
+        == "https://oss.helson-lin.cn/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn.jpg"
+    )
+    assert uri_resolver.consume_url(
+        "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn.jpg"
+    ) == "https://oss.helson-lin.cn/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn.jpg"
+
+
 def test_public_url_oss_virtual_host(monkeypatch):
     from boombuble.config import Settings
 
@@ -192,6 +218,34 @@ async def test_serve_uri_private_object_ignores_configured_public_domain(monkeyp
         "s3://bucket/jobs/demo/image.png",
     )
     public_url_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_configured_oss_domain_streams_private_object(monkeypatch):
+    storage = Mock()
+    storage.resolve_local_path.return_value = None
+    storage.get_bytes = AsyncMock(return_value=b"image-bytes")
+    monkeypatch.setattr(routes_media, "get_storage", lambda: storage)
+    monkeypatch.setattr(
+        routes_media,
+        "get_settings",
+        lambda: _settings_with("https://oss.helson-lin.cn"),
+    )
+    monkeypatch.setattr(
+        routes_media,
+        "public_url",
+        lambda uri: uri,
+    )
+
+    response = await routes_media._serve_uri(
+        "https://oss.helson-lin.cn/jobs/demo/image.png"
+    )
+
+    assert response.status_code == 200
+    assert response.body == b"image-bytes"
+    storage.get_bytes.assert_awaited_once_with(
+        "https://oss.helson-lin.cn/jobs/demo/image.png",
+    )
 
 
 @pytest.mark.asyncio

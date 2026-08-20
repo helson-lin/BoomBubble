@@ -1135,6 +1135,36 @@ export function mediaUriUrl(uri: string) {
   return `/api/v1/media?uri=${encodeURIComponent(uri)}`
 }
 
+/**
+ * Convert a persisted storage reference into something a browser can load.
+ *
+ * Object-storage URIs such as `s3://…` are backend references, not URLs that
+ * can be assigned to an <img>, <video>, or <audio> element. Keep public
+ * browser URLs intact and route every other storage/key-shaped value through
+ * the authenticated same-origin media endpoint.
+ */
+export function browserMediaUrl(value: unknown): string | null {
+  const raw = typeof value === "string" ? value.trim() : ""
+  if (!raw) return null
+  // The configured OSS custom domain is an object address, not proof that the
+  // bucket ACL allows anonymous reads. Keep it on the authenticated proxy.
+  try {
+    const parsed = new URL(raw)
+    if (
+      /^https?:$/i.test(parsed.protocol) &&
+      ["oss.helson-lin.cn", "boombubble.oss-cn-shanghai.aliyuncs.com"].includes(
+        parsed.hostname.toLowerCase(),
+      )
+    ) {
+      return mediaUriUrl(raw)
+    }
+  } catch {
+    // Fall through to the normal storage-reference handling below.
+  }
+  if (/^(https?:|data:|blob:|\/)/i.test(raw)) return raw
+  return mediaUriUrl(raw)
+}
+
 export function isPreviewableMedia(
   art: ArtifactOut,
 ): "video" | "audio" | "image" | null {
