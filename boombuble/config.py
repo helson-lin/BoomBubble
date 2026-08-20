@@ -176,6 +176,8 @@ class Settings(BaseSettings):
     apimart_llm_model: str = "gpt-5"
     apimart_image_model: str = "gpt-image-2"
     apimart_video_model: str = "doubao-seedance-2.0"
+    apimart_poll_timeout_sec: float = 1200.0
+    apimart_task_query_retries: int = Field(default=3, ge=0, le=8)
 
     # MiniMax OpenAI-compatible 多模态 Chat Completions endpoint。
     minimax_llm_api_key: str = Field(

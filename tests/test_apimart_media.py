@@ -178,6 +178,61 @@ async def test_apimart_image_submit_poll_and_result(monkeypatch):
     assert calls[1][1].endswith("/tasks/image-task?language=zh")
 
 
+async def test_apimart_image_poll_retries_transient_query_timeout(monkeypatch):
+    responses = iter(
+        [
+            _Response(
+                {"code": 200, "data": [{"status": "submitted", "task_id": "image-task"}]}
+            ),
+            RuntimeError("APIMart network failed: ReadTimeout: temporary upstream timeout"),
+            _Response(
+                {
+                    "code": 200,
+                    "data": {
+                        "id": "image-task",
+                        "status": "completed",
+                        "result": {"images": [{"url": "https://cdn.example/result.png"}]},
+                    },
+                }
+            ),
+        ]
+    )
+
+    class Client:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_: Any):
+            return None
+
+        async def post(self, *_: Any, **__: Any):
+            return next(responses)
+
+        async def get(self, *_: Any, **__: Any):
+            response = next(responses)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("boombuble.media.apimart.httpx.AsyncClient", Client)
+    monkeypatch.setattr("boombuble.media.apimart.asyncio.sleep", no_sleep)
+    client = APIMartClient(
+        api_key="apimart-key",
+        poll_interval_sec=0,
+        task_query_retries=1,
+    )
+
+    result = await client.generate("测试重试")
+
+    assert result.urls == ["https://cdn.example/result.png"]
+
+
 async def test_apimart_video_uses_model_specific_reference_field(monkeypatch):
     responses = iter(
         [

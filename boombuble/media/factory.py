@@ -206,7 +206,8 @@ def get_image_client(
             video_model=s.apimart_video_model,
             timeout_sec=s.volc_image_timeout_sec,
             poll_interval_sec=s.volc_video_poll_interval_sec,
-            poll_timeout_sec=s.volc_video_poll_timeout_sec,
+            poll_timeout_sec=s.apimart_poll_timeout_sec,
+            task_query_retries=s.apimart_task_query_retries,
         )
     if selected not in ("volcengine", "demo"):
         raise ValueError(f"unsupported image provider: {selected}")
@@ -282,7 +283,8 @@ def get_video_client(
             video_model=selected_model,
             timeout_sec=s.volc_video_timeout_sec,
             poll_interval_sec=s.volc_video_poll_interval_sec,
-            poll_timeout_sec=s.volc_video_poll_timeout_sec,
+            poll_timeout_sec=s.apimart_poll_timeout_sec,
+            task_query_retries=s.apimart_task_query_retries,
         )
     if selected not in ("volcengine", "demo"):
         raise ValueError(f"unsupported video provider: {selected}")

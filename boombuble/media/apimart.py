@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 from typing import Any
 
 import httpx
@@ -95,6 +96,7 @@ class APIMartClient:
         timeout_sec: float = 180.0,
         poll_interval_sec: float = 5.0,
         poll_timeout_sec: float = 900.0,
+        task_query_retries: int = 3,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
@@ -103,6 +105,7 @@ class APIMartClient:
         self.timeout_sec = timeout_sec
         self.poll_interval_sec = poll_interval_sec
         self.poll_timeout_sec = poll_timeout_sec
+        self.task_query_retries = max(0, int(task_query_retries))
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -148,10 +151,10 @@ class APIMartClient:
         return payload
 
     async def _wait_task(self, task_id: str, *, kind: str) -> dict[str, Any]:
-        elapsed = 0.0
+        started_at = time.monotonic()
         last: dict[str, Any] = {}
-        while elapsed <= self.poll_timeout_sec:
-            payload = await self._request_json("GET", f"tasks/{task_id}?language=zh")
+        while time.monotonic() - started_at <= self.poll_timeout_sec:
+            payload = await self._query_task(task_id)
             data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
             last = dict(data)
             status = str(data.get("status") or "").strip().lower()
@@ -164,7 +167,7 @@ class APIMartClient:
                 error = data.get("error") or data.get("message") or data
                 raise RuntimeError(f"APIMart {kind} task failed: {error}")
             await asyncio.sleep(self.poll_interval_sec)
-            elapsed += self.poll_interval_sec
+            elapsed = int(time.monotonic() - started_at)
             log.info(
                 "apimart_task_poll",
                 task_id=task_id,
@@ -176,6 +179,33 @@ class APIMartClient:
             f"APIMart {kind} task timeout after {self.poll_timeout_sec}s: "
             f"{task_id} last_status={last.get('status') or 'unknown'}"
         )
+
+    async def _query_task(self, task_id: str) -> dict[str, Any]:
+        """Retry safe GETs after a task has already been accepted."""
+
+        attempts = self.task_query_retries + 1
+        for attempt in range(attempts):
+            try:
+                return await self._request_json("GET", f"tasks/{task_id}?language=zh")
+            except RuntimeError as exc:
+                message = str(exc)
+                retryable = (
+                    "APIMart network failed:" in message
+                    or any(f"APIMart HTTP {code}" in message for code in (500, 502, 503, 504))
+                    or any(f"APIMart API {code}" in message for code in (500, 502, 503, 504))
+                )
+                if not retryable or attempt >= attempts - 1:
+                    raise
+                delay = min(2.0 * (2**attempt), 8.0)
+                log.warning(
+                    "apimart_task_query_retry",
+                    task_id=task_id,
+                    attempt=attempt + 1,
+                    delay=delay,
+                    error=message[:300],
+                )
+                await asyncio.sleep(delay)
+        raise AssertionError("unreachable")
 
     async def generate(
         self,
