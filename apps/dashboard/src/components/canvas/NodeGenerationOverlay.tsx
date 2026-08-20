@@ -128,21 +128,34 @@ export function NodeGenerationOverlay({
             </span>
             <ArrowUpRight className="size-3.5 text-muted-foreground transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
           </span>
-          <span className="absolute left-1/2 top-1/2 z-[1] flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-[var(--scrim)] text-destructive backdrop-blur-sm transition duration-200 group-hover:border-destructive/35">
-            <CircleAlert className="size-5" strokeWidth={1.6} />
+          <span className="group/error absolute left-1/2 top-1/2 z-[2] flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-[var(--scrim)] text-destructive backdrop-blur-sm transition duration-200 hover:border-destructive/35 focus-within:border-destructive/35">
+            <span
+              tabIndex={0}
+              role="img"
+              aria-label={`错误详情：${detail}`}
+              title={detail}
+              className="flex size-full items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
+            >
+              <CircleAlert className="size-5" strokeWidth={1.6} />
+            </span>
+            <span
+              role="tooltip"
+              className="pointer-events-none absolute bottom-[calc(100%+0.5rem)] left-1/2 w-64 -translate-x-1/2 rounded-lg border border-border/80 bg-popover px-3 py-2 text-left text-[10px] leading-snug text-popover-foreground opacity-0 shadow-lg transition duration-150 group-hover/error:opacity-100 group-focus-within/error:opacity-100"
+            >
+              <span className="mb-1 block text-[10px] font-medium text-destructive">
+                错误详情
+              </span>
+              <span className="block max-h-20 overflow-hidden break-words">
+                {detail}
+              </span>
+            </span>
           </span>
           <span className="absolute inset-x-3 bottom-3 z-[1]">
             <span className="block truncate text-[11px] font-medium text-foreground/90">
               {summary}
             </span>
-            <span
-              className="mt-1 block line-clamp-2 break-words text-[10px] leading-snug text-destructive/85"
-              title={detail}
-            >
-              {detail}
-            </span>
             <span className="mt-1 block text-[9px] text-muted-foreground">
-              点击查看完整错误并检查渠道与模型
+              悬浮感叹号查看错误详情
             </span>
           </span>
         </button>
