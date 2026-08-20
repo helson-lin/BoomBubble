@@ -2170,6 +2170,7 @@ async def stream_agent_message(
                 step_timeout_sec=settings.react_step_timeout_sec,
                 request_base=str(request.base_url),
                 max_media_runs=effective_media_runs,
+                cost_mode=settings.react_cost_mode,
                 cost_confirmation_cny=effective_confirmation,
                 actor_user_id=uuid.UUID(user.id),
                 agent_run_id=agent_run_id,

@@ -252,6 +252,7 @@ async def resume_agent_run_from_checkpoint(
                 max_steps=settings.react_max_steps,
                 step_timeout_sec=settings.react_step_timeout_sec,
                 max_media_runs=effective_media_runs,
+                cost_mode=settings.react_cost_mode,
                 cost_confirmation_cny=effective_confirmation,
                 actor_user_id=actor_user_id,
                 agent_run_id=run_id,

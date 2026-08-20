@@ -596,6 +596,7 @@ class ReactAgentRuntime:
         persistent_approvals: bool = False,
         request_base: str | None = None,
         max_media_runs: int = 4,
+        cost_mode: Literal["limited", "unlimited"] = "limited",
         cost_confirmation_cny: float = 5.0,
         actor_user_id: uuid.UUID | None = None,
         agent_run_id: uuid.UUID | None = None,
@@ -701,6 +702,8 @@ class ReactAgentRuntime:
             skill_manifest=self.skill_manifest,
         )
         self.max_media_runs = max(1, int(effective_media))
+        self.cost_mode = cost_mode if cost_mode in {"limited", "unlimited"} else "limited"
+        self.cost_unlimited = self.cost_mode == "unlimited"
         self.cost_confirmation_cny = max(0.0, float(effective_confirm))
         self.actor_user_id = actor_user_id
         self.agent_run_id = agent_run_id
@@ -843,6 +846,12 @@ class ReactAgentRuntime:
                 self.llm_model = str(meta.get("model") or self.llm_model or "") or self.llm_model
         rate = self._current_llm_rate()
         delta = parse_usage_delta(meta if isinstance(meta, dict) else None)
+        if self.cost_unlimited:
+            # Unlimited mode deliberately does not resolve pricing or build a
+            # cost ledger. Token counts remain available for diagnostics.
+            self.input_tokens += max(0, int(delta.input_tokens or 0))
+            self.output_tokens += max(0, int(delta.output_tokens or 0))
+            return
         self.llm_ledger.record(delta, rate)
         self.input_tokens = self.llm_ledger.input_tokens
         self.output_tokens = self.llm_ledger.output_tokens
@@ -854,6 +863,16 @@ class ReactAgentRuntime:
         next_media_known: float = 0.0,
         next_media_unknown: bool = False,
     ) -> dict[str, Any]:
+        if self.cost_unlimited:
+            return {
+                "cost_mode": "unlimited",
+                "confirmation_threshold_cny": None,
+                "max_media_runs": None,
+                "known_cost_cny": None,
+                "total_known_cost_cny": None,
+                "has_unknown_cost": False,
+                "unknown_cost_sources": [],
+            }
         other_unknown: list[str] = []
         if self.llm_ledger.cost_unknown:
             other_unknown.extend(self.llm_ledger.unknown_sources)
@@ -877,6 +896,20 @@ class ReactAgentRuntime:
         return projection
 
     def _done_media_budget(self) -> dict[str, Any]:
+        if self.cost_unlimited:
+            return {
+                "cost_mode": "unlimited",
+                "runs_started": self.media_runs_started,
+                "outputs_started": self.media_runs_started,
+                "task_count": self.media_task_count,
+                "known_cost_cny": None,
+                "estimated_cost_cny": None,
+                "settled_cost_cny": None,
+                "has_unknown_cost": False,
+                "llm": {"cost_mode": "unlimited", "known_cost_cny": None},
+                "llm_rate": None,
+                "joint": self._joint_budget_payload(),
+            }
         return {
             "runs_started": self.media_runs_started,
             "outputs_started": self.media_runs_started,
@@ -1140,7 +1173,7 @@ class ReactAgentRuntime:
                 "has_unknown_cost": False,
                 "unknown_cost_sources": [],
             }
-            if requires_cost_confirmation(
+            if not self.cost_unlimited and requires_cost_confirmation(
                 known_only_projection,
                 confirmation_cny=self.cost_confirmation_cny,
                 treat_unknown_as_confirmation=False,
@@ -2835,6 +2868,9 @@ class ReactAgentRuntime:
         kind = str(node.get("kind") or "")
         if kind not in _PAID_CANVAS_KINDS:
             return None
+        if self.cost_unlimited:
+            # Do not estimate, reserve, or confirm costs in this mode.
+            return None
         planned_outputs = max(1, int(node.get("variantCount") or 1))
         if self.media_runs_started + planned_outputs > self.max_media_runs:
             return {
@@ -2968,7 +3004,7 @@ class ReactAgentRuntime:
             str((budget_result or {}).get("approval_consumed") or "").strip() or None
         )
         reservation: dict[str, Any] | None = None
-        if kind in _PAID_CANVAS_KINDS:
+        if kind in _PAID_CANVAS_KINDS and not self.cost_unlimited:
             estimated_cost = float(node.pop("_agent_estimated_cost_cny", 0.0))
             estimated_unknown = bool(node.pop("_agent_cost_unknown", False))
             rate_snapshot = next(
@@ -3034,10 +3070,11 @@ class ReactAgentRuntime:
             "media_budget": {
                 "runs_started": self.media_runs_started,
                 "outputs_started": self.media_runs_started,
-                "max_runs": self.max_media_runs,
-                "max_outputs": self.max_media_runs,
+                "cost_mode": self.cost_mode,
+                "max_runs": None if self.cost_unlimited else self.max_media_runs,
+                "max_outputs": None if self.cost_unlimited else self.max_media_runs,
                 "task_count": self.media_task_count,
-                "known_cost_cny": round(self.known_media_cost_cny, 4),
+                "known_cost_cny": None if self.cost_unlimited else round(self.known_media_cost_cny, 4),
             },
             **graph,
         }, []

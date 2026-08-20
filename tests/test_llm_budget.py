@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from boombuble.agents.llm_budget import (
     LlmCostLedger,
     LlmRate,
@@ -151,3 +153,24 @@ def test_next_step_estimate_and_joint_projection():
     assert not requires_cost_confirmation(
         unknown_media, confirmation_cny=100.0, treat_unknown_as_confirmation=False
     )
+
+
+def test_unlimited_cost_mode_is_explicitly_not_a_zero_cost_projection():
+    """The runtime uses null cost fields to mean that pricing was skipped."""
+    from boombuble.agents.react_agent import ReactAgentRuntime
+
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="unlimited-cost",
+        product_brief={},
+        conversation=[],
+        job_meta={},
+        session=None,
+        cost_mode="unlimited",
+    )
+
+    projection = runtime._joint_budget_payload()
+    assert projection["cost_mode"] == "unlimited"
+    assert projection["total_known_cost_cny"] is None
+    assert projection["max_media_runs"] is None
