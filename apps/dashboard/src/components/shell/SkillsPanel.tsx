@@ -1164,27 +1164,8 @@ export function SkillsPanel({
                 加载 Skill…
               </div>
             ) : skills.length === 0 ? (
-              <div className="flex px-1 py-8 sm:px-2 sm:py-10">
-                <div className="flex min-w-0 items-start gap-4">
-                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/[0.09] text-primary">
-                    <ImagePlus className="size-[17px]" strokeWidth={1.6} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-[16px] font-semibold tracking-tight text-foreground">
-                      把常用创作方法保存下来
-                    </p>
-                    <p className="mt-1.5 max-w-xl text-[12px] leading-relaxed text-muted-foreground">
-                      点击右上角“新建”，配置它能调用的能力，发布后就能在画布 Agent 中重复使用。
-                    </p>
-                    <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[10px] text-muted-foreground/75">
-                      <span>创建草稿</span>
-                      <span className="text-border" aria-hidden="true">·</span>
-                      <span>配置能力</span>
-                      <span className="text-border" aria-hidden="true">·</span>
-                      <span>发布并复用</span>
-                    </div>
-                  </div>
-                </div>
+              <div className="flex min-h-56 items-center justify-center">
+                <ImagePlus className="size-8 text-muted-foreground/35" strokeWidth={1.25} />
               </div>
             ) : (
               <div className={cn("grid gap-2.5", COL_CLASS[cols])}>

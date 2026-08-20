@@ -313,27 +313,8 @@ export function AssetsPanel({
             加载资产…
           </div>
         ) : assets.length === 0 ? (
-          <div className="flex items-center px-1 py-8 sm:px-2 sm:py-10">
-            <div className="flex min-w-0 items-start gap-4">
-              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/[0.09] text-primary">
-                <ImageIcon className="size-[17px]" strokeWidth={1.6} />
-              </span>
-              <div className="min-w-0">
-                <p className="text-[16px] font-semibold tracking-tight text-foreground">
-                  素材会在这里汇集
-                </p>
-                <p className="mt-1.5 max-w-xl text-[12px] leading-relaxed text-muted-foreground">
-                  在项目中生成或上传图片、视频，完成后的素材会自动收纳到资产库，随时可以预览和复用。
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[10px] text-muted-foreground/75">
-                  <span>生成或上传</span>
-                  <span className="text-border" aria-hidden="true">·</span>
-                  <span>预览整理</span>
-                  <span className="text-border" aria-hidden="true">·</span>
-                  <span>回到画布复用</span>
-                </div>
-              </div>
-            </div>
+          <div className="flex min-h-56 items-center justify-center">
+            <ImageIcon className="size-8 text-muted-foreground/35" strokeWidth={1.25} />
           </div>
         ) : filtered.length === 0 ? (
           <div className="mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl border border-dashed border-border px-6 py-12 text-center">
