@@ -2088,6 +2088,32 @@ async def test_first_unknown_cost_media_run_requires_bound_confirmation():
     assert rejected["approval"]["max_cost_cny"] is None
 
 
+async def test_unknown_cost_accepts_explicit_natural_language_confirmation():
+    node = {"id": "unknown-price", "kind": "gen_image", "prompt": "产品图"}
+    job = _canvas_job([node])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="unknown-cost-confirmed",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成产品图"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 1}
+    )
+
+    rejected = await runtime._media_budget_rejection(job.meta["free_graph"], node)
+    assert rejected is not None
+
+    runtime.conversation = [{"role": "user", "content": "已经确定了"}]
+    runtime.pending_approval = rejected["approval"]
+    approved = await runtime._media_budget_rejection(job.meta["free_graph"], node)
+
+    assert approved == {"approval_consumed": rejected["approval"]["id"]}
+
+
 def test_agent_image_parameters_fail_fast_against_model_catalog():
     runtime = ReactAgentRuntime(
         job_id=uuid.uuid4(),

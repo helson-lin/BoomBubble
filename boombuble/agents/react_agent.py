@@ -98,6 +98,12 @@ _COST_APPROVAL_MARKERS = (
     "同意费用",
     "批准生成",
     "确认执行",
+    "已经确定了",
+    "已确定",
+    "确定了",
+    "我确认了",
+    "我已确认",
+    "费用已确认",
 )
 _ATTACHMENT_CREATION_MARKERS = (
     "生成",
