@@ -538,13 +538,7 @@ export function FreeNodeInspector({
         aria-label="生成参数"
         className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl shadow-black/25 backdrop-blur-xl"
       >
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-medium text-foreground">生成参数</p>
-            <p className="mt-0.5 text-[9px] text-muted-foreground">
-              调整比例、分辨率与时长
-            </p>
-          </div>
+        <div className="mb-3 flex justify-end">
           <button
             type="button"
             className="rounded-md p-1 text-muted-foreground transition hover:bg-muted hover:text-foreground"
@@ -567,24 +561,56 @@ export function FreeNodeInspector({
               <span className="mb-1 block text-[9px] text-muted-foreground">
                 比例
               </span>
-              <Select
-                value={
-                  node.aspectRatio ||
-                  (node.kind === "gen_video"
-                    ? configurableVideoRatios[0]
-                    : configurableImageRatios[0] || "9:16")
-                }
-                onChange={(value) => onChange({ aspectRatio: value })}
-                options={(
-                  node.kind === "gen_video"
-                    ? configurableVideoRatios
-                    : configurableImageRatios
-                ).map((ratio) => ({
-                  value: ratio,
-                  label: aspectRatioLabel(ratio),
-                }))}
-                ariaLabel="画面比例"
-              />
+              <div
+                role="radiogroup"
+                aria-label="画面比例"
+                className="grid grid-cols-3 gap-1.5 rounded-lg bg-muted p-1"
+              >
+                {(node.kind === "gen_video"
+                  ? configurableVideoRatios
+                  : configurableImageRatios
+                ).map((ratio) => {
+                  const selected =
+                    (node.aspectRatio ||
+                      (node.kind === "gen_video"
+                        ? configurableVideoRatios[0]
+                        : configurableImageRatios[0] || "9:16")) === ratio;
+                  return (
+                    <button
+                      key={ratio}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => onChange({ aspectRatio: ratio })}
+                      className={cn(
+                        "flex min-w-0 flex-col items-center gap-1 rounded-md px-1 py-2 text-[9px] transition",
+                        selected
+                          ? "bg-accent text-foreground shadow-sm"
+                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                      )}
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "block border-2 border-current",
+                          ratio === "21:9"
+                            ? "h-2.5 w-6 rounded-[2px]"
+                            : ratio === "16:9"
+                              ? "h-3.5 w-6 rounded-[2px]"
+                              : ratio === "4:3"
+                                ? "h-4 w-5 rounded-[2px]"
+                                : ratio === "1:1"
+                                  ? "size-4 rounded-[2px]"
+                                  : ratio === "3:4"
+                                    ? "h-5 w-4 rounded-[2px]"
+                                    : "h-6 w-3.5 rounded-[2px]",
+                        )}
+                      />
+                      <span className="truncate">{aspectRatioLabel(ratio)}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </label>
           )}
           {node.kind === "gen_image" && resolutions.length > 0 && (
@@ -592,17 +618,32 @@ export function FreeNodeInspector({
               <span className="mb-1 block text-[9px] text-muted-foreground">
                 分辨率
               </span>
-              <Select
-                value={
-                  resolutions.includes(node.imageSize || "")
-                    ? node.imageSize
-                    : ""
-                }
-                onChange={(value) => onChange({ imageSize: value })}
-                options={imageResolutionOptions}
-                placeholder="选择分辨率"
-                ariaLabel="图片分辨率"
-              />
+              <div
+                role="radiogroup"
+                aria-label="图片分辨率"
+                className="flex rounded-lg bg-muted p-1"
+              >
+                {imageResolutionOptions.map((option) => {
+                  const selected = option.value === node.imageSize;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => onChange({ imageSize: option.value })}
+                      className={cn(
+                        "min-w-0 flex-1 rounded-md px-2 py-2 text-[10px] transition",
+                        selected
+                          ? "bg-accent text-foreground shadow-sm"
+                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                      )}
+                    >
+                      <span className="block truncate">{option.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </label>
           )}
           {node.kind === "gen_video" && (
@@ -611,27 +652,41 @@ export function FreeNodeInspector({
                 <span className="mb-1 block text-[9px] text-muted-foreground">
                   分辨率
                 </span>
-                <Select
-                  value={
-                    availableVideoResolutions.includes(node.videoResolution || "")
-                      ? node.videoResolution
-                      : availableVideoResolutions[0]
-                  }
-                  onChange={(value) =>
-                    onChange(
-                      preferredVideoParameters(currentModel, {
-                        ...node,
-                        videoResolution: value,
-                      }),
-                    )
-                  }
-                  options={availableVideoResolutions.map((resolution) => ({
-                    value: resolution,
-                    label: RES_LABELS[resolution] ?? resolution,
-                  }))}
-                  placeholder="分辨率"
-                  ariaLabel="视频分辨率"
-                />
+                <div
+                  role="radiogroup"
+                  aria-label="视频分辨率"
+                  className="flex rounded-lg bg-muted p-1"
+                >
+                  {availableVideoResolutions.map((resolution) => {
+                    const selected =
+                      (node.videoResolution || availableVideoResolutions[0]) ===
+                      resolution;
+                    return (
+                      <button
+                        key={resolution}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() =>
+                          onChange(
+                            preferredVideoParameters(currentModel, {
+                              ...node,
+                              videoResolution: resolution,
+                            }),
+                          )
+                        }
+                        className={cn(
+                          "min-w-0 flex-1 rounded-md px-2 py-2 text-[10px] transition",
+                          selected
+                            ? "bg-accent text-foreground shadow-sm"
+                            : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                        )}
+                      >
+                        {RES_LABELS[resolution] ?? resolution}
+                      </button>
+                    );
+                  })}
+                </div>
               </label>
               <label className="min-w-0">
                 <span className="mb-1 block text-[9px] text-muted-foreground">
