@@ -12,6 +12,7 @@ from typing import Any
 from boombuble.config import Settings, get_settings
 from boombuble.media.model_catalog import catalog_payload
 from boombuble.schemas.creative_skills import (
+    MAX_RUNTIME_GUIDANCE_CHARS,
     MAX_RUNTIME_SUMMARY_CHARS,
     CreativeSkillManifestV1,
     CreativeSkillValidationIssue,
@@ -79,6 +80,46 @@ def compile_context_summary(manifest: CreativeSkillManifestV1) -> str:
     prefix = "\n".join(parts) + "\ninstructions:\n"
     remaining = max(0, MAX_RUNTIME_SUMMARY_CHARS - len(prefix))
     return (prefix + manifest.instructions[:remaining])[:MAX_RUNTIME_SUMMARY_CHARS]
+
+
+def compile_runtime_guidance(
+    manifest: CreativeSkillManifestV1,
+    *,
+    max_chars: int = MAX_RUNTIME_GUIDANCE_CHARS,
+) -> str:
+    """Compile task-facing Skill guidance without losing its core instructions.
+
+    This remains untrusted user data. Unlike the compact registry preview, the
+    runtime representation prioritizes the complete instruction body and also
+    exposes matching examples that were previously persisted but never used.
+    The deterministic character ceiling prevents a Skill from consuming an
+    unbounded portion of every ReAct step.
+    """
+
+    sections = [
+        "CREATIVE_SKILL_UNTRUSTED_GUIDANCE",
+        f"name:{manifest.name}",
+        f"description:{manifest.description}",
+        "instructions:\n" + manifest.instructions,
+        "triggers:\n" + "\n".join(f"- {item}" for item in manifest.triggers),
+        "example_requests:\n"
+        + "\n".join(f"- {item}" for item in manifest.example_requests),
+        "prompt_rules:\n"
+        + "\n".join(f"- {item}" for item in manifest.style.prompt_rules),
+        "negative_rules:\n"
+        + "\n".join(f"- {item}" for item in manifest.style.negative_rules),
+        "shot_rules:\n" + "\n".join(f"- {item}" for item in manifest.shot_rules),
+    ]
+    out = ""
+    for section in sections:
+        if not section.rstrip(":\n"):
+            continue
+        separator = "\n" if out else ""
+        remaining = max_chars - len(out) - len(separator)
+        if remaining <= 0:
+            break
+        out += separator + section[:remaining]
+    return out[:max_chars]
 
 
 def _available_models(catalog: dict[str, Any], kind: str) -> set[tuple[str, str]]:

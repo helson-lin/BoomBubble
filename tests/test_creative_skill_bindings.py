@@ -56,6 +56,37 @@ def test_run_snapshot_is_exact_and_history_is_redacted_for_another_user():
     assert outsider_view.name is None
 
 
+def test_authorized_skill_references_become_runtime_assets():
+    owner_id = uuid.uuid4()
+    resolved = _resolved(owner_id=owner_id)
+    asset_id = uuid.uuid4()
+    resolved = routes_jobs._ResolvedConversationSkill(
+        **{
+            **resolved.__dict__,
+            "reference_assets": (
+                SimpleNamespace(
+                    id=asset_id,
+                    uri="file:///style-reference.png",
+                    name="风格参考",
+                    mime_type="image/png",
+                    kind="image",
+                ),
+            ),
+        }
+    )
+
+    assert routes_jobs._skill_reference_turn_assets(resolved) == [
+        {
+            "asset_id": str(asset_id),
+            "uri": "file:///style-reference.png",
+            "name": "风格参考",
+            "mime_type": "image/png",
+            "kind": "image",
+            "source": "skill_reference",
+        }
+    ]
+
+
 async def test_corrupted_published_manifest_is_reported_as_invalid_configuration():
     owner_id = uuid.uuid4()
     now = datetime.now(UTC)

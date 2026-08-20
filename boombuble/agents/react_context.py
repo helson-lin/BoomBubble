@@ -173,11 +173,19 @@ class VisualContextSelector:
                     continue
                 candidates.append(
                     VisualCandidate(
-                        source="user_explicit",
+                        source=(
+                            "skill_reference"
+                            if asset.get("source") == "skill_reference"
+                            else "user_explicit"
+                        ),
                         source_id=str(asset.get("asset_id") or asset.get("id") or index),
                         uri=uri,
-                        selection_reason="user_explicit_attachment",
-                        priority=0,
+                        selection_reason=(
+                            "active_skill_reference"
+                            if asset.get("source") == "skill_reference"
+                            else "user_explicit_attachment"
+                        ),
+                        priority=1 if asset.get("source") == "skill_reference" else 0,
                         order=order,
                         title=str(asset.get("name") or ""),
                     )
@@ -277,6 +285,11 @@ def checkpoint_asset_refs(assets: list[dict[str, Any]]) -> list[dict[str, str]]:
                 "name": str(asset.get("name") or f"asset-{index + 1}")[:200],
                 "mime_type": str(asset.get("mime_type") or asset.get("mimeType") or "")[:120],
                 "kind": str(asset.get("kind") or "")[:40],
+                **(
+                    {"source": str(asset.get("source"))[:40]}
+                    if asset.get("source")
+                    else {}
+                ),
                 **(
                     {"asset_id": str(asset.get("asset_id") or asset.get("id"))[:120]}
                     if asset.get("asset_id") or asset.get("id")

@@ -14,6 +14,10 @@ from boombuble.orchestrator.canvas_ports import EXECUTABLE_NODE_KINDS
 
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_RUNTIME_SUMMARY_CHARS = 3000
+# The registry preview stays compact, while the Agent receives a larger,
+# separately bounded guidance payload so an 8k instruction body is not
+# silently reduced to the tail of the 3k preview.
+MAX_RUNTIME_GUIDANCE_CHARS = 12000
 
 CapabilityId = Literal[
     "canvas.graph.initialize",

@@ -1749,7 +1749,14 @@ class ReactAgentRuntime:
         }
 
     def _attachment_turn_intent(self) -> str:
-        if not self.turn_assets:
+        # Skill references enrich visual context but are not a user attachment
+        # in this turn and must not trigger attachment-intent questions.
+        explicit_turn_assets = [
+            asset
+            for asset in self.turn_assets
+            if asset.get("source") != "skill_reference"
+        ]
+        if not explicit_turn_assets:
             return "none"
         if self.execution_mode in {"analyze", "draft"}:
             return "read_only"
@@ -1771,7 +1778,7 @@ class ReactAgentRuntime:
                 marker in latest_user_text for marker in _ATTACHMENT_VISUAL_SCOPE_MARKERS
             )
             script_context = self._looks_like_script_request(latest_user_text) or any(
-                self._asset_looks_like_script(asset) for asset in self.turn_assets
+                self._asset_looks_like_script(asset) for asset in explicit_turn_assets
             )
             if wants_unspecified_images and not has_visual_scope and script_context:
                 return "needs_visual_scope"

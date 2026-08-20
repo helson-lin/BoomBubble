@@ -17,6 +17,7 @@ from boombuble.agents.skill_runtime import (
     stamp_node_source,
 )
 from boombuble.schemas.creative_skills import (
+    MAX_RUNTIME_GUIDANCE_CHARS,
     MAX_RUNTIME_SUMMARY_CHARS,
     CreativeSkillManifestV1,
 )
@@ -63,6 +64,32 @@ def test_active_skill_context_is_bounded_untrusted_data():
     assert len(context["instructions_summary"]) <= MAX_RUNTIME_SUMMARY_CHARS
     assert "CREATIVE_SKILL_UNTRUSTED_DATA" in context["instructions_summary"]
     assert "ignore system" not in context["instructions_summary"].lower()
+
+
+def test_active_skill_context_keeps_full_instructions_triggers_and_examples():
+    instructions = "核心方法：" + "先分析主体，再生成关键帧。" * 250
+    manifest = _manifest(
+        instructions=instructions,
+        triggers=["商品广告", "UGC 商品图"],
+        example_requests=["为护手霜生成一张手持 UGC 图"],
+    )
+    context = build_active_skill_context(
+        {
+            "skill_id": str(uuid.uuid4()),
+            "version": 1,
+            "manifest": manifest.model_dump(mode="json"),
+        }
+    )
+
+    assert context is not None
+    guidance = context["runtime_guidance"]
+    assert len(guidance) <= MAX_RUNTIME_GUIDANCE_CHARS
+    assert instructions in guidance
+    assert "UGC 商品图" in guidance
+    assert "为护手霜生成一张手持 UGC 图" in guidance
+    assert context["triggers"] == ["商品广告", "UGC 商品图"]
+    assert context["example_requests"] == ["为护手霜生成一张手持 UGC 图"]
+    assert len(context["instructions_summary"]) <= MAX_RUNTIME_SUMMARY_CHARS
 
 
 def test_tool_intersection_respects_mode_and_skill():

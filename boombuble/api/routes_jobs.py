@@ -133,6 +133,7 @@ class _ResolvedConversationSkill:
     manifest: CreativeSkillManifestV1 | None
     availability: str
     visible: bool
+    reference_assets: tuple[Asset, ...] = ()
 
 
 async def _resolve_conversation_skill(
@@ -219,7 +220,33 @@ async def _resolve_conversation_skill(
         manifest=manifest,
         availability=availability,
         visible=True,
+        reference_assets=tuple(
+            authorized[asset_id]
+            for asset_id in manifest.reference_asset_ids
+            if asset_id in authorized
+        ),
     )
+
+
+def _skill_reference_turn_assets(
+    resolved: _ResolvedConversationSkill | None,
+) -> list[dict[str, Any]]:
+    """Expose authorized Skill images to vision without treating them as uploads."""
+
+    if resolved is None or resolved.availability != "active":
+        return []
+    return [
+        {
+            "asset_id": str(asset.id),
+            "uri": str(asset.uri),
+            "name": str(asset.name),
+            "mime_type": str(asset.mime_type or ""),
+            "kind": str(asset.kind or "image"),
+            "source": "skill_reference",
+        }
+        for asset in resolved.reference_assets
+        if str(asset.uri or "").strip()
+    ]
 
 
 def _skill_binding_summary(
@@ -2161,6 +2188,7 @@ async def stream_agent_message(
                 llm_provider_snapshot=llm_execution_snapshot,
                 llm_provider_configs=llm_provider_configs,
                 turn_assets=[
+                    *_skill_reference_turn_assets(resolved_skill),
                     *[
                         {
                             "uri": uri,

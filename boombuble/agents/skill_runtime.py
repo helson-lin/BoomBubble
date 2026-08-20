@@ -15,7 +15,7 @@ from boombuble.agents.capabilities import (
     CAPABILITY_BY_TOOL,
     tool_allowed_in_mode,
 )
-from boombuble.creative_skills import compile_context_summary
+from boombuble.creative_skills import compile_context_summary, compile_runtime_guidance
 from boombuble.media.model_catalog import catalog_payload
 from boombuble.orchestrator.canvas_ports import EXECUTABLE_NODE_KINDS
 from boombuble.schemas.creative_skills import (
@@ -85,6 +85,9 @@ def build_active_skill_context(
         "content_hash": str(snapshot.get("content_hash") or "") or None,
         "instructions_summary": summary,
         "instructions_character_count": len(summary),
+        "runtime_guidance": compile_runtime_guidance(manifest),
+        "triggers": list(manifest.triggers),
+        "example_requests": list(manifest.example_requests),
         "allowed_capabilities": list(manifest.allowed_capabilities),
         "allowed_node_kinds": list(manifest.allowed_node_kinds),
         "defaults": manifest.defaults.model_dump(mode="json"),

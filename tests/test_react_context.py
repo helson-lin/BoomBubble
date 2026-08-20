@@ -41,6 +41,28 @@ def test_explicit_image_is_selected_before_crowded_project_references():
     assert sum(item["source"] == "project_reference" for item in selected) == 2
 
 
+def test_skill_reference_is_visible_but_ranked_after_explicit_attachment():
+    selected = VisualContextSelector(
+        graph={"nodes": [], "edges": []},
+        turn_assets=[
+            {
+                "uri": "file:///skill.png",
+                "kind": "image",
+                "source": "skill_reference",
+                "asset_id": "skill-asset",
+            },
+            {"uri": "file:///explicit.png", "kind": "image"},
+        ],
+    ).select()
+
+    assert [item["uri"] for item in selected[:2]] == [
+        "file:///explicit.png",
+        "file:///skill.png",
+    ]
+    assert selected[1]["source"] == "skill_reference"
+    assert selected[1]["selection_reason"] == "active_skill_reference"
+
+
 def test_goal_target_and_upstream_are_selected_before_unrelated_recent_output():
     graph = {
         "nodes": [
@@ -107,6 +129,7 @@ def test_checkpoint_asset_refs_exclude_bytes_and_signed_url_parts():
                 "name": "remote",
                 "mime_type": "image/png",
                 "asset_id": "asset-1",
+                "source": "skill_reference",
             },
         ]
     )
@@ -118,5 +141,6 @@ def test_checkpoint_asset_refs_exclude_bytes_and_signed_url_parts():
             "mime_type": "image/png",
             "kind": "",
             "asset_id": "asset-1",
+            "source": "skill_reference",
         }
     ]
