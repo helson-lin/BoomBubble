@@ -5,8 +5,9 @@ import {
   Loader2,
   Play,
   Check,
+  Film,
+  Image,
   Sparkles,
-  SlidersHorizontal,
   X,
 } from "lucide-react";
 
@@ -27,7 +28,6 @@ import type { CanvasP0Node } from "@/lib/canvasP0";
 import { message } from "@/lib/message";
 import {
   CAMERA_PRESETS,
-  cameraSummary,
   DEFAULT_CAMERA_CONTROL,
   fillUgcMasterPrompt,
   type FreeNode,
@@ -212,6 +212,24 @@ export function FreeNodeInspector({
     };
   }, [ugcOpen]);
 
+  useEffect(() => {
+    if (!specOpen) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-spec-menu]")) return;
+      setSpecOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSpecOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [specOpen]);
+
   const ugcPresets = ugcTemplates.filter((t) =>
     Boolean(t.master_prompt_en?.trim()),
   );
@@ -300,12 +318,12 @@ export function FreeNodeInspector({
     (model) =>
       !model.provider || !currentProvider || model.provider === currentProvider,
   );
-  const modelOptions =
-    channelModels.length > 0
-      ? channelModels
-      : node.model
-        ? [{ id: node.model, label: node.model }]
-        : [];
+  const channelLabels = new Map(channels.map((channel) => [channel.id, channel.label]));
+  const modelChoiceOptions = models.map((model) => ({
+    value: `${model.provider || currentProvider}::${model.id}`,
+    label: `${channelLabels.get(model.provider || currentProvider) || model.provider || "默认渠道"} / ${model.label || model.id}`,
+    model,
+  }));
   const currentModel =
     channelModels.find((model) => model.id === node.model) ??
     channelModels[0] ??
@@ -329,8 +347,12 @@ export function FreeNodeInspector({
         ? currentModel.modes
         : DEFAULT_VIDEO_MODES.map((option) => option.value)
       : [];
-  const modelValue = modelOptions.some((model) => model.id === node.model)
-    ? node.model
+  const modelValue = modelChoiceOptions.some(
+    (option) =>
+      option.model.id === node.model &&
+      (option.model.provider || currentProvider) === currentProvider,
+  )
+    ? `${currentProvider}::${node.model}`
     : "";
 
   const supportsReferences =
@@ -425,12 +447,12 @@ export function FreeNodeInspector({
             node.videoResolution ||
             "分辨率",
           `${node.durationSec ?? 10}s`,
-        ].join(" · ") + ` · ${cameraSummary(node.cameraControl)}`
+        ].join(" / ")
       : node.kind === "gen_image"
         ? [
             node.aspectRatio || configurableImageRatios[0] || "9:16",
             node.imageSize ? imgResLabel(node.imageSize) : "分辨率",
-          ].join(" · ") + ` · ${cameraSummary(node.cameraControl)}`
+          ].join(" / ")
         : "";
   const cameraControl = {
     ...DEFAULT_CAMERA_CONTROL,
