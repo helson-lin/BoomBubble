@@ -591,27 +591,27 @@ export function FreeNodeInspector({
                       aria-checked={selected}
                       onClick={() => onChange({ aspectRatio: ratio })}
                       className={cn(
-                        "flex min-h-[4.5rem] min-w-0 flex-col items-center justify-center gap-1.5 rounded-lg px-1 py-2 text-[10px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-muted",
+                        "flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1 text-[9px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-muted",
                         selected
                           ? "bg-accent text-foreground shadow-sm ring-1 ring-inset ring-primary/45"
                           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                       )}
                     >
-                      <span aria-hidden className="flex h-7 w-10 items-center justify-center">
+                      <span aria-hidden className="flex h-5 w-8 items-center justify-center">
                         <span
                           className={cn(
-                            "block max-h-7 max-w-10 border-2 border-current opacity-90",
+                            "block max-h-5 max-w-8 border-2 border-current opacity-90",
                             ratio === "21:9"
-                              ? "h-2.5 w-10 rounded-[3px]"
+                              ? "h-2 w-8 rounded-[2px]"
                               : ratio === "16:9"
-                                ? "h-5 w-9 rounded-[3px]"
+                                ? "h-3.5 w-6 rounded-[2px]"
                                 : ratio === "4:3"
-                                  ? "h-6 w-8 rounded-[3px]"
+                                  ? "h-4 w-5 rounded-[2px]"
                                   : ratio === "1:1"
-                                    ? "size-7 rounded-[3px]"
+                                    ? "size-5 rounded-[2px]"
                                     : ratio === "3:4"
-                                      ? "h-7 w-5 rounded-[3px]"
-                                      : "h-7 w-4 rounded-[3px]",
+                                      ? "h-5 w-3.5 rounded-[2px]"
+                                      : "h-5 w-2.5 rounded-[2px]",
                           )}
                         />
                       </span>
