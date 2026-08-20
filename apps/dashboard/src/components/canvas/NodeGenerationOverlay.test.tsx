@@ -78,6 +78,7 @@ describe("NodeGenerationOverlay", () => {
     expect(html).toContain(detail)
     expect(html).toContain('role="tooltip"')
     expect(html).toContain("group-hover/error:opacity-100")
+    expect(html).toContain("bottom-[calc(50%+2rem)]")
     expect(html).toContain("悬浮感叹号查看错误详情")
   })
 
