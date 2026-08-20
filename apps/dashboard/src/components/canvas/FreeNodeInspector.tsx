@@ -11,7 +11,6 @@ import {
   Film,
   Image,
   Sparkles,
-  Type,
   X,
 } from "lucide-react";
 
@@ -331,10 +330,6 @@ export function TextNodeAiAssistant({
         </div>
       </div>
       <div className="flex items-center gap-1.5 px-2.5 pb-2.5 pt-1">
-        <span className="flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] text-foreground/80">
-          <Type className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
-          文本生成
-        </span>
         {channelOptions.length > 1 && (
           <Select
             variant="toolbar"

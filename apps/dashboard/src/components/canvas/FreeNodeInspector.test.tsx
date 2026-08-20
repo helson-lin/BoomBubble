@@ -186,7 +186,6 @@ describe("TextNodeAiAssistant", () => {
     expect(html).toContain("描述你想生成的文本内容...")
     expect(html).toContain('aria-label="添加文本附件"')
     expect(html).toContain("data-text-node-attachments")
-    expect(html).toContain("文本生成")
     expect(html).toContain('aria-label="选择 LLM 渠道"')
     expect(html).toContain('aria-label="选择 LLM 模型"')
     expect(html).toContain("gpt-4.1-mini")
