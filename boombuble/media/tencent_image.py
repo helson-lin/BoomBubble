@@ -33,6 +33,7 @@ class TencentTokenHubImageClient:
         api_key: str,
         base_url: str = "https://tokenhub.tencentmaas.com/v1",
         model: str = "hy-image-lite",
+        version: str = "2023-09-01",
         timeout_sec: float = 180.0,
         poll_interval_sec: float = 4.0,
         poll_timeout_sec: float = 600.0,
@@ -44,6 +45,7 @@ class TencentTokenHubImageClient:
                 root = root[: -len(suffix)]
         self.api_root = root if root.endswith("/v1") else f"{root}/v1"
         self.model = model
+        self.version = version
         self.timeout_sec = timeout_sec
         self.poll_interval_sec = poll_interval_sec
         self.poll_timeout_sec = poll_timeout_sec
@@ -54,6 +56,7 @@ class TencentTokenHubImageClient:
         return {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
+            "X-TC-Version": self.version,
         }
 
     async def _request(self, path: str, body: dict[str, Any]) -> dict[str, Any]:

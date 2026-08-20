@@ -100,6 +100,7 @@ def get_image_client(
                     or s.tencent_tokenhub_base_url
                 ),
                 model=selected_model,
+                version=adapter_config.get("api_version") or s.tencent_image_version,
                 timeout_sec=s.tencent_image_timeout_sec,
                 poll_interval_sec=s.volc_video_poll_interval_sec,
                 poll_timeout_sec=s.volc_video_poll_timeout_sec,

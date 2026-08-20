@@ -54,6 +54,7 @@ async def test_tokenhub_lite_uses_bearer_endpoint(monkeypatch):
         "headers": {
             "Authorization": "Bearer tokenhub-key",
             "Content-Type": "application/json",
+            "X-TC-Version": "2023-09-01",
         },
         "body": {
             "model": "hy-image-lite",
