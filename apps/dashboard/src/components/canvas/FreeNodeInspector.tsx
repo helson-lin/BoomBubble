@@ -546,7 +546,7 @@ export function FreeNodeInspector({
         data-spec-menu
         role="dialog"
         aria-label="生成参数"
-        className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl shadow-black/25 backdrop-blur-xl"
+        className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-3 text-card-foreground shadow-2xl shadow-black/35"
       >
         <div className="mb-3 flex justify-end">
           <button
@@ -736,7 +736,7 @@ export function FreeNodeInspector({
         data-camera-menu
         role="dialog"
         aria-label="镜头控制"
-        className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl shadow-black/25 backdrop-blur-xl"
+        className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-3 text-card-foreground shadow-2xl shadow-black/35"
       >
         <div className="mb-3 flex items-center justify-between">
           <div>
