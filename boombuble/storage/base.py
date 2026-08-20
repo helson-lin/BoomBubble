@@ -97,8 +97,10 @@ class S3Storage(StorageBackend):
         secret_key: str,
         bucket: str,
         region: str = "us-east-1",
+        addressing_style: str = "path",
     ) -> None:
         import boto3
+        from botocore.config import Config
 
         self.bucket = bucket
         self._client = boto3.client(
@@ -107,6 +109,14 @@ class S3Storage(StorageBackend):
             aws_access_key_id=access_key,
             aws_secret_access_key=secret_key,
             region_name=region,
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": addressing_style},
+                # Alibaba Cloud OSS does not support boto3's default
+                # streaming checksum trailer (AwsChunkedEncoding).
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+            ),
         )
 
     def _uri(self, key: str) -> str:
@@ -177,12 +187,19 @@ def get_storage() -> StorageBackend:
         )
     if settings.storage_backend == "s3":
         log.info("storage_backend", backend="s3", bucket=settings.s3_bucket)
+        addressing_style = settings.s3_addressing_style
+        if addressing_style == "auto":
+            endpoint_host = urlparse(settings.s3_endpoint_url or "").hostname or ""
+            addressing_style = (
+                "virtual" if endpoint_host.endswith(".aliyuncs.com") else "path"
+            )
         return S3Storage(
             endpoint_url=settings.s3_endpoint_url,
             access_key=settings.s3_access_key,
             secret_key=settings.s3_secret_key,
             bucket=settings.s3_bucket,
             region=settings.s3_region,
+            addressing_style=addressing_style,
         )
     log.info("storage_backend", backend="local", root=settings.storage_local_root)
     return LocalStorage(settings.storage_local_root)

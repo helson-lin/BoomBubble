@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     s3_secret_key: str = "minioadmin"
     s3_bucket: str = "boombuble"
     s3_region: str = "us-east-1"
+    # OSS requires virtual-hosted requests. ``auto`` keeps the existing
+    # path-style default for local MinIO and other S3-compatible endpoints.
+    s3_addressing_style: Literal["auto", "virtual", "path"] = "auto"
 
     # Cloudflare R2 (S3-compatible; switch vendor by changing storage_backend +
     # the matching credentials block — no code change needed).

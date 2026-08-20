@@ -76,6 +76,28 @@ def test_get_storage_s3_uses_s3_config(monkeypatch):
     assert isinstance(store, S3Storage)
     assert calls[0]["endpoint_url"] == "http://localhost:9000"
     assert calls[0]["region_name"] == "us-east-1"
+    assert calls[0]["config"].s3["addressing_style"] == "path"
+    assert calls[0]["config"].request_checksum_calculation == "when_required"
+    assert calls[0]["config"].response_checksum_validation == "when_required"
+
+
+def test_get_storage_aliyun_oss_uses_virtual_hosting(monkeypatch):
+    calls = []
+    _patch_boto3(monkeypatch, calls)
+    monkeypatch.setattr(
+        storage_base,
+        "get_settings",
+        lambda: _fake_settings(
+            "s3",
+            s3_endpoint_url="https://oss-cn-shanghai.aliyuncs.com",
+            s3_region="cn-shanghai",
+            s3_addressing_style="auto",
+        ),
+    )
+    storage_base.get_storage.cache_clear()
+    store = storage_base.get_storage()
+    assert isinstance(store, S3Storage)
+    assert calls[0]["config"].s3["addressing_style"] == "virtual"
 
 
 def test_get_storage_r2_missing_credentials_raises(monkeypatch):

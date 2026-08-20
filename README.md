@@ -122,6 +122,25 @@ R2_BUCKET=boombuble
 
 未配置时自动回退：API 代理 URL / data URL，功能不受影响。
 
+**阿里云 OSS（S3 兼容）**：使用 `STORAGE_BACKEND=s3`，并填写 OSS 的公网
+Endpoint、Region 和 RAM 访问密钥。项目会自动为 `*.aliyuncs.com` Endpoint 使用
+virtual-hosted-style，并关闭 OSS 不支持的 boto3 streaming checksum trailer：
+
+```bash
+STORAGE_BACKEND=s3
+S3_ENDPOINT_URL=https://oss-cn-shanghai.aliyuncs.com
+S3_ACCESS_KEY=your-ram-access-key-id
+S3_SECRET_KEY=your-ram-access-key-secret
+S3_BUCKET=boombuble
+S3_REGION=cn-shanghai
+S3_ADDRESSING_STYLE=auto
+STORAGE_PUBLIC_BASE_URL=
+```
+
+`S3_ADDRESSING_STYLE=auto` 会对阿里云 OSS 使用 virtual-hosted-style，对本地
+MinIO 等其他 S3 兼容服务保留 path-style；也可以显式设置为 `virtual` 或 `path`。
+Bucket 建议保持私有，媒体继续通过 `/api/v1/media` 由 BoomBuble 做权限校验和代理。
+
 ### 3. 数据库迁移
 
 ```bash
