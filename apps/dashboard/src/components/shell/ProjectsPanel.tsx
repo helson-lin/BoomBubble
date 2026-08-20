@@ -23,7 +23,7 @@ function CoverPlaceholder({ className }: { className?: string }) {
         className,
       )}
     >
-      <span className="flex size-12 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04]">
+      <span className="flex size-12 items-center justify-center rounded-full border border-border bg-muted/70">
         <ImageOff
           className="size-5 text-muted-foreground/55"
           strokeWidth={1.4}
@@ -145,7 +145,7 @@ function CircleBtn({
         "disabled:pointer-events-none disabled:opacity-40",
         primary
           ? "bg-primary text-primary-foreground shadow-[0_4px_18px_oklch(0.86_0.04_95/0.28)] hover:opacity-90"
-          : "glass-soft text-foreground hover:bg-white/10",
+          : "glass-soft text-foreground hover:bg-accent hover:text-accent-foreground",
       )}
     >
       {children}
@@ -193,7 +193,7 @@ export function ProjectsPanel({
   return (
     <div className="flex h-full flex-col">
       {/* Header glass strip */}
-      <div className="flex items-center justify-between gap-3 border-b border-white/8 px-6 py-4 pl-6 sm:px-8">
+      <div className="flex items-center justify-between gap-3 border-b border-border px-6 py-4 pl-6 sm:px-8">
         <div>
           <h2 className="text-base font-semibold tracking-tight">项目</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">共 {total} 个</p>
@@ -219,18 +219,34 @@ export function ProjectsPanel({
             加载项目…
           </div>
         ) : projects.length === 0 ? (
-          <div className="canvas-empty-hint mx-auto flex max-w-sm flex-col items-center justify-center rounded-2xl px-8 py-14 text-center">
-            <Package className="size-8 text-muted-foreground/50" strokeWidth={1.4} />
-            <p className="mt-4 text-[15px] font-semibold tracking-tight">
-              空白工作室
-            </p>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-              新建一个项目，在画布上直接创作；需要时再让 Agent 协助。
-            </p>
+          <div className="mx-auto flex max-w-4xl flex-col gap-8 border-y border-border/70 bg-gradient-to-r from-primary/[0.055] via-transparent to-transparent px-2 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-12">
+            <div className="flex min-w-0 items-start gap-4">
+              <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/[0.09] text-primary">
+                <Package className="size-[18px]" strokeWidth={1.6} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary/75">
+                  从这里开始
+                </p>
+                <p className="mt-2 text-[16px] font-semibold tracking-tight text-foreground">
+                  把第一个想法放上画布
+                </p>
+                <p className="mt-1.5 max-w-lg text-[12px] leading-relaxed text-muted-foreground">
+                  新建一个项目，直接添加节点、连接素材并开始创作；需要时再让 Agent 协助。
+                </p>
+                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] text-muted-foreground/75">
+                  <span>01 创建项目</span>
+                  <span className="text-border">/</span>
+                  <span>02 添加节点</span>
+                  <span className="text-border">/</span>
+                  <span>03 运行并迭代</span>
+                </div>
+              </div>
+            </div>
             <button
               type="button"
               onClick={onNew}
-              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-[12px] font-semibold text-primary-foreground shadow-[0_8px_24px_oklch(0.86_0.04_95/0.22)] transition hover:opacity-95"
+              className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-xl bg-primary px-4 py-2.5 text-[12px] font-semibold text-primary-foreground shadow-[0_6px_18px_oklch(0.86_0.04_95/0.16)] transition hover:-translate-y-px hover:opacity-95 active:translate-y-0 sm:self-center"
             >
               <FolderPlus className="size-3.5" />
               新建项目
@@ -249,13 +265,13 @@ export function ProjectsPanel({
               onClick={onNew}
               className={cn(
                 "project-cover-card group relative aspect-[3/4] w-full overflow-hidden rounded-xl",
-                "border border-dashed border-white/12",
+                "border border-dashed border-border",
                 "flex flex-col items-center justify-center gap-3",
                 "text-muted-foreground",
                 "hover:border-primary/40 hover:text-primary",
               )}
             >
-              <span className="flex size-12 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] transition group-hover:border-primary/40 group-hover:bg-primary/12">
+              <span className="flex size-12 items-center justify-center rounded-full border border-border bg-muted/70 transition group-hover:border-primary/40 group-hover:bg-primary/12">
                 <Plus className="size-5" strokeWidth={1.75} />
               </span>
               <span className="text-[13px] font-medium tracking-tight">
@@ -265,13 +281,14 @@ export function ProjectsPanel({
 
             {projects.map((p) => {
               const active = activeJobId === p.job_id;
+              const hasCover = Boolean(p.cover_url?.trim());
               return (
                 <div
                   key={p.job_id}
                   data-active={active ? "true" : "false"}
                   className={cn(
                     "project-cover-card group relative aspect-[3/4] w-full overflow-hidden rounded-xl text-left",
-                    "border border-white/[0.08]",
+                    "border border-border",
                     active && "border-primary/55",
                   )}
                 >
@@ -288,8 +305,13 @@ export function ProjectsPanel({
                       <Badge
                         variant={statusVariant(p.status)}
                         className={cn(
-                          "text-[10px] font-semibold tracking-[0.01em] shadow-[0_2px_12px_oklch(0_0_0/0.48)] backdrop-blur-md",
-                          statusBadgeClass(p.status),
+                          "text-[10px] font-semibold tracking-[0.01em] backdrop-blur-md",
+                          hasCover
+                            ? cn(
+                                "shadow-[0_2px_12px_oklch(0_0_0/0.48)]",
+                                statusBadgeClass(p.status),
+                              )
+                            : "shadow-none",
                         )}
                       >
                         {statusLabel(p.status)}
@@ -297,10 +319,22 @@ export function ProjectsPanel({
                     </div>
 
                     <div className="absolute inset-x-0 bottom-0 z-10 space-y-1 p-3.5">
-                      <p className="line-clamp-2 text-[13px] font-semibold leading-snug tracking-tight text-white drop-shadow">
+                      <p
+                        className={cn(
+                          "line-clamp-2 text-[13px] font-semibold leading-snug tracking-tight",
+                          hasCover
+                            ? "text-white drop-shadow"
+                            : "text-card-foreground",
+                        )}
+                      >
                         {p.name}
                       </p>
-                      <p className="truncate text-[10px] text-white/65">
+                      <p
+                        className={cn(
+                          "truncate text-[10px]",
+                          hasCover ? "text-white/65" : "text-muted-foreground",
+                        )}
+                      >
                         {[
                           p.platform && p.platform !== "general"
                             ? p.platform
@@ -321,7 +355,12 @@ export function ProjectsPanel({
                       setDeleteError(null);
                       setDeleteTarget(p);
                     }}
-                    className="absolute right-2.5 top-2.5 z-20 flex size-8 items-center justify-center rounded-lg border border-white/12 bg-black/55 text-white/75 opacity-100 backdrop-blur-sm transition hover:border-destructive/70 hover:bg-destructive/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:opacity-0 sm:group-hover:opacity-100"
+                    className={cn(
+                      "absolute right-2.5 top-2.5 z-20 flex size-8 items-center justify-center rounded-lg opacity-100 backdrop-blur-sm transition hover:border-destructive/70 hover:bg-destructive/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:opacity-0 sm:group-hover:opacity-100",
+                      hasCover
+                        ? "border border-white/12 bg-black/55 text-white/75"
+                        : "border border-border bg-card text-muted-foreground",
+                    )}
                   >
                     <Trash2 className="size-3.5" />
                   </button>
@@ -341,10 +380,10 @@ export function ProjectsPanel({
           onClick={() => !deleting && setDeleteTarget(null)}
         >
           <div
-            className="glass-deep w-full max-w-sm overflow-hidden rounded-lg border border-white/12 shadow-2xl shadow-black/50"
+            className="glass-deep w-full max-w-sm overflow-hidden rounded-lg border border-border shadow-lg"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-white/8 px-4 py-3">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <span className="flex items-center gap-2 text-sm font-semibold">
                 <Trash2 className="size-4 text-destructive" />
                 删除项目
@@ -355,7 +394,7 @@ export function ProjectsPanel({
                 aria-label="关闭"
                 disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
               >
                 <X className="size-4" />
               </button>
@@ -373,12 +412,12 @@ export function ProjectsPanel({
                 </p>
               )}
             </div>
-            <div className="flex justify-end gap-2 border-t border-white/8 px-4 py-3">
+            <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
               <button
                 type="button"
                 disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-md px-3 py-1.5 text-xs text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-40"
+                className="rounded-md px-3 py-1.5 text-xs text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
               >
                 取消
               </button>
