@@ -140,6 +140,33 @@ async def test_agent_run_slot_expires_idle_disconnected_turn():
     assert "无活动" in str(idle.error_message)
 
 
+@pytest.mark.parametrize("status", ["waiting_task", "resume_pending"])
+async def test_agent_run_slot_blocks_background_continuations(status):
+    waiting = SimpleNamespace(
+        id=uuid.uuid4(),
+        started_at=datetime.now(UTC),
+        status=status,
+        error_message=None,
+        finished_at=None,
+    )
+    session = SimpleNamespace(
+        execute=AsyncMock(),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [waiting])),
+        scalar=AsyncMock(return_value=None),
+    )
+
+    acquired = await routes_jobs._acquire_agent_run_slot(
+        session,
+        uuid.uuid4(),
+        lease_seconds=1800,
+        idle_seconds=120,
+        supersede_waiting=False,
+    )
+
+    assert acquired is False
+    assert waiting.status == status
+
+
 async def test_release_targets_only_the_run_assistant_message(monkeypatch):
     project_id = uuid.uuid4()
     assistant_message_id = uuid.uuid4()

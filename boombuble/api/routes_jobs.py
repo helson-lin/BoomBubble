@@ -358,20 +358,30 @@ async def _acquire_agent_run_slot(
     idle_before = now - timedelta(seconds=idle_window)
     if supersede_waiting:
         await _supersede_waiting_agent_runs(session, project_id, now=now)
-    running_runs = list(
+    active_runs = list(
         (
             await session.scalars(
                 select(AgentRun)
                 .where(
                     AgentRun.project_id == project_id,
-                    AgentRun.status == "running",
+                    AgentRun.status.in_(
+                        ["running", "waiting_task", "resume_pending"]
+                    ),
                 )
                 .with_for_update()
             )
         ).all()
     )
     active = False
-    for running in running_runs:
+    for running in active_runs:
+        # Background continuations deliberately keep the project occupied
+        # until the user releases them (or a resume worker advances them).
+        # They do not emit AgentEvents while waiting for media, so applying
+        # the foreground idle timeout here would incorrectly expire healthy
+        # waiting_task runs.
+        if running.status != "running":
+            active = True
+            continue
         started_at = running.started_at
         last_event_at = await session.scalar(
             select(func.max(AgentEvent.created_at)).where(AgentEvent.agent_run_id == running.id)

@@ -4376,6 +4376,11 @@ function DashboardShell() {
     if (!agentStreamAbortController.current) return;
     setAgentStatus("正在停止本轮 Agent…");
     agentStreamAbortController.current.abort();
+    // Aborting the browser stream does not cancel the durable server-side
+    // run. Release it as part of Stop so a disconnected SSE request cannot
+    // leave the project slot occupied and force the user into the overflow
+    // menu to recover it.
+    void releaseStuckAgent();
   }
 
   function openProject(id: string) {
