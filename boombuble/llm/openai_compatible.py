@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from boombuble.llm.base import ChatMessage, LLMClient, LLMResponse
+from boombuble.llm.json_util import strip_think_content
 from boombuble.logging_setup import get_logger
 
 log = get_logger(__name__)
@@ -227,9 +228,13 @@ class OpenAICompatibleClient(LLMClient):
 
             content = ""
             try:
-                content = data["choices"][0]["message"]["content"] or ""
+                message = data["choices"][0]["message"] or {}
+                content = message.get("content") or ""
             except (KeyError, IndexError, TypeError) as exc:
                 raise RuntimeError(f"Unexpected LLM response shape: {data}") from exc
+            # Reasoning models (MiniMax-M2, DeepSeek-R1) may put <think> in
+            # content. Never fall back to reasoning_content for the visible reply.
+            content = strip_think_content(str(content))
 
             if not str(content).strip():
                 # Empty body after 200 is also flaky — retry

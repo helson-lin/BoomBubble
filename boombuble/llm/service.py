@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 from boombuble.config import get_settings
 from boombuble.llm.base import ChatMessage, LLMClient
 from boombuble.llm.factory import get_llm_client
-from boombuble.llm.json_util import extract_json_object
+from boombuble.llm.json_util import extract_json_object, strip_think_content
 from boombuble.logging_setup import get_logger
 
 log = get_logger(__name__)
@@ -321,7 +321,7 @@ async def chat_plain_text(
                 continue
             raise
         meta["model"] = resp.model
-        content = (resp.content or "").strip()
+        content = strip_think_content(resp.content or "")
         meta["attempts"].append(
             {
                 "phase": "parse",

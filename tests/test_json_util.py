@@ -1,6 +1,6 @@
 import pytest
 
-from boombuble.llm.json_util import extract_json_object
+from boombuble.llm.json_util import extract_json_object, strip_think_content
 
 
 def test_extract_plain_json():
@@ -19,6 +19,19 @@ def test_extract_fenced_json():
 def test_extract_embedded():
     text = 'prefix {"x": true} suffix'
     assert extract_json_object(text)["x"] is True
+
+
+def test_strip_think_content_keeps_final_copy():
+    text = (
+        "<think>先列大纲，再写对白，这段不该进节点。</think>\n"
+        "第一场：清晨的巷口，两人擦肩而过。"
+    )
+    assert strip_think_content(text) == "第一场：清晨的巷口，两人擦肩而过。"
+
+
+def test_strip_think_content_drops_unclosed_reasoning():
+    text = "<think>还在推理，没有最终文本"
+    assert strip_think_content(text) == ""
 
 
 def test_extract_strips_think_and_trailing_comma():

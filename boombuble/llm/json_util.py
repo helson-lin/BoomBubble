@@ -10,18 +10,36 @@ from typing import Any
 _THINK_RE = re.compile(
     r"<think>[\s\S]*?</think>|"
     r"<thinking>[\s\S]*?</thinking>|"
+    r"<reasoning>[\s\S]*?</reasoning>|"
+    r"<redacted_reasoning>[\s\S]*?</redacted_reasoning>|"
+    r"<minimax:thinking>[\s\S]*?</minimax:thinking>|"
+    r"◁think▷[\s\S]*?◁/think▷|"
     r"<\|.*?\|>",
+    re.IGNORECASE,
+)
+_UNCLOSED_THINK_RE = re.compile(
+    r"(?:<think>|<thinking>|<reasoning>|<minimax:thinking>|◁think▷)[\s\S]*$",
     re.IGNORECASE,
 )
 _FENCE_RE = re.compile(r"```(?:json|JSON)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 
 
-def _strip_noise(text: str) -> str:
+def strip_think_content(text: str) -> str:
+    """Drop model reasoning wrappers; keep only the user-visible answer."""
+
     raw = (text or "").replace("\ufeff", "").strip()
     if not raw:
         return ""
     raw = _THINK_RE.sub("", raw).strip()
+    raw = _UNCLOSED_THINK_RE.sub("", raw).strip()
+    return raw
+
+
+def _strip_noise(text: str) -> str:
+    raw = strip_think_content(text)
+    if not raw:
+        return ""
     fence = _FENCE_RE.search(raw)
     if fence:
         inner = fence.group(1).strip()

@@ -107,6 +107,24 @@ async def test_chat_structured_distinguishes_missing_usage_from_zero():
 
 
 @pytest.mark.asyncio
+async def test_chat_plain_text_strips_think_blocks_from_node_copy():
+    llm = _FakeLLM(
+        ["<think>内部推理</think>\n第一场：清晨的巷口。"]
+    )
+
+    text, _meta = await chat_plain_text(
+        system="只输出最终文本。",
+        user="写一场戏。",
+        client=llm,  # type: ignore[arg-type]
+        max_retries=0,
+    )
+
+    assert text == "第一场：清晨的巷口。"
+    assert "内部推理" not in text
+    assert "<think>" not in text
+
+
+@pytest.mark.asyncio
 async def test_chat_plain_text_returns_model_copy_without_schema_wrapping():
     llm = _FakeLLM(["第一场：清晨的巷口。"])
 
