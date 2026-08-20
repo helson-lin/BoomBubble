@@ -72,6 +72,7 @@ import {
 } from "@/components/canvas/CanvasP0Controls";
 import {
   FreeNodeInspector,
+  TextNodeAiAssistant,
   type FreeNodeReference,
 } from "@/components/canvas/FreeNodeInspector";
 import { MediaLightbox } from "@/components/ui/media-player";
@@ -5262,6 +5263,11 @@ function DashboardShell() {
                   : undefined
               }
               onRename={(title) => updateFreeNode(node.id, { title })}
+              onContentChange={
+                node.kind === "text"
+                  ? (content) => updateFreeNode(node.id, { content, prompt: content })
+                  : undefined
+              }
             />
           ))}
           {selectedFreeNode &&
@@ -5408,73 +5414,88 @@ function DashboardShell() {
               );
               const py = node.y + (nodeHeights[node.id] ?? FREE_NODE_H) + 12;
               return (
-                <FreeNodeInspector
-                  node={node}
-                  imageModels={imageModelOptions}
-                  videoModels={videoModelOptions}
-                  imageChannels={imageChannelOptions}
-                  videoChannels={videoChannelOptions}
-                  processingChannels={processingChannelOptions}
-                  ugcTemplates={ugcTemplates}
-                  ugcSlots={{
-                    productName: form.product_name || undefined,
-                    painPoint:
-                      form.pain_points
-                        ?.split(/[,，\n]/)
-                        .map((s) => s.trim())
-                        .find(Boolean) || undefined,
-                    mainBenefit:
-                      form.selling_points
-                        ?.split(/[,，\n]/)
-                        .map((s) => s.trim())
-                        .find(Boolean) || undefined,
-                  }}
-                  x={px}
-                  y={py}
-                  width={panelW}
-                  anchorX={anchorX}
-                  upstreamReferences={upstreamReferences}
-                  onChange={(patch) => updateFreeNode(node.id, patch)}
-                  onAddReferences={async (files) => {
-                    const result = await uploadProductImages(files);
-                    return result.uris;
-                  }}
-                  onPreview={(reference: ReferenceStackItem) =>
-                    setMediaPreview({
-                      url: reference.url,
-                      kind: "image",
-                      title: reference.label,
-                    })
-                  }
-                  onRemoveReference={(reference) => {
-                    if (reference.id.startsWith("upstream:")) {
-                      const parentId = reference.id.slice("upstream:".length);
-                      rememberCanvasEdit(
-                        `remove-reference:${parentId}:${node.id}`,
-                      );
-                      setFreeEdgesSync((edges) =>
-                        edges.filter(
-                          (edge) =>
-                            !(edge.from === parentId && edge.to === node.id),
-                        ),
-                      );
-                      return;
-                    }
-                    if (reference.source) {
-                      updateField(
-                        "images",
-                        lines(form.images)
-                          .filter((uri) => uri !== reference.source)
-                          .join("\n"),
-                      );
-                    }
-                  }}
-                  onRun={(id, patch) => {
-                    if (patch) updateFreeNode(id, patch);
-                    void enqueueCanvasRun([id], true, "selected");
-                  }}
-                  onClose={() => setSelectedFreeNode(null)}
-                />
+                <>
+                  {node.kind === "text" && jobId && (
+                    <TextNodeAiAssistant
+                      node={node}
+                      jobId={jobId}
+                      llmSelection={agentLlmSelection}
+                      x={px}
+                      y={py}
+                      width={panelW}
+                      onChange={(patch) => updateFreeNode(node.id, patch)}
+                    />
+                  )}
+                  {node.kind !== "text" && (
+                    <FreeNodeInspector
+                      node={node}
+                      imageModels={imageModelOptions}
+                      videoModels={videoModelOptions}
+                      imageChannels={imageChannelOptions}
+                      videoChannels={videoChannelOptions}
+                      processingChannels={processingChannelOptions}
+                      ugcTemplates={ugcTemplates}
+                      ugcSlots={{
+                        productName: form.product_name || undefined,
+                        painPoint:
+                          form.pain_points
+                            ?.split(/[,，\n]/)
+                            .map((s) => s.trim())
+                            .find(Boolean) || undefined,
+                        mainBenefit:
+                          form.selling_points
+                            ?.split(/[,，\n]/)
+                            .map((s) => s.trim())
+                            .find(Boolean) || undefined,
+                      }}
+                      x={px}
+                      y={py}
+                      width={panelW}
+                      anchorX={anchorX}
+                      upstreamReferences={upstreamReferences}
+                      onChange={(patch) => updateFreeNode(node.id, patch)}
+                      onAddReferences={async (files) => {
+                        const result = await uploadProductImages(files);
+                        return result.uris;
+                      }}
+                      onPreview={(reference: ReferenceStackItem) =>
+                        setMediaPreview({
+                          url: reference.url,
+                          kind: "image",
+                          title: reference.label,
+                        })
+                      }
+                      onRemoveReference={(reference) => {
+                        if (reference.id.startsWith("upstream:")) {
+                          const parentId = reference.id.slice("upstream:".length);
+                          rememberCanvasEdit(
+                            `remove-reference:${parentId}:${node.id}`,
+                          );
+                          setFreeEdgesSync((edges) =>
+                            edges.filter(
+                              (edge) =>
+                                !(edge.from === parentId && edge.to === node.id),
+                            ),
+                          );
+                          return;
+                        }
+                        if (reference.source) {
+                          updateField(
+                            "images",
+                            lines(form.images)
+                              .filter((uri) => uri !== reference.source)
+                              .join("\n"),
+                          );
+                        }
+                      }}
+                      onRun={(id, patch) => {
+                        if (patch) updateFreeNode(id, patch);
+                        void enqueueCanvasRun([id], true, "selected");
+                      }}
+                      onClose={() => setSelectedFreeNode(null)}
+                    />
+                  )}
+                </>
               );
             })()}
         </div>

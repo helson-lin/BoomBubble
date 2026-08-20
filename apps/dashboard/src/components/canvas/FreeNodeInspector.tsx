@@ -24,7 +24,12 @@ import {
   type PromptEditorHandle,
 } from "@/components/ui/prompt-editor";
 import { Select, type SelectOption } from "@/components/ui/select";
-import { mediaUriUrl } from "@/lib/api";
+import {
+  mediaUriUrl,
+  streamAgentMessage,
+  type AgentLlmSelection,
+  type AgentStreamEvent,
+} from "@/lib/api";
 import type { CanvasP0Node } from "@/lib/canvasP0";
 import { message } from "@/lib/message";
 import {
@@ -71,6 +76,127 @@ export type FreeNodeReference = {
   pending?: boolean;
   removable?: boolean;
 };
+
+export function TextNodeAiAssistant({
+  node,
+  jobId,
+  llmSelection,
+  x,
+  y,
+  width = 420,
+  onChange,
+}: {
+  node: CanvasP0Node;
+  jobId?: string;
+  llmSelection?: AgentLlmSelection | null;
+  x: number;
+  y: number;
+  width?: number;
+  onChange: (patch: Partial<FreeNode>) => void;
+}) {
+  const [request, setRequest] = useState("");
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const textValue = node.content ?? node.prompt;
+
+  async function generate() {
+    const prompt = request.trim();
+    if (!jobId || !prompt || busy) return;
+    setBusy(true);
+    setError(null);
+    setDraft("");
+    let reply = "";
+    try {
+      await streamAgentMessage(
+        jobId,
+        `这是文本节点的内容编辑请求。仅生成可直接放入文本节点的最终文本，不要调用工具、不要修改画布、不要解释过程。\n当前文本：\n${textValue || "（空）"}\n用户要求：${prompt}`,
+        null,
+        (event: AgentStreamEvent) => {
+          if (event.type === "message.delta") {
+            reply += event.delta || "";
+            setDraft(reply);
+          } else if (event.type === "message.done" && event.message) {
+            reply = event.message;
+            setDraft(reply);
+          } else if (event.type === "error") {
+            throw new Error(event.message || "模型生成失败");
+          }
+        },
+        llmSelection || undefined,
+        { executionMode: "analyze" },
+      );
+      if (!reply.trim()) throw new Error("模型没有返回可用文本");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "模型生成失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <aside
+      role="dialog"
+      aria-label="AI 填写文本"
+      style={{ left: x, top: y, width }}
+      onPointerDown={(event) => event.stopPropagation()}
+      className="absolute z-40 overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-2xl shadow-black/40"
+    >
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+        <Sparkles className="size-3.5 text-primary" />
+        <span className="text-[11px] font-medium">AI 填写文本</span>
+        {llmSelection && (
+          <span className="ml-auto max-w-[12rem] truncate text-[9px] text-muted-foreground">
+            {llmSelection.provider} / {llmSelection.model}
+          </span>
+        )}
+      </div>
+      <div className="flex items-end gap-2 p-2.5">
+        <AutoTextarea
+          value={request}
+          onChange={(event) => setRequest(event.target.value)}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+              event.preventDefault();
+              void generate();
+            }
+          }}
+          placeholder="告诉模型要写什么，例如：写一段产品介绍"
+          minRows={1}
+          maxRows={3}
+          disabled={busy}
+          className="min-h-9 flex-1 resize-none rounded-md border border-border bg-background px-2.5 py-2 text-[11px] leading-relaxed shadow-none focus-visible:ring-1 focus-visible:ring-primary/50"
+        />
+        <Button
+          type="button"
+          size="sm"
+          disabled={!request.trim() || busy}
+          onClick={() => void generate()}
+          className="h-9 shrink-0 gap-1 rounded-md px-3 text-[10px]"
+        >
+          {busy ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
+          {busy ? "生成中" : "生成"}
+        </Button>
+      </div>
+      {error && <p className="px-3 pb-2 text-[10px] text-destructive">{error}</p>}
+      {draft && (
+        <div className="border-t border-border px-3 py-2.5">
+          <p className="mb-1 text-[9px] uppercase tracking-[0.12em] text-muted-foreground">预览结果</p>
+          <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/80">{draft}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onChange({ content: draft, prompt: draft })}
+            className="mt-2 h-7 rounded-md px-2.5 text-[10px]"
+          >
+            应用到文本节点
+          </Button>
+        </div>
+      )}
+    </aside>
+  );
+}
 
 const MODE_LABELS: Record<string, string> = {
   first_frame: "首帧",
@@ -1033,30 +1159,32 @@ export function FreeNodeInspector({
           ) : ["text", "tts", "subtitle"].includes(
               node.kind,
             ) ? (
-            <AutoTextarea
-              value={
-                node.kind === "text" || node.kind === "subtitle"
-                  ? node.content ?? node.prompt
-                  : node.prompt
-              }
-              onChange={(event) =>
-                onChange(
+            <div className="space-y-2">
+              <AutoTextarea
+                value={
                   node.kind === "text" || node.kind === "subtitle"
-                    ? { content: event.target.value }
-                    : { prompt: event.target.value },
-                )
-              }
-              placeholder={
-                node.kind === "subtitle"
-                  ? "每行一条字幕，运行后生成 SRT…"
-                  : node.kind === "text"
-                    ? "输入文本内容…"
-                    : "输入配音文案…"
-              }
-              minRows={3}
-              maxRows={7}
-              className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
-            />
+                    ? node.content ?? node.prompt
+                    : node.prompt
+                }
+                onChange={(event) =>
+                  onChange(
+                    node.kind === "text" || node.kind === "subtitle"
+                      ? { content: event.target.value, prompt: event.target.value }
+                      : { prompt: event.target.value },
+                  )
+                }
+                placeholder={
+                  node.kind === "subtitle"
+                    ? "每行一条字幕，运行后生成 SRT…"
+                    : node.kind === "text"
+                      ? "输入文本内容…"
+                      : "输入配音文案…"
+                }
+                minRows={3}
+                maxRows={7}
+                className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
+              />
+            </div>
           ) : [
               "media_qa",
               "variant_experiment",

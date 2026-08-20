@@ -458,6 +458,7 @@ export function FreeNodeCard({
   onMeasure,
   onPreview,
   onRename,
+  onContentChange,
   onResize,
   timelineClips,
   onTimelineApply,
@@ -480,6 +481,8 @@ export function FreeNodeCard({
   onPreview?: () => void
   /** Persist a custom node title (e.g. role / card name). */
   onRename: (title: string) => void
+  /** Persist direct edits to a text node's content. */
+  onContentChange?: (content: string) => void
   /** Persist user-resized card metrics (text nodes). */
   onResize?: (size: { width: number; height: number }) => void
   /** Wired upstream clips for timeline nodes (always rendered inline). */
@@ -505,6 +508,8 @@ export function FreeNodeCard({
     width: number
     height: number
   } | null>(null)
+  const [editingText, setEditingText] = useState(false)
+  const [textDraft, setTextDraft] = useState("")
   const resizeSession = useRef<{
     pointerId: number
     startX: number
@@ -512,6 +517,17 @@ export function FreeNodeCard({
     originW: number
     originH: number
   } | null>(null)
+
+  useEffect(() => {
+    if (!editingText) return
+    setTextDraft(node.content ?? node.prompt ?? "")
+  }, [editingText, node.content, node.prompt])
+
+  const commitTextEdit = useCallback(() => {
+    if (!editingText) return
+    setEditingText(false)
+    onContentChange?.(textDraft)
+  }, [editingText, onContentChange, textDraft])
 
   useEffect(() => {
     const el = cardRef.current
@@ -991,20 +1007,53 @@ export function FreeNodeCard({
         ) : node.kind === "text" ||
           (node.kind === "subtitle" && Boolean(node.content)) ? (
           /* Text and completed subtitle nodes render their readable content. */
-          <div className="node-empty-surface flex size-full min-h-0 items-start justify-start overflow-hidden rounded-lg p-2.5">
-            <p
-              className={cn(
-                "w-full whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/75",
-                isText
-                  ? "max-h-full overflow-y-auto"
-                  : "line-clamp-6 overflow-hidden",
-              )}
-            >
-              {(node.content ?? node.prompt) ||
-                (node.kind === "subtitle"
-                  ? "等待生成字幕"
-                  : "点击输入文本")}
-            </p>
+          <div
+            className="node-empty-surface flex size-full min-h-0 items-start justify-start overflow-hidden rounded-lg p-2.5"
+            onDoubleClick={(event) => {
+              if (!isText || !onContentChange) return
+              event.preventDefault()
+              event.stopPropagation()
+              setTextDraft(node.content ?? node.prompt ?? "")
+              setEditingText(true)
+            }}
+            title={isText ? "双击编辑文本" : undefined}
+          >
+            {editingText && isText ? (
+              <textarea
+                data-no-drag
+                autoFocus
+                value={textDraft}
+                onChange={(event) => setTextDraft(event.target.value)}
+                onBlur={commitTextEdit}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault()
+                    setEditingText(false)
+                    return
+                  }
+                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                    event.preventDefault()
+                    commitTextEdit()
+                  }
+                }}
+                className="min-h-0 w-full flex-1 resize-none rounded-md border border-primary/50 bg-background/90 p-2 text-[11px] leading-relaxed text-foreground outline-none ring-1 ring-primary/15"
+                aria-label="编辑文本节点内容"
+              />
+            ) : (
+              <p
+                className={cn(
+                  "w-full whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/75",
+                  isText
+                    ? "max-h-full overflow-y-auto"
+                    : "line-clamp-6 overflow-hidden",
+                )}
+              >
+                {(node.content ?? node.prompt) ||
+                  (node.kind === "subtitle"
+                    ? "等待生成字幕"
+                    : "双击输入文本")}
+              </p>
+            )}
           </div>
         ) : node.kind !== "tts" ? (
           /* Quiet studio plate. Image/video generation running/failed use
