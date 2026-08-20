@@ -48,10 +48,12 @@ export function NodeGenerationOverlay({
   node,
   height,
   onOpenConfig,
+  onDragStart,
 }: {
   node: FreeNode
   height?: number
   onOpenConfig: () => void
+  onDragStart?: (event: React.PointerEvent) => void
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(true)
@@ -127,7 +129,14 @@ export function NodeGenerationOverlay({
             event.stopPropagation()
             onOpenConfig()
           }}
-          onPointerDown={(event) => event.stopPropagation()}
+          onPointerDown={(event) => {
+            if ((event.target as HTMLElement).closest("button")) {
+              event.stopPropagation()
+              return
+            }
+            event.stopPropagation()
+            onDragStart?.(event)
+          }}
         >
           <span className="node-empty-surface absolute inset-0 opacity-80" />
           <span className="absolute inset-x-3 top-3 z-[1] flex items-center justify-between">

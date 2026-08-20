@@ -5288,11 +5288,16 @@ function DashboardShell() {
               node={node}
               height={nodeHeights[node.id]}
               onOpenConfig={() => {
+                if (suppressFreeNodeClick.current) {
+                  suppressFreeNodeClick.current = false;
+                  return;
+                }
                 setSelectedNode(null);
                 setSelectedEdge(null);
                 setMarqueeIds([node.id]);
                 setSelectedFreeNode(node.id);
               }}
+              onDragStart={(event) => onFreeNodeDragStart(event, node.id)}
             />
           ))}
           {freeNodes.map((node) => (
