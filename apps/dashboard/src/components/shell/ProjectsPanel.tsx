@@ -219,34 +219,31 @@ export function ProjectsPanel({
             加载项目…
           </div>
         ) : projects.length === 0 ? (
-          <div className="mx-auto flex max-w-4xl flex-col gap-8 border-y border-border/70 bg-gradient-to-r from-primary/[0.055] via-transparent to-transparent px-2 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-12">
+          <div className="mx-auto flex max-w-5xl flex-col gap-6 border-y border-border/70 bg-gradient-to-r from-primary/[0.055] via-transparent to-transparent px-3 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-9">
             <div className="flex min-w-0 items-start gap-4">
-              <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/[0.09] text-primary">
-                <Package className="size-[18px]" strokeWidth={1.6} />
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/[0.09] text-primary">
+                <Package className="size-[17px]" strokeWidth={1.6} />
               </span>
               <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary/75">
-                  从这里开始
+                <p className="text-[16px] font-semibold tracking-tight text-foreground">
+                  从这里开始，把第一个想法放上画布
                 </p>
-                <p className="mt-2 text-[16px] font-semibold tracking-tight text-foreground">
-                  把第一个想法放上画布
-                </p>
-                <p className="mt-1.5 max-w-lg text-[12px] leading-relaxed text-muted-foreground">
+                <p className="mt-1.5 max-w-xl text-[12px] leading-relaxed text-muted-foreground">
                   新建一个项目，直接添加节点、连接素材并开始创作；需要时再让 Agent 协助。
                 </p>
-                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] text-muted-foreground/75">
-                  <span>01 创建项目</span>
-                  <span className="text-border">/</span>
-                  <span>02 添加节点</span>
-                  <span className="text-border">/</span>
-                  <span>03 运行并迭代</span>
+                <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[10px] text-muted-foreground/75">
+                  <span>创建项目</span>
+                  <span className="text-border" aria-hidden="true">·</span>
+                  <span>添加节点</span>
+                  <span className="text-border" aria-hidden="true">·</span>
+                  <span>运行并迭代</span>
                 </div>
               </div>
             </div>
             <button
               type="button"
               onClick={onNew}
-              className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-xl bg-primary px-4 py-2.5 text-[12px] font-semibold text-primary-foreground shadow-[0_6px_18px_oklch(0.86_0.04_95/0.16)] transition hover:-translate-y-px hover:opacity-95 active:translate-y-0 sm:self-center"
+              className="inline-flex min-h-9 shrink-0 items-center justify-center gap-2 self-start rounded-xl bg-primary px-4 py-2 text-[12px] font-semibold text-primary-foreground shadow-[0_6px_18px_oklch(0.86_0.04_95/0.16)] transition hover:-translate-y-px hover:opacity-95 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:self-center"
             >
               <FolderPlus className="size-3.5" />
               新建项目
