@@ -44,6 +44,7 @@ import {
   type FreeNode,
   type FreeNodeOperationConfig,
 } from "@/lib/freeCanvas"
+import { browserMediaUrl } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const CanvasTimelineEditor = lazy(async () => {
@@ -547,11 +548,14 @@ export function FreeNodeCard({
     if (node.status !== "success") setRetainedPreview(null)
   }, [node.id, node.previewKind, node.previewUrl, node.status])
 
-  const previewUrl =
+  const rawPreviewUrl =
     node.previewUrl ||
     (node.status === "success" && retainedPreview?.nodeId === node.id
       ? retainedPreview.url
       : null)
+  // Keep the render boundary safe even when a live node patch bypasses graph
+  // hydration and still contains a durable s3:// storage reference.
+  const previewUrl = browserMediaUrl(rawPreviewUrl)
   const previewKind = node.previewKind ||
     (retainedPreview?.nodeId === node.id ? retainedPreview.kind : null)
 
