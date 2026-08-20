@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
+  Camera,
   ImagePlus,
   Loader2,
   Play,
@@ -186,6 +187,7 @@ export function FreeNodeInspector({
   const [referenceUploading, setReferenceUploading] = useState(false);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [specOpen, setSpecOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [ugcOpen, setUgcOpen] = useState(false);
   const [ugcPresetId, setUgcPresetId] = useState("");
 
@@ -229,6 +231,24 @@ export function FreeNodeInspector({
       document.removeEventListener("keydown", onKey);
     };
   }, [specOpen]);
+
+  useEffect(() => {
+    if (!cameraOpen) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-camera-menu]")) return;
+      setCameraOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCameraOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [cameraOpen]);
 
   const ugcPresets = ugcTemplates.filter((t) =>
     Boolean(t.master_prompt_en?.trim()),
@@ -318,7 +338,9 @@ export function FreeNodeInspector({
     (model) =>
       !model.provider || !currentProvider || model.provider === currentProvider,
   );
-  const channelLabels = new Map(channels.map((channel) => [channel.id, channel.label]));
+  const channelLabels = new Map(
+    channels.map((channel) => [channel.id, channel.label]),
+  );
   const modelChoiceOptions = models.map((model) => ({
     value: `${model.provider || currentProvider}::${model.id}`,
     label: `${channelLabels.get(model.provider || currentProvider) || model.provider || "默认渠道"} / ${model.label || model.id}`,
@@ -510,7 +532,28 @@ export function FreeNodeInspector({
 
   const specPanel =
     (node.kind === "gen_image" || node.kind === "gen_video") && specOpen ? (
-      <div className="absolute bottom-full left-0 z-50 mb-2 w-80 rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] p-2.5 shadow-2xl shadow-black/45 backdrop-blur-xl">
+      <div
+        data-spec-menu
+        role="dialog"
+        aria-label="生成参数"
+        className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl shadow-black/25 backdrop-blur-xl"
+      >
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <p className="text-[11px] font-medium text-foreground">生成参数</p>
+            <p className="mt-0.5 text-[9px] text-muted-foreground">
+              调整比例、分辨率与时长
+            </p>
+          </div>
+          <button
+            type="button"
+            className="rounded-md p-1 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            onClick={() => setSpecOpen(false)}
+            aria-label="关闭生成参数"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
         <div
           className={cn(
             "grid gap-2",
@@ -532,17 +575,14 @@ export function FreeNodeInspector({
                     : configurableImageRatios[0] || "9:16")
                 }
                 onChange={(value) => onChange({ aspectRatio: value })}
-                options={
+                options={(
                   node.kind === "gen_video"
-                    ? configurableVideoRatios.map((ratio) => ({
-                        value: ratio,
-                        label: aspectRatioLabel(ratio),
-                      }))
-                    : configurableImageRatios.map((ratio) => ({
-                        value: ratio,
-                        label: aspectRatioLabel(ratio),
-                      }))
-                }
+                    ? configurableVideoRatios
+                    : configurableImageRatios
+                ).map((ratio) => ({
+                  value: ratio,
+                  label: aspectRatioLabel(ratio),
+                }))}
                 ariaLabel="画面比例"
               />
             </label>
@@ -621,109 +661,130 @@ export function FreeNodeInspector({
             </>
           )}
         </div>
-        <div className="mt-3 border-t border-white/8 pt-2.5">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-[10px] font-medium text-foreground/85">
-              镜头控制
-            </span>
-            <button
-              type="button"
-              className="text-[9px] text-muted-foreground transition hover:text-foreground"
-              onClick={() =>
-                onChange({ cameraControl: { ...DEFAULT_CAMERA_CONTROL } })
-              }
-            >
-              重置
-            </button>
+      </div>
+    ) : null;
+
+  const cameraPanel =
+    (node.kind === "gen_image" || node.kind === "gen_video") && cameraOpen ? (
+      <div
+        data-camera-menu
+        role="dialog"
+        aria-label="镜头控制"
+        className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl shadow-black/25 backdrop-blur-xl"
+      >
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <p className="text-[11px] font-medium text-foreground">镜头控制</p>
+            <p className="mt-0.5 text-[9px] text-muted-foreground">
+              调整视角、俯仰与镜头距离
+            </p>
           </div>
-          <div className="grid grid-cols-3 gap-1">
-            {CAMERA_PRESETS.map((preset) => {
-              const active =
-                cameraControl.preset === preset.id &&
-                cameraControl.horizontalAngle === preset.horizontalAngle &&
-                cameraControl.verticalAngle === preset.verticalAngle &&
-                cameraControl.distance === preset.distance;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={cn(
-                    "rounded-md border px-1.5 py-1.5 text-[9px] transition",
-                    active
-                      ? "border-primary/45 bg-primary/10 text-foreground"
-                      : "border-white/10 bg-white/[0.03] text-muted-foreground hover:border-white/20 hover:text-foreground",
-                  )}
-                  onClick={() =>
-                    onChange({
-                      cameraControl: {
-                        horizontalAngle: preset.horizontalAngle,
-                        verticalAngle: preset.verticalAngle,
-                        distance: preset.distance,
-                        preset: preset.id,
-                      },
-                    })
-                  }
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-2.5 space-y-2">
-            {(
-              [
-                ["水平角度", "horizontalAngle", -180, 180, 1, "°"],
-                ["垂直角度", "verticalAngle", -60, 60, 1, "°"],
-                ["镜头距离", "distance", 0.1, 1, 0.05, ""],
-              ] as const
-            ).map(([label, key, min, max, step, suffix]) => (
-              <label key={key} className="block">
-                <span className="mb-1 flex items-center justify-between text-[9px] text-muted-foreground">
-                  <span>{label}</span>
-                  <span className="tabular-nums text-foreground/80">
-                    {cameraControl[key].toFixed(key === "distance" ? 2 : 0)}
-                    {suffix}
-                  </span>
-                </span>
-                <input
-                  type="range"
-                  min={min}
-                  max={max}
-                  step={step}
-                  value={cameraControl[key]}
-                  onChange={(event) =>
-                    onChange({
-                      cameraControl: {
-                        ...cameraControl,
-                        [key]: Number(event.target.value),
-                        preset: undefined,
-                      },
-                    })
-                  }
-                  className="h-1.5 w-full cursor-pointer accent-[var(--primary)]"
-                  aria-label={label}
-                />
-              </label>
-            ))}
-          </div>
-          <p className="mt-2 text-[9px] leading-snug text-muted-foreground/70">
-            {cameraControl.horizontalAngle === 0
-              ? "正面"
-              : cameraControl.horizontalAngle > 0
-                ? "右侧"
-                : "左侧"}{" "}
-            · {cameraControl.verticalAngle > 8
-              ? "俯拍"
-              : cameraControl.verticalAngle < -8
-                ? "仰拍"
-                : "平视"}{" "}
-            · {cameraControl.distance < 0.35
-              ? "特写"
-              : cameraControl.distance < 0.7
-                ? "中近景"
-                : "中远景"}
-          </p>
+          <button
+            type="button"
+            className="rounded-md p-1 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            onClick={() => setCameraOpen(false)}
+            aria-label="关闭镜头控制"
+          >
+            <X className="size-3.5" />
+          </button>
         </div>
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-[10px] font-medium text-foreground/85">预设</span>
+          <button
+            type="button"
+            className="text-[9px] text-muted-foreground transition hover:text-foreground"
+            onClick={() => onChange({ cameraControl: { ...DEFAULT_CAMERA_CONTROL } })}
+          >
+            重置
+          </button>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {CAMERA_PRESETS.map((preset) => {
+            const active =
+              cameraControl.preset === preset.id &&
+              cameraControl.horizontalAngle === preset.horizontalAngle &&
+              cameraControl.verticalAngle === preset.verticalAngle &&
+              cameraControl.distance === preset.distance;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={cn(
+                  "rounded-md border px-1.5 py-1.5 text-[9px] transition",
+                  active
+                    ? "border-primary/45 bg-primary/10 text-foreground"
+                    : "border-border bg-muted text-muted-foreground hover:border-primary/30 hover:text-foreground",
+                )}
+                onClick={() =>
+                  onChange({
+                    cameraControl: {
+                      horizontalAngle: preset.horizontalAngle,
+                      verticalAngle: preset.verticalAngle,
+                      distance: preset.distance,
+                      preset: preset.id,
+                    },
+                  })
+                }
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-2.5 space-y-2">
+          {(
+            [
+              ["水平角度", "horizontalAngle", -180, 180, 1, "°"],
+              ["垂直角度", "verticalAngle", -60, 60, 1, "°"],
+              ["镜头距离", "distance", 0.1, 1, 0.05, ""],
+            ] as const
+          ).map(([label, key, min, max, step, suffix]) => (
+            <label key={key} className="block">
+              <span className="mb-1 flex items-center justify-between text-[9px] text-muted-foreground">
+                <span>{label}</span>
+                <span className="tabular-nums text-foreground/80">
+                  {cameraControl[key].toFixed(key === "distance" ? 2 : 0)}
+                  {suffix}
+                </span>
+              </span>
+              <input
+                type="range"
+                min={min}
+                max={max}
+                step={step}
+                value={cameraControl[key]}
+                onChange={(event) =>
+                  onChange({
+                    cameraControl: {
+                      ...cameraControl,
+                      [key]: Number(event.target.value),
+                      preset: undefined,
+                    },
+                  })
+                }
+                className="h-1.5 w-full cursor-pointer accent-[var(--primary)]"
+                aria-label={label}
+              />
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-[9px] leading-snug text-muted-foreground/70">
+          {cameraControl.horizontalAngle === 0
+            ? "正面"
+            : cameraControl.horizontalAngle > 0
+              ? "右侧"
+              : "左侧"}{" "}
+          · {cameraControl.verticalAngle > 8
+            ? "俯拍"
+            : cameraControl.verticalAngle < -8
+              ? "仰拍"
+              : "平视"}{" "}
+          · {cameraControl.distance < 0.35
+            ? "特写"
+            : cameraControl.distance < 0.7
+              ? "中近景"
+              : "中远景"}
+        </p>
       </div>
     ) : null;
 
@@ -764,11 +825,11 @@ export function FreeNodeInspector({
       onClick={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
       style={{ left: x, top: y, width }}
-      className="glass-deep absolute z-40 rounded-lg border border-white/12 shadow-2xl shadow-black/40"
+      className="glass-deep absolute z-40 rounded-lg border border-border shadow-2xl shadow-black/40"
     >
       <div
         style={{ left: anchorX ?? width / 2 }}
-        className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
+        className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-border bg-card"
         aria-hidden
       />
 
@@ -779,7 +840,7 @@ export function FreeNodeInspector({
 
       <div className="min-h-0">
         {(node.kind === "gen_image" || node.kind === "gen_video") && (
-          <div className="border-b border-white/6 px-3 py-2">
+          <div className="border-b border-border px-3 py-2">
             {variantItems.length > 0 && (
               <div>
                 <div className="mb-1 flex items-center justify-between">
@@ -798,10 +859,10 @@ export function FreeNodeInspector({
                         key={variant.id}
                         type="button"
                         className={cn(
-                          "group relative size-12 shrink-0 overflow-hidden rounded-md border bg-black/30 transition",
+                          "group relative size-12 shrink-0 overflow-hidden rounded-md border bg-muted transition",
                           selected
                             ? "border-primary ring-1 ring-primary/60"
-                            : "border-white/12 hover:border-primary/45",
+                            : "border-border hover:border-primary/45",
                         )}
                         onClick={() => onChange({ selectedVariantId: variant.id })}
                         title={selected ? "当前主图" : "设为主图"}
@@ -844,7 +905,7 @@ export function FreeNodeInspector({
             <button
               type="button"
               disabled={!canAddReference}
-              className="flex size-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 bg-white/[0.04] text-[9px] text-muted-foreground transition hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-55"
+              className="flex size-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-border bg-muted text-[9px] text-muted-foreground transition hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-55"
               onClick={() => referenceInputRef.current?.click()}
               title={`添加参考图，最多 ${maxReferences} 张`}
               aria-label={`添加参考图，最多 ${maxReferences} 张`}
@@ -940,8 +1001,6 @@ export function FreeNodeInspector({
                 <pre className="line-clamp-6 whitespace-pre-wrap font-sans text-[10px] text-foreground/70">
                   {node.content}
                 </pre>
-              ) : node.kind === "storyboard" ? (
-                "连接脚本拆解节点，运行后生成连续的结构化分镜和字幕。"
               ) : node.kind === "media_qa" ? (
                 "连接一个视频。质检会读取真实时长、画幅、编码和音轨。"
               ) : node.kind === "variant_experiment" ? (
@@ -964,7 +1023,7 @@ export function FreeNodeInspector({
                 onClick={() => setAtPickerOpen(false)}
               />
               <div
-                className="absolute left-3 right-3 top-2 z-50 max-h-44 overflow-y-auto rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] p-1.5 shadow-2xl shadow-black/45 backdrop-blur-xl"
+                className="absolute left-3 right-3 top-2 z-50 max-h-44 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground p-1.5 shadow-2xl shadow-black/45 backdrop-blur-xl"
                 onMouseDown={(event) => event.preventDefault()}
               >
                 {pickerReferences.length === 0 ? (
@@ -984,10 +1043,10 @@ export function FreeNodeInspector({
                           );
                           setAtPickerOpen(false);
                         }}
-                        className="group flex w-full items-center gap-2 rounded-md border border-white/10 bg-black/30 p-1.5 text-left transition hover:border-primary/50"
+                        className="group flex w-full items-center gap-2 rounded-md border border-border bg-muted p-1.5 text-left transition hover:border-primary/50"
                         title={`在文本中插入「图${index + 1}」`}
                       >
-                        <span className="block size-10 shrink-0 overflow-hidden rounded-md bg-black/40">
+                        <span className="block size-10 shrink-0 overflow-hidden rounded-md bg-muted">
                           <img
                             src={reference.url}
                             alt={reference.label}
@@ -1014,7 +1073,7 @@ export function FreeNodeInspector({
         {processingProviderUnavailable && (
           <p
             role="alert"
-            className="border-t border-white/6 px-4 py-2 text-[10px] leading-snug text-warning"
+            className="border-t border-border px-4 py-2 text-[10px] leading-snug text-warning"
           >
             RunningHub 尚未配置此处理工作流，请切换到本地处理或前往渠道设置完成配置。
           </p>
@@ -1022,42 +1081,19 @@ export function FreeNodeInspector({
       </div>
 
       {node.kind !== "task" && (
-        <footer className="relative flex min-h-12 items-center gap-1.5 border-t border-white/6 px-2 py-1.5">
+        <footer className="relative flex min-h-12 items-center gap-1.5 border-t border-white/[0.07] px-2.5 py-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-            {(node.kind === "gen_image" || node.kind === "gen_video") && (
-              <Select
-                value={currentProvider}
-                onChange={(value) => {
-                  const nextModels = models.filter(
-                    (model) => !model.provider || model.provider === value,
-                  );
-                  const nextModel = nextModels[0];
-                  onChange({
-                    modelProvider: value,
-                    model: nextModel?.id || node.model,
-                    ...(node.kind === "gen_video"
-                      ? preferredVideoParameters(nextModel, node)
-                      : preferredImageParameters(nextModel, node)),
-                  });
-                }}
-                options={channels.map((channel) => ({
-                  value: channel.id,
-                  label: channel.label,
-                }))}
-                placeholder="选择渠道"
-                className="w-28 shrink-0"
-                ariaLabel="生媒体渠道"
-                variant="toolbar"
-              />
-            )}
-
             {(node.kind === "gen_image" || node.kind === "gen_video") && (
               <Select
                 value={modelValue}
                 onChange={(value) => {
-                  const selected = models.find((model) => model.id === value);
+                  const selected = modelChoiceOptions.find(
+                    (option) => option.value === value,
+                  )?.model;
+                  const selectedProvider = selected?.provider || currentProvider;
                   onChange({
-                    model: value,
+                    model: selected?.id || node.model,
+                    modelProvider: selectedProvider,
                     ...(selected?.provider
                       ? { modelProvider: selected.provider }
                       : {}),
@@ -1066,13 +1102,10 @@ export function FreeNodeInspector({
                       : preferredImageParameters(selected, node)),
                   });
                 }}
-                options={modelOptions.map((model) => ({
-                  value: model.id,
-                  label: model.label || model.id,
-                }))}
-                placeholder="选择模型"
-                className="w-36 shrink-0"
-                ariaLabel="生成模型"
+                options={modelChoiceOptions}
+                placeholder="选择渠道 / 模型"
+                className="w-44 shrink-0"
+                ariaLabel="生成渠道与模型"
                 variant="toolbar"
               />
             )}
@@ -1096,28 +1129,13 @@ export function FreeNodeInspector({
               />
             )}
 
-            {(node.kind === "gen_image" || node.kind === "gen_video") && (
-              <Select
-                value={String(variantCount)}
-                onChange={(value) => onChange({ variantCount: Number(value) })}
-                options={[1, 2, 3, 4, 6, 8].map((count) => ({
-                  value: String(count),
-                  label: `${count} ${node.kind === "gen_video" ? "条" : "张"}`,
-                }))}
-                ariaLabel="抽卡数量"
-                title="抽卡数量"
-                variant="toolbar"
-                className="w-20 shrink-0"
-              />
-            )}
-
             {node.kind === "gen_video" && ugcPresets.length > 0 && (
               <div className="relative min-w-0" data-ugc-style-menu>
                 <button
                   type="button"
                   className={cn(
-                    "flex h-8 max-w-40 items-center gap-1.5 rounded-lg px-2 text-[11px] transition hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    ugcOpen && "bg-white/[0.07]",
+                    "flex h-8 max-w-40 items-center gap-1.5 rounded-lg px-2 text-[11px] transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    ugcOpen && "bg-accent",
                     selectedUgc
                       ? "text-foreground/85"
                       : "text-muted-foreground",
@@ -1149,7 +1167,7 @@ export function FreeNodeInspector({
                   <div
                     role="listbox"
                     aria-label="UGC 风格"
-                    className="absolute bottom-full left-0 z-50 mb-2 w-56 max-h-64 overflow-y-auto rounded-lg border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] p-1.5 shadow-2xl shadow-black/45 backdrop-blur-xl"
+                    className="absolute bottom-full left-0 z-50 mb-2 w-56 max-h-64 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground p-1.5 shadow-2xl shadow-black/45 backdrop-blur-xl"
                     onPointerDown={(event) => event.stopPropagation()}
                   >
                     <button
@@ -1157,12 +1175,12 @@ export function FreeNodeInspector({
                       role="option"
                       aria-selected={!ugcPresetId}
                       className={cn(
-                        "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-white/[0.07]",
-                        !ugcPresetId && "bg-white/[0.05]",
+                        "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-accent hover:text-accent-foreground",
+                        !ugcPresetId && "bg-muted",
                       )}
                       onClick={() => applyUgcPreset("")}
                     >
-                      <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-white/[0.06] text-muted-foreground">
+                      <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-accent text-muted-foreground">
                         <X className="size-3" />
                       </span>
                       <span className="min-w-0">
@@ -1174,7 +1192,7 @@ export function FreeNodeInspector({
                         </span>
                       </span>
                     </button>
-                    <div className="my-1 h-px bg-white/8" />
+                    <div className="my-1 h-px bg-border" />
                     {ugcPresets.map((tmpl) => (
                       <button
                         key={tmpl.id}
@@ -1183,7 +1201,7 @@ export function FreeNodeInspector({
                         aria-selected={ugcPresetId === tmpl.id}
                         title={tmpl.best_use || tmpl.label}
                         className={cn(
-                          "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-white/[0.07]",
+                          "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition hover:bg-accent hover:text-accent-foreground",
                           ugcPresetId === tmpl.id && "bg-primary/10",
                         )}
                         onClick={() => applyUgcPreset(tmpl.id)}
@@ -1543,21 +1561,26 @@ export function FreeNodeInspector({
               )}
 
             {(node.kind === "gen_image" || node.kind === "gen_video") && (
-              <div className="relative min-w-0">
+              <div className="relative min-w-0" data-spec-menu>
                 <button
                   type="button"
                   className={cn(
-                    "flex h-8 max-w-52 items-center gap-1.5 rounded-md px-2 text-[11px] text-foreground/85 transition hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    specOpen && "bg-white/[0.07]",
+                    "flex h-8 max-w-56 items-center gap-1.5 rounded-lg border border-border bg-white/[0.045] px-2.5 text-[11px] text-foreground/85 transition hover:bg-white/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    specOpen && "border-primary/40 bg-accent",
                   )}
                   onClick={() => {
                     setUgcOpen(false);
+                    setCameraOpen(false);
                     setSpecOpen((open) => !open);
                   }}
                   aria-expanded={specOpen}
-                  title="画面规格"
+                  title="更多参数"
                 >
-                  <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
+                  {node.kind === "gen_video" ? (
+                    <Film className="size-3.5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <Image className="size-3.5 shrink-0 text-muted-foreground" />
+                  )}
                   <span className="truncate">{specSummary}</span>
                   <ChevronDown
                     className={cn(
@@ -1568,6 +1591,51 @@ export function FreeNodeInspector({
                 </button>
                 {specPanel}
               </div>
+            )}
+
+            {(node.kind === "gen_image" || node.kind === "gen_video") && (
+              <div className="relative min-w-0" data-camera-menu>
+                <button
+                  type="button"
+                  className={cn(
+                    "flex h-8 items-center gap-1.5 rounded-lg border border-border px-2 text-[11px] text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    cameraOpen && "border-primary/40 bg-accent text-accent-foreground",
+                  )}
+                  onClick={() => {
+                    setUgcOpen(false);
+                    setSpecOpen(false);
+                    setCameraOpen((open) => !open);
+                  }}
+                  aria-expanded={cameraOpen}
+                  title="镜头控制"
+                >
+                  <Camera className="size-3.5 shrink-0" />
+                  <span>镜头</span>
+                  <ChevronDown
+                    className={cn(
+                      "size-3 shrink-0 transition-transform",
+                      cameraOpen && "rotate-180",
+                    )}
+                  />
+                </button>
+                {cameraPanel}
+              </div>
+            )}
+
+            {(node.kind === "gen_image" || node.kind === "gen_video") && (
+              <>
+                <Select
+                  value={String(variantCount)}
+                  onChange={(value) => onChange({ variantCount: Number(value) })}
+                  options={[1, 2, 3, 4, 6, 8].map((count) => ({
+                    value: String(count),
+                    label: `${count}${node.kind === "gen_video" ? "条" : "张"}`,
+                  }))}
+                  className="w-16 shrink-0"
+                  ariaLabel="输出数量"
+                  variant="toolbar"
+                />
+              </>
             )}
           </div>
 
