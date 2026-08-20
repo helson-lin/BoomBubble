@@ -195,7 +195,10 @@ export function AssetsPanel({
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-6">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold tracking-tight">资产</h2>
+          <h2 className="flex items-center gap-1.5 text-sm font-semibold tracking-tight">
+            <ImageIcon className="size-3.5 text-muted-foreground" strokeWidth={1.7} />
+            资产
+          </h2>
           <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
             共 {assetTotal}
             {videoCount > 0 || imageCount > 0
@@ -313,8 +316,10 @@ export function AssetsPanel({
             加载资产…
           </div>
         ) : assets.length === 0 ? (
-          <div className="flex min-h-56 items-center justify-center">
-            <ImageIcon className="size-8 text-muted-foreground/35" strokeWidth={1.25} />
+          <div className="flex min-h-56 items-center justify-center px-6 text-center">
+            <p className="text-xs text-muted-foreground/65">
+              暂无资产。生成或上传的图片、视频会显示在这里。
+            </p>
           </div>
         ) : filtered.length === 0 ? (
           <div className="mx-auto flex max-w-sm flex-col items-center justify-center rounded-xl border border-dashed border-border px-6 py-12 text-center">

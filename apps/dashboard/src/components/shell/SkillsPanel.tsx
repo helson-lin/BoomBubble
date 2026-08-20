@@ -11,6 +11,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  WandSparkles,
   Trash2,
   Upload,
   X,
@@ -497,7 +498,10 @@ export function SkillsPanel({
             </>
           ) : (
             <>
-              <h2 className="text-sm font-semibold tracking-tight">Skill</h2>
+              <h2 className="flex items-center gap-1.5 text-sm font-semibold tracking-tight">
+                <WandSparkles className="size-3.5 text-muted-foreground" strokeWidth={1.7} />
+                Skill
+              </h2>
               <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
                 共 {total}
                 <span className="text-muted-foreground/70">
@@ -1164,8 +1168,10 @@ export function SkillsPanel({
                 加载 Skill…
               </div>
             ) : skills.length === 0 ? (
-              <div className="flex min-h-56 items-center justify-center">
-                <ImagePlus className="size-8 text-muted-foreground/35" strokeWidth={1.25} />
+              <div className="flex min-h-56 items-center justify-center px-6 text-center">
+                <p className="text-xs text-muted-foreground/65">
+                  暂无 Skill。创建后可在这里管理和复用。
+                </p>
               </div>
             ) : (
               <div className={cn("grid gap-2.5", COL_CLASS[cols])}>
