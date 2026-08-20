@@ -266,3 +266,72 @@ async def chat_structured[T: BaseModel](
         f"{last_error}"
         + (f" | content_preview={preview!r}" if preview else "")
     )
+
+
+async def chat_plain_text(
+    *,
+    system: str,
+    user: str,
+    client: LLMClient | None = None,
+    model: str | None = None,
+    image_urls: list[str] | None = None,
+    temperature: float | None = None,
+    max_retries: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Plain-text chat for node assistants. Never enters the Agent runtime."""
+
+    settings = get_settings()
+    llm = client or get_llm_client()
+    retries = settings.llm_max_retries if max_retries is None else max_retries
+    temp = settings.llm_temperature if temperature is None else temperature
+    user_content: str | list[dict[str, Any]] = user
+    safe_image_urls = [
+        str(url).strip() for url in (image_urls or []) if str(url).strip()
+    ] if getattr(llm, "supports_multimodal", True) else []
+    if safe_image_urls:
+        user_content = [
+            {"type": "text", "text": user},
+            *(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": url, "detail": "auto"},
+                }
+                for url in safe_image_urls[:9]
+            ),
+        ]
+    messages = [
+        ChatMessage(role="system", content=system),
+        ChatMessage(role="user", content=user_content),
+    ]
+    last_error: Exception | None = None
+    meta: dict[str, Any] = {
+        "provider": llm.provider,
+        "attempts": [],
+        "usage": {},
+        "usage_present": False,
+    }
+    for attempt in range(retries + 1):
+        try:
+            resp = await llm.chat(messages, temperature=temp, model=model)
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            meta["attempts"].append({"error": str(exc), "phase": "http"})
+            if is_transient_llm_error(exc) and attempt < retries:
+                await asyncio.sleep(min(12.0, 2.0 * (attempt + 1)))
+                continue
+            raise
+        meta["model"] = resp.model
+        content = (resp.content or "").strip()
+        meta["attempts"].append(
+            {
+                "phase": "parse",
+                "content_preview": content[:300],
+                "content_len": len(content),
+            }
+        )
+        if content:
+            return content, meta
+        last_error = ValueError("empty model content")
+        if attempt < retries:
+            await asyncio.sleep(min(8.0, 1.5 * (attempt + 1)))
+    raise RuntimeError(f"LLM text output failed after retries: {last_error}")

@@ -4,7 +4,7 @@ import pytest
 
 from boombuble.agents.react_agent import ReactDecision
 from boombuble.llm.base import ChatMessage, LLMResponse
-from boombuble.llm.service import chat_structured
+from boombuble.llm.service import chat_plain_text, chat_structured
 
 
 class _FakeLLM:
@@ -104,3 +104,40 @@ async def test_chat_structured_distinguishes_missing_usage_from_zero():
     assert meta2["usage"]["completion_tokens"] == 0
     assert meta2["usage"]["input_tokens"] == 0
     assert meta2["usage"]["output_tokens"] == 0
+
+
+@pytest.mark.asyncio
+async def test_chat_plain_text_returns_model_copy_without_schema_wrapping():
+    llm = _FakeLLM(["第一场：清晨的巷口。"])
+
+    text, meta = await chat_plain_text(
+        system="只输出最终文本。",
+        user="写一场戏。",
+        client=llm,  # type: ignore[arg-type]
+        model="minimax-m2.1",
+        max_retries=0,
+    )
+
+    assert text == "第一场：清晨的巷口。"
+    assert meta["provider"] == "test"
+    assert llm.messages[0][0].content == "只输出最终文本。"
+    assert "schema=" not in llm.messages[0][0].content
+
+
+@pytest.mark.asyncio
+async def test_chat_plain_text_attaches_image_urls_for_vision_models():
+    llm = _FakeLLM(["根据参考图写旁白。"])
+    llm.supports_multimodal = True
+
+    await chat_plain_text(
+        system="只输出最终文本。",
+        user="根据附图写一句。",
+        client=llm,  # type: ignore[arg-type]
+        image_urls=["https://cdn.example/ref.png"],
+        max_retries=0,
+    )
+
+    content = llm.messages[0][1].content
+    assert isinstance(content, list)
+    assert content[0] == {"type": "text", "text": "根据附图写一句。"}
+    assert content[1]["image_url"]["url"] == "https://cdn.example/ref.png"

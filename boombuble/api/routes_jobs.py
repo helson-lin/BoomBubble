@@ -109,6 +109,8 @@ from boombuble.schemas.api import (
     RenameJobRequest,
     RerunJobRequest,
     TaskSummary,
+    TextNodeLlmChatRequest,
+    TextNodeLlmChatResponse,
 )
 from boombuble.schemas.creative_skills import (
     CreativeSkillBindingResponse,
@@ -2637,6 +2639,129 @@ async def rerun_canvas_task_from_history(
     task_payload = canvas_task_out(task)
     await _dispatch_canvas_outbox(session)
     return task_payload
+
+
+@router.post(
+    "/{job_id}/free-nodes/{node_id}/llm-chat",
+    response_model=TextNodeLlmChatResponse,
+)
+async def chat_text_node_llm(
+    job_id: str,
+    node_id: str,
+    body: TextNodeLlmChatRequest,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(session_dep)],
+    user: Annotated[UserOut, Depends(current_user)],
+) -> TextNodeLlmChatResponse:
+    """Generate text-node copy through a standalone LLM chat.
+
+    This is not an Agent turn: it does not bind Creative Skills, occupy the
+    Agent run slot, or mutate the canvas graph. The client writes the returned
+    text onto the node.
+    """
+
+    from boombuble.agents.attachment_context import load_attachment_context
+    from boombuble.llm.factory import get_llm_client
+    from boombuble.llm.service import chat_plain_text
+    from boombuble.media.uri_resolver import consume_url
+
+    jid = _parse_job_id(job_id)
+    job = await get_authorized_job(session, jid, user, write=True, with_details=False)
+    await refresh_provider_overrides(session)
+    meta = job.meta if isinstance(job.meta, dict) else {}
+    if (meta.get("work_mode") or "pipeline") == "pipeline":
+        raise HTTPException(status_code=400, detail="job is not canvas mode")
+
+    graph = await CanvasService(session).get_graph(jid)
+    target_node = next(
+        (item for item in graph["nodes"] if item.get("id") == node_id),
+        None,
+    )
+    if target_node is None:
+        raise HTTPException(status_code=404, detail="文本节点不存在")
+    if target_node.get("kind") != "text":
+        raise HTTPException(status_code=400, detail="只有文本节点可以使用独立 LLM 对话")
+    if target_node.get("locked"):
+        raise HTTPException(status_code=409, detail="节点已锁定，请先解锁再生成")
+
+    try:
+        selected_provider, selected_model = validate_llm_selection(
+            body.llm_provider,
+            body.llm_model,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not selected_provider or not selected_model:
+        raise HTTPException(status_code=400, detail="请选择可用的 LLM 渠道和模型")
+
+    attachment_uris = [
+        *body.reference_images,
+        *(attachment.uri for attachment in body.attachments),
+    ]
+    if attachment_uris:
+        await ensure_uris_access(session, attachment_uris, user)
+
+    document_files = [
+        attachment.model_dump(mode="json")
+        for attachment in body.attachments
+        if not str(attachment.mime_type or "").startswith("image/")
+    ]
+    attachment_context = (
+        await load_attachment_context(document_files) if document_files else []
+    )
+    request_base = str(request.base_url)
+    image_uris = [
+        *body.reference_images,
+        *(
+            attachment.uri
+            for attachment in body.attachments
+            if str(attachment.mime_type or "").startswith("image/")
+        ),
+    ]
+    image_urls = [
+        consume_url(uri, request_base=request_base)
+        for uri in image_uris
+        if uri
+    ]
+    current_text = (body.current_text or "").strip() or "（空）"
+    attachment_block = ""
+    if attachment_context:
+        parts = [
+            f"《{item['name']}》\n{item['content']}"
+            for item in attachment_context
+        ]
+        attachment_block = "\n\n附件文本：\n" + "\n\n".join(parts)
+    user_prompt = (
+        f"当前文本：\n{current_text}\n\n"
+        f"用户要求：\n{body.message.strip()}"
+        f"{attachment_block}"
+    )
+    system_prompt = (
+        "你正在为画布上的一个文本节点撰写内容。"
+        "只输出可直接放入该节点的最终文本，不要解释过程，不要使用 markdown 标题包装，"
+        "不要调用工具、不要修改画布。"
+    )
+    try:
+        text, llm_meta = await chat_plain_text(
+            system=system_prompt,
+            user=user_prompt,
+            client=get_llm_client(selected_provider),
+            model=selected_model,
+            image_urls=image_urls,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        log.warning("text_node_llm_chat_failed", node_id=node_id, error=str(exc)[:300])
+        raise HTTPException(status_code=502, detail="模型没有返回可用文本") from exc
+    if not text.strip():
+        raise HTTPException(status_code=502, detail="模型没有返回可用文本")
+    return TextNodeLlmChatResponse(
+        node_id=node_id,
+        text=text.strip(),
+        provider=str(llm_meta.get("provider") or selected_provider),
+        model=str(llm_meta.get("model") or selected_model),
+    )
 
 
 @router.post("/{job_id}/free-nodes/run", response_model=FreeNodeRunResponse)

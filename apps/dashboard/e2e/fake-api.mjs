@@ -16,6 +16,7 @@ const state = {
   enqueueGraphSnapshots: [],
   keyframePayloads: [],
   agentMessages: [],
+  textNodeLlmChats: [],
   agentGraphSnapshots: [],
   agentSessions: [],
   agentSessionCounter: 0,
@@ -41,6 +42,7 @@ function resetState() {
   state.enqueueGraphSnapshots = []
   state.keyframePayloads = []
   state.agentMessages = []
+  state.textNodeLlmChats = []
   state.agentGraphSnapshots = []
   state.agentSessions = []
   state.agentSessionCounter = 0
@@ -790,6 +792,19 @@ const server = http.createServer(async (request, response) => {
         active_skill: bindingSummary(session),
         messages: session.messages,
         runs: [],
+      })
+    }
+    const textNodeLlmMatch = path.match(
+      new RegExp(`^/api/v1/video-jobs/${jobId}/free-nodes/([^/]+)/llm-chat$`),
+    )
+    if (request.method === "POST" && textNodeLlmMatch) {
+      const body = await readJson(request)
+      state.textNodeLlmChats.push({ node_id: textNodeLlmMatch[1], ...body })
+      return json(response, 200, {
+        node_id: textNodeLlmMatch[1],
+        text: "这是独立 LLM 生成的剧本。",
+        provider: body.llm_provider || "newapi",
+        model: body.llm_model || "gpt-4.1-mini",
       })
     }
     if (request.method === "POST" && path === `/api/v1/video-jobs/${jobId}/agent-stream`) {

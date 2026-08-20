@@ -270,6 +270,27 @@ class FreeNodeRunResponse(BaseModel):
     artifact_ids: list[str] = Field(default_factory=list)
 
 
+class TextNodeLlmChatRequest(BaseModel):
+    """One-shot LLM completion for a text node. Not an Agent turn."""
+
+    message: str = Field(min_length=1, max_length=8000)
+    current_text: str = Field(default="", max_length=20000)
+    llm_provider: str | None = Field(
+        default=None,
+        pattern="^(volcengine|tencent|newapi|apimart|minimax|deepseek|openai_compatible)$",
+    )
+    llm_model: str | None = Field(default=None, min_length=1, max_length=240)
+    reference_images: list[str] = Field(default_factory=list, max_length=9)
+    attachments: list[ProductAttachment] = Field(default_factory=list, max_length=10)
+
+
+class TextNodeLlmChatResponse(BaseModel):
+    node_id: str
+    text: str
+    provider: str
+    model: str
+
+
 class CanvasTaskCreateRequest(BaseModel):
     node_ids: list[str] = Field(min_length=1)
     root_node_ids: list[str] | None = None

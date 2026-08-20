@@ -22,12 +22,11 @@ import {
 } from "@/components/ui/node-config-panel";
 import { Select, type SelectOption } from "@/components/ui/select";
 import {
+  chatTextNodeLlm,
   mediaUriUrl,
-  streamAgentMessage,
   uploadAgentAttachments,
   type AgentAttachment,
   type AgentLlmSelection,
-  type AgentStreamEvent,
   type LlmChannelItem,
 } from "@/lib/api";
 import type { CanvasP0Node } from "@/lib/canvasP0";
@@ -196,34 +195,22 @@ export function TextNodeAiAssistant({
     setBusy(true);
     setError(null);
     setDraft("");
-    let reply = "";
-    const attachmentHint = attachments.length
-      ? `\n附件：${attachments.map((item) => item.name).join("、")}`
-      : "";
     try {
-      await streamAgentMessage(
-        jobId,
-        `这是文本节点的内容编辑请求。仅生成可直接放入文本节点的最终文本，不要调用工具、不要修改画布、不要解释过程。\n当前文本：\n${textValue || "（空）"}\n用户要求：${prompt || "根据附件生成文本"}${attachmentHint}`,
-        null,
-        (event: AgentStreamEvent) => {
-          if (event.type === "message.delta") {
-            reply += event.delta || "";
-            setDraft(reply);
-          } else if (event.type === "message.done" && event.message) {
-            reply = event.message;
-            setDraft(reply);
-          } else if (event.type === "error") {
-            throw new Error(event.message || "模型生成失败");
-          }
-        },
-        { provider: selectedProvider, model: selectedModel },
-        {
-          executionMode: "analyze",
-          referenceImages: imageAttachments.map((item) => item.uri),
-          attachments,
-        },
-      );
-      if (!reply.trim()) throw new Error("模型没有返回可用文本");
+      const result = await chatTextNodeLlm(jobId, node.id, {
+        message: prompt || "根据附件生成文本",
+        current_text: textValue || "",
+        llm_provider: selectedProvider,
+        llm_model: selectedModel,
+        reference_images: imageAttachments.map((item) => item.uri),
+        attachments: attachments.map((item) => ({
+          uri: item.uri,
+          name: item.name,
+          mime_type: item.mime_type,
+        })),
+      });
+      const reply = result.text.trim();
+      if (!reply) throw new Error("模型没有返回可用文本");
+      setDraft(reply);
       onChange({
         content: reply,
         prompt: reply,

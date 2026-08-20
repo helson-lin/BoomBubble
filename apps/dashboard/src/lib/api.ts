@@ -901,6 +901,29 @@ export interface AssetItem {
   artifact_id?: string | null
 }
 
+export function chatTextNodeLlm(
+  jobId: string,
+  nodeId: string,
+  body: {
+    message: string
+    current_text?: string
+    llm_provider?: string
+    llm_model?: string
+    reference_images?: string[]
+    attachments?: Array<{ uri: string; name: string; mime_type: string }>
+  },
+) {
+  return request<{
+    node_id: string
+    text: string
+    provider: string
+    model: string
+  }>(`/api/v1/video-jobs/${jobId}/free-nodes/${nodeId}/llm-chat`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
 export function createVideoJob(body: CreateJobPayload) {
   return request<{ project_id: string; job_id: string; status: JobStatus }>("/api/v1/video-jobs", {
     method: "POST",

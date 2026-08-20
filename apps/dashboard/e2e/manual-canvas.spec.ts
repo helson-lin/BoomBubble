@@ -77,11 +77,14 @@ test("text node assistant can choose an LLM and attach a file", async ({
 
   await assistant.getByPlaceholder("描述你想生成的文本内容...").fill("根据附件写一句卖点")
   await assistant.getByRole("button", { name: "生成文本" }).click()
-  await expect(assistant.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+  await expect(assistant.getByText("这是独立 LLM 生成的剧本。", { exact: true })).toBeVisible()
 
   const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
   const state = await stateResponse.json()
-  expect(state.agentMessages.at(-1)).toMatchObject({
+  expect(state.agentMessages).toHaveLength(0)
+  expect(state.textNodeLlmChats).toHaveLength(1)
+  expect(state.textNodeLlmChats[0]).toMatchObject({
+    message: "根据附件写一句卖点",
     llm_provider: "deepseek",
     llm_model: "deepseek-reasoner",
     reference_images: ["file:///uploads/e2e-text-ref.png"],
