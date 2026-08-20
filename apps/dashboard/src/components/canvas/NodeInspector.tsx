@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react"
 import { Sparkles, Trash2, X } from "lucide-react"
 
-import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { Select } from "@/components/ui/select"
 
 import { AutoTextarea } from "@/components/ui/auto-textarea"
 import { Button } from "@/components/ui/button"
-import { ReferenceStack } from "@/components/ui/reference-stack"
+import {
+  InspectorAttachments,
+  InspectorFooter,
+  NodeInspectorShell,
+} from "@/components/ui/node-config-panel"
 import {
   artifactContentUrl,
   isPreviewableMedia,
@@ -203,25 +206,17 @@ function MediaComposePanel({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Reference strip only */}
-      <div className="shrink-0 border-b border-white/6 px-2 pb-2 pt-1.5">
-        {refImages.length > 0 ? (
-          <ReferenceStack
-            references={refImages.map((img) => ({
-              id: img.id,
-              url: img.url,
-              label: img.label,
-            }))}
-            onPreview={(reference) =>
-              onPreviewReference?.(reference.url, reference.label)
-            }
-          />
-        ) : (
-          <div className="flex h-16 items-center justify-center rounded-lg border border-dashed border-white/10 text-[10px] text-muted-foreground">
-            暂无参考图
-          </div>
-        )}
-      </div>
+      <InspectorAttachments
+        images={refImages.map((img) => ({
+          id: img.id,
+          url: img.url,
+          label: img.label,
+        }))}
+        emptyLabel="暂无参考图"
+        onPreviewImage={(reference) =>
+          onPreviewReference?.(reference.url, reference.label)
+        }
+      />
 
       {/* Prompt */}
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
@@ -236,7 +231,7 @@ function MediaComposePanel({
               : "描述主体、构图、光线与风格…"
           }
           className={cn(
-            "min-h-36 w-full rounded-lg border border-white/10 bg-black/25 px-3 py-2.5",
+            "min-h-36 w-full rounded-lg border border-border bg-muted px-3 py-2.5",
             "text-[13px] leading-relaxed text-foreground",
             "placeholder:text-muted-foreground/70",
           )}
@@ -249,23 +244,15 @@ function MediaComposePanel({
         )}
       </div>
 
-      {/* Sticky generate */}
-      <div className="flex shrink-0 items-center gap-2 border-t border-white/6 p-3">
-        {modelSelect && <div className="min-w-0 flex-1">{modelSelect}</div>}
-        <Button
-          type="button"
-          className="h-10 shrink-0 gap-1.5 rounded-lg px-4 text-xs font-medium"
-          disabled={!canGenerate || regenerating || !prompt.trim()}
-          onClick={onGenerate}
-        >
-          {regenerating ? (
-            <DotMatrixLoader size={3.5} />
-          ) : (
-            <Sparkles className="size-3.5" />
-          )}
-          {regenerating ? "生成中…" : kind === "video" ? "生成视频" : "生成图片"}
-        </Button>
-      </div>
+      <InspectorFooter
+        actionLabel={kind === "video" ? "生成视频" : "生成图片"}
+        actionBusy={regenerating}
+        actionDisabled={!canGenerate || regenerating || !prompt.trim()}
+        onAction={onGenerate}
+        hint={regenerating ? "生成中…" : undefined}
+      >
+        {modelSelect}
+      </InspectorFooter>
     </div>
   )
 }
@@ -423,24 +410,16 @@ export function NodeInspector({
   // Non-media nodes: keep minimal status panel
   if (!isComposePanel) {
     return (
-      <aside
-        data-node-inspector
-        role="dialog"
-        aria-label={title}
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-        onWheel={(e) => e.stopPropagation()}
-        style={{ left: x, top: y, width }}
-        className={cn(
-        "glass-deep absolute z-40 flex max-h-[min(280px,50vh)] flex-col overflow-hidden rounded-lg",
-          "border border-white/12 shadow-2xl shadow-black/40",
-        )}
+      <NodeInspectorShell
+        variant="pipeline"
+        ariaLabel={title}
+        x={x}
+        y={y}
+        width={width}
+        onClose={onClose}
+        className="flex max-h-[min(280px,50vh)] flex-col overflow-hidden"
       >
-        <div
-          className="pointer-events-none absolute -top-1.5 left-1/2 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
-          aria-hidden
-        />
-        <div className="flex h-7 items-center justify-between border-b border-white/6 px-2">
+        <div className="flex h-7 items-center justify-between border-b border-border px-2">
           <span className="text-[10px] text-muted-foreground">{status}</span>
           <div className="flex items-center gap-0.5">
             {deleteButton}
@@ -466,33 +445,25 @@ export function NodeInspector({
             <p className="text-[11px] text-muted-foreground">—</p>
           )}
         </div>
-      </aside>
+      </NodeInspectorShell>
     )
   }
 
   const panelW = Math.max(width, INSPECTOR_W)
 
   return (
-    <aside
-      data-node-inspector
-      role="dialog"
-      aria-label={title}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-      onWheel={(e) => e.stopPropagation()}
-      style={{ left: x, top: y, width: panelW }}
-      className={cn(
-        "glass-deep absolute z-40 flex max-h-[min(560px,78vh)] w-full flex-col overflow-visible rounded-lg",
-        "border border-white/12 shadow-2xl shadow-black/40",
-      )}
+    <NodeInspectorShell
+      variant="pipeline"
+      ariaLabel={title}
+      x={x}
+      y={y}
+      width={panelW}
+      onClose={onClose}
+      className="flex max-h-[min(560px,78vh)] w-full flex-col overflow-visible"
     >
-      <div
-        className="pointer-events-none absolute -top-1.5 left-1/2 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
-        aria-hidden
-      />
 
       {/* Chrome */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/6 px-2.5">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
             <Sparkles className="size-3.5" />
@@ -529,6 +500,6 @@ export function NodeInspector({
         error={task?.error}
         onPreviewReference={onPreviewReference}
       />
-    </aside>
+    </NodeInspectorShell>
   )
 }

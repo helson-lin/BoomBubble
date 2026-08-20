@@ -62,13 +62,11 @@ test("text node assistant can choose an LLM and attach a file", async ({
   await page.locator("[data-free-node]").first().click()
   const assistant = page.getByRole("dialog", { name: "AI 填写文本" })
   await expect(assistant).toBeVisible()
-  await expect(assistant.getByLabel("选择 LLM 模型")).toContainText("gpt-4.1-mini")
-
-  await assistant.getByLabel("选择 LLM 渠道").click()
-  await page.getByRole("option", { name: "DeepSeek" }).click()
-  await assistant.getByLabel("选择 LLM 模型").click()
-  await page.getByRole("option", { name: "deepseek-reasoner" }).click()
-  await expect(assistant.getByLabel("选择 LLM 模型")).toContainText("deepseek-reasoner")
+  const modelSelect = assistant.getByLabel("生成渠道与模型")
+  await expect(modelSelect).toContainText("gpt-4.1-mini")
+  await modelSelect.click({ force: true })
+  await page.getByRole("option", { name: "DeepSeek / deepseek-reasoner" }).click()
+  await expect(modelSelect).toContainText("deepseek-reasoner")
 
   await assistant.locator("[data-text-node-attachments]").setInputFiles({
     name: "ref.png",

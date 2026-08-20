@@ -5425,7 +5425,9 @@ function DashboardShell() {
                       x={px}
                       y={py}
                       width={panelW}
+                      anchorX={anchorX}
                       onChange={(patch) => updateFreeNode(node.id, patch)}
+                      onClose={() => setSelectedFreeNode(null)}
                     />
                   )}
                   {node.kind !== "text" && (

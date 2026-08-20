@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUp,
   ChevronDown,
   Camera,
-  FileText,
-  ImagePlus,
-  Loader2,
-  Play,
   Check,
   Film,
   Image,
@@ -14,17 +9,17 @@ import {
   X,
 } from "lucide-react";
 
-import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader";
 import { AutoTextarea } from "@/components/ui/auto-textarea";
-import { Button } from "@/components/ui/button";
-import {
-  ReferenceStack,
-  type ReferenceStackItem,
-} from "@/components/ui/reference-stack";
+import { type ReferenceStackItem } from "@/components/ui/reference-stack";
 import {
   PromptEditor,
   type PromptEditorHandle,
 } from "@/components/ui/prompt-editor";
+import {
+  InspectorAttachments,
+  InspectorFooter,
+  NodeInspectorShell,
+} from "@/components/ui/node-config-panel";
 import { Select, type SelectOption } from "@/components/ui/select";
 import {
   mediaUriUrl,
@@ -91,7 +86,9 @@ export function TextNodeAiAssistant({
   x,
   y,
   width = 420,
+  anchorX,
   onChange,
+  onClose,
 }: {
   node: CanvasP0Node;
   jobId?: string;
@@ -101,7 +98,9 @@ export function TextNodeAiAssistant({
   x: number;
   y: number;
   width?: number;
+  anchorX?: number;
   onChange: (patch: Partial<FreeNode>) => void;
+  onClose?: () => void;
 }) {
   const [request, setRequest] = useState("");
   const [draft, setDraft] = useState("");
@@ -109,7 +108,6 @@ export function TextNodeAiAssistant({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<AgentAttachment[]>([]);
-  const fileRef = useRef<HTMLInputElement>(null);
   const textValue = node.content ?? node.prompt;
   const availableChannels = llmChannels.filter(
     (channel) => channel.configured !== false && channel.available !== false,
@@ -135,14 +133,21 @@ export function TextNodeAiAssistant({
     selectedChannel?.model ||
     channelModels[0] ||
     "";
-  const channelOptions = availableChannels.map((channel) => ({
-    value: channel.id,
-    label: channel.label || channel.id,
-  }));
-  const modelOptions = channelModels.map((model) => ({
-    value: model,
-    label: model,
-  }));
+  const modelChoiceOptions = availableChannels.flatMap((channel) => {
+    const models = channel.models?.length
+      ? channel.models
+      : channel.model
+        ? [channel.model]
+        : [];
+    return models.map((model) => ({
+      value: `${channel.id}::${model}`,
+      label: `${channel.label || channel.id} / ${model}`,
+    }));
+  });
+  const modelValue =
+    selectedProvider && selectedModel
+      ? `${selectedProvider}::${selectedModel}`
+      : "";
   const imageAttachments = attachments.filter(
     (attachment) => attachment.kind === "image",
   );
@@ -233,173 +238,106 @@ export function TextNodeAiAssistant({
   }
 
   return (
-    <aside
-      role="dialog"
-      aria-label="AI 填写文本"
-      style={{ left: x, top: y, width }}
-      onPointerDown={(event) => event.stopPropagation()}
-      className="glass-deep absolute z-40 overflow-hidden rounded-2xl border border-border text-card-foreground shadow-2xl shadow-black/40"
+    <NodeInspectorShell
+      x={x}
+      y={y}
+      width={width}
+      anchorX={anchorX}
+      ariaLabel="AI 填写文本"
+      onClose={onClose}
+      locked={node.locked}
     >
-      <input
-        ref={fileRef}
-        data-text-node-attachments
-        type="file"
+      <InspectorAttachments
         accept="image/jpeg,image/png,image/webp,application/pdf,text/html,text/markdown,text/plain,application/json,text/csv,.pdf,.html,.htm,.md,.markdown,.txt,.json,.csv"
-        multiple
-        className="sr-only"
-        onChange={(event) => {
-          void addAttachments(Array.from(event.target.files ?? []));
-          event.target.value = "";
+        uploading={uploading}
+        disabled={busy}
+        addLabel="添加文本附件"
+        addTitle="添加附件（图片、PDF、Markdown、文本）"
+        images={imageAttachments.map((item, index) => ({
+          id: item.uri,
+          source: item.uri,
+          url: item.url || mediaUriUrl(item.uri),
+          label: item.name || `参考图 ${index + 1}`,
+          removable: true,
+        }))}
+        documents={documentAttachments.map((item) => ({
+          id: item.uri,
+          name: item.name,
+        }))}
+        onAddFiles={(files) => void addAttachments(files)}
+        onRemoveImage={(reference) => {
+          if (!reference.source) return;
+          setAttachments((current) =>
+            current.filter((item) => item.uri !== reference.source),
+          );
         }}
+        onRemoveDocument={(id) =>
+          setAttachments((current) => current.filter((item) => item.uri !== id))
+        }
+        error={error}
+        fileInputProps={{ "data-text-node-attachments": true }}
       />
-      <div className="flex items-start gap-3 px-3 pb-2 pt-3">
-        <div className="flex shrink-0 flex-col items-start gap-1.5">
-          <button
-            type="button"
-            disabled={uploading || busy}
-            onClick={() => fileRef.current?.click()}
-            title="添加附件（图片、PDF、Markdown、文本）"
-            aria-label="添加文本附件"
-            className="flex size-12 items-center justify-center rounded-xl border border-dashed border-border bg-muted/40 text-muted-foreground transition hover:border-primary/45 hover:bg-primary/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {uploading ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <ImagePlus className="size-4" strokeWidth={1.7} />
-            )}
-          </button>
-          <ReferenceStack
-            size="sm"
-            references={imageAttachments.map((item, index) => ({
-              id: item.uri,
-              source: item.uri,
-              url: item.url || mediaUriUrl(item.uri),
-              label: item.name || `参考图 ${index + 1}`,
-              removable: true,
-            }))}
-            onRemove={(reference) => {
-              if (!reference.source) return;
-              setAttachments((current) =>
-                current.filter((item) => item.uri !== reference.source),
-              );
-            }}
-          />
+      <AutoTextarea
+        value={request}
+        onChange={(event) => setRequest(event.target.value)}
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+            event.preventDefault();
+            void generate();
+          }
+        }}
+        placeholder="描述你想生成的文本内容..."
+        minRows={3}
+        maxRows={7}
+        disabled={busy}
+        className="min-h-24 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-[13px] leading-relaxed shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-0"
+      />
+      {draft ? (
+        <div className="border-t border-border px-3 py-2.5">
+          <p className="mb-1 text-[9px] text-muted-foreground">预览结果</p>
+          <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/80">
+            {draft}
+          </p>
         </div>
-        <div className="min-w-0 flex-1">
-          <AutoTextarea
-            value={request}
-            onChange={(event) => setRequest(event.target.value)}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                event.preventDefault();
-                void generate();
-              }
-            }}
-            placeholder="描述你想生成的文本内容..."
-            minRows={3}
-            maxRows={6}
-            disabled={busy}
-            className="min-h-16 w-full resize-none rounded-none border-0 bg-transparent px-0 py-0.5 text-[13px] leading-relaxed shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-0"
-          />
-          {documentAttachments.length > 0 && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {documentAttachments.map((attachment) => (
-                <div
-                  key={attachment.uri}
-                  className="flex h-7 max-w-40 items-center gap-1 rounded-md bg-muted pl-1.5 pr-0.5 text-[10px] text-foreground/80"
-                  title={attachment.name}
-                >
-                  <FileText className="size-3 shrink-0 text-primary" />
-                  <span className="truncate">{attachment.name}</span>
-                  <button
-                    type="button"
-                    className="flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                    onClick={() =>
-                      setAttachments((current) =>
-                        current.filter((item) => item.uri !== attachment.uri),
-                      )
-                    }
-                    aria-label={`移除附件 ${attachment.name}`}
-                  >
-                    <X className="size-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="flex items-center gap-1.5 px-2.5 pb-2.5 pt-1">
-        {channelOptions.length > 1 && (
-          <Select
-            variant="toolbar"
-            menuPlacement="top"
-            className="w-[7rem] shrink-0"
-            value={selectedProvider}
-            onChange={(value) => {
-              const nextChannel = availableChannels.find(
-                (channel) => channel.id === value,
-              );
-              persistModel(
-                value,
-                nextChannel?.model || nextChannel?.models?.[0] || "",
-              );
-            }}
-            options={channelOptions}
-            placeholder="选择渠道"
-            ariaLabel="选择 LLM 渠道"
-          />
-        )}
+      ) : null}
+      <InspectorFooter
+        actionLabel="生成文本"
+        actionBusy={busy}
+        actionDisabled={!canGenerate}
+        actionTitle={
+          busy
+            ? "生成中"
+            : !selectedModel
+              ? "没有已配置并可用的 LLM 模型"
+              : "生成文本"
+        }
+        onAction={() => void generate()}
+      >
         <Select
           variant="toolbar"
           menuPlacement="top"
-          className="min-w-[6.5rem] shrink-0"
-          value={selectedModel}
-          onChange={(value) => persistModel(selectedProvider, value)}
+          className="w-44 shrink-0"
+          value={modelValue}
+          onChange={(value) => {
+            const [provider, ...modelParts] = value.split("::");
+            persistModel(provider, modelParts.join("::"));
+          }}
           options={
-            modelOptions.length
-              ? modelOptions
+            modelChoiceOptions.length
+              ? modelChoiceOptions
               : [{ value: "", label: "无模型", disabled: true }]
           }
-          disabled={busy || modelOptions.length === 0}
-          placeholder="无模型"
+          disabled={busy || modelChoiceOptions.length === 0}
+          placeholder="选择渠道 / 模型"
           title={
             selectedModel
               ? `${selectedChannel?.label || selectedProvider} · ${selectedModel}`
               : "没有已配置并可用的 LLM 模型"
           }
-          ariaLabel="选择 LLM 模型"
+          ariaLabel="生成渠道与模型"
         />
-        <div className="min-w-0 flex-1" aria-hidden />
-        <button
-          type="button"
-          disabled={!canGenerate}
-          onClick={() => void generate()}
-          title={busy ? "生成中" : "生成文本"}
-          aria-label={busy ? "生成中" : "生成文本"}
-          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-35"
-        >
-          {busy ? (
-            <Loader2 className="size-4 animate-spin" />
-          ) : (
-            <ArrowUp className="size-4" strokeWidth={2.2} />
-          )}
-        </button>
-      </div>
-      {error && (
-        <p className="px-3 pb-2.5 text-[10px] text-destructive">{error}</p>
-      )}
-      {draft && (
-        <div className="border-t border-border px-3 py-2.5">
-          <p className="mb-1 text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
-            预览结果
-          </p>
-          <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/80">
-            {draft}
-          </p>
-        </div>
-      )}
-    </aside>
+      </InspectorFooter>
+    </NodeInspectorShell>
   );
 }
 
@@ -514,7 +452,7 @@ export function FreeNodeInspector({
   onRun: (id: string, patch?: Partial<FreeNode>) => void;
   onClose: () => void;
 }) {
-  const referenceInputRef = useRef<HTMLInputElement>(null);
+
   const [referenceUploading, setReferenceUploading] = useState(false);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [specOpen, setSpecOpen] = useState(false);
@@ -867,7 +805,6 @@ export function FreeNodeInspector({
       message.error(detail);
     } finally {
       setReferenceUploading(false);
-      if (referenceInputRef.current) referenceInputRef.current.value = "";
     }
   }
 
@@ -1203,37 +1140,16 @@ export function FreeNodeInspector({
   ].includes(node.kind);
   const runActionLabel = isProfessionalNode ? "运行专业节点" : "发送生成请求";
 
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (document.querySelector('[aria-modal="true"]')) return;
-      onClose();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
-
   return (
-    <aside
-      data-free-inspector
-      role="dialog"
-      aria-label={`${node.title} 配置`}
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-      onWheel={(event) => event.stopPropagation()}
-      style={{ left: x, top: y, width }}
-      className="glass-deep absolute z-40 rounded-lg border border-border shadow-2xl shadow-black/40"
+    <NodeInspectorShell
+      x={x}
+      y={y}
+      width={width}
+      anchorX={anchorX}
+      ariaLabel={`${node.title} 配置`}
+      onClose={onClose}
+      locked={node.locked}
     >
-      <div
-        style={{ left: anchorX ?? width / 2 }}
-        className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-border bg-card"
-        aria-hidden
-      />
-
-      <fieldset
-        disabled={node.locked}
-        className={cn(node.locked && "opacity-65")}
-      >
 
       <div className="min-h-0">
         {(node.kind === "gen_image" || node.kind === "gen_video") && (
@@ -1288,62 +1204,31 @@ export function FreeNodeInspector({
           </div>
         )}
         {supportsReferences && (
-          <div className="flex min-h-11 items-start gap-2 overflow-visible px-3 pt-2 pb-1">
-            <input
-              ref={referenceInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              multiple
-              className="sr-only"
-              onChange={(event) =>
-                void addReferences(Array.from(event.target.files ?? []))
+          <InspectorAttachments
+            uploading={referenceUploading}
+            disabled={!canAddReference}
+            addLabel={`添加参考图，最多 ${maxReferences} 张`}
+            count={referenceCount}
+            max={maxReferences}
+            images={visibleReferenceStackItems}
+            onAddFiles={(files) => void addReferences(files)}
+            onPreviewImage={onPreview}
+            onRemoveImage={(reference) => {
+              if (
+                !reference.source ||
+                !uploadedReferences.includes(reference.source)
+              ) {
+                onRemoveReference?.(reference);
+                return;
               }
-            />
-            <button
-              type="button"
-              disabled={!canAddReference}
-              className="flex size-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-border bg-muted text-[9px] text-muted-foreground transition hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-55"
-              onClick={() => referenceInputRef.current?.click()}
-              title={`添加参考图，最多 ${maxReferences} 张`}
-              aria-label={`添加参考图，最多 ${maxReferences} 张`}
-            >
-              {referenceUploading ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <ImagePlus className="size-3.5 text-primary" />
-              )}
-              {referenceCount > 0 && (
-                <span className="text-[8px] tabular-nums text-foreground/65">
-                  {referenceCount}/{maxReferences}
-                </span>
-              )}
-            </button>
-
-            <ReferenceStack
-              references={visibleReferenceStackItems}
-              onPreview={onPreview}
-              onRemove={(reference) => {
-                if (
-                  !reference.source ||
-                  !uploadedReferences.includes(reference.source)
-                ) {
-                  onRemoveReference?.(reference);
-                  return;
-                }
-                onChange({
-                  referenceUris: uploadedReferences.filter(
-                    (referenceUri) => referenceUri !== reference.source,
-                  ),
-                });
-              }}
-            />
-          </div>
-        )}
-
-        {referenceError && (
-          <p className="px-3 pt-1 text-[9px] leading-snug text-destructive">
-            {referenceError}
-          </p>
+              onChange({
+                referenceUris: uploadedReferences.filter(
+                  (referenceUri) => referenceUri !== reference.source,
+                ),
+              });
+            }}
+            error={referenceError}
+          />
         )}
 
         <div className="relative">
@@ -1480,8 +1365,30 @@ export function FreeNodeInspector({
       </div>
 
       {node.kind !== "task" && (
-        <footer className="relative flex min-h-12 items-center gap-1.5 border-t border-white/[0.07] px-2.5 py-2">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+        <InspectorFooter
+          actionLabel={runActionLabel}
+          actionBusy={node.status === "running"}
+          actionDisabled={runDisabled}
+          actionTitle={
+            missingVideoReference
+              ? "请连接上游生图或添加参考图"
+              : processingProviderUnavailable
+                ? "RunningHub 尚未配置此处理工作流"
+                : node.status === "running"
+                  ? "运行中"
+                  : runActionLabel
+          }
+          hint={
+            missingVideoReference
+              ? "需要参考图"
+              : processingProviderUnavailable
+                ? "渠道未配置"
+                : node.status === "running"
+                  ? "生成中…"
+                  : undefined
+          }
+          onAction={() => onRun(node.id)}
+        >
             {(node.kind === "gen_image" || node.kind === "gen_video") && (
               <Select
                 value={modelValue}
@@ -2036,47 +1943,8 @@ export function FreeNodeInspector({
                 />
               </>
             )}
-          </div>
-
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              {(missingVideoReference ||
-                processingProviderUnavailable ||
-                node.status === "running") && (
-                <span className="max-w-20 truncate text-[9px] text-muted-foreground">
-                  {missingVideoReference
-                    ? "需要参考图"
-                    : processingProviderUnavailable
-                      ? "渠道未配置"
-                      : "生成中…"}
-                </span>
-              )}
-              <Button
-                type="button"
-                size="icon"
-                className="size-9 shrink-0 rounded-lg"
-                disabled={runDisabled}
-                onClick={() => onRun(node.id)}
-                aria-label={node.status === "running" ? "运行中" : runActionLabel}
-                title={
-                  missingVideoReference
-                    ? "请连接上游生图或添加参考图"
-                    : processingProviderUnavailable
-                      ? "RunningHub 尚未配置此处理工作流"
-                    : node.status === "running"
-                      ? "运行中"
-                      : runActionLabel
-                }
-              >
-                {node.status === "running" ? (
-                  <DotMatrixLoader size={4} />
-                ) : (
-                  <Play className="size-4" />
-                )}
-              </Button>
-          </div>
-        </footer>
+        </InspectorFooter>
       )}
-      </fieldset>
-    </aside>
+    </NodeInspectorShell>
   );
 }
