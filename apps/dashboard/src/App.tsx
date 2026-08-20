@@ -5419,6 +5419,8 @@ function DashboardShell() {
                     <TextNodeAiAssistant
                       node={node}
                       jobId={jobId}
+                      projectId={job?.project_id}
+                      llmChannels={agentLlmChannels}
                       llmSelection={agentLlmSelection}
                       x={px}
                       y={py}

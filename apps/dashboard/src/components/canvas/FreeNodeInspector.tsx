@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowUp,
   ChevronDown,
   Camera,
+  FileText,
   ImagePlus,
   Loader2,
   Play,
@@ -9,6 +11,7 @@ import {
   Film,
   Image,
   Sparkles,
+  Type,
   X,
 } from "lucide-react";
 
@@ -27,8 +30,11 @@ import { Select, type SelectOption } from "@/components/ui/select";
 import {
   mediaUriUrl,
   streamAgentMessage,
+  uploadAgentAttachments,
+  type AgentAttachment,
   type AgentLlmSelection,
   type AgentStreamEvent,
+  type LlmChannelItem,
 } from "@/lib/api";
 import type { CanvasP0Node } from "@/lib/canvasP0";
 import { message } from "@/lib/message";
@@ -80,6 +86,8 @@ export type FreeNodeReference = {
 export function TextNodeAiAssistant({
   node,
   jobId,
+  projectId,
+  llmChannels = [],
   llmSelection,
   x,
   y,
@@ -88,6 +96,8 @@ export function TextNodeAiAssistant({
 }: {
   node: CanvasP0Node;
   jobId?: string;
+  projectId?: string;
+  llmChannels?: LlmChannelItem[];
   llmSelection?: AgentLlmSelection | null;
   x: number;
   y: number;
@@ -97,20 +107,99 @@ export function TextNodeAiAssistant({
   const [request, setRequest] = useState("");
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<AgentAttachment[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
   const textValue = node.content ?? node.prompt;
+  const availableChannels = llmChannels.filter(
+    (channel) => channel.configured !== false && channel.available !== false,
+  );
+  const selectedProvider =
+    availableChannels.find((channel) => channel.id === node.modelProvider)?.id ||
+    availableChannels.find((channel) => channel.id === llmSelection?.provider)
+      ?.id ||
+    availableChannels.find((channel) => channel.is_default)?.id ||
+    availableChannels[0]?.id ||
+    "";
+  const selectedChannel =
+    availableChannels.find((channel) => channel.id === selectedProvider) ||
+    availableChannels[0];
+  const channelModels = selectedChannel?.models?.length
+    ? selectedChannel.models
+    : selectedChannel?.model
+      ? [selectedChannel.model]
+      : [];
+  const selectedModel =
+    channelModels.find((model) => model === node.model) ||
+    channelModels.find((model) => model === llmSelection?.model) ||
+    selectedChannel?.model ||
+    channelModels[0] ||
+    "";
+  const channelOptions = availableChannels.map((channel) => ({
+    value: channel.id,
+    label: channel.label || channel.id,
+  }));
+  const modelOptions = channelModels.map((model) => ({
+    value: model,
+    label: model,
+  }));
+  const imageAttachments = attachments.filter(
+    (attachment) => attachment.kind === "image",
+  );
+  const documentAttachments = attachments.filter(
+    (attachment) => attachment.kind === "document",
+  );
+  const canGenerate = Boolean(
+    jobId &&
+      selectedProvider &&
+      selectedModel &&
+      !busy &&
+      !uploading &&
+      (request.trim() || attachments.length),
+  );
+
+  function persistModel(provider: string, model: string) {
+    if (!provider || !model) return;
+    if (node.modelProvider === provider && node.model === model) return;
+    onChange({ modelProvider: provider, model });
+  }
+
+  async function addAttachments(files: File[]) {
+    if (!files.length || uploading) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const result = await uploadAgentAttachments(files, projectId);
+      setAttachments((current) => {
+        const known = new Set(current.map((item) => item.uri));
+        return [
+          ...current,
+          ...result.items.filter((item) => !known.has(item.uri)),
+        ];
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "附件上传失败");
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function generate() {
     const prompt = request.trim();
-    if (!jobId || !prompt || busy) return;
+    if (!canGenerate || !jobId) return;
+    persistModel(selectedProvider, selectedModel);
     setBusy(true);
     setError(null);
     setDraft("");
     let reply = "";
+    const attachmentHint = attachments.length
+      ? `\n附件：${attachments.map((item) => item.name).join("、")}`
+      : "";
     try {
       await streamAgentMessage(
         jobId,
-        `这是文本节点的内容编辑请求。仅生成可直接放入文本节点的最终文本，不要调用工具、不要修改画布、不要解释过程。\n当前文本：\n${textValue || "（空）"}\n用户要求：${prompt}`,
+        `这是文本节点的内容编辑请求。仅生成可直接放入文本节点的最终文本，不要调用工具、不要修改画布、不要解释过程。\n当前文本：\n${textValue || "（空）"}\n用户要求：${prompt || "根据附件生成文本"}${attachmentHint}`,
         null,
         (event: AgentStreamEvent) => {
           if (event.type === "message.delta") {
@@ -123,10 +212,20 @@ export function TextNodeAiAssistant({
             throw new Error(event.message || "模型生成失败");
           }
         },
-        llmSelection || undefined,
-        { executionMode: "analyze" },
+        { provider: selectedProvider, model: selectedModel },
+        {
+          executionMode: "analyze",
+          referenceImages: imageAttachments.map((item) => item.uri),
+          attachments,
+        },
       );
       if (!reply.trim()) throw new Error("模型没有返回可用文本");
+      onChange({
+        content: reply,
+        prompt: reply,
+        model: selectedModel,
+        modelProvider: selectedProvider,
+      });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "模型生成失败");
     } finally {
@@ -140,58 +239,169 @@ export function TextNodeAiAssistant({
       aria-label="AI 填写文本"
       style={{ left: x, top: y, width }}
       onPointerDown={(event) => event.stopPropagation()}
-      className="absolute z-40 overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-2xl shadow-black/40"
+      className="glass-deep absolute z-40 overflow-hidden rounded-2xl border border-border text-card-foreground shadow-2xl shadow-black/40"
     >
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-        <Sparkles className="size-3.5 text-primary" />
-        <span className="text-[11px] font-medium">AI 填写文本</span>
-        {llmSelection && (
-          <span className="ml-auto max-w-[12rem] truncate text-[9px] text-muted-foreground">
-            {llmSelection.provider} / {llmSelection.model}
-          </span>
+      <input
+        ref={fileRef}
+        data-text-node-attachments
+        type="file"
+        accept="image/jpeg,image/png,image/webp,application/pdf,text/html,text/markdown,text/plain,application/json,text/csv,.pdf,.html,.htm,.md,.markdown,.txt,.json,.csv"
+        multiple
+        className="sr-only"
+        onChange={(event) => {
+          void addAttachments(Array.from(event.target.files ?? []));
+          event.target.value = "";
+        }}
+      />
+      <div className="flex items-start gap-3 px-3 pb-2 pt-3">
+        <div className="flex shrink-0 flex-col items-start gap-1.5">
+          <button
+            type="button"
+            disabled={uploading || busy}
+            onClick={() => fileRef.current?.click()}
+            title="添加附件（图片、PDF、Markdown、文本）"
+            aria-label="添加文本附件"
+            className="flex size-12 items-center justify-center rounded-xl border border-dashed border-border bg-muted/40 text-muted-foreground transition hover:border-primary/45 hover:bg-primary/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {uploading ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <ImagePlus className="size-4" strokeWidth={1.7} />
+            )}
+          </button>
+          <ReferenceStack
+            size="sm"
+            references={imageAttachments.map((item, index) => ({
+              id: item.uri,
+              source: item.uri,
+              url: item.url || mediaUriUrl(item.uri),
+              label: item.name || `参考图 ${index + 1}`,
+              removable: true,
+            }))}
+            onRemove={(reference) => {
+              if (!reference.source) return;
+              setAttachments((current) =>
+                current.filter((item) => item.uri !== reference.source),
+              );
+            }}
+          />
+        </div>
+        <div className="min-w-0 flex-1">
+          <AutoTextarea
+            value={request}
+            onChange={(event) => setRequest(event.target.value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                void generate();
+              }
+            }}
+            placeholder="描述你想生成的文本内容..."
+            minRows={3}
+            maxRows={6}
+            disabled={busy}
+            className="min-h-16 w-full resize-none rounded-none border-0 bg-transparent px-0 py-0.5 text-[13px] leading-relaxed shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-0"
+          />
+          {documentAttachments.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {documentAttachments.map((attachment) => (
+                <div
+                  key={attachment.uri}
+                  className="flex h-7 max-w-40 items-center gap-1 rounded-md bg-muted pl-1.5 pr-0.5 text-[10px] text-foreground/80"
+                  title={attachment.name}
+                >
+                  <FileText className="size-3 shrink-0 text-primary" />
+                  <span className="truncate">{attachment.name}</span>
+                  <button
+                    type="button"
+                    className="flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      setAttachments((current) =>
+                        current.filter((item) => item.uri !== attachment.uri),
+                      )
+                    }
+                    aria-label={`移除附件 ${attachment.name}`}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 px-2.5 pb-2.5 pt-1">
+        <span className="flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] text-foreground/80">
+          <Type className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+          文本生成
+        </span>
+        {channelOptions.length > 1 && (
+          <Select
+            variant="toolbar"
+            menuPlacement="top"
+            className="w-[7rem] shrink-0"
+            value={selectedProvider}
+            onChange={(value) => {
+              const nextChannel = availableChannels.find(
+                (channel) => channel.id === value,
+              );
+              persistModel(
+                value,
+                nextChannel?.model || nextChannel?.models?.[0] || "",
+              );
+            }}
+            options={channelOptions}
+            placeholder="选择渠道"
+            ariaLabel="选择 LLM 渠道"
+          />
         )}
-      </div>
-      <div className="flex items-end gap-2 p-2.5">
-        <AutoTextarea
-          value={request}
-          onChange={(event) => setRequest(event.target.value)}
-          onKeyDown={(event) => {
-            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-              event.preventDefault();
-              void generate();
-            }
-          }}
-          placeholder="告诉模型要写什么，例如：写一段产品介绍"
-          minRows={1}
-          maxRows={3}
-          disabled={busy}
-          className="min-h-9 flex-1 resize-none rounded-md border border-border bg-background px-2.5 py-2 text-[11px] leading-relaxed shadow-none focus-visible:ring-1 focus-visible:ring-primary/50"
+        <Select
+          variant="toolbar"
+          menuPlacement="top"
+          className="min-w-[6.5rem] shrink-0"
+          value={selectedModel}
+          onChange={(value) => persistModel(selectedProvider, value)}
+          options={
+            modelOptions.length
+              ? modelOptions
+              : [{ value: "", label: "无模型", disabled: true }]
+          }
+          disabled={busy || modelOptions.length === 0}
+          placeholder="无模型"
+          title={
+            selectedModel
+              ? `${selectedChannel?.label || selectedProvider} · ${selectedModel}`
+              : "没有已配置并可用的 LLM 模型"
+          }
+          ariaLabel="选择 LLM 模型"
         />
-        <Button
+        <div className="min-w-0 flex-1" aria-hidden />
+        <button
           type="button"
-          size="sm"
-          disabled={!request.trim() || busy}
+          disabled={!canGenerate}
           onClick={() => void generate()}
-          className="h-9 shrink-0 gap-1 rounded-md px-3 text-[10px]"
+          title={busy ? "生成中" : "生成文本"}
+          aria-label={busy ? "生成中" : "生成文本"}
+          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-35"
         >
-          {busy ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
-          {busy ? "生成中" : "生成"}
-        </Button>
+          {busy ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <ArrowUp className="size-4" strokeWidth={2.2} />
+          )}
+        </button>
       </div>
-      {error && <p className="px-3 pb-2 text-[10px] text-destructive">{error}</p>}
+      {error && (
+        <p className="px-3 pb-2.5 text-[10px] text-destructive">{error}</p>
+      )}
       {draft && (
         <div className="border-t border-border px-3 py-2.5">
-          <p className="mb-1 text-[9px] uppercase tracking-[0.12em] text-muted-foreground">预览结果</p>
-          <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/80">{draft}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onChange({ content: draft, prompt: draft })}
-            className="mt-2 h-7 rounded-md px-2.5 text-[10px]"
-          >
-            应用到文本节点
-          </Button>
+          <p className="mb-1 text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
+            预览结果
+          </p>
+          <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/80">
+            {draft}
+          </p>
         </div>
       )}
     </aside>

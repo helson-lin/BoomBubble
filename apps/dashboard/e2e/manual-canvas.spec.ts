@@ -50,6 +50,46 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   expect(state.graph.nodes[0]).toMatchObject({ kind: "text", content, status: "success" })
 })
 
+test("text node assistant can choose an LLM and attach a file", async ({
+  page,
+  request,
+}) => {
+  await request.post("http://127.0.0.1:18100/__e2e/reset")
+  await page.goto("/projects/new")
+  await page.getByRole("button", { name: "添加文本节点" }).click()
+  await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
+
+  await page.locator("[data-free-node]").first().click()
+  const assistant = page.getByRole("dialog", { name: "AI 填写文本" })
+  await expect(assistant).toBeVisible()
+  await expect(assistant.getByLabel("选择 LLM 模型")).toContainText("gpt-4.1-mini")
+
+  await assistant.getByLabel("选择 LLM 渠道").click()
+  await page.getByRole("option", { name: "DeepSeek" }).click()
+  await assistant.getByLabel("选择 LLM 模型").click()
+  await page.getByRole("option", { name: "deepseek-reasoner" }).click()
+  await expect(assistant.getByLabel("选择 LLM 模型")).toContainText("deepseek-reasoner")
+
+  await assistant.locator("[data-text-node-attachments]").setInputFiles({
+    name: "ref.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("fake-png"),
+  })
+  await expect(assistant.getByLabel("1 张参考图")).toBeVisible()
+
+  await assistant.getByPlaceholder("描述你想生成的文本内容...").fill("根据附件写一句卖点")
+  await assistant.getByRole("button", { name: "生成文本" }).click()
+  await expect(assistant.getByText("我会继续使用当前画布。", { exact: true })).toBeVisible()
+
+  const stateResponse = await request.get("http://127.0.0.1:18100/__e2e/state")
+  const state = await stateResponse.json()
+  expect(state.agentMessages.at(-1)).toMatchObject({
+    llm_provider: "deepseek",
+    llm_model: "deepseek-reasoner",
+    reference_images: ["file:///uploads/e2e-text-ref.png"],
+  })
+})
+
 test("text node inline editor fills the card body", async ({ page, request }) => {
   await request.post("http://127.0.0.1:18100/__e2e/reset")
   await page.goto("/projects/new")

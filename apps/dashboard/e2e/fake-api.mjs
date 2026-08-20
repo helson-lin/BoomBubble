@@ -642,6 +642,15 @@ const server = http.createServer(async (request, response) => {
           name: "brief.md",
         })
       }
+      if (/ref\.png|image\/png/i.test(text)) {
+        items.push({
+          uri: "file:///uploads/e2e-text-ref.png",
+          url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+Wn0YAAAAAElFTkSuQmCC",
+          kind: "image",
+          mime_type: "image/png",
+          name: "ref.png",
+        })
+      }
       return json(response, 200, {
         items,
         count: items.length,

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { CanvasP0Node } from "@/lib/canvasP0"
 
-import { FreeNodeInspector } from "./FreeNodeInspector"
+import { FreeNodeInspector, TextNodeAiAssistant } from "./FreeNodeInspector"
 
 const processingChannels = [
   {
@@ -130,5 +130,66 @@ describe("FreeNodeInspector professional video capabilities", () => {
     expect(html).toContain("已通过的媒体质检")
     expect(html).toContain("项目内下载")
     expect(html).not.toContain("抖音")
+  })
+})
+
+describe("TextNodeAiAssistant", () => {
+  const node: CanvasP0Node = {
+    id: "text-1",
+    kind: "text",
+    title: "文案",
+    x: 0,
+    y: 0,
+    prompt: "",
+    content: "",
+    status: "idle",
+  }
+  const llmChannels = [
+    {
+      id: "newapi",
+      label: "NewAPI",
+      protocol: "openai_compatible",
+      capabilities: ["text"],
+      configured: true,
+      available: true,
+      model: "gpt-4.1-mini",
+      models: ["gpt-4.1-mini", "gpt-4.1"],
+      is_default: true,
+    },
+    {
+      id: "deepseek",
+      label: "DeepSeek",
+      protocol: "openai_compatible",
+      capabilities: ["text"],
+      configured: true,
+      available: true,
+      model: "deepseek-chat",
+      models: ["deepseek-chat", "deepseek-reasoner"],
+      is_default: false,
+    },
+  ]
+
+  it("exposes attachment upload and LLM model selection", () => {
+    const html = renderToStaticMarkup(
+      <TextNodeAiAssistant
+        node={node}
+        jobId="job-1"
+        llmChannels={llmChannels}
+        llmSelection={{ provider: "newapi", model: "gpt-4.1-mini" }}
+        x={0}
+        y={0}
+        onChange={vi.fn()}
+      />,
+    )
+
+    expect(html).toContain('aria-label="AI 填写文本"')
+    expect(html).toContain("描述你想生成的文本内容...")
+    expect(html).toContain('aria-label="添加文本附件"')
+    expect(html).toContain("data-text-node-attachments")
+    expect(html).toContain("文本生成")
+    expect(html).toContain('aria-label="选择 LLM 渠道"')
+    expect(html).toContain('aria-label="选择 LLM 模型"')
+    expect(html).toContain("gpt-4.1-mini")
+    expect(html).toContain('aria-label="生成文本"')
   })
 })
