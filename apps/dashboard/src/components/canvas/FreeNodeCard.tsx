@@ -72,6 +72,17 @@ const TASK_ICONS: Record<string, typeof Bot> = {
   qa_check: CheckCircle2,
 }
 
+function isNodeControlTarget(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    Boolean(
+      target.closest(
+        "button, input, textarea, select, a, [contenteditable='true'], [data-no-drag], [data-port]",
+      ),
+    )
+  )
+}
+
 function nodeEmptyState(kind: FreeNode["kind"]): {
   Icon: typeof ImageIcon
   idle: string
@@ -747,6 +758,7 @@ export function FreeNodeCard({
             : "px-2.5 pb-1.5 pt-2",
         )}
         onPointerDown={(e) => {
+          if (isNodeControlTarget(e.target)) return
           e.stopPropagation()
           onDragStart(e)
         }}
@@ -775,6 +787,7 @@ export function FreeNodeCard({
         </span>
         <button
           type="button"
+          data-no-drag
           title="删除节点"
           aria-label="删除节点"
           className={cn(
@@ -788,6 +801,7 @@ export function FreeNodeCard({
             e.stopPropagation()
             onDelete()
           }}
+          onPointerDown={(e) => e.stopPropagation()}
         >
           <X className="size-3" />
         </button>
@@ -804,6 +818,11 @@ export function FreeNodeCard({
                 "min-h-0 overflow-hidden p-0"
               : "px-1.5 pb-1.5 pt-0.5",
         )}
+        onPointerDown={(e) => {
+          if (isNodeControlTarget(e.target)) return
+          e.stopPropagation()
+          onDragStart(e)
+        }}
       >
         {isTimeline ? (
           <div
@@ -913,11 +932,16 @@ export function FreeNodeCard({
           ) : (
             <button
               type="button"
+              data-node-preview
               title="查看大图"
               className="group media-void relative block size-full overflow-hidden"
               onClick={(e) => {
                 e.stopPropagation()
                 onPreview?.()
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation()
+                onDragStart(e)
               }}
             >
               {previewKind === "video" ? (
