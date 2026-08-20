@@ -26,6 +26,11 @@ LOGIN_FAILURE_ACTION = "auth.login.failure"
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
+def _secure_cookie() -> bool:
+    settings = get_settings()
+    return settings.auth_cookie_secure if settings.auth_cookie_secure is not None else settings.production_mode
+
+
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=1, max_length=500)
@@ -235,7 +240,7 @@ async def login(
         max_age=ttl,
         httponly=True,
         samesite="lax",
-        secure=get_settings().production_mode,
+        secure=_secure_cookie(),
         path="/",
     )
     return AuthResponse(user=user_out)
@@ -269,7 +274,7 @@ async def logout(
     response.delete_cookie(
         AUTH_COOKIE,
         path="/",
-        secure=settings.production_mode,
+        secure=_secure_cookie(),
         httponly=True,
         samesite="lax",
     )

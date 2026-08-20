@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     auth_username: str = "admin"
     auth_password: str = "boombuble-dev"
     auth_secret: str = "boombuble-local-session-secret-change-me"
+    # Keep this explicit so HTTP-only deployments can opt out of Secure cookies;
+    # production deployments should enable it when served over HTTPS.
+    auth_cookie_secure: bool | None = None
     auth_session_ttl_sec: int = Field(default=60 * 60 * 24 * 7, ge=300, le=60 * 60 * 24 * 30)
     auth_login_window_sec: int = Field(default=15 * 60, ge=60, le=24 * 60 * 60)
     auth_login_max_failures: int = Field(default=10, ge=3, le=100)

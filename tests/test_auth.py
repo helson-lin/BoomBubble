@@ -171,6 +171,30 @@ def test_production_environment_sets_secure_session_cookie(auth_session, monkeyp
     assert "Secure" in logout_response.headers.get("set-cookie", "")
 
 
+def test_explicit_cookie_security_setting_overrides_production_default(auth_session, monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        auth_password="a-strong-password",
+        auth_secret="a" * 32,
+        provider_config_secret="b" * 32,
+        auth_cookie_secure=False,
+    )
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": get_settings().auth_username,
+                "password": "database-only-password",
+            },
+        )
+
+    assert response.status_code == 200
+    assert "Secure" not in response.headers.get("set-cookie", "")
+
+
 def test_protected_api_rejects_anonymous_requests():
     with TestClient(app) as client:
         response = client.get("/api/v1/media-models")
