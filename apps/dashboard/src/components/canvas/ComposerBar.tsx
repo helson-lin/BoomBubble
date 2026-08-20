@@ -27,6 +27,10 @@ import {
 } from "lucide-react";
 
 import { AutoTextarea } from "@/components/ui/auto-textarea";
+import {
+  AgentThinking,
+  StreamingAgentMessage,
+} from "@/components/ui/agent-stream";
 import { MarkdownText } from "@/components/ui/markdown";
 import { ReferenceStack } from "@/components/ui/reference-stack";
 import { Select } from "@/components/ui/select";
@@ -1098,7 +1102,15 @@ export function ComposerBar({
                           : "rounded-bl-sm bg-muted text-foreground/85",
                       )}
                     >
-                      <MarkdownText text={message.text || "…"} />
+                      {message.role === "assistant" ? (
+                        <StreamingAgentMessage
+                          text={message.text}
+                          streaming={message.streaming}
+                          className="border-0 bg-transparent p-0 shadow-none"
+                        />
+                      ) : (
+                        <MarkdownText text={message.text || "…"} />
+                      )}
                     </div>
                   </div>
                 ),
@@ -1117,44 +1129,40 @@ export function ComposerBar({
                   </div>
                 )}
               {toolbarCaption ? (
-                <div
-                  className="flex items-center gap-2 py-1 text-[11px] text-muted-foreground"
-                  title={toolbarCaptionTitle}
-                  role="status"
-                  aria-live="polite"
-                  data-testid="agent-timeline-status"
-                >
-                  {busy ? (
-                    <Loader2
-                      className="size-3.5 shrink-0 animate-spin text-primary"
-                      aria-hidden
-                    />
-                  ) : statusText ? (
-                    <XCircle
-                      className="size-3.5 shrink-0 text-destructive"
-                      aria-hidden
-                    />
-                  ) : failureLabel ? (
-                    <ShieldAlert
-                      className="size-3.5 shrink-0 text-warning"
-                      aria-hidden
-                    />
-                  ) : (
-                    <CheckCircle2
-                      className="size-3.5 shrink-0 text-[color:var(--success)]"
-                      aria-hidden
-                    />
-                  )}
-                  <span
-                    className={cn(
-                      "min-w-0 truncate",
-                      statusText && "text-destructive",
-                      !statusText && failureLabel && "text-warning",
-                    )}
+                busy ? (
+                  <AgentThinking
+                    label={progressText || "正在处理你的创作目标"}
+                    detail={agentStatus ? lifecycle?.detail : undefined}
+                  />
+                ) : (
+                  <div
+                    className="flex items-center gap-2 py-1 text-[11px] text-muted-foreground"
+                    title={toolbarCaptionTitle}
+                    role="status"
+                    aria-live="polite"
+                    data-testid="agent-timeline-status"
                   >
-                    {toolbarCaption}
-                  </span>
-                </div>
+                    {statusText ? (
+                      <XCircle className="size-3.5 shrink-0 text-destructive" aria-hidden />
+                    ) : failureLabel ? (
+                      <ShieldAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
+                    ) : (
+                      <CheckCircle2
+                        className="size-3.5 shrink-0 text-[color:var(--success)]"
+                        aria-hidden
+                      />
+                    )}
+                    <span
+                      className={cn(
+                        "min-w-0 truncate",
+                        statusText && "text-destructive",
+                        !statusText && failureLabel && "text-warning",
+                      )}
+                    >
+                      {toolbarCaption}
+                    </span>
+                  </div>
+                )
               ) : null}
               {agentQuestions.length > 0 && (
                 <div className="pb-1">
