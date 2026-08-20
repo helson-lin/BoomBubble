@@ -476,6 +476,16 @@ export function FreeNodeInspector({
             node.imageSize ? imgResLabel(node.imageSize) : "分辨率",
           ].join(" / ")
         : "";
+  const aspectRatios =
+    node.kind === "gen_video" ? configurableVideoRatios : configurableImageRatios;
+  const aspectRatioGridClass =
+    aspectRatios.length >= 8
+      ? "grid-cols-4"
+      : aspectRatios.length >= 6
+        ? "grid-cols-6"
+        : aspectRatios.length === 5
+          ? "grid-cols-5"
+          : "grid-cols-3";
   const cameraControl = {
     ...DEFAULT_CAMERA_CONTROL,
     ...(node.cameraControl || {}),
@@ -548,28 +558,26 @@ export function FreeNodeInspector({
             <X className="size-3.5" />
           </button>
         </div>
-        <div
-          className={cn(
-            "grid gap-2",
-            node.kind === "gen_video" && configurableVideoRatios.length
-              ? "grid-cols-3"
-              : "grid-cols-2",
-          )}
-        >
+        <div className="space-y-4">
           {(node.kind === "gen_image" || configurableVideoRatios.length > 0) && (
-            <label className="min-w-0">
-              <span className="mb-1 block text-[9px] text-muted-foreground">
-                比例
-              </span>
+            <section className="min-w-0">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[10px] font-medium text-foreground/85">
+                  比例
+                </span>
+                <span className="text-[9px] text-muted-foreground/70">
+                  选择画面构图
+                </span>
+              </div>
               <div
                 role="radiogroup"
                 aria-label="画面比例"
-                className="grid grid-cols-3 gap-1.5 rounded-lg bg-muted p-1"
+                className={cn(
+                  "grid gap-1.5 rounded-xl bg-muted/75 p-1.5",
+                  aspectRatioGridClass,
+                )}
               >
-                {(node.kind === "gen_video"
-                  ? configurableVideoRatios
-                  : configurableImageRatios
-                ).map((ratio) => {
+                {aspectRatios.map((ratio) => {
                   const selected =
                     (node.aspectRatio ||
                       (node.kind === "gen_video"
@@ -583,45 +591,48 @@ export function FreeNodeInspector({
                       aria-checked={selected}
                       onClick={() => onChange({ aspectRatio: ratio })}
                       className={cn(
-                        "flex min-w-0 flex-col items-center gap-1 rounded-md px-1 py-2 text-[9px] transition",
+                        "flex min-h-[4.5rem] min-w-0 flex-col items-center justify-center gap-1.5 rounded-lg px-1 py-2 text-[10px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-muted",
                         selected
-                          ? "bg-accent text-foreground shadow-sm"
+                          ? "bg-accent text-foreground shadow-sm ring-1 ring-inset ring-primary/45"
                           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                       )}
                     >
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "block border-2 border-current",
-                          ratio === "21:9"
-                            ? "h-2.5 w-6 rounded-[2px]"
-                            : ratio === "16:9"
-                              ? "h-3.5 w-6 rounded-[2px]"
-                              : ratio === "4:3"
-                                ? "h-4 w-5 rounded-[2px]"
-                                : ratio === "1:1"
-                                  ? "size-4 rounded-[2px]"
-                                  : ratio === "3:4"
-                                    ? "h-5 w-4 rounded-[2px]"
-                                    : "h-6 w-3.5 rounded-[2px]",
-                        )}
-                      />
-                      <span className="truncate">{aspectRatioLabel(ratio)}</span>
+                      <span aria-hidden className="flex h-7 w-10 items-center justify-center">
+                        <span
+                          className={cn(
+                            "block max-h-7 max-w-10 border-2 border-current opacity-90",
+                            ratio === "21:9"
+                              ? "h-2.5 w-10 rounded-[3px]"
+                              : ratio === "16:9"
+                                ? "h-5 w-9 rounded-[3px]"
+                                : ratio === "4:3"
+                                  ? "h-6 w-8 rounded-[3px]"
+                                  : ratio === "1:1"
+                                    ? "size-7 rounded-[3px]"
+                                    : ratio === "3:4"
+                                      ? "h-7 w-5 rounded-[3px]"
+                                      : "h-7 w-4 rounded-[3px]",
+                          )}
+                        />
+                      </span>
+                      <span className="max-w-full truncate whitespace-nowrap">
+                        {aspectRatioLabel(ratio)}
+                      </span>
                     </button>
                   );
                 })}
               </div>
-            </label>
+            </section>
           )}
           {node.kind === "gen_image" && resolutions.length > 0 && (
-            <label className="min-w-0">
-              <span className="mb-1 block text-[9px] text-muted-foreground">
+            <section className="min-w-0">
+              <span className="mb-2 block text-[10px] font-medium text-foreground/85">
                 分辨率
               </span>
               <div
                 role="radiogroup"
                 aria-label="图片分辨率"
-                className="flex rounded-lg bg-muted p-1"
+                className="flex rounded-xl bg-muted/75 p-1.5"
               >
                 {imageResolutionOptions.map((option) => {
                   const selected = option.value === node.imageSize;
@@ -633,9 +644,9 @@ export function FreeNodeInspector({
                       aria-checked={selected}
                       onClick={() => onChange({ imageSize: option.value })}
                       className={cn(
-                        "min-w-0 flex-1 rounded-md px-2 py-2 text-[10px] transition",
+                        "min-h-9 min-w-0 flex-1 rounded-lg px-2 py-2 text-[10px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-muted",
                         selected
-                          ? "bg-accent text-foreground shadow-sm"
+                          ? "bg-accent text-foreground shadow-sm ring-1 ring-inset ring-primary/45"
                           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                       )}
                     >
@@ -644,18 +655,18 @@ export function FreeNodeInspector({
                   );
                 })}
               </div>
-            </label>
+            </section>
           )}
           {node.kind === "gen_video" && (
             <>
-              <label className="min-w-0">
-                <span className="mb-1 block text-[9px] text-muted-foreground">
+              <section className="min-w-0">
+                <span className="mb-2 block text-[10px] font-medium text-foreground/85">
                   分辨率
                 </span>
                 <div
                   role="radiogroup"
                   aria-label="视频分辨率"
-                  className="flex rounded-lg bg-muted p-1"
+                  className="flex rounded-xl bg-muted/75 p-1.5"
                 >
                   {availableVideoResolutions.map((resolution) => {
                     const selected =
@@ -676,9 +687,9 @@ export function FreeNodeInspector({
                           )
                         }
                         className={cn(
-                          "min-w-0 flex-1 rounded-md px-2 py-2 text-[10px] transition",
+                          "min-h-9 min-w-0 flex-1 rounded-lg px-2 py-2 text-[10px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-muted",
                           selected
-                            ? "bg-accent text-foreground shadow-sm"
+                            ? "bg-accent text-foreground shadow-sm ring-1 ring-inset ring-primary/45"
                             : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                         )}
                       >
@@ -687,7 +698,7 @@ export function FreeNodeInspector({
                     );
                   })}
                 </div>
-              </label>
+              </section>
               <label className="min-w-0">
                 <span className="mb-1 block text-[9px] text-muted-foreground">
                   时长
