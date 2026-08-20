@@ -1,3 +1,5 @@
+import { browserMediaUrl } from "@/lib/api"
+
 export function mediaDuration(media: Pick<HTMLMediaElement, "duration"> | null) {
   const duration = media?.duration;
   return Number.isFinite(duration) && Number(duration) > 0 ? Number(duration) : null;
@@ -62,7 +64,6 @@ export const MIN_CLIP_SECONDS = 0.2;
 export function buildTimelineEditorClips(
   upstream: TimelineUpstreamSource[],
   clipOrder: string[] | undefined,
-  mediaUriUrl: (uri: string) => string,
 ): TimelineEditorClipModel[] {
   const videos = upstream.filter((item) => TIMELINE_SOURCE_KINDS.has(item.kind));
   const ordered = [
@@ -79,15 +80,17 @@ export function buildTimelineEditorClips(
       id: item.id,
       title: item.title,
       durationSec: item.durationSec,
-      url:
-        selectedVariant?.previewUrl ||
-        selectedVariant?.remoteUrl ||
-        (selectedVariant?.outputUri
-          ? mediaUriUrl(selectedVariant.outputUri)
-          : null) ||
-        item.previewUrl ||
-        item.remoteUrl ||
-        (item.outputUri ? mediaUriUrl(item.outputUri) : null),
+      url: [
+        selectedVariant?.previewUrl,
+        selectedVariant?.remoteUrl,
+        selectedVariant?.outputUri,
+        item.previewUrl,
+        item.remoteUrl,
+        item.outputUri,
+      ].reduce<string | null>((resolved, candidate) => {
+        if (resolved || !candidate) return resolved
+        return browserMediaUrl(candidate)
+      }, null),
     };
   });
 }

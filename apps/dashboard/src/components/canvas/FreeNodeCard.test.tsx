@@ -85,6 +85,20 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("chrome-fade-bottom")
   })
 
+  it("never assigns an s3 URI directly to a media element", () => {
+    const html = renderNode("gen_image", {
+      previewUrl:
+        "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn_l9k2iik_a25d7912b52b.jpg",
+      previewKind: "image",
+      status: "success",
+    })
+
+    expect(html).toContain(
+      "src=\"/api/v1/media?uri=s3%3A%2F%2Fboombubble%2Fjobs%2Fd9a50574-b085-4a44-82e6-e5cf20cb5f2a%2Fv1%2Ffree%2Ffn_l9k2iik_a25d7912b52b.jpg\"",
+    )
+    expect(html).not.toContain("src=\"s3://")
+  })
+
   it("does not show configured video duration before real metadata loads", () => {
     const html = renderNode("gen_video", {
       previewUrl: "/api/v1/media/result.mp4",

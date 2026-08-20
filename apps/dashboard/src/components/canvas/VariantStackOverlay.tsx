@@ -7,7 +7,7 @@ import {
   type FreeNode,
   type FreeNodeVariant,
 } from "@/lib/freeCanvas"
-import { mediaUriUrl } from "@/lib/api"
+import { browserMediaUrl } from "@/lib/api"
 import {
   downloadMediaFile,
   mediaDownloadFilename,
@@ -17,9 +17,7 @@ import { cn } from "@/lib/utils"
 
 function variantUrl(variant: FreeNodeVariant): string | null {
   const raw = variant.previewUrl || variant.remoteUrl || variant.outputUri
-  if (!raw) return null
-  if (/^(https?:|data:|blob:|\/)/.test(raw)) return raw
-  return mediaUriUrl(raw)
+  return browserMediaUrl(raw)
 }
 
 function downloadName(

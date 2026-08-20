@@ -5227,9 +5227,8 @@ function DashboardShell() {
                         .map((edge) =>
                           freeNodes.find((item) => item.id === edge.from),
                         )
-                        .filter((item): item is FreeNode => Boolean(item)),
+                      .filter((item): item is FreeNode => Boolean(item)),
                       node.operationConfig?.clip_order,
-                      mediaUriUrl,
                     )
                   : undefined
               }
