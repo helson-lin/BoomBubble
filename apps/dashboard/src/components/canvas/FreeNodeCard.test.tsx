@@ -3,7 +3,36 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { FreeNode, FreeNodeKind } from "@/lib/freeCanvas"
 
-import { FreeNodeCard } from "./FreeNodeCard"
+import {
+  FreeNodeCard,
+  imagePreviewRetryUrl,
+  nextImagePreviewRetryAttempt,
+  NODE_IMAGE_PREVIEW_MAX_RETRIES,
+} from "./FreeNodeCard"
+
+describe("NodeImagePreview retry policy", () => {
+  it("allows a small number of recovery attempts before showing fallback", () => {
+    expect(nextImagePreviewRetryAttempt(0)).toBe(1)
+    expect(nextImagePreviewRetryAttempt(NODE_IMAGE_PREVIEW_MAX_RETRIES - 1)).toBe(
+      NODE_IMAGE_PREVIEW_MAX_RETRIES,
+    )
+    expect(nextImagePreviewRetryAttempt(NODE_IMAGE_PREVIEW_MAX_RETRIES)).toBe(
+      null,
+    )
+  })
+
+  it("adds a cache-busting query without changing the stored URL", () => {
+    expect(imagePreviewRetryUrl("/api/media/image.png", 0)).toBe(
+      "/api/media/image.png",
+    )
+    expect(imagePreviewRetryUrl("/api/media/image.png", 1)).toBe(
+      "/api/media/image.png?preview_retry=1",
+    )
+    expect(imagePreviewRetryUrl("/api/media/image.png?node=one#preview", 2)).toBe(
+      "/api/media/image.png?node=one&preview_retry=2#preview",
+    )
+  })
+})
 
 function renderNode(kind: FreeNodeKind, extra: Partial<FreeNode> = {}) {
   const node: FreeNode = {

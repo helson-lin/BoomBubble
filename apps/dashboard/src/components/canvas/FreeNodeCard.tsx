@@ -1,4 +1,5 @@
 import {
+  useCallback,
   lazy,
   Suspense,
   useEffect,
@@ -29,6 +30,7 @@ import { LazyChunkBoundary } from "@/components/ui/lazy-chunk-boundary"
 import {
   MediaLoadFallback,
   MediaLoadOverlay,
+  imageLoadPhaseFromElement,
   videoLoadPhaseFromElement,
 } from "@/components/ui/media-player"
 import {
@@ -226,25 +228,143 @@ function NodeVideoPreview({
   )
 }
 
+const NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS = [250, 750] as const
+
+/** Keep a newly-created artifact alive through a short API/storage race. */
+export const NODE_IMAGE_PREVIEW_MAX_RETRIES =
+  NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS.length
+
+export function nextImagePreviewRetryAttempt(
+  attempt: number,
+): number | null {
+  const current = Number.isFinite(attempt)
+    ? Math.max(0, Math.floor(attempt))
+    : 0
+  return current >= NODE_IMAGE_PREVIEW_MAX_RETRIES ? null : current + 1
+}
+
+/**
+ * Make a failed artifact request fetch a fresh response without changing the
+ * durable preview URL stored in the graph. Relative API URLs stay relative so
+ * the Vite proxy and authenticated browser session remain in use.
+ */
+export function imagePreviewRetryUrl(src: string, attempt: number): string {
+  if (
+    attempt <= 0 ||
+    /^(?:blob:|data:)/i.test(src) ||
+    !src.trim()
+  ) {
+    return src
+  }
+  const hashIndex = src.indexOf("#")
+  const beforeHash = hashIndex === -1 ? src : src.slice(0, hashIndex)
+  const hash = hashIndex === -1 ? "" : src.slice(hashIndex)
+  const separator = beforeHash.includes("?") ? "&" : "?"
+  return `${beforeHash}${separator}preview_retry=${attempt}${hash}`
+}
+
+type NodeImagePreviewLoad = {
+  src: string
+  attempt: number
+  phase: "loading" | "ready" | "error"
+}
+
 /** Canvas images stay visually literal: no gradient loader over the artwork. */
 function NodeImagePreview({ src }: { src: string }) {
-  const [failed, setFailed] = useState(false)
+  const imgRef = useRef<HTMLImageElement | null>(null)
+  const retryTimerRef = useRef<number | null>(null)
+  const [load, setLoad] = useState<NodeImagePreviewLoad>(() => ({
+    src,
+    attempt: 0,
+    phase: "loading",
+  }))
+  // During the render where src changes, use a fresh logical load immediately
+  // instead of briefly showing the previous image's error state.
+  const activeLoad: NodeImagePreviewLoad =
+    load.src === src
+      ? load
+      : { src, attempt: 0, phase: "loading" }
+  const requestSrc = imagePreviewRetryUrl(src, activeLoad.attempt)
+  const loadRef = useRef(activeLoad)
+  loadRef.current = activeLoad
 
-  useEffect(() => setFailed(false), [src])
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current === null) return
+    window.clearTimeout(retryTimerRef.current)
+    retryTimerRef.current = null
+  }, [])
 
-  if (failed) {
+  const scheduleRetry = useCallback(() => {
+    clearRetryTimer()
+    const current = loadRef.current
+    if (current.src !== src) return
+    const nextAttempt = nextImagePreviewRetryAttempt(current.attempt)
+    if (nextAttempt === null) {
+      setLoad((previous) =>
+        previous.src === src ? { ...previous, phase: "error" } : previous,
+      )
+      return
+    }
+    setLoad((previous) =>
+      previous.src === src ? { ...previous, phase: "loading" } : previous,
+    )
+    const delay =
+      NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS[current.attempt] ||
+      NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS.at(-1) ||
+      750
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null
+      setLoad((previous) =>
+        previous.src === src && previous.attempt === current.attempt
+          ? { src, attempt: nextAttempt, phase: "loading" }
+          : previous,
+      )
+    }, delay)
+  }, [clearRetryTimer, src])
+
+  useEffect(() => {
+    clearRetryTimer()
+    setLoad((previous) =>
+      previous.src === src
+        ? previous
+        : { src, attempt: 0, phase: "loading" },
+    )
+    return clearRetryTimer
+  }, [clearRetryTimer, src])
+
+  useLayoutEffect(() => {
+    const cachedPhase = imageLoadPhaseFromElement(imgRef.current)
+    if (cachedPhase === "ready") {
+      clearRetryTimer()
+      setLoad((previous) =>
+        previous.src === src ? { ...previous, phase: "ready" } : previous,
+      )
+    } else if (cachedPhase === "error") {
+      scheduleRetry()
+    }
+  }, [clearRetryTimer, requestSrc, scheduleRetry, src])
+
+  if (activeLoad.phase === "error") {
     return <MediaLoadFallback label="图片预览不可用" />
   }
 
   return (
     <img
-      src={src}
+      ref={imgRef}
+      src={requestSrc}
       alt=""
       loading="eager"
       draggable={false}
       data-canvas-node-image="true"
+      data-ready={activeLoad.phase === "ready" ? "true" : "false"}
       className="block size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-      onError={() => setFailed(true)}
+      onLoad={() => {
+        clearRetryTimer()
+        setLoad((previous) =>
+          previous.src === src ? { ...previous, phase: "ready" } : previous,
+        )
+      }}
+      onError={scheduleRetry}
     />
   )
 }
