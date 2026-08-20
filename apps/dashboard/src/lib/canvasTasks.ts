@@ -199,16 +199,15 @@ export function reconcileCanvasNodeTaskStates(
   return nodes.map((node) => {
     const task = latestByNode.get(node.id)
     if (!task) return node
-    if (task.status === "pending") {
-      return { ...node, status: "idle", message: "等待服务器派发…" }
-    }
-    if (task.status === "running") {
+    if (task.status === "pending" || task.status === "running") {
       return {
         ...node,
         status: "running",
         message: task.stage
           ? `${task.stage}${task.progress == null ? "" : ` ${task.progress}%`}`
-          : "服务器正在运行…",
+          : task.status === "pending"
+            ? "等待服务器派发…"
+            : "服务器正在运行…",
       }
     }
     if (task.status === "success" || task.status === "cached") {

@@ -175,10 +175,29 @@ describe("canvas task activity", () => {
         [task("1", status)],
       )
 
-      expect(node.status).toBe(status === "running" ? "running" : "idle")
+      expect(node.status).toBe("running")
       expect(node.status).not.toBe("success")
     },
   )
+
+  it("covers an existing image result while a pending rerun waits to start", () => {
+    const existing = {
+      ...imageNode("success"),
+      previewUrl: "/artifact-existing.png",
+      previewKind: "image" as const,
+    }
+    const [node] = reconcileCanvasNodeTaskStates(
+      [existing],
+      [task("1", "pending")],
+    )
+
+    expect(node).toMatchObject({
+      status: "running",
+      previewUrl: "/artifact-existing.png",
+      previewKind: "image",
+      message: "等待服务器派发…",
+    })
+  })
 
   it("does not misclassify a skipped waiting task as completed", () => {
     const [node] = reconcileCanvasNodeTaskStates(

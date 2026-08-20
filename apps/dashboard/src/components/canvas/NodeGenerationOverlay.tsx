@@ -80,8 +80,6 @@ export function NodeGenerationOverlay({
   }, [node.status])
 
   if (!mediaNode || !activeState) return null
-  // While a preview already fills the card, don't cover it with generation UI.
-  if (node.status === "running" && node.previewUrl) return null
 
   const width = freeNodeWidth(node)
   const cardHeight = freeNodeHeight(node, height)

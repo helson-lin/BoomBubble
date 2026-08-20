@@ -3089,13 +3089,17 @@ function DashboardShell() {
             { nodes: [serverNode], edges: [] },
             freeNodesRef.current,
           ).nodes[0];
-          if (task.status !== "running") return restored;
+          if (task.status !== "pending" && task.status !== "running") {
+            return restored;
+          }
           return {
             ...restored,
             status: "running",
             message: task.stage
               ? `${task.stage}${task.progress == null ? "" : ` ${Math.round(task.progress)}%`}`
-              : "运行中…",
+              : task.status === "pending"
+                ? "等待服务器派发…"
+                : "运行中…",
           };
           }),
         };
