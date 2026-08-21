@@ -132,7 +132,7 @@ export function NodeContextToolbar({
       data-node-context-toolbar
       role="toolbar"
       aria-label={`${node.title}快捷工具`}
-      className="glass-deep absolute z-[75] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-full px-1.5 py-1 text-popover-foreground"
+      className="glass-deep absolute z-[75] flex w-max max-w-none -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-full px-1.5 py-1 text-popover-foreground"
       style={{ left: node.x + freeNodeWidth(node) / 2, top: node.y - 10 }}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
@@ -146,7 +146,7 @@ export function NodeContextToolbar({
           title={isDownloading ? "正在下载媒体" : "下载媒体"}
           onClick={handleDownload}
           className={cn(
-            "flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium tracking-tight text-muted-foreground transition duration-150",
+            "flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium tracking-tight text-muted-foreground transition duration-150",
             "hover:bg-accent hover:text-accent-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
             "disabled:cursor-not-allowed disabled:opacity-35",
@@ -157,7 +157,9 @@ export function NodeContextToolbar({
           ) : (
             <Download className="size-3.5" strokeWidth={1.8} />
           )}
-          <span>{isDownloading ? "正在下载媒体" : "下载媒体"}</span>
+          <span className="whitespace-nowrap">
+            {isDownloading ? "正在下载媒体" : "下载媒体"}
+          </span>
         </button>
       ) : null}
       {actions.map((item) => {
@@ -173,7 +175,7 @@ export function NodeContextToolbar({
             title={active ? `正在${item.label}…` : item.label}
             onClick={() => onAction(action)}
             className={cn(
-              "flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium tracking-tight text-muted-foreground transition duration-150",
+              "flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium tracking-tight text-muted-foreground transition duration-150",
               "hover:bg-accent hover:text-accent-foreground",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
               "disabled:cursor-not-allowed disabled:opacity-35",
@@ -183,7 +185,9 @@ export function NodeContextToolbar({
               className={cn("size-3.5 shrink-0", active && "animate-spin")}
               strokeWidth={1.8}
             />
-            <span>{active ? `正在${item.label}` : item.label}</span>
+            <span className="whitespace-nowrap">
+              {active ? `正在${item.label}` : item.label}
+            </span>
           </button>
         )
       })}
