@@ -4368,7 +4368,9 @@ function DashboardShell() {
             // canvas_add_node/connect/query/run all return the authoritative
             // graph. Apply it immediately so nodes appear while Agent is still
             // talking, rather than only after a page refresh.
-            applyServerFreeGraph(targetJobId, event.output);
+            applyServerFreeGraph(targetJobId, event.output, undefined, {
+              runtimeUpdate: true,
+            });
             if (event.artifact_ids?.length) {
               materializeReactMediaNode(targetJobId, event);
               void refreshAssets();
