@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from boombuble.media.uri_resolver import consume_url
+
 NodeKind = Literal[
     "gen_image",
     "gen_video",
@@ -86,6 +88,28 @@ def _variants(output: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in values if isinstance(item, dict)]
 
 
+def _durable_uri(value: Any) -> str | None:
+    uri = str(value or "").strip()
+    return uri or None
+
+
+def _browser_preview_url(*values: Any) -> str | None:
+    """Return a URL a browser can assign to <img>/<video>/<audio>.
+
+    Durable storage identities such as ``s3://`` or ``file://`` stay on
+    ``outputUri``. Preview fields must already be public HTTPS or the
+    authenticated same-origin media proxy so the dashboard never has to
+    convert them a second time.
+    """
+
+    for value in values:
+        uri = str(value or "").strip()
+        if not uri:
+            continue
+        return consume_url(uri)
+    return None
+
+
 def normalize_node_output(
     request: NodeExecutionRequest, output: dict[str, Any]
 ) -> NodeExecutionResult:
@@ -136,8 +160,11 @@ def normalize_node_output(
         {
             "id": str(item.get("id") or ""),
             "status": "success",
-            "outputUri": item.get("local_uri"),
-            "remoteUrl": item.get("remote_url"),
+            "outputUri": _durable_uri(item.get("local_uri")),
+            "remoteUrl": _durable_uri(item.get("remote_url")),
+            "previewUrl": _browser_preview_url(
+                item.get("local_uri"), item.get("remote_url")
+            ),
             "previewKind": preview_kind,
         }
         for item in variants
@@ -162,7 +189,7 @@ def normalize_node_output(
         patch.update(
             {
                 "content": json.dumps(value, ensure_ascii=False, indent=2),
-                "outputUri": document.get("local_uri"),
+                "outputUri": _durable_uri(document.get("local_uri")),
                 "previewKind": None,
             }
         )
@@ -171,17 +198,19 @@ def normalize_node_output(
         patch.update(
             {
                 "content": request.content or request.prompt,
-                "outputUri": subtitle.get("local_uri"),
+                "outputUri": _durable_uri(subtitle.get("local_uri")),
                 "previewKind": None,
             }
         )
     else:
         patch.update(
             {
-                "outputUri": selected_output_uri or None,
-                "previewUrl": selected_output_uri or selected_remote_url or None,
+                "outputUri": _durable_uri(selected_output_uri),
+                "previewUrl": _browser_preview_url(
+                    selected_output_uri, selected_remote_url
+                ),
                 "previewKind": preview_kind,
-                "remoteUrl": selected_remote_url or None,
+                "remoteUrl": _durable_uri(selected_remote_url),
             }
         )
     return NodeExecutionResult(
@@ -229,7 +258,14 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
         output = await free_node.run_gen_video(
             **common,
             prompt=request.prompt,
-            parent_uris=request.parent_uris,
+            parent_uris=[
+                *request.parent_uris,
+                *(
+                    str(item.get("uri") or "")
+                    for item in request.input_media
+                    if isinstance(item, dict) and item.get("uri")
+                ),
+            ],
             product_brief=request.product_brief,
             video_model=request.model,
             video_provider=request.provider,

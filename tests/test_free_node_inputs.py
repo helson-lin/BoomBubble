@@ -21,6 +21,25 @@ def test_public_http_url_detection(url: str, expected: bool):
     assert free_node._is_public_http_url(url) is expected
 
 
+async def test_parent_image_keeps_public_https_when_worker_cannot_fetch(monkeypatch):
+    storage = SimpleNamespace(
+        resolve_local_path=lambda _uri: None,
+        get_bytes=AsyncMock(side_effect=RuntimeError("NoSuchKey")),
+    )
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+    monkeypatch.setattr(
+        free_node,
+        "download_bytes",
+        AsyncMock(side_effect=RuntimeError("403 Forbidden")),
+    )
+
+    parents = await free_node._load_parent_image_bytes(
+        ["https://oss.helson-lin.cn/jobs/img.jpg"]
+    )
+
+    assert parents == [(b"", "https://oss.helson-lin.cn/jobs/img.jpg")]
+
+
 async def test_parent_image_uses_storage_when_http_download_fails(monkeypatch):
     png = b"\x89PNG\r\n\x1a\ncontent"
     storage = SimpleNamespace(

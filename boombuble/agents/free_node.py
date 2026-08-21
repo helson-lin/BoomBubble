@@ -267,17 +267,21 @@ async def _resolve_parent_image(
         except Exception as exc:  # noqa: BLE001
             last_error = exc
 
-        cdn = _safe_public_url(uri) if not uri.startswith("http") else None
-        if cdn:
+        cdn = _safe_public_url(uri)
+        if cdn and not uri.startswith("http"):
             return b"", cdn
 
         if uri.startswith("http"):
             try:
                 data = await download_bytes(uri, timeout=120.0, retries=2)
                 if data:
-                    return data, _safe_public_url(uri)
+                    return data, cdn or _safe_public_url(uri)
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
+            # The video provider can often fetch a public object even when this
+            # worker cannot (IP ACL, unsigned CDN, SSRF guards).
+            if cdn:
+                return b"", cdn
 
     log.warning(
         "parent_image_unresolved",
