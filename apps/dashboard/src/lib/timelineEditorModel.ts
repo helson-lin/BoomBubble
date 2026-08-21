@@ -65,12 +65,21 @@ export function buildTimelineEditorClips(
   upstream: TimelineUpstreamSource[],
   clipOrder: string[] | undefined,
 ): TimelineEditorClipModel[] {
-  const videos = upstream.filter((item) => TIMELINE_SOURCE_KINDS.has(item.kind));
+  // A source can temporarily appear more than once while canvas edges are
+  // being reconciled. The asset list represents source media, not timeline
+  // segment instances, so duplicate edges must not create duplicate assets.
+  const seen = new Set<string>();
+  const videos = upstream.filter((item) => {
+    if (!TIMELINE_SOURCE_KINDS.has(item.kind) || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  const uniqueClipOrder = [...new Set(clipOrder || [])];
   const ordered = [
-    ...(clipOrder || [])
+    ...uniqueClipOrder
       .map((id) => videos.find((item) => item.id === id))
       .filter((item): item is TimelineUpstreamSource => Boolean(item)),
-    ...videos.filter((item) => !(clipOrder || []).includes(item.id)),
+    ...videos.filter((item) => !uniqueClipOrder.includes(item.id)),
   ];
   return ordered.map((item) => {
     const selectedVariant = item.variants?.find(
