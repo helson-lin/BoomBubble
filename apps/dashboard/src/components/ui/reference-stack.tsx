@@ -52,12 +52,12 @@ export function ReferenceStack({
           <div
             key={reference.id}
             className={cn(
-              "group/reference relative shrink-0 rounded-lg border bg-[oklch(0.16_0.012_280/0.96)]  shadow-lg shadow-black/35 transition-[border-color,box-shadow] duration-180 ease-out",
+              "group/reference relative shrink-0 rounded-lg border bg-card shadow-sm transition-[border-color,box-shadow] duration-180 ease-out",
               cardSize,
               reference.pending
                 ? "border-primary/30"
-                : "border-white/15 hover:border-primary/55",
-              lifted && "z-[120] border-primary/70 shadow-2xl shadow-black/60",
+                : "border-border hover:border-primary/55",
+              lifted && "z-[120] border-primary/70 shadow-lg",
             )}
             title={reference.label}
             onMouseEnter={() => setHoveredId(reference.id)}
@@ -112,7 +112,7 @@ export function ReferenceStack({
                   >
                     <button
                       type="button"
-                      className="pointer-events-auto relative size-full overflow-hidden rounded-lg border border-white/20 bg-[oklch(0.13_0.012_280/0.98)] p-1 shadow-2xl shadow-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      className="pointer-events-auto relative size-full overflow-hidden rounded-lg border border-border bg-popover p-1 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       onClick={(event) => {
                         event.stopPropagation();
                         onPreview?.(reference);
@@ -132,7 +132,7 @@ export function ReferenceStack({
                 )}
               </>
             ) : (
-              <div className="flex size-full items-center justify-center rounded-md bg-black/20 text-muted-foreground/70">
+              <div className="flex size-full items-center justify-center rounded-md bg-muted text-muted-foreground/70">
                 <ImageOff className="size-3.5" />
               </div>
             )}
@@ -141,7 +141,7 @@ export function ReferenceStack({
               <button
                 type="button"
                 className={cn(
-                  "absolute -right-2 -top-2 z-[140] flex size-5 items-center justify-center rounded-full border border-white/20 bg-black/90 text-white/85 opacity-0 shadow-lg transition-opacity hover:bg-destructive hover:text-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  "absolute -right-2 -top-2 z-[140] flex size-5 items-center justify-center rounded-full border border-border bg-card text-muted-foreground opacity-0 shadow-sm transition-opacity hover:bg-destructive hover:text-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                   lifted && "opacity-100",
                 )}
                 onClick={(event) => {

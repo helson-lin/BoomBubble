@@ -35,7 +35,7 @@ export function MediaThumb({
   return (
     <div
       className={cn(
-        "group relative shrink-0 overflow-hidden rounded-md border border-white/10 bg-muted",
+        "group relative shrink-0 overflow-hidden rounded-md border border-border bg-muted",
         sizeCls,
         className,
       )}

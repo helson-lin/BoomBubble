@@ -77,13 +77,13 @@ export function Select({
         className={cn(
           "flex w-full items-center justify-between gap-1 text-foreground shadow-none transition",
           variant === "toolbar"
-            ? "h-8 rounded-md border border-transparent bg-transparent px-2 text-[11px] hover:bg-white/[0.06]"
+            ? "h-8 rounded-md border border-transparent bg-transparent px-2 text-[11px] hover:bg-accent hover:text-accent-foreground"
             : variant === "form"
-              ? "h-9 rounded-md border border-input bg-black/20 px-3 text-xs"
-              : "h-7 rounded-md border border-input bg-black/30 px-2 py-1 text-[10px]",
+              ? "h-9 rounded-md border border-input bg-card px-3 text-xs"
+              : "h-7 rounded-md border border-input bg-card px-2 py-1 text-[10px]",
           "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
           disabled && "cursor-not-allowed opacity-50",
-          open && (variant === "toolbar" ? "bg-white/[0.07]" : "border-primary/40"),
+          open && (variant === "toolbar" ? "bg-accent text-accent-foreground" : "border-primary/40"),
         )}
       >
         <span className={cn("truncate", !selected && "text-muted-foreground/70")}>{selected?.label ?? placeholder}</span>
@@ -94,7 +94,7 @@ export function Select({
         <div
           role="listbox"
           className={cn(
-            "animate-spawn-pop absolute left-0 right-0 z-50 max-h-44 overflow-y-auto rounded-md border border-white/12 bg-[oklch(0.15_0.012_280/0.98)] py-0.5 shadow-xl shadow-black/40 backdrop-blur-xl",
+            "animate-spawn-pop absolute left-0 right-0 z-50 max-h-44 overflow-y-auto rounded-md border border-border bg-popover py-0.5 text-popover-foreground shadow-lg backdrop-blur-xl",
             menuPlacement === "top"
               ? "bottom-full mb-1"
               : "top-full mt-1",
@@ -119,7 +119,7 @@ export function Select({
                   ? "cursor-not-allowed text-muted-foreground/40"
                   : o.value === value
                     ? "bg-primary/15 text-foreground"
-                    : "text-muted-foreground hover:bg-white/8 hover:text-foreground",
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
               )}
             >
               <span className="truncate">{o.label ?? o.value}</span>

@@ -246,7 +246,7 @@ export function CanvasP0Controls({
             </Button>
           </div>
           {activityConnection === "offline" && (
-            <p className="mb-2 rounded-md border border-amber-400/20 bg-amber-400/8 px-2 py-1.5 text-[9px] text-amber-200">
+            <p className="mb-2 rounded-md border border-warning/25 bg-warning/10 px-2 py-1.5 text-[9px] text-warning">
               当前离线，展示最近一次服务器活动；恢复网络后会自动同步。
             </p>
           )}
@@ -257,16 +257,16 @@ export function CanvasP0Controls({
           ) : (
             <div className="max-h-64 space-y-1 overflow-y-auto">
               {tasks.map((item) => (
-                <div key={item.id} className="rounded-md bg-white/[0.04] px-2 py-1.5">
+                <div key={item.id} className="rounded-md bg-muted px-2 py-1.5">
                   <div className="flex items-center gap-2">
-                  <span className={cn("size-1.5 rounded-full", item.status === "running" ? "animate-pulse bg-amber-400" : item.status === "success" || item.status === "cached" ? "bg-emerald-400" : item.status === "failed" ? "bg-red-400" : "bg-white/30")} />
+                  <span className={cn("size-1.5 rounded-full", item.status === "running" ? "animate-pulse bg-warning" : item.status === "success" || item.status === "cached" ? "bg-success" : item.status === "failed" ? "bg-destructive" : "bg-muted-foreground/40")} />
                   <span className="min-w-0 flex-1 truncate text-[10px]">{taskTitles[item.node_id] || item.node_id}</span>
                   <span className="text-[9px] text-muted-foreground">{canvasTaskStatusLabel(item)}</span>
                   {item.cancellable && <button type="button" title="取消任务" onClick={() => onCancelTask(item.id)}><X className="size-3 text-muted-foreground" /></button>}
                   {item.retryable && <button type="button" className="text-[9px] text-primary" onClick={() => onRetryTask(item.id)}>重试</button>}
                   </div>
                   {item.status === "running" && item.progress != null && (
-                    <div className="mt-1 h-0.5 overflow-hidden rounded bg-white/10">
+                    <div className="mt-1 h-0.5 overflow-hidden rounded bg-border">
                       <div className="h-full bg-primary transition-[width]" style={{ width: `${Math.max(0, Math.min(100, item.progress))}%` }} />
                     </div>
                   )}
@@ -292,7 +292,7 @@ export function CanvasP0Controls({
               <p className="mb-1.5 text-[9px] uppercase tracking-wider text-muted-foreground">{selectedNode.title} · 生成历史</p>
               <div className="max-h-40 space-y-1 overflow-y-auto">
                 {selectedNode.runHistory.map((record) => (
-                  <div key={record.id} className="flex items-center gap-1.5 rounded-md bg-white/[0.04] p-1.5">
+                  <div key={record.id} className="flex items-center gap-1.5 rounded-md bg-muted p-1.5">
                     <input type="checkbox" aria-label="选择比较" checked={compareIds.includes(record.id)} onChange={() => setCompareIds((ids) => ids.includes(record.id) ? ids.filter((id) => id !== record.id) : ids.length < 2 ? [...ids, record.id] : [ids[1], record.id])} />
                     <span className="min-w-0 flex-1 truncate text-[9px]">{new Date(record.createdAt).toLocaleString()} · {record.model || record.provider || "默认配置"}</span>
                     {record.status === "success" && <button type="button" className="text-[9px] text-primary" onClick={() => onRestoreRun(record)}>恢复结果</button>}
@@ -300,16 +300,16 @@ export function CanvasP0Controls({
                   </div>
                 ))}
               </div>
-              {compared.length === 2 && <><div className="mt-2 grid grid-cols-2 gap-1.5">{compared.map((record) => <HistoryCompareCard key={record.id} record={record} />)}</div><div className="mt-2 rounded-md border border-white/10 bg-black/15 p-2 text-[9px]"><p className="mb-1 font-medium text-foreground">输入差异</p>{differences.length ? differences.map((item) => <p key={item.key} className="truncate text-muted-foreground">{item.label}：{formatDifference(item.before)} → {formatDifference(item.after)}</p>) : <p className="text-muted-foreground">影响生成的字段没有变化</p>}</div></>}
+              {compared.length === 2 && <><div className="mt-2 grid grid-cols-2 gap-1.5">{compared.map((record) => <HistoryCompareCard key={record.id} record={record} />)}</div><div className="mt-2 rounded-md border border-border bg-muted p-2 text-[9px]"><p className="mb-1 font-medium text-foreground">输入差异</p>{differences.length ? differences.map((item) => <p key={item.key} className="truncate text-muted-foreground">{item.label}：{formatDifference(item.before)} → {formatDifference(item.after)}</p>) : <p className="text-muted-foreground">影响生成的字段没有变化</p>}</div></>}
             </>
           ) : (
             <p className="py-2 text-[10px] text-muted-foreground">选择节点后可查看生成历史</p>
           )}
-          <div className="my-3 h-px bg-white/8" />
+          <div className="my-3 h-px bg-border" />
           <p className="mb-1.5 text-[9px] uppercase tracking-wider text-muted-foreground">画布版本</p>
           <div className="max-h-40 space-y-1 overflow-y-auto">
             {versions.map((version) => (
-              <div key={version.version} className="flex items-center gap-2 rounded-md bg-white/[0.04] px-2 py-1.5 text-[9px]">
+              <div key={version.version} className="flex items-center gap-2 rounded-md bg-muted px-2 py-1.5 text-[9px]">
                 <Clock3 className="size-3 text-muted-foreground" />
                 <span className="min-w-0 flex-1">v{version.version} · {version.node_count} 节点 · {new Date(version.created_at).toLocaleString()}</span>
                 {version.is_head ? <span className="text-primary">当前</span> : <button type="button" className="text-primary" onClick={() => onRestoreVersion(version.version)}><RotateCcw className="size-3" /></button>}
@@ -347,7 +347,7 @@ export function CanvasConflictBanner({
       aria-label="画布版本冲突"
       className="pointer-events-auto absolute left-1/2 top-16 z-[92] w-[min(28rem,calc(100vw-1.5rem))] -translate-x-1/2"
     >
-      <div className="glass-deep rounded-xl border border-warning/40 bg-[oklch(0.16_0.02_85/0.96)] px-4 py-3 shadow-2xl shadow-black/45">
+      <div className="glass-deep rounded-xl border border-warning/40 bg-card text-card-foreground px-4 py-3 shadow-2xl shadow-black/45">
         <div className="flex items-start gap-3">
           <CloudAlert className="mt-0.5 size-4 shrink-0 text-warning" />
           <div className="min-w-0 flex-1">
@@ -384,11 +384,11 @@ export function CanvasConflictBanner({
 }
 
 function RunAction({ label, disabled, onClick }: { label: string; disabled?: boolean; onClick: () => void }) {
-  return <button type="button" disabled={disabled} onClick={onClick} className="block w-full rounded-md px-2.5 py-2 text-left text-[10px] text-foreground transition hover:bg-white/8 disabled:opacity-35">{label}</button>
+  return <button type="button" disabled={disabled} onClick={onClick} className="block w-full rounded-lg px-2.5 py-2 text-left text-[10px] text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-35">{label}</button>
 }
 
 function FloatingPanel({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return <div className="glass-deep absolute right-0 top-12 w-[calc(100vw-1rem)] max-w-80 rounded-xl border border-white/12 p-3 shadow-2xl shadow-black/35"><div className="mb-2 flex items-center justify-between"><h3 className="text-[11px] font-semibold">{title}</h3><button type="button" onClick={onClose}><X className="size-3.5 text-muted-foreground" /></button></div>{children}</div>
+  return <div className="glass-deep absolute right-0 top-12 w-[calc(100vw-1rem)] max-w-80 rounded-xl border border-border/80 p-3 shadow-[var(--shadow-elevated)]"><div className="mb-2 flex items-center justify-between"><h3 className="text-[11px] font-semibold">{title}</h3><button type="button" aria-label={`关闭${title}`} title="关闭" onClick={onClose} className="flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="size-3.5" /></button></div>{children}</div>
 }
 
 function HistoryCompareCard({ record }: { record: FreeNodeRunRecord }) {
@@ -399,7 +399,7 @@ function HistoryCompareCard({ record }: { record: FreeNodeRunRecord }) {
   const kind = variant?.previewKind || record.previewKind
   const request = record.snapshot?.request || {}
   const prompt = String(request.prompt || request.content || "")
-  return <div className="min-w-0 rounded-md border border-white/10 p-2 text-[9px] text-muted-foreground">{previewFailed ? <p className="mb-1.5 rounded bg-amber-400/8 p-1.5 text-amber-200">历史资产已删除或不可访问，运行参数仍可查看和重用。</p> : url && kind === "video" ? <video src={url} className="mb-1.5 aspect-video w-full rounded object-cover" muted preload="metadata" onError={() => setPreviewFailed(true)} /> : url && kind === "audio" ? <audio src={url} className="mb-1.5 h-7 w-full" controls preload="metadata" onError={() => setPreviewFailed(true)} /> : url ? <img src={url} alt="历史生成结果" className="mb-1.5 aspect-square w-full rounded object-cover" onError={() => setPreviewFailed(true)} /> : record.content ? <p className="mb-1.5 line-clamp-4 rounded bg-black/20 p-1.5 text-foreground/80">{record.content}</p> : null}<p className="truncate font-medium text-foreground">{record.model || "默认模型"}</p><p>{record.status === "success" ? "成功" : "失败"} · 配置 v{record.configVersion || 0}</p>{record.durationMs != null && <p>{(record.durationMs / 1000).toFixed(1)} 秒{record.costCny != null ? ` · ¥${record.costCny.toFixed(3)}` : ""}</p>}{prompt && <p className="line-clamp-3 text-foreground/70">{prompt}</p>}<p className="line-clamp-2">{record.message || "无说明"}</p></div>
+  return <div className="min-w-0 rounded-md border border-border p-2 text-[9px] text-muted-foreground">{previewFailed ? <p className="mb-1.5 rounded bg-warning/10 p-1.5 text-warning">历史资产已删除或不可访问，运行参数仍可查看和重用。</p> : url && kind === "video" ? <video src={url} className="mb-1.5 aspect-video w-full rounded object-cover" muted preload="metadata" onError={() => setPreviewFailed(true)} /> : url && kind === "audio" ? <audio src={url} className="mb-1.5 h-7 w-full" controls preload="metadata" onError={() => setPreviewFailed(true)} /> : url ? <img src={url} alt="历史生成结果" className="mb-1.5 aspect-square w-full rounded object-cover" onError={() => setPreviewFailed(true)} /> : record.content ? <p className="mb-1.5 line-clamp-4 rounded bg-muted p-1.5 text-foreground/80">{record.content}</p> : null}<p className="truncate font-medium text-foreground">{record.model || "默认模型"}</p><p>{record.status === "success" ? "成功" : "失败"} · 配置 v{record.configVersion || 0}</p>{record.durationMs != null && <p>{(record.durationMs / 1000).toFixed(1)} 秒{record.costCny != null ? ` · ¥${record.costCny.toFixed(3)}` : ""}</p>}{prompt && <p className="line-clamp-3 text-foreground/70">{prompt}</p>}<p className="line-clamp-2">{record.message || "无说明"}</p></div>
 }
 
 function formatDifference(value: unknown): string {
@@ -411,9 +411,9 @@ function formatDifference(value: unknown): string {
 export function CanvasExecutionConfirm({ estimate, onCancel, onConfirm }: { estimate: CanvasEstimate; onCancel: () => void; onConfirm: () => void }) {
   const timeValue = estimate.seconds == null ? `${estimate.known_seconds ? `已知约 ${Math.ceil(estimate.known_seconds)} 秒 + ` : ""}${estimate.unknown_time_nodes} 个未知` : `约 ${Math.ceil(estimate.seconds)} 秒`
   const costValue = estimate.cost_cny == null ? `${estimate.known_cost_cny ? `已知约 ¥${estimate.known_cost_cny.toFixed(2)} + ` : ""}${estimate.unknown_cost_nodes} 个未知` : `约 ¥${estimate.cost_cny.toFixed(2)}`
-  return <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"><div role="dialog" aria-modal="true" aria-label="确认批量运行" className="glass-deep w-full max-w-sm rounded-2xl border border-white/12 p-5 shadow-2xl"><h2 className="text-sm font-semibold">确认运行 {estimate.node_count} 个节点</h2><div className="mt-4 grid grid-cols-2 gap-2"><EstimateCell label="预计时间上限" value={timeValue} /><EstimateCell label="预计费用上限" value={costValue} /></div><p className="mt-3 text-[10px] leading-relaxed text-muted-foreground">这是未扣除缓存命中的上限估算，来自管理员配置的渠道费率与典型耗时；实际账单和完成时间以模型平台为准。节点将按依赖顺序串行执行。</p><div className="mt-5 flex justify-end gap-2"><Button variant="ghost" onClick={onCancel}>取消</Button><Button onClick={onConfirm}><Play className="size-3.5" />加入运行队列</Button></div></div></div>
+  return <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"><div role="dialog" aria-modal="true" aria-label="确认批量运行" className="glass-deep w-full max-w-sm rounded-2xl border border-border p-5 shadow-2xl"><h2 className="text-sm font-semibold">确认运行 {estimate.node_count} 个节点</h2><div className="mt-4 grid grid-cols-2 gap-2"><EstimateCell label="预计时间上限" value={timeValue} /><EstimateCell label="预计费用上限" value={costValue} /></div><p className="mt-3 text-[10px] leading-relaxed text-muted-foreground">这是未扣除缓存命中的上限估算，来自管理员配置的渠道费率与典型耗时；实际账单和完成时间以模型平台为准。节点将按依赖顺序串行执行。</p><div className="mt-5 flex justify-end gap-2"><Button variant="ghost" onClick={onCancel}>取消</Button><Button onClick={onConfirm}><Play className="size-3.5" />加入运行队列</Button></div></div></div>
 }
 
 function EstimateCell({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-lg border border-white/10 bg-white/[0.04] p-3"><p className="text-[9px] text-muted-foreground">{label}</p><p className="mt-1 text-[11px] font-medium">{value}</p></div>
+  return <div className="rounded-lg border border-border bg-muted p-3"><p className="text-[9px] text-muted-foreground">{label}</p><p className="mt-1 text-[11px] font-medium">{value}</p></div>
 }

@@ -10,7 +10,7 @@ function renderInline(s: string) {
       return (
         <code
           key={i}
-          className="rounded-sm bg-white/10 px-1 font-mono text-[10px] text-primary"
+          className="rounded-sm bg-muted px-1 font-mono text-[10px] text-primary"
         >
           {p.slice(1, -1)}
         </code>
@@ -77,7 +77,7 @@ export function MarkdownText({
           return (
             <pre
               key={i}
-              className="overflow-x-auto rounded-md border border-white/8 bg-black/40 px-2.5 py-2 font-mono text-[10px] leading-relaxed text-foreground/90"
+              className="overflow-x-auto rounded-md border border-border bg-muted px-2.5 py-2 font-mono text-[10px] leading-relaxed text-foreground/90"
             >
               {code}
             </pre>

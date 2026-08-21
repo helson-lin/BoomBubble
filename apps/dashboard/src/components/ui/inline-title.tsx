@@ -54,7 +54,7 @@ export function InlineTitle({
             setDraft(value)
             setEditing(true)
           }}
-          className="shrink-0 rounded-sm p-0.5 text-muted-foreground/60 opacity-0 transition hover:bg-white/10 hover:text-foreground focus:opacity-100 group-hover/title:opacity-100"
+          className="shrink-0 rounded-sm p-0.5 text-muted-foreground/60 opacity-0 transition hover:bg-accent hover:text-accent-foreground focus:opacity-100 group-hover/title:opacity-100"
         >
           <Pencil className="size-2.5" />
         </button>

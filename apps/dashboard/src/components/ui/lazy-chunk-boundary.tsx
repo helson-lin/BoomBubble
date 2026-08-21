@@ -30,7 +30,7 @@ export class LazyChunkBoundary extends Component<
         </p>
         <button
           type="button"
-          className="rounded-md border border-white/15 bg-white/5 px-3 py-1 text-[11px] text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
+          className="rounded-md border border-border bg-card px-3 py-1 text-[11px] text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
           onClick={() => window.location.reload()}
         >
           刷新重试

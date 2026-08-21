@@ -31,11 +31,11 @@ export function MessageViewport() {
             role={item.type === "error" ? "alert" : "status"}
             aria-live={item.type === "error" ? "assertive" : "polite"}
             className={cn(
-              "pointer-events-auto flex items-start gap-3 rounded-xl border bg-[oklch(0.15_0.012_280/0.96)] px-3.5 py-3 text-xs shadow-2xl shadow-black/35 backdrop-blur-xl",
+              "pointer-events-auto flex items-start gap-3 rounded-xl border border-border bg-popover px-3.5 py-3 text-xs text-popover-foreground shadow-lg backdrop-blur-xl",
               item.type === "success" && "border-success/30",
               item.type === "error" && "border-destructive/35",
               item.type === "info" && "border-primary/30",
-              item.type === "warning" && "border-amber-400/30",
+              item.type === "warning" && "border-[color:var(--warning)]/35",
             )}
           >
             <Icon
@@ -44,14 +44,14 @@ export function MessageViewport() {
                 item.type === "success" && "text-success",
                 item.type === "error" && "text-destructive",
                 item.type === "info" && "text-primary",
-                item.type === "warning" && "text-amber-300",
+                item.type === "warning" && "text-[color:var(--warning)]",
               )}
             />
             <span className="min-w-0 flex-1 leading-5 text-foreground/90">{item.content}</span>
             <button
               type="button"
               onClick={() => closeMessage(item.id)}
-              className="-mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/8 hover:text-foreground"
+              className="-mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
               aria-label="关闭通知"
             >
               <X className="size-3.5" />
