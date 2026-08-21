@@ -44,6 +44,33 @@ describe("NodeGenerationOverlay", () => {
     expect(html).toContain("media-load-overlay")
   })
 
+  it("uses the same studio overlay language for TTS generation", () => {
+    const html = renderOverlay({
+      id: "node-tts",
+      kind: "tts",
+      title: "配音",
+      status: "running",
+    })
+    expect(html).toContain('role="status"')
+    expect(html).toContain("正在生成配音")
+    expect(html).toContain("media-load-overlay")
+    expect(html).not.toContain("正在生成图片")
+  })
+
+  it("covers a TTS node with the shared failure overlay", () => {
+    const html = renderOverlay({
+      id: "node-tts",
+      kind: "tts",
+      title: "配音",
+      status: "failed",
+      message: "渠道凭证校验失败",
+    })
+    expect(html).toContain('role="alert"')
+    expect(html).toContain("生成失败")
+    expect(html).toContain("渠道凭证校验失败")
+    expect(html).not.toContain("media-load-overlay")
+  })
+
   it("covers an existing preview while an image node is regenerating", () => {
     const html = renderOverlay({
       status: "running",

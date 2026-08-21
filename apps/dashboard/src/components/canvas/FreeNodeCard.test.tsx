@@ -160,6 +160,20 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("<img")
   })
 
+  it("fills a generated TTS node with a full-plate audio player", () => {
+    const html = renderNode("tts", {
+      title: "配音",
+      previewUrl: "/api/v1/media/voice.mp3",
+      previewKind: "audio",
+      status: "success",
+    })
+    expect(html).toContain('aria-label="播放配音"')
+    expect(html).toContain("media-void")
+    expect(html).toContain("size-full")
+    expect(html).not.toContain("h-9 w-full")
+    expect(html).not.toContain("media-void-soft")
+  })
+
   it("shows wired parent copy on a TTS node without local prompt", () => {
     const node: FreeNode = {
       id: "tts-1",

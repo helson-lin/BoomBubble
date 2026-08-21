@@ -1494,7 +1494,7 @@ html.light *::-webkit-scrollbar-thumb:hover {
   background: oklch(1 0 0 / 0.2);
 }
 
-/* TTS voice-wave player: each bar breathes while playing (WeChat voice style) */
+/* TTS voice-wave player: bars breathe from their authored height while playing. */
 @keyframes voice-bar {
   0%,
   100% {

@@ -19,6 +19,8 @@ import {
   Image as ImageIcon,
   Maximize2,
   Package,
+  Pause,
+  Play,
   Plus,
   X,
 } from "lucide-react";
@@ -110,6 +112,14 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待画面",
       running: "生成中…",
       failed: "生成失败",
+    };
+  }
+  if (kind === "tts") {
+    return {
+      Icon: AudioLines,
+      idle: "等待配音文案",
+      running: "配音生成中…",
+      failed: "配音生成失败",
     };
   }
   if (kind === "subtitle") {
@@ -347,15 +357,25 @@ function NodeImagePreview({ src }: { src: string }) {
   );
 }
 
-/**
- * WeChat-style voice bar: tap the whole bar to play / pause.
- * Native <audio> is kept hidden; playback state is shown by the breathing
- * wave bars (they only animate while playing).
- */
+const TTS_WAVEFORM_BARS = 28;
+
+function ttsWaveformScale(seed: string, index: number) {
+  const unit = seed.charCodeAt(index % Math.max(seed.length, 1)) || 17;
+  return 0.22 + ((unit * (index + 3)) % 78) / 100;
+}
+
+function formatAudioDuration(seconds: number | null) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return null;
+  if (seconds < 60) return `${Number(seconds.toFixed(1))}s`;
+  return `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, "0")}`;
+}
+
+/** Full-plate audio preview: waveform fills the node, play is the primary hit. */
 function VoiceWavePlayer({ src }: { src: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState<number | null>(null);
+  const durationLabel = formatAudioDuration(duration);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -378,7 +398,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
   }
 
   return (
-    <>
+    <div className="media-void relative size-full">
       <audio
         ref={audioRef}
         src={src}
@@ -388,45 +408,66 @@ function VoiceWavePlayer({ src }: { src: string }) {
       />
       <button
         type="button"
-        aria-label={playing ? "暂停" : "播放"}
+        data-no-drag
+        aria-label={playing ? "暂停配音" : "播放配音"}
         onClick={(e) => {
           e.stopPropagation();
           toggle();
         }}
+        onPointerDown={(e) => e.stopPropagation()}
         className={cn(
-          "relative flex h-9 w-full items-center overflow-hidden rounded-md border px-3.5 transition active:scale-[0.98]",
-          playing
-            ? "border-primary/30 bg-primary/[0.06]"
-            : "border-border bg-muted hover:border-primary/30",
+          "absolute inset-0 z-[1] flex items-center gap-3 px-3 pt-8 pb-3",
+          "text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
         )}
       >
-        <span className="flex items-center gap-[3px]">
-          {[0, 1, 2, 3, 4].map((i) => (
-            <span
-              key={i}
-              className={cn(
-                "w-[3px] rounded-full transition-colors",
-                playing
-                  ? "animate-voice-bar bg-primary/80"
-                  : "h-[6px] bg-primary/40",
-              )}
-              style={
-                playing
-                  ? {
-                      height: `${6 + (i % 3) * 3}px`,
-                      animationDelay: `${i * 0.11}s`,
-                      animationDuration: `${0.72 + (i % 2) * 0.14}s`,
-                    }
-                  : undefined
-              }
-            />
-          ))}
+        <span
+          className={cn(
+            "flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-[var(--scrim)]",
+            playing ? "text-primary" : "chrome-on-media",
+          )}
+        >
+          {playing ? (
+            <Pause className="size-4 fill-current" />
+          ) : (
+            <Play className="size-4 translate-x-px fill-current" />
+          )}
         </span>
-        <span className="ml-auto shrink-0 text-[9px] tabular-nums text-muted-foreground/80">
-          {duration ? `${duration.toFixed(1)}s` : ""}
+        <span
+          className={cn(
+            "flex h-[58%] min-h-12 min-w-0 flex-1 items-center gap-px",
+            playing ? "text-primary" : "chrome-on-media",
+          )}
+          aria-hidden
+        >
+          {Array.from({ length: TTS_WAVEFORM_BARS }, (_, index) => {
+            const scale = ttsWaveformScale(src, index);
+            return (
+              <span
+                key={index}
+                className={cn(
+                  "w-full max-w-[3px] rounded-full bg-current",
+                  playing && "animate-voice-bar",
+                )}
+                style={{
+                  height: `${Math.round(scale * 100)}%`,
+                  opacity: 0.38 + scale * 0.55,
+                  animationDelay: playing ? `${index * 0.045}s` : undefined,
+                }}
+              />
+            );
+          })}
         </span>
       </button>
-    </>
+      {durationLabel ? (
+        <time
+          dateTime={`PT${duration}S`}
+          title={`实际时长 ${durationLabel}`}
+          className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-md bg-[var(--scrim)] px-1.5 py-0.5 text-[9px] tabular-nums chrome-on-media"
+        >
+          {durationLabel}
+        </time>
+      ) : null}
+    </div>
   );
 }
 
@@ -611,18 +652,18 @@ export function FreeNodeCard({
           ).padStart(2, "0")}`;
   const emptyState = nodeEmptyState(node.kind);
   const EmptyStateIcon = emptyState.Icon;
+  const hasAudioPreview =
+    Boolean(previewUrl) && previewKind === "audio" && node.kind === "tts";
   const isMediaFrame =
     !isTask &&
     !isTimeline &&
     !isText &&
     !isDocument &&
-    node.kind !== "tts" &&
     node.kind !== "bgm" &&
-    node.kind !== "subtitle";
+    node.kind !== "subtitle" &&
+    (node.kind !== "tts" || hasAudioPreview);
   const hasMediaPreview =
-    Boolean(previewUrl) && !isTimeline && previewKind !== "audio";
-  // Overlay chrome is only for real photos/videos sitting under the title.
-  // Empty image/video cards must match TTS paper chrome, not media-on-media text.
+    Boolean(previewUrl) && !isTimeline && (previewKind !== "audio" || hasAudioPreview);
   const overlayChrome = hasMediaPreview;
   const runState =
     node.status === "running" ||
@@ -945,9 +986,16 @@ export function FreeNodeCard({
             </div>
           ) : previewUrl ? (
             previewKind === "audio" ? (
-              /* TTS result: WeChat-style voice player */
-              <div className="media-void-soft flex size-full items-center justify-center px-2">
+              <div className="relative size-full overflow-hidden">
                 <VoiceWavePlayer src={previewUrl} />
+                {showSuccessMark && (
+                  <span
+                    className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-white/15 bg-[var(--scrim)] text-[color:var(--success)]"
+                    title="已完成"
+                  >
+                    <CheckCircle2 className="size-3" strokeWidth={2.2} />
+                  </span>
+                )}
               </div>
             ) : (
               <div
@@ -1065,47 +1113,44 @@ export function FreeNodeCard({
                 </p>
               )}
             </div>
-          ) : node.kind !== "tts" ? (
-            /* Quiet studio plate. Image/video generation running/failed use
-             NodeGenerationOverlay for full-card exposure — keep body empty. */
-            (node.kind === "gen_image" || node.kind === "gen_video") &&
+          ) : (node.kind === "gen_image" ||
+              node.kind === "gen_video" ||
+              node.kind === "tts") &&
             (node.status === "running" || node.status === "failed") ? (
-              <div className="node-empty-surface size-full" aria-hidden />
-            ) : (
-              <div
-                className={cn(
-                  "node-empty-surface flex size-full flex-col items-center justify-center gap-2",
-                  node.status === "failed"
-                    ? "text-destructive"
-                    : "text-muted-foreground",
-                )}
-              >
-                {node.status === "running" ? (
-                  <DotMatrixLoader
-                    size={5}
-                    className="text-[color:var(--warning)]"
-                  />
-                ) : (
-                  <EmptyStateIcon
-                    className="size-6 opacity-30"
-                    strokeWidth={1.5}
-                  />
-                )}
-                <span className="text-[10px] tracking-wide">
-                  {node.status === "running"
-                    ? emptyState.running
-                    : node.status === "failed"
-                      ? emptyState.failed
-                      : emptyState.idle}
-                </span>
-              </div>
-            )
-          ) : (
-            /* TTS keeps a compact centered summary */
-            <div className="node-empty-surface flex size-full items-center justify-center text-center">
-              <p className="line-clamp-3 px-2 text-[10px] leading-snug text-muted-foreground">
-                {node.prompt || upstreamText || "点击配置配音文案"}
+            <div className="node-empty-surface size-full" aria-hidden />
+          ) : node.kind === "tts" ? (
+            <div className="node-empty-surface flex size-full min-h-0 items-start justify-start p-2.5">
+              <p className="line-clamp-[8] w-full whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/75">
+                {node.prompt || upstreamText || emptyState.idle}
               </p>
+            </div>
+          ) : (
+            <div
+              className={cn(
+                "node-empty-surface flex size-full flex-col items-center justify-center gap-2",
+                node.status === "failed"
+                  ? "text-destructive"
+                  : "text-muted-foreground",
+              )}
+            >
+              {node.status === "running" ? (
+                <DotMatrixLoader
+                  size={5}
+                  className="text-[color:var(--warning)]"
+                />
+              ) : (
+                <EmptyStateIcon
+                  className="size-6 opacity-30"
+                  strokeWidth={1.5}
+                />
+              )}
+              <span className="text-[10px] tracking-wide">
+                {node.status === "running"
+                  ? emptyState.running
+                  : node.status === "failed"
+                    ? emptyState.failed
+                    : emptyState.idle}
+              </span>
             </div>
           )}
         </div>

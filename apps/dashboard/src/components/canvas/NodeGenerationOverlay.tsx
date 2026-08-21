@@ -58,7 +58,10 @@ export function NodeGenerationOverlay({
   const rootRef = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(true)
   const [errorDetailsOpen, setErrorDetailsOpen] = useState(false)
-  const mediaNode = node.kind === "gen_image" || node.kind === "gen_video"
+  const mediaNode =
+    node.kind === "gen_image" ||
+    node.kind === "gen_video" ||
+    node.kind === "tts"
   const activeState = node.status === "running" || node.status === "failed"
 
   useEffect(() => {
@@ -96,7 +99,16 @@ export function NodeGenerationOverlay({
   const width = freeNodeWidth(node)
   const cardHeight = freeNodeHeight(node, height)
   const isVideo = node.kind === "gen_video"
+  const isTts = node.kind === "tts"
   const count = Math.max(1, node.variantCount || 1)
+  const runningLabel = isTts
+    ? "正在生成配音"
+    : isVideo
+      ? "正在生成视频"
+      : "正在生成图片"
+  const runningAria = isTts
+    ? "配音正在生成"
+    : `${isVideo ? "视频" : "图片"}正在生成，共 ${count} 个候选`
 
   if (node.status === "failed") {
     const detail = String(node.message || "生成服务未返回结果")
@@ -193,7 +205,7 @@ export function NodeGenerationOverlay({
       ref={rootRef}
       role="status"
       aria-live="polite"
-      aria-label={`${isVideo ? "视频" : "图片"}正在生成，共 ${count} 个候选`}
+      aria-label={runningAria}
       className={cn(
         "pointer-events-none absolute z-20 overflow-hidden rounded-xl border border-amber-400/25",
         "media-void",
@@ -220,7 +232,7 @@ export function NodeGenerationOverlay({
         <div className="flex items-end justify-between gap-2">
           <div>
             <p className="chrome-on-media text-[11px] font-medium tracking-tight">
-              {isVideo ? "正在生成视频" : "正在生成图片"}
+              {runningLabel}
             </p>
             <p className="chrome-on-media-muted mt-0.5 text-[10px]">
               生成中，完成后会出现在此
