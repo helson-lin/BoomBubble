@@ -872,11 +872,11 @@ function AssetLightbox({
         <button
           type="button"
           title="返回资产列表"
+          aria-label="返回资产列表"
           onClick={onClose}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-white/10 px-3 text-[11px] font-medium text-white transition hover:bg-white/15"
+          className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-white/10 text-white transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <ArrowLeft className="size-3.5" />
-          返回资产列表
         </button>
         <div className="min-w-0">
           <p className="chrome-on-media truncate text-sm font-medium">{asset.name}</p>
