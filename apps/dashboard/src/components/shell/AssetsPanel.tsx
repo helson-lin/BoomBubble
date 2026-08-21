@@ -874,7 +874,7 @@ function AssetLightbox({
           title="返回资产列表"
           aria-label="返回资产列表"
           onClick={onClose}
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-white/10 text-white transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-card/90 text-foreground shadow-sm backdrop-blur transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <ArrowLeft className="size-3.5" />
         </button>
