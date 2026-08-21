@@ -37,14 +37,16 @@
   --color-ring: var(--ring);
 }
 
-:root,
-html.dark {
-  color-scheme: dark;
+:root {
   --radius: var(--radius-md-token);
   --radius-sm-token: 0.5rem;
   --radius-md-token: 0.75rem;
   --radius-lg-token: 1rem;
   --radius-xl-token: 1.25rem;
+}
+
+html.dark {
+  color-scheme: dark;
 
   /* Core — near-black studio (default / dark) */
   --background: oklch(0.14 0.008 280);
