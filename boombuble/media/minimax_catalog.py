@@ -31,6 +31,14 @@ MINIMAX_DOCUMENTED_MODELS: dict[str, tuple[str, ...]] = {
         "MiniMax-Hailuo-2.3-Fast",
         "MiniMax-Hailuo-02",
     ),
+    "tts": (
+        "speech-2.6-hd",
+        "speech-2.6-turbo",
+        "speech-02-hd",
+        "speech-02-turbo",
+        "speech-01-hd",
+        "speech-01-turbo",
+    ),
 }
 
 

@@ -216,7 +216,7 @@ class Settings(BaseSettings):
     # 设 TTS_ENABLED=true 时走腾讯云等 TTS，并在成片阶段混入口播
     tts_enabled: bool = False
     # TTS: tencent (default, 精品音色) | volcengine | aliyun | edge | none
-    tts_provider: Literal["tencent", "volcengine", "aliyun", "edge", "none"] = "tencent"
+    tts_provider: Literal["tencent", "minimax", "volcengine", "aliyun", "edge", "none"] = "tencent"
     tts_allow_edge_fallback: bool = False
     tts_timeout_sec: float = 120.0
 
@@ -277,6 +277,7 @@ class Settings(BaseSettings):
     # with the MiniMax multimodal channel; models are separate capabilities.
     minimax_image_model: str = "image-01"
     minimax_video_model: str = "MiniMax-Hailuo-2.3-Fast"
+    minimax_tts_model: str = "speech-2.6-hd"
 
     # NewAPI may expose an OpenAI-compatible /images/generations route. It is
     # opt-in through the same gateway settings and is not assumed to support

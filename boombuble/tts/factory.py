@@ -14,6 +14,7 @@ from boombuble.provider_config import (
     get_default_provider,
 )
 from boombuble.tts.base import TTSProvider
+from boombuble.tts.minimax import MiniMaxTTSProvider
 from boombuble.tts.tencent import TencentTTSProvider
 
 log = get_logger(__name__)
@@ -68,8 +69,19 @@ def get_tts_provider(
             project_id=int(public_value("provider_project_id", settings.tencent_tts_project_id)),
             timeout_sec=settings.tts_timeout_sec,
         )
+    if provider == "minimax":
+        if not config.get("api_key"):
+            raise RuntimeError("MiniMax TTS 需要 API Key")
+        return MiniMaxTTSProvider(
+            api_key=str(config.get("api_key") or settings.minimax_llm_api_key),
+            base_url=str(
+                config.get("base_url") or settings.minimax_llm_base_url or "https://api.minimax.io"
+            ),
+            model=str(config.get("default_model") or settings.minimax_tts_model),
+            timeout_sec=settings.tts_timeout_sec,
+        )
 
     raise RuntimeError(
         f"TTS provider '{provider}' is not implemented yet. "
-        "Set TTS_PROVIDER=tencent for 腾讯云精品音色."
+        "Set TTS_PROVIDER=tencent or TTS_PROVIDER=minimax."
     )

@@ -352,17 +352,39 @@ const RES_LABELS: Record<string, string> = {
   "4K": "4K",
 };
 
-const TTS_PROVIDERS: SelectOption[] = [{ value: "tencent", label: "腾讯云" }];
-const TTS_VOICES: SelectOption[] = [
-  { value: "101001", label: "智瑜" },
-  { value: "101002", label: "智聆" },
-  { value: "101003", label: "智美" },
-  { value: "101004", label: "智云" },
-  { value: "101005", label: "智莉" },
-  { value: "101006", label: "智泽" },
-  { value: "101007", label: "智萱" },
-  { value: "101008", label: "智康" },
+const TTS_PROVIDERS: SelectOption[] = [
+  { value: "tencent", label: "腾讯云" },
+  { value: "minimax", label: "MiniMax" },
 ];
+const TTS_VOICES_BY_PROVIDER: Record<string, SelectOption[]> = {
+  tencent: [
+    { value: "101001", label: "智瑜" },
+    { value: "101002", label: "智聆" },
+    { value: "101003", label: "智美" },
+    { value: "101004", label: "智云" },
+    { value: "101005", label: "智莉" },
+    { value: "101006", label: "智泽" },
+    { value: "101007", label: "智萱" },
+    { value: "101008", label: "智康" },
+  ],
+  minimax: [
+    { value: "male-qn-qingse", label: "青涩青年" },
+    { value: "male-qn-jingying", label: "精英青年" },
+    { value: "male-qn-badao", label: "霸道青年" },
+    { value: "male-qn-daxuesheng", label: "青年大学生" },
+    { value: "female-shaonv", label: "少女" },
+    { value: "female-yujie", label: "御姐" },
+    { value: "female-chengshu", label: "成熟女性" },
+    { value: "female-tianmei", label: "甜美女性" },
+    { value: "presenter_male", label: "男主持" },
+    { value: "presenter_female", label: "女主持" },
+    { value: "audiobook_male_1", label: "男有声书" },
+    { value: "audiobook_female_1", label: "女有声书" },
+    { value: "clever_boy", label: "聪明男童" },
+    { value: "cute_boy", label: "可爱男童" },
+    { value: "lovely_girl", label: "萌萌女童" },
+  ],
+};
 const PROCESSING_KINDS = new Set([
   "remove_background",
   "outpaint",
@@ -1532,7 +1554,13 @@ export function FreeNodeInspector({
               <>
                 <Select
                   value={node.provider || "tencent"}
-                  onChange={(value) => onChange({ provider: value })}
+                  onChange={(value) => {
+                    const voices = TTS_VOICES_BY_PROVIDER[value] || [];
+                    const nextVoice = voices.some((item) => item.value === node.voice)
+                      ? node.voice
+                      : voices[0]?.value;
+                    onChange({ provider: value, voice: nextVoice });
+                  }}
                   options={TTS_PROVIDERS}
                   className="w-24 shrink-0"
                   ariaLabel="渠道商"
@@ -1541,9 +1569,12 @@ export function FreeNodeInspector({
                 <Select
                   value={node.voice || ""}
                   onChange={(value) => onChange({ voice: value })}
-                  options={TTS_VOICES}
+                  options={
+                    TTS_VOICES_BY_PROVIDER[node.provider || "tencent"] ||
+                    TTS_VOICES_BY_PROVIDER.tencent
+                  }
                   placeholder="选择音色"
-                  className="w-24 shrink-0"
+                  className="w-28 shrink-0"
                   ariaLabel="音色"
                   variant="toolbar"
                 />

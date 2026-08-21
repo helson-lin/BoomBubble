@@ -41,6 +41,7 @@ PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {"provider": "minimax", "label": "MiniMax", "capability": "video"},
     {"provider": "apimart", "label": "APIMart", "capability": "video"},
     {"provider": "tencent", "label": "腾讯云", "capability": "tts"},
+    {"provider": "minimax", "label": "MiniMax", "capability": "tts"},
     {"provider": "runninghub", "label": "RunningHub", "capability": "processing"},
 )
 
@@ -247,6 +248,16 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
             },
             "secret_id": s.tencent_secret_id,
             "secret_key": s.tencent_secret_key,
+        }
+    if capability == "tts" and provider == "minimax":
+        return {
+            "base_url": s.minimax_llm_base_url,
+            "api_key": s.minimax_llm_api_key,
+            "default_model": s.minimax_tts_model,
+            "models": minimax_documented_models("tts"),
+            "configured": bool(s.minimax_llm_api_key),
+            "is_default": s.tts_provider == provider,
+            "config": {},
         }
     if capability == "processing" and provider == "runninghub":
         return {

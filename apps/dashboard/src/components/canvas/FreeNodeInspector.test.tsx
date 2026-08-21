@@ -136,6 +136,21 @@ describe("FreeNodeInspector professional video capabilities", () => {
     expect(html).not.toContain("抖音")
   })
 
+  it("lists MiniMax voices when MiniMax TTS is selected", () => {
+    const html = renderInspector({
+      kind: "tts",
+      title: "配音",
+      provider: "minimax",
+      voice: "female-shaonv",
+      prompt: "旁白文案",
+    })
+
+    expect(html).toContain("MiniMax")
+    expect(html).toContain("少女")
+    expect(html).toContain('aria-label="渠道商"')
+    expect(html).toContain('aria-label="音色"')
+  })
+
   it("shows wired text as the TTS copy when the node has no local prompt", () => {
     const html = renderInspector(
       {

@@ -87,6 +87,7 @@ const PROVIDER_ICONS: Record<string, string> = {
 
 const PROVIDER_DEFAULT_BASE_URLS: Record<string, string> = {
   apimart: "https://api.apimart.ai/v1",
+  minimax: "https://api.minimax.io/v1",
 }
 
 type Draft = ProviderConfigPatch & {
@@ -503,7 +504,7 @@ export function ProviderSettingsPanel({
                             </div>
 
                             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                              {item.capability !== "tts" && (
+                              {!(item.capability === "tts" && item.provider === "tencent") && (
                                 <label className="grid gap-1.5 sm:col-span-2">
                                   <span className="text-[11px] font-medium text-muted-foreground">Base URL</span>
                                   <Input
@@ -580,7 +581,7 @@ export function ProviderSettingsPanel({
                                     : item.api_key_masked || item.secret_id_masked || item.secret_key_masked || "未配置"}
                                 </div>
                               </label>
-                              {item.capability !== "tts" && (
+                              {!(item.capability === "tts" && item.provider === "tencent") && (
                                 <label className="grid gap-1.5 sm:col-span-2">
                                   <span className="text-[11px] font-medium text-muted-foreground">{credentialLabel(item)}</span>
                                   <div className="relative">
@@ -654,7 +655,7 @@ export function ProviderSettingsPanel({
                                   </div>
                                 </div>
                               )}
-                              {item.capability === "tts" && (
+                              {item.capability === "tts" && item.provider === "tencent" && (
                                 <label className="grid gap-1.5">
                                   <span className="text-[11px] font-medium text-muted-foreground">Secret Key</span>
                                   <Input

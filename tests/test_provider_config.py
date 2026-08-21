@@ -581,7 +581,7 @@ async def test_minimax_model_discovery_uses_documentation_catalog(monkeypatch):
         fail_remote_fetch,
     )
 
-    for capability in ("llm", "image", "video"):
+    for capability in ("llm", "image", "video", "tts"):
         result = await list_provider_models(
             capability=capability,
             provider="minimax",
