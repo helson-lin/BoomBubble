@@ -1,6 +1,8 @@
+import { useState } from "react"
 import {
   Brush,
   Clapperboard,
+  Download,
   Images,
   LoaderCircle,
   Maximize2,
@@ -9,11 +11,16 @@ import {
   ZoomIn,
 } from "lucide-react"
 
+import { browserMediaUrl } from "@/lib/api"
 import {
   freeNodeWidth,
   type FreeNode,
   type FreeNodeKind,
 } from "@/lib/freeCanvas"
+import {
+  downloadMediaFile,
+  mediaDownloadFilename,
+} from "@/components/ui/media-player"
 import { cn } from "@/lib/utils"
 
 const IMAGE_ACTIONS = [
@@ -29,6 +36,32 @@ const VIDEO_ACTIONS = [
 ] as const
 
 export type NodeContextAction = FreeNodeKind | "extract_keyframes"
+
+function mediaKindForNode(node: FreeNode): "image" | "video" | null {
+  if (node.previewKind === "video") return "video"
+  if (node.previewKind === "image") return "image"
+
+  if (
+    ["video_asset", "gen_video", "timeline"].includes(node.kind)
+  ) {
+    return "video"
+  }
+
+  if (
+    [
+      "image_asset",
+      "gen_image",
+      "remove_background",
+      "outpaint",
+      "upscale",
+      "inpaint",
+    ].includes(node.kind)
+  ) {
+    return "image"
+  }
+
+  return null
+}
 
 function actionsForNode(kind: FreeNodeKind) {
   if (
@@ -69,7 +102,30 @@ export function NodeContextToolbar({
   busyAction?: NodeContextAction | null
 }) {
   const actions = actionsForNode(node.kind)
-  if (!actions.length) return null
+  const mediaKind = mediaKindForNode(node)
+  const mediaUrl = browserMediaUrl(
+    node.previewUrl || node.remoteUrl || node.outputUri,
+  )
+  const [isDownloading, setIsDownloading] = useState(false)
+
+  if (!actions.length && !(mediaUrl && mediaKind)) return null
+
+  const handleDownload = () => {
+    if (!mediaUrl || !mediaKind || isDownloading) return
+
+    setIsDownloading(true)
+    void downloadMediaFile(
+      mediaUrl,
+      mediaDownloadFilename(mediaKind, {
+        title: node.title,
+        url: mediaUrl,
+      }),
+    )
+      .catch((error) => {
+        console.error("Failed to download media", error)
+      })
+      .finally(() => setIsDownloading(false))
+  }
 
   return (
     <div
@@ -81,6 +137,29 @@ export function NodeContextToolbar({
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
+      {mediaUrl && mediaKind ? (
+        <button
+          type="button"
+          data-testid="download-media"
+          disabled={disabled || Boolean(busyAction) || isDownloading}
+          aria-label={isDownloading ? "正在下载媒体" : "下载媒体"}
+          title={isDownloading ? "正在下载媒体" : "下载媒体"}
+          onClick={handleDownload}
+          className={cn(
+            "flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium tracking-tight text-muted-foreground transition duration-150",
+            "hover:bg-accent hover:text-accent-foreground",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+            "disabled:cursor-not-allowed disabled:opacity-35",
+          )}
+        >
+          {isDownloading ? (
+            <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.8} />
+          ) : (
+            <Download className="size-3.5" strokeWidth={1.8} />
+          )}
+          <span>{isDownloading ? "正在下载媒体" : "下载媒体"}</span>
+        </button>
+      ) : null}
       {actions.map((item) => {
         const action = item.action
         const active = busyAction === action
