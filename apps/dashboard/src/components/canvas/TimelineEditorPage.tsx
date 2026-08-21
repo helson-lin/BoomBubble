@@ -4,6 +4,7 @@ import {
   Film,
   Library,
   Play,
+  SlidersHorizontal,
   Video,
 } from "lucide-react";
 
@@ -104,8 +105,19 @@ export function TimelineEditorPage({
       </header>
 
       {node ? (
-        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)]">
-          <aside className="hidden min-h-0 overflow-y-auto border-r border-border/70 bg-card/30 p-3 lg:block">
+        <div
+          className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[220px_minmax(0,1fr)_260px] lg:grid-rows-[minmax(0,1fr)_280px]"
+          style={{
+            gridTemplateAreas: `
+              "assets preview properties"
+              "timeline timeline timeline"
+            `,
+          }}
+        >
+          <aside
+            className="hidden min-h-0 overflow-y-auto border-r border-border/70 bg-card/30 p-3 lg:block"
+            style={{ gridArea: "assets" }}
+          >
             <div className="mb-3 flex items-center justify-between px-2">
               <div className="flex items-center gap-2">
                 <Library className="size-4 text-primary" aria-hidden />
@@ -127,24 +139,30 @@ export function TimelineEditorPage({
             )}
           </aside>
 
-          <section className="flex min-h-0 min-w-0 flex-col bg-background p-3 sm:p-5">
-            <div className="mb-3 flex shrink-0 items-center justify-between px-1">
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">预览</p>
-                <h1 className="mt-0.5 text-sm font-semibold">剪辑成片</h1>
-              </div>
-              <p className="hidden text-[11px] text-muted-foreground sm:block">
-                排序、裁剪、切片并预览素材
+          <section
+            className="hidden min-h-0 min-w-0 flex-col border-r border-border/70 bg-background lg:flex"
+            style={{ gridArea: "properties" }}
+          >
+            <div className="flex items-center gap-2 border-b border-border/70 px-4 py-3">
+              <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden />
+              <h2 className="text-xs font-semibold">属性</h2>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
+              <SlidersHorizontal className="size-7 text-muted-foreground/50" aria-hidden />
+              <p className="mt-3 text-sm font-medium">暂未选择片段</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                点击时间轴中的片段查看和编辑属性
               </p>
             </div>
-            <CanvasTimelineEditor
-              clips={clips}
-              operationConfig={node.operationConfig}
-              onApply={onApply}
-              onApplyAndRun={onApplyAndRun}
-              workspace
-            />
           </section>
+
+          <CanvasTimelineEditor
+            clips={clips}
+            operationConfig={node.operationConfig}
+            onApply={onApply}
+            onApplyAndRun={onApplyAndRun}
+            openCut
+          />
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">

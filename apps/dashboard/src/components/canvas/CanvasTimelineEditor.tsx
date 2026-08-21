@@ -382,12 +382,15 @@ export function CanvasTimelineEditor({
   onApply,
   onApplyAndRun,
   workspace = false,
+  openCut = false,
 }: {
   clips: TimelineEditorClip[];
   operationConfig?: FreeNodeOperationConfig;
   onApply: (config: FreeNodeOperationConfig) => void;
   onApplyAndRun: (config: FreeNodeOperationConfig) => void;
   workspace?: boolean;
+  /** Render the preview and timeline as named grid areas for the standalone editor. */
+  openCut?: boolean;
 }) {
   const clipsRef = useRef(clips);
   const rootRef = useRef<HTMLElement>(null);
@@ -1087,6 +1090,7 @@ export function CanvasTimelineEditor({
       className={cn(
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         workspace && "flex min-h-0 flex-1 flex-col",
+        openCut && "contents",
       )}
     >
       {/* Preview player — fixed 16:9 frame via shared MediaPlayer */}
@@ -1094,6 +1098,7 @@ export function CanvasTimelineEditor({
         className={cn(
           "relative mb-3 w-full overflow-hidden rounded-xl ring-1 ring-border",
           workspace && "min-h-0 flex-1",
+          openCut && "[grid-area:preview] mb-0 h-full min-h-0 rounded-none ring-0",
         )}
       >
         <MediaPlayer
@@ -1107,6 +1112,7 @@ export function CanvasTimelineEditor({
           className={cn(
             "rounded-xl",
             workspace && "h-full",
+            openCut && "h-full rounded-none",
             !previewUrl && "bg-muted",
           )}
           empty={
@@ -1200,7 +1206,13 @@ export function CanvasTimelineEditor({
       </div>
 
       {/* Tools + filmstrip track */}
-      <div className={cn("flex items-center gap-2", workspace && "shrink-0")}>
+      <div
+        className={cn(
+          "flex items-center gap-2",
+          workspace && "shrink-0",
+          openCut && "[grid-area:timeline] min-h-0 border-t border-border bg-card/80 p-3",
+        )}
+      >
         <div className="flex shrink-0 flex-col gap-1.5">
           <button
             type="button"
@@ -1474,7 +1486,10 @@ export function CanvasTimelineEditor({
         </div>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-11 pr-2 text-[10px] text-muted-foreground">
+      <div className={cn(
+        "mt-2 flex flex-wrap items-center gap-1.5 pl-11 pr-2 text-[10px] text-muted-foreground",
+        openCut && "hidden",
+      )}>
         <span className="rounded-md bg-muted px-2 py-1 text-foreground/75 ring-1 ring-border">
           {tool === "blade"
             ? "点击片段切片 · S 切断 · Delete 删除"
