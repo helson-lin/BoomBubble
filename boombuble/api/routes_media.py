@@ -272,8 +272,14 @@ def _streaming_media_response(
     length = stream.length
     if length is not None:
         headers["Content-Length"] = str(length)
-    if stream.content_range:
-        headers["Content-Range"] = stream.content_range
+    content_range = stream.content_range
+    if content_range is None and stream.status == 206:
+        # Local streams don't get a Content-Range from the backend; build one
+        # so the 206 response stays spec-compliant for video players.
+        total = stream.total_size if stream.total_size is not None else "*"
+        content_range = f"bytes {stream.start}-{stream.end}/{total}"
+    if content_range:
+        headers["Content-Range"] = content_range
     return StreamingResponse(
         iter_chunks(),
         status_code=stream.status,

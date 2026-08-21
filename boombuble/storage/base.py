@@ -241,17 +241,20 @@ def parse_range_header(header: str | None) -> tuple[int | None, int | None] | No
 def _resolve_range(
     start: int | None, end: int | None, size: int
 ) -> tuple[int, int]:
-    """Resolve open-ended / suffix ranges against a known object size."""
+    """Resolve open-ended / suffix ranges against a known object size.
+
+    ``end`` is ``size - 1`` (so ``-1`` for an empty object, yielding zero
+    bytes rather than a phantom one-byte span).
+    """
 
     if start is None:
         if end is None:
-            return (0, max(size - 1, 0))
+            return (0, size - 1)
         # suffix: last N bytes
-        resolved_start = max(0, size - end)
-        return (resolved_start, max(size - 1, 0))
+        return (max(0, size - end), size - 1)
     if end is None:
-        return (start, max(size - 1, 0))
-    return (start, min(end, max(size - 1, 0)))
+        return (start, size - 1)
+    return (start, min(end, size - 1))
 
 
 class StorageBackend(ABC):
@@ -351,6 +354,9 @@ class LocalStorage(StorageBackend):
         resolved_start, resolved_end = _resolve_range(start, end, size)
         if size > 0 and resolved_start >= size:
             raise ValueError(f"range not satisfiable for {size}-byte object")
+        if size == 0 and (start is not None or end is not None):
+            # Any range against an empty object is unsatisfiable (RFC 9110).
+            raise ValueError("range not satisfiable for empty object")
         handle = open(path, "rb")
         if resolved_start:
             handle.seek(resolved_start)
@@ -536,7 +542,7 @@ class S3Storage(StorageBackend):
             declared = response.get("ContentLength")
             total = int(declared) if declared is not None else None
             if total is not None:
-                resolved_end = max(total - 1, 0)
+                resolved_end = total - 1
 
         def chunks() -> Iterator[bytes]:
             try:

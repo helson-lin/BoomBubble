@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from sqlalchemy.orm.attributes import set_committed_value
 
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
 from boombuble.agents.run_lifecycle import (
@@ -1131,7 +1132,12 @@ async def list_video_jobs(
         latest_job = latest_jobs.get(project.id)
         if latest_job is None:
             continue
-        latest_job.artifacts = artifacts_by_job.get(latest_job.id, [])
+        # Inject the preloaded collection without ORM history events: a plain
+        # assignment would lazy-load the old collection (MissingGreenlet in
+        # async sessions) and defeat the batching.
+        set_committed_value(
+            latest_job, "artifacts", artifacts_by_job.get(latest_job.id, [])
+        )
         summaries.append(
             _project_summary_with_graphs(project, latest_job, graph_shims.get(project.id))
         )

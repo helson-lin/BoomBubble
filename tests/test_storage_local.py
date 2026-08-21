@@ -145,7 +145,8 @@ class _MemoryS3Client:
                 return None
 
             def iter_chunks(self, chunk_size=1024 * 1024):
-                yield self._data
+                if self._data:
+                    yield self._data
 
         data = self.objects[Key]
         range_header = kwargs.get("Range")
@@ -386,3 +387,28 @@ def test_s3_open_stream_passes_range_and_reports_content_range():
     assert ranged.etag == '"etag-123"'
     assert ranged.length == 10
     assert b"".join(ranged.chunks) == bytes(range(256))[10:20]
+
+
+def test_local_open_stream_empty_object_reports_zero_length(tmp_path):
+    store = LocalStorage(tmp_path)
+    tmp_path.joinpath("empty.bin").write_bytes(b"")
+    uri = store._uri("empty.bin")
+
+    full = store.open_stream(uri)
+    assert full.status == 200
+    assert full.length == 0
+    assert list(full.chunks) == []
+
+    with pytest.raises(ValueError, match="not satisfiable"):
+        store.open_stream(uri, start=0, end=None)
+
+
+def test_s3_open_stream_empty_object_reports_zero_length():
+    store = _s3_store()
+    store._client.objects["jobs/empty.mp4"] = b""
+
+    full = store.open_stream("s3://boombubble/jobs/empty.mp4")
+    assert full.status == 200
+    assert full.total_size == 0
+    assert full.length == 0
+    assert list(full.chunks) == []
