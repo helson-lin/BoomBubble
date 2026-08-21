@@ -615,6 +615,30 @@ export function parentIds(graph: FreeGraph, nodeId: string): string[] {
   return graph.edges.filter((e) => e.to === nodeId).map((e) => e.from)
 }
 
+export function nodeAuthoredText(
+  node: Pick<FreeNode, "kind" | "content" | "prompt"> | undefined,
+): string {
+  if (!node) return ""
+  if (node.kind === "text" || node.kind === "subtitle") {
+    return String(node.content || node.prompt || "").trim()
+  }
+  return String(node.prompt || node.content || "").trim()
+}
+
+export function wiredUpstreamText(
+  nodes: FreeNode[],
+  edges: Array<{ from: string; to: string }>,
+  nodeId: string,
+): string {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  for (const edge of edges) {
+    if (edge.to !== nodeId) continue
+    const text = nodeAuthoredText(byId.get(edge.from))
+    if (text) return text
+  }
+  return ""
+}
+
 export function childIds(graph: FreeGraph, nodeId: string): string[] {
   return graph.edges.filter((e) => e.from === nodeId).map((e) => e.to)
 }

@@ -44,6 +44,38 @@ describe("manual canvas execution scopes", () => {
     ])
   })
 
+  it("lets TTS run from authored text without first running the text node", () => {
+    const ttsGraph: FreeGraph = {
+      nodes: [
+        {
+          id: "copy",
+          kind: "text",
+          title: "文本",
+          prompt: "",
+          content: "旁白文案",
+          x: 0,
+          y: 0,
+          status: "idle",
+        },
+        {
+          id: "voice",
+          kind: "tts",
+          title: "配音",
+          prompt: "",
+          x: 240,
+          y: 0,
+          status: "idle",
+        },
+      ],
+      edges: [{ id: "copy-voice", from: "copy", to: "voice" }],
+    }
+
+    expect(executionOrder(ttsGraph, "selected", ["voice"]).nodeIds).toEqual([
+      "voice",
+    ])
+    expect(executionOrder(ttsGraph, "selected", ["voice"]).blocked).toBeUndefined()
+  })
+
   it("uses uploaded media as dependencies without scheduling them", () => {
     const mediaGraph: FreeGraph = {
       nodes: [

@@ -22,7 +22,10 @@ const processingChannels = [
   },
 ]
 
-function renderInspector(node: Partial<CanvasP0Node>) {
+function renderInspector(
+  node: Partial<CanvasP0Node>,
+  extras: { upstreamText?: string } = {},
+) {
   const completeNode: CanvasP0Node = {
     id: "processing-node",
     kind: "outpaint",
@@ -39,6 +42,7 @@ function renderInspector(node: Partial<CanvasP0Node>) {
       x={0}
       y={0}
       processingChannels={processingChannels}
+      upstreamText={extras.upstreamText}
       onChange={vi.fn()}
       onRun={vi.fn()}
       onClose={vi.fn()}
@@ -130,6 +134,20 @@ describe("FreeNodeInspector professional video capabilities", () => {
     expect(html).toContain("已通过的媒体质检")
     expect(html).toContain("项目内下载")
     expect(html).not.toContain("抖音")
+  })
+
+  it("shows wired text as the TTS copy when the node has no local prompt", () => {
+    const html = renderInspector(
+      {
+        kind: "tts",
+        title: "配音",
+        prompt: "",
+      },
+      { upstreamText: "旁白文案" },
+    )
+
+    expect(html).toContain("旁白文案")
+    expect(html).toContain('aria-label="发送生成请求"')
   })
 })
 

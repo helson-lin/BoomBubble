@@ -449,6 +449,7 @@ export function FreeNodeCard({
   timelineClips,
   onTimelineApply,
   onTimelineApplyAndRun,
+  upstreamText = "",
 }: {
   node: FreeNode;
   selected: boolean;
@@ -475,6 +476,8 @@ export function FreeNodeCard({
   timelineClips?: TimelineEditorClip[];
   onTimelineApply?: (config: FreeNodeOperationConfig) => void;
   onTimelineApplyAndRun?: (config: FreeNodeOperationConfig) => void;
+  /** Wired parent copy shown on TTS cards that have no local prompt yet. */
+  upstreamText?: string;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [videoMetadata, setVideoMetadata] = useState<{
@@ -1101,7 +1104,7 @@ export function FreeNodeCard({
             /* TTS keeps a compact centered summary */
             <div className="node-empty-surface flex size-full items-center justify-center text-center">
               <p className="line-clamp-3 px-2 text-[10px] leading-snug text-muted-foreground">
-                {node.prompt || "点击配置配音文案"}
+                {node.prompt || upstreamText || "点击配置配音文案"}
               </p>
             </div>
           )}

@@ -347,7 +347,7 @@ def test_server_execution_scope_orders_authoritative_graph_and_rejects_forgery()
 def test_server_execution_scope_requires_usable_external_dependencies():
     graph = {
         "nodes": [
-            {"id": "copy", "kind": "text", "content": "尚未运行"},
+            {"id": "copy", "kind": "text", "title": "文本"},
             {"id": "image", "kind": "gen_image", "prompt": "产品图"},
         ],
         "edges": [{"id": "copy-image", "from": "copy", "to": "image"}],
@@ -355,6 +355,45 @@ def test_server_execution_scope_requires_usable_external_dependencies():
 
     with pytest.raises(ValueError, match="外部依赖"):
         resolve_execution_scope(graph, "selected", ["image"])
+
+
+def test_authored_text_is_usable_for_selected_tts_without_running():
+    graph = {
+        "nodes": [
+            {"id": "copy", "kind": "text", "title": "文本", "content": "旁白文案"},
+            {"id": "tts", "kind": "tts", "title": "配音"},
+        ],
+        "edges": [{"id": "copy-tts", "from": "copy", "to": "tts"}],
+    }
+
+    assert resolve_execution_scope(graph, "selected", ["tts"]) == ["tts"]
+
+
+def test_tts_prompt_comes_from_authored_text_parent():
+    request = NodeExecutionRequest(
+        job_id=str(uuid.uuid4()),
+        version=1,
+        node_id="tts",
+        kind="tts",
+        prompt="",
+    )
+    refreshed = _refresh_request_dependencies(
+        request,
+        {
+            "nodes": [
+                {"id": "copy", "kind": "text", "prompt": "旁白文案"},
+                {"id": "tts", "kind": "tts"},
+            ],
+            "edges": [],
+        },
+        {
+            "incoming": [{"node_id": "copy", "port": "text"}],
+            "prompt_from_upstream": True,
+            "explicit_prompt": "",
+        },
+    )
+
+    assert refreshed.prompt == "旁白文案"
 
 
 def test_dependency_refresh_preserves_queued_configuration_and_pinned_provider():

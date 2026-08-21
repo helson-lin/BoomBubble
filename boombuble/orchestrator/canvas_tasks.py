@@ -71,14 +71,17 @@ def _node_media_uri(node: dict[str, Any], candidate: dict[str, Any] | None = Non
     return as_storage_uri(raw)
 
 
+def _node_text(node: dict[str, Any]) -> str:
+    return _node_field(node, "content", "prompt")
+
+
 def _has_usable_output(node: dict[str, Any]) -> bool:
+    kind = str(node.get("kind") or "")
+    if kind in {"text", "subtitle"} and _node_text(node):
+        return True
     if str(node.get("status") or "") != TaskStatus.SUCCESS.value:
         return False
-    return bool(
-        _node_media_uri(node)
-        or node.get("artifactIds")
-        or (str(node.get("kind") or "") == "text" and (node.get("content") or node.get("prompt")))
-    )
+    return bool(_node_media_uri(node) or node.get("artifactIds"))
 
 
 def _node_media_versions(
@@ -359,8 +362,9 @@ def _refresh_request_dependencies(
             parent_artifact_ids.extend(
                 str(item) for item in parent.get("artifactIds") or [] if item
             )
-        if parent.get("content"):
-            parent_texts.append(str(parent["content"]))
+        text = _node_text(parent)
+        if text:
+            parent_texts.append(text)
         if parent.get("kind") == "gen_image" and (
             parent.get("referenceRole") == "character"
             or looks_like_character_reference(parent.get("title"), parent.get("prompt"))
@@ -666,9 +670,9 @@ class CanvasTaskService:
                 parent_artifact_ids.extend(
                     str(item) for item in candidate.get("artifactIds") or [] if item
                 )
-            content = candidate.get("content")
-            if content:
-                parent_texts.append(str(content))
+            text = _node_text(candidate)
+            if text:
+                parent_texts.append(text)
         for uri in node.get("referenceUris") or []:
             if uri and str(uri) not in parent_uris:
                 parent_uris.append(str(uri))

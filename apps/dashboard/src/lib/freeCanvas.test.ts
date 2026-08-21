@@ -13,6 +13,7 @@ import {
   createKeyframeMediaNodes,
   freeNodeHeight,
   freeNodeWidth,
+  wiredUpstreamText,
   type FreeGraph,
 } from "@/lib/freeCanvas"
 
@@ -28,6 +29,21 @@ describe("text node sizing", () => {
     expect(freeNodeWidth(text)).toBe(300)
     expect(freeNodeHeight(text)).toBe(360)
     expect(freeNodeWidth("gen_image")).toBe(FREE_NODE_W)
+  })
+})
+
+describe("wiredUpstreamText", () => {
+  it("surfaces authored parent copy for a TTS node", () => {
+    const copy = createFreeNode("text", { x: 0, y: 0 })
+    copy.content = "旁白文案"
+    const tts = createFreeNode("tts", { x: 200, y: 0 })
+    const graph: FreeGraph = {
+      nodes: [copy, tts],
+      edges: [{ id: "copy-tts", from: copy.id, to: tts.id }],
+    }
+
+    expect(wiredUpstreamText(graph.nodes, graph.edges, tts.id)).toBe("旁白文案")
+    expect(wiredUpstreamText(graph.nodes, graph.edges, copy.id)).toBe("")
   })
 })
 

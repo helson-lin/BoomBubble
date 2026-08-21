@@ -215,13 +215,18 @@ function descendants(rootIds: Set<string>, edges: FreeEdge[]) {
 }
 
 function hasUsableOutput(node: CanvasP0Node) {
+  if (
+    (node.kind === "text" || node.kind === "subtitle") &&
+    String(node.content || node.prompt || "").trim()
+  ) {
+    return true;
+  }
   return Boolean(
     node.status === "success" &&
     (node.outputUri ||
       node.remoteUrl ||
       node.artifactIds?.length ||
-      node.variants?.length ||
-      (node.kind === "text" && (node.content || node.prompt))),
+      node.variants?.length),
   );
 }
 

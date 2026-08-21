@@ -90,6 +90,7 @@ import {
   freeNodeWidth,
   isDocumentNodeKind,
   isMediaAssetNode,
+  wiredUpstreamText,
   type FreeEdge,
   type FreeGraph,
   type FreeNode,
@@ -5262,6 +5263,7 @@ function DashboardShell() {
                       })
                   : undefined
               }
+              upstreamText={wiredUpstreamText(freeNodes, freeEdges, node.id)}
               onRename={(title) => updateFreeNode(node.id, { title })}
               onContentChange={
                 node.kind === "text"
@@ -5467,6 +5469,11 @@ function DashboardShell() {
                       width={panelW}
                       anchorX={anchorX}
                       upstreamReferences={upstreamReferences}
+                      upstreamText={wiredUpstreamText(
+                        freeNodes,
+                        freeEdges,
+                        node.id,
+                      )}
                       onChange={(patch) => updateFreeNode(node.id, patch)}
                       onAddReferences={async (files) => {
                         const result = await uploadProductImages(files);

@@ -406,6 +406,7 @@ export function FreeNodeInspector({
   ugcTemplates = [],
   ugcSlots,
   upstreamReferences = [],
+  upstreamText = "",
   x,
   y,
   width = 520,
@@ -427,6 +428,8 @@ export function FreeNodeInspector({
   ugcTemplates?: TemplateItem[];
   ugcSlots?: UgcPresetSlots;
   upstreamReferences?: FreeNodeReference[];
+  /** Wired parent text shown when this node has no local copy yet. */
+  upstreamText?: string;
   x: number;
   y: number;
   width?: number;
@@ -1113,7 +1116,9 @@ export function FreeNodeInspector({
   const copyValue =
     node.kind === "text" || node.kind === "subtitle"
       ? node.content ?? node.prompt
-      : node.prompt;
+      : node.kind === "tts"
+        ? node.prompt || upstreamText
+        : node.prompt;
   const runDisabled =
     (requiresCopy && !copyValue.trim()) ||
     node.status === "running" ||
@@ -1241,7 +1246,9 @@ export function FreeNodeInspector({
                 value={
                   node.kind === "text" || node.kind === "subtitle"
                     ? node.content ?? node.prompt
-                    : node.prompt
+                    : node.kind === "tts"
+                      ? node.prompt || upstreamText
+                      : node.prompt
                 }
                 onChange={(event) =>
                   onChange(
@@ -1255,7 +1262,9 @@ export function FreeNodeInspector({
                     ? "每行一条字幕，运行后生成 SRT…"
                     : node.kind === "text"
                       ? "输入文本内容…"
-                      : "输入配音文案…"
+                      : upstreamText
+                        ? "已使用上游文本，可继续编辑配音文案…"
+                        : "输入配音文案…"
                 }
                 minRows={3}
                 maxRows={7}

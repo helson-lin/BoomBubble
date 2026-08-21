@@ -160,6 +160,32 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("<img")
   })
 
+  it("shows wired parent copy on a TTS node without local prompt", () => {
+    const node: FreeNode = {
+      id: "tts-1",
+      kind: "tts",
+      title: "配音",
+      x: 0,
+      y: 0,
+      prompt: "",
+      status: "idle",
+    }
+    const html = renderToStaticMarkup(
+      <FreeNodeCard
+        node={node}
+        selected={false}
+        onSelect={vi.fn()}
+        onDragStart={vi.fn()}
+        onDelete={vi.fn()}
+        onWireStart={vi.fn()}
+        onRename={vi.fn()}
+        upstreamText="旁白文案"
+      />,
+    )
+    expect(html).toContain("旁白文案")
+    expect(html).not.toContain("点击配置配音文案")
+  })
+
   it("labels the publish node as a video delivery", () => {
     const html = renderNode("publish_video")
     expect(html).toContain("等待发布交付")
