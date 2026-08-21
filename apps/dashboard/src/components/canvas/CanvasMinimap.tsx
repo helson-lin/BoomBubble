@@ -41,15 +41,32 @@ const MAP_PADDING = 12
 const MIN_SCENE_WIDTH = 520
 const MIN_SCENE_HEIGHT = 340
 
-function sceneBounds(nodes: MinimapNode[]): Bounds {
-  if (!nodes.length) {
-    return { x: -160, y: -80, width: MIN_SCENE_WIDTH, height: MIN_SCENE_HEIGHT }
+function sceneBounds(nodes: MinimapNode[], viewport: Bounds | null): Bounds {
+  let minX: number
+  let minY: number
+  let maxX: number
+  let maxY: number
+
+  if (nodes.length) {
+    minX = Math.min(...nodes.map((node) => node.x))
+    minY = Math.min(...nodes.map((node) => node.y))
+    maxX = Math.max(...nodes.map((node) => node.x + node.width))
+    maxY = Math.max(...nodes.map((node) => node.y + node.height))
+  } else {
+    minX = -160
+    minY = -80
+    maxX = minX + MIN_SCENE_WIDTH
+    maxY = minY + MIN_SCENE_HEIGHT
   }
 
-  const minX = Math.min(...nodes.map((node) => node.x))
-  const minY = Math.min(...nodes.map((node) => node.y))
-  const maxX = Math.max(...nodes.map((node) => node.x + node.width))
-  const maxY = Math.max(...nodes.map((node) => node.y + node.height))
+  // Include the current viewport so its frame never overflows the map.
+  if (viewport) {
+    minX = Math.min(minX, viewport.x)
+    minY = Math.min(minY, viewport.y)
+    maxX = Math.max(maxX, viewport.x + viewport.width)
+    maxY = Math.max(maxY, viewport.y + viewport.height)
+  }
+
   const contentWidth = Math.max(1, maxX - minX)
   const contentHeight = Math.max(1, maxY - minY)
   const paddingX = Math.max(96, contentWidth * 0.16)
@@ -133,17 +150,6 @@ export function CanvasMinimap({
     startCenterY: number
   } | null>(null)
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 })
-  const bounds = useMemo(() => sceneBounds(nodes), [nodes])
-  const mapScale = Math.min(
-    (MAP_WIDTH - MAP_PADDING * 2) / bounds.width,
-    (MAP_HEIGHT - MAP_PADDING * 2) / bounds.height,
-  )
-  const mapOffsetX = (MAP_WIDTH - bounds.width * mapScale) / 2
-  const mapOffsetY = (MAP_HEIGHT - bounds.height * mapScale) / 2
-  const projectX = (worldX: number) =>
-    mapOffsetX + (worldX - bounds.x) * mapScale
-  const projectY = (worldY: number) =>
-    mapOffsetY + (worldY - bounds.y) * mapScale
 
   useEffect(() => {
     const element = viewportRef.current
@@ -165,6 +171,21 @@ export function CanvasMinimap({
       height: viewportSize.height / zoom,
     }
   }, [pan, viewportSize, zoom])
+
+  const bounds = useMemo(
+    () => sceneBounds(nodes, nodes.length ? viewportWorld : null),
+    [nodes, viewportWorld],
+  )
+  const mapScale = Math.min(
+    (MAP_WIDTH - MAP_PADDING * 2) / bounds.width,
+    (MAP_HEIGHT - MAP_PADDING * 2) / bounds.height,
+  )
+  const mapOffsetX = (MAP_WIDTH - bounds.width * mapScale) / 2
+  const mapOffsetY = (MAP_HEIGHT - bounds.height * mapScale) / 2
+  const projectX = (worldX: number) =>
+    mapOffsetX + (worldX - bounds.x) * mapScale
+  const projectY = (worldY: number) =>
+    mapOffsetY + (worldY - bounds.y) * mapScale
 
   const viewportRect = nodes.length && viewportWorld
     ? {
