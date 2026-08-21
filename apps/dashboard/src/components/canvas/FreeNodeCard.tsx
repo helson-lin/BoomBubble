@@ -483,6 +483,10 @@ function TtsFailurePlate({ message }: { message?: string | null }) {
 /** Dark audio plate: centered waveform, playhead, clock, corner play. */
 function VoiceWavePlayer({ src }: { src: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const seekTrackRef = useRef<HTMLDivElement | null>(null);
+  const playheadRef = useRef<HTMLSpanElement | null>(null);
+  const draggingRef = useRef(false);
+  const animationFrameRef = useRef<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState<number | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -500,6 +504,30 @@ function VoiceWavePlayer({ src }: { src: string }) {
     return () => el.removeEventListener("ended", onEnded);
   }, []);
 
+  useEffect(() => {
+    if (!playing) {
+      if (animationFrameRef.current != null) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+      return;
+    }
+    const updateFrame = () => {
+      const el = audioRef.current;
+      if (el && !draggingRef.current && playheadRef.current && el.duration) {
+        playheadRef.current.style.left = `${Math.min(1, el.currentTime / el.duration) * 100}%`;
+      }
+      animationFrameRef.current = requestAnimationFrame(updateFrame);
+    };
+    animationFrameRef.current = requestAnimationFrame(updateFrame);
+    return () => {
+      if (animationFrameRef.current != null) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+    };
+  }, [playing]);
+
   function toggle() {
     const el = audioRef.current;
     if (!el) return;
@@ -512,16 +540,51 @@ function VoiceWavePlayer({ src }: { src: string }) {
     setPlaying(true);
   }
 
-  function seek(event: React.PointerEvent<HTMLDivElement>) {
+  function seekAtClientX(clientX: number) {
     const el = audioRef.current;
-    if (!el || !el.duration) return;
-    const rect = event.currentTarget.getBoundingClientRect();
+    const track = seekTrackRef.current;
+    if (!el || !track || !Number.isFinite(el.duration) || el.duration <= 0) return;
+    const rect = track.getBoundingClientRect();
     const ratio = Math.min(
       1,
-      Math.max(0, (event.clientX - rect.left) / Math.max(rect.width, 1)),
+      Math.max(0, (clientX - rect.left) / Math.max(rect.width, 1)),
     );
-    el.currentTime = ratio * el.duration;
-    setCurrentTime(el.currentTime);
+    const nextTime = ratio * el.duration;
+    el.currentTime = nextTime;
+    setCurrentTime(nextTime);
+  }
+
+  function seek(event: React.PointerEvent<HTMLDivElement>) {
+    draggingRef.current = true;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    seekAtClientX(event.clientX);
+  }
+
+  function moveSeek(event: React.PointerEvent<HTMLDivElement>) {
+    if (draggingRef.current) seekAtClientX(event.clientX);
+  }
+
+  function endSeek(event: React.PointerEvent<HTMLDivElement>) {
+    draggingRef.current = false;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function handleSeekKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const el = audioRef.current;
+    if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      const step = event.shiftKey ? 10 : 5;
+      const nextTime = Math.min(
+        el.duration,
+        Math.max(0, el.currentTime + direction * step),
+      );
+      el.currentTime = nextTime;
+      setCurrentTime(nextTime);
+    }
   }
 
   return (
@@ -538,12 +601,24 @@ function VoiceWavePlayer({ src }: { src: string }) {
         onEnded={() => setPlaying(false)}
       />
       <div
+        ref={seekTrackRef}
         data-no-drag
+        role="slider"
+        tabIndex={0}
+        aria-label="调整配音播放位置"
+        aria-valuemin={0}
+        aria-valuemax={duration ?? 0}
+        aria-valuenow={currentTime}
+        aria-valuetext={`${formatClock(currentTime)} / ${formatClock(duration)}`}
         className="absolute inset-x-3 top-2.5 bottom-9 z-[1] flex cursor-pointer items-center rounded-md bg-white/[0.035]"
         onPointerDown={(event) => {
           event.stopPropagation();
           seek(event);
         }}
+        onPointerMove={moveSeek}
+        onPointerUp={endSeek}
+        onPointerCancel={endSeek}
+        onKeyDown={handleSeekKeyDown}
       >
         <span className="relative flex h-[76%] w-full items-center gap-[1.5px] px-1">
           {Array.from({ length: TTS_WAVEFORM_BARS }, (_, index) => {
@@ -563,6 +638,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
             );
           })}
           <span
+            ref={playheadRef}
             className="pointer-events-none absolute top-0 bottom-0 w-px bg-white"
             style={{ left: `${played * 100}%` }}
           />

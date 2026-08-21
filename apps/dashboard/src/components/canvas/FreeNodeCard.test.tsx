@@ -172,6 +172,9 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain("00:00 / 00:00")
     expect(html).not.toContain("h-9 w-full")
     expect(html).not.toContain("media-void-soft")
+    expect(html).toContain('role="slider"')
+    expect(html).toContain('aria-label="调整配音播放位置"')
+    expect(html).toContain('aria-valuemin="0"')
   })
 
   it("shows a percentage plate while TTS is generating", () => {
