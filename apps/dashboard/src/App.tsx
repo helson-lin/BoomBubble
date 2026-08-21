@@ -61,6 +61,7 @@ import {
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
+import { TimelineEditorPage } from "@/components/canvas/TimelineEditorPage";
 import {
   NodeContextToolbar,
   type NodeContextAction,
@@ -465,6 +466,7 @@ function navFromPath(pathname: string): NavKey {
   if (pathname.startsWith("/assets")) return "assets";
   if (pathname.startsWith("/skills")) return "skills";
   if (pathname.startsWith("/settings")) return "settings";
+  if (/^\/projects\/[^/]+\/edit$/.test(pathname)) return "canvas";
   // /projects/:id or /projects/new → smart canvas
   if (/^\/projects\/[^/]+/.test(pathname)) return "canvas";
   return "projects";
@@ -493,6 +495,14 @@ export default function App() {
       />
       <Route
         path="/projects/:projectId"
+        element={
+          <AuthGate>
+            <DashboardShell />
+          </AuthGate>
+        }
+      />
+      <Route
+        path="/projects/:projectId/edit"
         element={
           <AuthGate>
             <DashboardShell />
@@ -533,6 +543,7 @@ function DashboardShell() {
   const location = useLocation();
   const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
   const nav = navFromPath(location.pathname);
+  const isTimelineEditor = /^\/projects\/[^/]+\/edit$/.test(location.pathname);
   const isNewProject = location.pathname === "/projects/new";
   const routeJobId =
     routeProjectId && routeProjectId !== "new" ? routeProjectId : "";
@@ -1982,10 +1993,10 @@ function DashboardShell() {
 
   function addContextNode(sourceId: string, kind: FreeNodeKind) {
     const source = freeNodesRef.current.find((node) => node.id === sourceId);
-    if (!source) return;
+    if (!source) return null;
     if (source.locked) {
       message.warning("节点已锁定，请先解锁再添加处理步骤");
-      return;
+      return null;
     }
 
     rememberCanvasEdit(`context-node:${sourceId}:${kind}`);
@@ -2018,6 +2029,7 @@ function DashboardShell() {
     setSelectedNode(null);
     setMarqueeIds([]);
     setSelectedFreeNode(created.node.id);
+    return created.node.id;
   }
 
   async function extractNodeKeyframes(sourceId: string) {
@@ -2092,6 +2104,16 @@ function DashboardShell() {
   function onNodeContextAction(sourceId: string, action: NodeContextAction) {
     if (action === "extract_keyframes") {
       void extractNodeKeyframes(sourceId);
+      return;
+    }
+    if (action === "timeline") {
+      const existing = freeNodesRef.current.find((node) => node.kind === "timeline");
+      if (existing && jobId) {
+        navigate(`/projects/${jobId}/edit`);
+        return;
+      }
+      const createdId = addContextNode(sourceId, action);
+      if (createdId && jobId) navigate(`/projects/${jobId}/edit`);
       return;
     }
     addContextNode(sourceId, action);
@@ -4625,8 +4647,19 @@ function DashboardShell() {
     return [];
   }, [selectedNode, artifacts, jobId]);
 
-  const showCanvas = nav === "canvas";
-  const showComposer = nav === "canvas";
+  const showCanvas = nav === "canvas" && !isTimelineEditor;
+  const showComposer = showCanvas;
+
+  const timelineNode = freeNodes.find((node) => node.kind === "timeline") ?? null;
+  const timelineEditorClips = timelineNode
+    ? buildTimelineEditorClips(
+        freeEdges
+          .filter((edge) => edge.to === timelineNode.id)
+          .map((edge) => freeNodes.find((item) => item.id === edge.from))
+          .filter((item): item is FreeNode => Boolean(item)),
+        timelineNode.operationConfig?.clip_order,
+      )
+    : [];
 
   const renameCanvas = useCallback(
     async (nextTitle: string) => {
@@ -4684,7 +4717,7 @@ function DashboardShell() {
         aria-hidden
       />
 
-      {!showCanvas && (
+      {!showCanvas && !isTimelineEditor && (
         <AppSidebar
           active={nav}
           loggingOut={loggingOut}
@@ -4770,6 +4803,23 @@ function DashboardShell() {
             </LazyChunkBoundary>
           </div>
         </div>
+      )}
+
+      {isTimelineEditor && (
+        <TimelineEditorPage
+          projectTitle={canvasTitle}
+          node={timelineNode}
+          clips={timelineEditorClips}
+          onBack={() => navigate(`/projects/${jobId || routeJobId}`)}
+          onApply={(operationConfig) => {
+            if (timelineNode) updateFreeNode(timelineNode.id, { operationConfig });
+          }}
+          onApplyAndRun={(operationConfig) => {
+            if (!timelineNode) return;
+            updateFreeNode(timelineNode.id, { operationConfig });
+            void enqueueCanvasRun([timelineNode.id], true, "selected");
+          }}
+        />
       )}
 
       {showCanvas && (
@@ -5314,31 +5364,14 @@ function DashboardShell() {
                   ? (size) => updateFreeNode(node.id, size)
                   : undefined
               }
-              timelineClips={
+              timelineClipCount={
                 node.kind === "timeline"
-                  ? buildTimelineEditorClips(
-                      freeEdges
-                        .filter((edge) => edge.to === node.id)
-                        .map((edge) =>
-                          freeNodes.find((item) => item.id === edge.from),
-                        )
-                      .filter((item): item is FreeNode => Boolean(item)),
-                      node.operationConfig?.clip_order,
-                    )
+                  ? freeEdges.filter((edge) => edge.to === node.id).length
                   : undefined
               }
-              onTimelineApply={
-                node.kind === "timeline"
-                  ? (operationConfig) =>
-                      updateFreeNode(node.id, { operationConfig })
-                  : undefined
-              }
-              onTimelineApplyAndRun={
-                node.kind === "timeline"
-                  ? (operationConfig) => {
-                      updateFreeNode(node.id, { operationConfig });
-                      void enqueueCanvasRun([node.id], true, "selected");
-                    }
+              onOpenTimelineEditor={
+                node.kind === "timeline" && jobId
+                  ? () => navigate(`/projects/${jobId}/edit`)
                   : undefined
               }
               onPreview={

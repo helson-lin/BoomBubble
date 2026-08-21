@@ -121,11 +121,12 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("等待画面")
   })
 
-  it("keeps a semantic timeline fallback while its editor chunk loads", () => {
+  it("renders a compact entry point for the standalone timeline editor", () => {
     const html = renderNode("timeline", { title: "时间线成片" })
-    expect(html).toContain('aria-label="时间线成片节点，可直接裁剪"')
-    expect(html).toContain('aria-label="画布视频剪辑台"')
-    expect(html).toContain("连接一个或多个视频节点后，可直接在这里裁剪")
+    expect(html).toContain('aria-label="时间线成片节点，点击打开独立剪辑页面"')
+    expect(html).toContain("打开剪辑")
+    expect(html).toContain("连接视频片段后开始剪辑")
+    expect(html).not.toContain("画布视频剪辑台")
     expect(html).not.toContain("等待合成视频")
     expect(html).not.toContain("等待画面")
   })

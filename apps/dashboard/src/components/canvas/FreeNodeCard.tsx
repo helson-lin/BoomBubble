@@ -1,7 +1,5 @@
 import {
   useCallback,
-  lazy,
-  Suspense,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -26,10 +24,8 @@ import {
   Upload,
 } from "lucide-react";
 
-import type { TimelineEditorClip } from "@/components/canvas/CanvasTimelineEditor";
 import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader";
 import { InlineTitle } from "@/components/ui/inline-title";
-import { LazyChunkBoundary } from "@/components/ui/lazy-chunk-boundary";
 import {
   MediaLoadFallback,
   imageLoadPhaseFromElement,
@@ -44,27 +40,10 @@ import {
   isDocumentNodeKind,
   isMediaAssetNode,
   type FreeNode,
-  type FreeNodeOperationConfig,
 } from "@/lib/freeCanvas";
 import { browserMediaUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const CanvasTimelineEditor = lazy(async () => {
-  const module = await import("@/components/canvas/CanvasTimelineEditor");
-  return { default: module.CanvasTimelineEditor };
-});
-
-function TimelineLoadingFallback() {
-  return (
-    <div
-      data-timeline-editor="true"
-      aria-label="画布视频剪辑台"
-      className="flex min-h-32 items-center justify-center rounded-lg bg-muted px-4 text-center text-[10px] text-muted-foreground"
-    >
-      连接一个或多个视频节点后，可直接在这里裁剪
-    </div>
-  );
-}
 
 /** Agent task node icons — maps workflow_plan task ids to lucide glyphs. */
 const TASK_ICONS: Record<string, typeof Bot> = {
@@ -688,9 +667,8 @@ export function FreeNodeCard({
   onContentChange,
   onUploadAudio,
   onResize,
-  timelineClips,
-  onTimelineApply,
-  onTimelineApplyAndRun,
+  timelineClipCount,
+  onOpenTimelineEditor,
 }: {
   node: FreeNode;
   selected: boolean;
@@ -715,10 +693,9 @@ export function FreeNodeCard({
   onUploadAudio?: (file: File) => void;
   /** Persist user-resized card metrics (text nodes). */
   onResize?: (size: { width: number; height: number }) => void;
-  /** Wired upstream clips for timeline nodes (always rendered inline). */
-  timelineClips?: TimelineEditorClip[];
-  onTimelineApply?: (config: FreeNodeOperationConfig) => void;
-  onTimelineApplyAndRun?: (config: FreeNodeOperationConfig) => void;
+  /** Number of wired clips, shown in the compact canvas entry card. */
+  timelineClipCount?: number;
+  onOpenTimelineEditor?: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [videoMetadata, setVideoMetadata] = useState<{
@@ -889,7 +866,7 @@ export function FreeNodeCard({
         isAsset
           ? `${node.title}素材节点，可连接到下游`
           : isTimeline
-            ? `${node.title}节点，可直接裁剪`
+            ? `${node.title}节点，点击打开独立剪辑页面`
             : `${node.title}节点，按 Enter 打开配置`
       }
       className={cn(
@@ -914,14 +891,22 @@ export function FreeNodeCard({
       }}
       onClick={(e) => {
         e.stopPropagation();
-        onSelect();
+        if (isTimeline) {
+          onOpenTimelineEditor?.();
+        } else {
+          onSelect();
+        }
       }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         event.stopPropagation();
-        onSelect();
+        if (isTimeline) {
+          onOpenTimelineEditor?.();
+        } else {
+          onSelect();
+        }
       }}
     >
       {/* Connection anchors stay quiet until the node is active. */}
@@ -1119,20 +1104,24 @@ export function FreeNodeCard({
                   {node.message}
                 </p>
               )}
-              <LazyChunkBoundary label="时间线编辑器">
-                <Suspense fallback={<TimelineLoadingFallback />}>
-                  <CanvasTimelineEditor
-                    clips={timelineClips || []}
-                    operationConfig={node.operationConfig}
-                    onApply={(operationConfig) =>
-                      onTimelineApply?.(operationConfig)
-                    }
-                    onApplyAndRun={(operationConfig) =>
-                      onTimelineApplyAndRun?.(operationConfig)
-                    }
-                  />
-                </Suspense>
-              </LazyChunkBoundary>
+              <div className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-lg bg-muted/40 px-4 text-center">
+                <Film className="size-8 text-primary/75" />
+                <p className="text-sm font-semibold">剪辑成片</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {timelineClipCount ? `${timelineClipCount} 个视频片段已连接` : "连接视频片段后开始剪辑"}
+                </p>
+                <button
+                  type="button"
+                  data-no-drag
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenTimelineEditor?.();
+                  }}
+                  className="mt-2 rounded-full bg-primary px-3.5 py-1.5 text-[11px] font-medium text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                >
+                  打开剪辑
+                </button>
+              </div>
             </div>
           ) : isTask && !previewUrl ? (
             /* Agent task node without media: status message body */
