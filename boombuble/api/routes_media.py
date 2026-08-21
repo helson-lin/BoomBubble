@@ -2,29 +2,38 @@
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 import re
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, unquote, urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from boombuble.api.auth import UserOut, current_user
 from boombuble.api.authorization import ensure_uri_access, get_authorized_job
 from boombuble.api.deps import session_dep
 from boombuble.config import get_settings
+from boombuble.db.models import Artifact
 from boombuble.media.posters import ensure_video_poster
 from boombuble.media.uri_resolver import is_private_object_url, public_url
-from boombuble.orchestrator.service import OrchestratorService
 from boombuble.storage import get_storage
+from boombuble.storage.base import ObjectStream, parse_range_header
 
 router = APIRouter(prefix="/api/v1", tags=["media"])
 
 _SAFE_DOWNLOAD_NAME = re.compile(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+")
+# Storage keys are content-addressed / versioned, so media bodies are
+# effectively immutable and safe to cache for a year.
+_MEDIA_CACHE_CONTROL = "private, max-age=31536000, immutable"
+_PRESIGN_REDIRECT_CACHE_CONTROL = "private, max-age=300"
+_PRESIGN_TTL_SECONDS = 3600
 
 
 def _guess_media_type(path: Path) -> str:
@@ -82,12 +91,22 @@ async def _serve_uri(
     *,
     as_download: bool = False,
     download_name: str | None = None,
+    request: Request | None = None,
 ) -> Response:
-    """Serve a storage URI: local file, public CDN redirect, or backend stream.
+    """Serve a storage URI: local file, presigned/CDN redirect, or stream.
+
+    Fast paths avoid proxying bytes through this process whenever possible:
+
+    - already-public remote URIs 302 straight to the CDN;
+    - object-store URIs 302 to a short-lived presigned URL so the browser
+      fetches from OSS/R2 directly (native Range/CDN support);
+    - local files stream via ``FileResponse``;
+    - everything else streams chunk-by-chunk from storage in a worker thread
+      (never buffered whole in memory, Range supported).
 
     When ``as_download`` is true, always stream through the API with
     ``Content-Disposition: attachment`` so the browser saves a file instead of
-    following a CDN redirect that often opens a new media tab.
+    following a redirect that often opens a new media tab.
     """
     # A configured object-storage custom domain may still point at a private
     # bucket (or lose its public access later). Browser previews must therefore
@@ -101,14 +120,32 @@ async def _serve_uri(
     ):
         public = public_url(uri)
         if public:
-            return RedirectResponse(public, status_code=302)
+            return RedirectResponse(
+                public,
+                status_code=302,
+                headers={"Cache-Control": _PRESIGN_REDIRECT_CACHE_CONTROL},
+            )
 
     fallback_name = Path(uri.split("?")[0]).name or ("download.bin" if as_download else "media")
     filename = _safe_download_name(download_name, fallback=fallback_name)
+    if_none_match = request.headers.get("if-none-match") if request else None
+    range_header = request.headers.get("range") if request and not as_download else None
+
+    disposition = _content_disposition(filename, attachment=as_download)
 
     try:
         path = _resolve_safe_path(uri)
-        headers = {"Cache-Control": "private, max-age=60"}
+        etag = _etag_for_path(path)
+        base_headers = {
+            "Cache-Control": _MEDIA_CACHE_CONTROL,
+            "ETag": etag,
+            "Accept-Ranges": "bytes",
+        }
+        if if_none_match and _etag_matches(if_none_match, etag):
+            return Response(
+                status_code=304,
+                headers={"Cache-Control": _MEDIA_CACHE_CONTROL, "ETag": etag},
+            )
         if as_download:
             # Starlette sets Content-Disposition from filename + type; keep
             # headers free of a second disposition field.
@@ -117,7 +154,7 @@ async def _serve_uri(
                 media_type=_guess_media_type(path),
                 filename=filename,
                 content_disposition_type="attachment",
-                headers=headers,
+                headers=base_headers,
             )
         # Inline preview for <video>/<img>. Starlette defaults to attachment
         # whenever filename= is set, which some browsers refuse to paint as a
@@ -127,26 +164,119 @@ async def _serve_uri(
             media_type=_guess_media_type(path),
             filename=path.name,
             content_disposition_type="inline",
-            headers=headers,
+            headers={**base_headers, "Content-Disposition": disposition},
         )
     except (HTTPException, OSError, ValueError):
         pass
 
-    # Object storage (s3/r2) or download mode: stream from the backend so the
-    # client can always form a same-origin blob download.
+    storage = get_storage()
+
+    # Object storage (s3/r2): redirect the browser to a presigned URL so media
+    # bytes flow straight from OSS/R2 (native Range seeking, CDN edge caching)
+    # instead of being proxied through this process.
+    if not as_download:
+        presign = getattr(storage, "presign_get_url", None)
+        if callable(presign):
+            try:
+                signed = presign(uri, expires_in=_PRESIGN_TTL_SECONDS)
+            except Exception:  # noqa: BLE001
+                signed = None
+            if isinstance(signed, str) and signed.startswith(("http://", "https://")):
+                return RedirectResponse(
+                    signed,
+                    status_code=302,
+                    headers={"Cache-Control": _PRESIGN_REDIRECT_CACHE_CONTROL},
+                )
+
+    # Same-origin streaming fallback: chunked transfer in a worker thread with
+    # Range support so <video> can seek without downloading the whole object.
+    open_stream = getattr(storage, "open_stream", None)
+    if callable(open_stream):
+        parsed_range = parse_range_header(range_header)
+        try:
+            stream = await asyncio.to_thread(
+                open_stream,
+                uri,
+                start=parsed_range[0] if parsed_range else None,
+                end=parsed_range[1] if parsed_range else None,
+            )
+            if not isinstance(stream, ObjectStream):
+                raise TypeError("storage backend returned an unsupported stream")
+        except ValueError as exc:
+            if parsed_range:
+                raise HTTPException(status_code=416, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail=f"media not found: {exc}") from exc
+        except (HTTPException, OSError, TypeError) as exc:
+            if isinstance(exc, HTTPException):
+                raise
+            stream = None  # type: ignore[assignment]
+
+        if stream is not None:
+            if (
+                if_none_match
+                and stream.etag
+                and _etag_matches(if_none_match, stream.etag)
+            ):
+                return Response(
+                    status_code=304,
+                    headers={
+                        "Cache-Control": _MEDIA_CACHE_CONTROL,
+                        "ETag": stream.etag,
+                    },
+                )
+            return _streaming_media_response(
+                stream,
+                uri,
+                disposition=disposition,
+            )
+
+    # Last resort: read the whole object (legacy backends / tiny payloads).
     try:
-        data = await get_storage().get_bytes(uri)
+        data = await storage.get_bytes(uri)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=404, detail=f"media not found: {exc}") from exc
-    headers = {"Cache-Control": "private, max-age=60"}
-    if as_download:
-        headers["Content-Disposition"] = _content_disposition(filename, attachment=True)
-    else:
-        # Match FileResponse inline preview so streamed object-store bytes can
-        # still be painted by <video>/<img> instead of treated as downloads.
-        headers["Content-Disposition"] = _content_disposition(filename, attachment=False)
+    headers = {"Cache-Control": _MEDIA_CACHE_CONTROL}
+    headers["Content-Disposition"] = disposition
     return Response(
         content=data,
+        media_type=_media_type_for_uri(uri),
+        headers=headers,
+    )
+
+
+def _etag_for_path(path: Path) -> str:
+    stat = path.stat()
+    return f'"{stat.st_size:x}-{stat.st_mtime_ns:x}"'
+
+
+def _etag_matches(if_none_match: str, etag: str) -> bool:
+    return any(candidate.strip() == etag for candidate in if_none_match.split(","))
+
+
+def _streaming_media_response(
+    stream: ObjectStream,
+    uri: str,
+    *,
+    disposition: str,
+) -> Response:
+    def iter_chunks() -> Iterator[bytes]:
+        yield from stream.chunks
+
+    headers = {
+        "Cache-Control": _MEDIA_CACHE_CONTROL,
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": disposition,
+    }
+    if stream.etag:
+        headers["ETag"] = stream.etag
+    length = stream.length
+    if length is not None:
+        headers["Content-Length"] = str(length)
+    if stream.content_range:
+        headers["Content-Range"] = stream.content_range
+    return StreamingResponse(
+        iter_chunks(),
+        status_code=stream.status,
         media_type=_media_type_for_uri(uri),
         headers=headers,
     )
@@ -194,6 +324,7 @@ def _resolve_safe_path(uri: str) -> Path:
 async def get_artifact_content(
     job_id: str,
     artifact_id: str,
+    request: Request,
     session: Annotated[AsyncSession, Depends(session_dep)],
     user: Annotated[UserOut, Depends(current_user)],
     download: Annotated[
@@ -214,14 +345,19 @@ async def get_artifact_content(
 
     await get_authorized_job(session, jid, user, with_details=False)
 
-    orch = OrchestratorService(session)
-    artifacts = await orch.list_artifacts(jid)
-    art = next((a for a in artifacts if a.id == aid), None)
+    art = await session.scalar(
+        select(Artifact).where(Artifact.id == aid, Artifact.job_id == jid)
+    )
     if art is None:
         raise HTTPException(status_code=404, detail="artifact not found")
 
     await ensure_uri_access(session, art.uri, user)
-    return await _serve_uri(art.uri, as_download=download, download_name=filename)
+    return await _serve_uri(
+        art.uri,
+        as_download=download,
+        download_name=filename,
+        request=request,
+    )
 
 
 @router.get(
@@ -242,6 +378,7 @@ async def get_artifact_content(
 )
 async def get_media_by_uri(
     uri: Annotated[str, Query(description="file:// URI or storage-relative key")],
+    request: Request,
     session: Annotated[AsyncSession, Depends(session_dep)],
     user: Annotated[UserOut, Depends(current_user)],
     download: Annotated[
@@ -258,7 +395,12 @@ async def get_media_by_uri(
     if not raw:
         raise HTTPException(status_code=400, detail="uri required")
     await ensure_uri_access(session, raw, user)
-    return await _serve_uri(raw, as_download=download, download_name=filename)
+    return await _serve_uri(
+        raw,
+        as_download=download,
+        download_name=filename,
+        request=request,
+    )
 
 
 @router.get(

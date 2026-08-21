@@ -133,7 +133,7 @@ class _MemoryS3Client:
             f"?X-Amz-Expires={ExpiresIn}&X-Amz-Signature=test"
         )
 
-    def get_object(self, *, Bucket, Key):
+    def get_object(self, *, Bucket, Key, **kwargs):
         class _Body:
             def __init__(self, data: bytes) -> None:
                 self._data = data
@@ -148,6 +148,23 @@ class _MemoryS3Client:
                 yield self._data
 
         data = self.objects[Key]
+        range_header = kwargs.get("Range")
+        if range_header:
+            assert range_header.startswith("bytes=")
+            first, _, last = range_header[len("bytes=") :].partition("-")
+            size = len(data)
+            if not first:
+                start = max(0, size - int(last))
+                end = size - 1
+            else:
+                start = int(first)
+                end = int(last) if last else size - 1
+            sliced = data[start : end + 1]
+            return {
+                "Body": _Body(sliced),
+                "ContentRange": f"bytes {start}-{end}/{size}",
+                "ETag": '"etag-123"',
+            }
         return {"Body": _Body(data), "ContentLength": len(data)}
 
 
@@ -302,3 +319,70 @@ def test_object_key_from_public_and_legacy_uris():
         )
         == "jobs/j1/hello.png"
     )
+
+
+def test_parse_range_header_variants():
+    parse = storage_base.parse_range_header
+    assert parse(None) is None
+    assert parse("bytes=abc") is None
+    assert parse("items=0-5") is None
+    assert parse("bytes=0-99") == (0, 99)
+    assert parse("bytes=100-") == (100, None)
+    assert parse("bytes=-200") == (None, 200)
+    assert parse("bytes=5-2") is None
+
+
+def test_local_open_stream_full_object(tmp_path):
+    store = LocalStorage(tmp_path)
+    uri = store._uri("jobs/j1/data.bin")
+    tmp_path.joinpath("jobs/j1").mkdir(parents=True, exist_ok=True)
+    tmp_path.joinpath("jobs/j1/data.bin").write_bytes(bytes(range(256)) * 4)
+
+    stream = store.open_stream(uri)
+    assert stream.status == 200
+    assert stream.total_size == 1024
+    assert stream.length == 1024
+    assert b"".join(stream.chunks) == bytes(range(256)) * 4
+
+
+def test_local_open_stream_range_slices_without_loading_whole_file(tmp_path):
+    store = LocalStorage(tmp_path)
+    payload = bytes(range(256)) * 4
+    tmp_path.joinpath("jobs/j1").mkdir(parents=True, exist_ok=True)
+    tmp_path.joinpath("jobs/j1/data.bin").write_bytes(payload)
+    uri = store._uri("jobs/j1/data.bin")
+
+    mid = store.open_stream(uri, start=100, end=199)
+    assert mid.status == 206
+    assert (mid.start, mid.end) == (100, 199)
+    assert mid.length == 100
+    assert b"".join(mid.chunks) == payload[100:200]
+
+    tail = store.open_stream(uri, start=None, end=10)
+    assert tail.status == 206
+    assert b"".join(tail.chunks) == payload[-10:]
+
+    open_ended = store.open_stream(uri, start=1020, end=None)
+    assert b"".join(open_ended.chunks) == payload[1020:]
+
+    import pytest as _pytest
+
+    with _pytest.raises(ValueError, match="not satisfiable"):
+        store.open_stream(uri, start=9999, end=None)
+
+
+def test_s3_open_stream_passes_range_and_reports_content_range():
+    store = _s3_store()
+    store._client.objects["jobs/j1/video.mp4"] = bytes(range(256))
+
+    full = store.open_stream("s3://boombubble/jobs/j1/video.mp4")
+    assert full.status == 200
+    assert full.total_size == 256
+    assert b"".join(full.chunks) == bytes(range(256))
+
+    ranged = store.open_stream("s3://boombubble/jobs/j1/video.mp4", start=10, end=19)
+    assert ranged.status == 206
+    assert ranged.content_range == "bytes 10-19/256"
+    assert ranged.etag == '"etag-123"'
+    assert ranged.length == 10
+    assert b"".join(ranged.chunks) == bytes(range(256))[10:20]

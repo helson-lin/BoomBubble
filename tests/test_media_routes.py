@@ -263,6 +263,115 @@ async def test_serve_uri_redirects_already_public_remote_media(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_serve_uri_presign_redirects_object_storage(monkeypatch):
+    """Private s3 objects must 302 to a presigned URL instead of proxying bytes."""
+    storage = Mock()
+    storage.resolve_local_path.return_value = None
+    storage.presign_get_url = Mock(
+        return_value="https://boombubble.oss.example/jobs/demo/image.png?Signature=sig"
+    )
+    storage.get_bytes = AsyncMock(return_value=b"image-bytes")
+    monkeypatch.setattr(routes_media, "get_storage", lambda: storage)
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+
+    response = await routes_media._serve_uri("s3://bucket/jobs/demo/image.png")
+
+    assert response.status_code == 302
+    assert (
+        response.headers["location"]
+        == "https://boombubble.oss.example/jobs/demo/image.png?Signature=sig"
+    )
+    assert "max-age" in response.headers["cache-control"]
+    storage.presign_get_url.assert_called_once()
+    # The whole point of the redirect: no bytes flow through the API process.
+    storage.get_bytes.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_download_skips_presign_redirect(monkeypatch):
+    """Downloads must stream through the API to keep Content-Disposition."""
+    storage = Mock()
+    storage.resolve_local_path.return_value = None
+    storage.presign_get_url = Mock(
+        return_value="https://boombubble.oss.example/jobs/demo/image.png?Signature=sig"
+    )
+    storage.get_bytes = AsyncMock(return_value=b"image-bytes")
+    monkeypatch.setattr(routes_media, "get_storage", lambda: storage)
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+
+    response = await routes_media._serve_uri(
+        "s3://bucket/jobs/demo/image.png",
+        as_download=True,
+        download_name="参考图.png",
+    )
+
+    assert response.status_code == 200
+    assert response.body == b"image-bytes"
+    disposition = response.headers.get("content-disposition", "")
+    assert disposition.startswith("attachment")
+    storage.presign_get_url.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_presign_failure_falls_back_to_streaming(monkeypatch):
+    storage = Mock()
+    storage.resolve_local_path.return_value = None
+    storage.presign_get_url = Mock(side_effect=RuntimeError("signing unavailable"))
+    storage.get_bytes = AsyncMock(return_value=b"image-bytes")
+    monkeypatch.setattr(routes_media, "get_storage", lambda: storage)
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+
+    response = await routes_media._serve_uri("s3://bucket/jobs/demo/image.png")
+
+    assert response.status_code == 200
+    assert response.body == b"image-bytes"
+
+
+def _request_with_headers(**headers: str):
+    from starlette.requests import Request
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+    return Request({"type": "http", "method": "GET", "headers": raw})
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_local_file_sends_immutable_cache_and_etag(tmp_path, monkeypatch):
+    media_file = tmp_path / "image.png"
+    media_file.write_bytes(b"png-bytes")
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+    monkeypatch.setattr(routes_media, "_resolve_safe_path", lambda _uri: media_file)
+
+    response = await routes_media._serve_uri("jobs/demo/image.png")
+
+    assert response.status_code == 200
+    assert "immutable" in response.headers["cache-control"]
+    etag = response.headers.get("etag")
+    assert etag
+
+    not_modified = await routes_media._serve_uri(
+        "jobs/demo/image.png",
+        request=_request_with_headers(**{"if-none-match": etag}),
+    )
+    assert not_modified.status_code == 304
+    assert not_modified.headers["etag"] == etag
+
+
+@pytest.mark.asyncio
+async def test_serve_uri_buffered_fallback_sends_long_cache(monkeypatch):
+    storage = Mock()
+    storage.resolve_local_path.side_effect = ValueError("not local")
+    storage.presign_get_url = Mock(return_value=None)
+    storage.get_bytes = AsyncMock(return_value=b"video-bytes")
+    monkeypatch.setattr(routes_media, "get_storage", lambda: storage)
+    monkeypatch.setattr(routes_media, "public_url", lambda _uri: None)
+
+    response = await routes_media._serve_uri("s3://bucket/jobs/demo/clip.mp4")
+
+    assert response.status_code == 200
+    assert "immutable" in response.headers["cache-control"]
+
+
+@pytest.mark.asyncio
 async def test_provider_image_input_reads_private_storage_as_data_url(monkeypatch):
     png = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

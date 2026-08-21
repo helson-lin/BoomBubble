@@ -9,8 +9,10 @@ import ipaddress
 import shutil
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote, unquote, urlparse
 
 from boombuble.config import get_settings
@@ -183,6 +185,74 @@ def persist_object_uri(
     return f"s3://{bucket}/{object_key}"
 
 
+class ObjectStream(NamedTuple):
+    """Chunked read handle for streaming an object with optional byte range.
+
+    ``chunks`` is a *sync* iterator; Starlette consumes sync iterators in a
+    worker thread so the event loop is never blocked by transfer IO.
+    """
+
+    chunks: Iterator[bytes]
+    status: int = 200
+    start: int = 0
+    end: int | None = None
+    total_size: int | None = None
+    content_range: str | None = None
+    etag: str | None = None
+
+    @property
+    def length(self) -> int | None:
+        if self.end is not None:
+            return self.end - self.start + 1
+        return self.total_size
+
+
+def parse_range_header(header: str | None) -> tuple[int | None, int | None] | None:
+    """Parse a single-range ``Range`` header into open-ended (start, end).
+
+    Returns ``None`` when the header is absent or malformed (callers then serve
+    the full object with 200). Semantics are unresolved: ``(None, None)`` means
+    "from start", ``end`` may be ``None`` (open-ended), and suffix ranges keep
+    ``start=None`` so each backend can resolve them against the object size.
+    """
+
+    if not header:
+        return None
+    value = header.strip()
+    if not value.lower().startswith("bytes="):
+        return None
+    spec = value[len("bytes=") :].split(",")[0].strip()
+    first, sep, last = spec.partition("-")
+    first, last = first.strip(), last.strip()
+    try:
+        if sep and not first:
+            # suffix range: bytes=-N (last N bytes)
+            return (None, int(last))
+        start = int(first)
+        end = int(last) if sep and last else None
+    except ValueError:
+        return None
+    if start < 0 or (end is not None and end < start):
+        return None
+    return (start, end)
+
+
+def _resolve_range(
+    start: int | None, end: int | None, size: int
+) -> tuple[int, int]:
+    """Resolve open-ended / suffix ranges against a known object size."""
+
+    if start is None:
+        if end is None:
+            return (0, max(size - 1, 0))
+        # suffix: last N bytes
+        resolved_start = max(0, size - end)
+        return (resolved_start, max(size - 1, 0))
+    if end is None:
+        return (start, max(size - 1, 0))
+    return (start, min(end, max(size - 1, 0)))
+
+
 class StorageBackend(ABC):
     @abstractmethod
     async def put_bytes(self, key: str, data: bytes, content_type: str | None = None) -> str:
@@ -259,6 +329,40 @@ class LocalStorage(StorageBackend):
         if path.stat().st_size > max_bytes:
             raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
         return path.read_bytes()
+
+    def open_stream(
+        self, uri: str, *, start: int | None = None, end: int | None = None
+    ) -> ObjectStream:
+        """Chunked file read; resolves suffix ranges against the file size."""
+
+        path = self._path_from_uri(uri)
+        size = path.stat().st_size
+        resolved_start, resolved_end = _resolve_range(start, end, size)
+        if size > 0 and resolved_start >= size:
+            raise ValueError(f"range not satisfiable for {size}-byte object")
+        handle = open(path, "rb")
+        if resolved_start:
+            handle.seek(resolved_start)
+
+        def chunks() -> Iterator[bytes]:
+            try:
+                remaining = resolved_end - resolved_start + 1
+                while remaining > 0:
+                    chunk = handle.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+            finally:
+                handle.close()
+
+        return ObjectStream(
+            chunks=chunks(),
+            status=206 if (start is not None or end is not None) else 200,
+            start=resolved_start,
+            end=resolved_end,
+            total_size=size,
+        )
 
     def resolve_local_path(self, uri: str) -> Path | None:
         return self._path_from_uri(uri)
@@ -365,6 +469,65 @@ class S3Storage(StorageBackend):
 
     def resolve_local_path(self, uri: str) -> Path | None:
         return None
+
+    def open_stream(
+        self, uri: str, *, start: int | None = None, end: int | None = None
+    ) -> ObjectStream:
+        """Chunked S3 read with Range passthrough (never buffers the object)."""
+
+        kwargs: dict[str, object] = {
+            "Bucket": self.bucket,
+            "Key": self._key_from_uri(uri),
+        }
+        ranged = start is not None or end is not None
+        if ranged:
+            if start is None:
+                kwargs["Range"] = f"bytes=-{end}"
+            elif end is None:
+                kwargs["Range"] = f"bytes={start}-"
+            else:
+                kwargs["Range"] = f"bytes={start}-{end}"
+        response = self._client.get_object(**kwargs)
+        content_range = response.get("ContentRange")
+        etag = response.get("ETag")
+        body = response["Body"]
+        total: int | None
+        resolved_start, resolved_end = 0, None
+        if content_range:
+            # e.g. "bytes 100-199/1234"
+            _, _, total_raw = content_range.partition("/")
+            try:
+                total = int(total_raw)
+            except ValueError:
+                total = None
+            span = content_range.split(" ", 1)[-1].split("/", 1)[0]
+            first, _, last = span.partition("-")
+            try:
+                resolved_start = int(first)
+                resolved_end = int(last)
+            except ValueError:
+                pass
+        else:
+            declared = response.get("ContentLength")
+            total = int(declared) if declared is not None else None
+            if total is not None:
+                resolved_end = max(total - 1, 0)
+
+        def chunks() -> Iterator[bytes]:
+            try:
+                yield from body.iter_chunks(chunk_size=1024 * 1024)
+            finally:
+                body.close()
+
+        return ObjectStream(
+            chunks=chunks(),
+            status=206 if content_range else 200,
+            start=resolved_start,
+            end=resolved_end,
+            total_size=total,
+            content_range=content_range,
+            etag=etag,
+        )
 
     def presign_get_url(self, uri: str, *, expires_in: int = 3600) -> str | None:
         key = self._key_from_uri(uri)
