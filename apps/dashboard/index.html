@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN">
     <head>
         <meta charset="UTF-8" />
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -20,12 +20,18 @@
                     : "light"
                   : pref;
               var root = document.documentElement;
-              root.classList.toggle("dark", resolved === "dark");
-              root.classList.toggle("light", resolved === "light");
+              // Keep theme classes mutually exclusive even when a cached shell
+              // or a previous render left a stale class on <html>.
+              root.classList.remove("dark", "light");
+              root.classList.add(resolved);
               root.dataset.theme = resolved;
               root.style.colorScheme = resolved;
             } catch (e) {
-              document.documentElement.classList.add("dark");
+              var root = document.documentElement;
+              root.classList.remove("dark", "light");
+              root.classList.add("dark");
+              root.dataset.theme = "dark";
+              root.style.colorScheme = "dark";
             }
           })();
         </script>
