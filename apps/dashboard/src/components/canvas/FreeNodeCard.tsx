@@ -29,7 +29,6 @@ import { InlineTitle } from "@/components/ui/inline-title";
 import { LazyChunkBoundary } from "@/components/ui/lazy-chunk-boundary";
 import {
   MediaLoadFallback,
-  MediaLoadOverlay,
   imageLoadPhaseFromElement,
   videoLoadPhaseFromElement,
 } from "@/components/ui/media-player";
@@ -177,7 +176,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
   };
 }
 
-/** Compact node video with studio exposure while metadata/first frame loads. */
+/** Compact node video: first frame stays literal, no blur or fade overlay. */
 function NodeVideoPreview({
   src,
   onDuration,
@@ -194,16 +193,14 @@ function NodeVideoPreview({
   }, [src]);
 
   return (
-    <div className="media-load-frame size-full">
-      <MediaLoadOverlay visible={phase === "loading"} label="视频加载中" />
+    <div className="relative size-full">
       {phase === "error" && (
         <MediaLoadFallback kind="video" label="视频预览不可用" />
       )}
       <video
         ref={videoRef}
         src={src}
-        className="media-load-media size-full object-contain"
-        data-ready={phase === "ready" ? "true" : "false"}
+        className="size-full object-contain"
         muted
         loop
         playsInline
@@ -271,7 +268,6 @@ function NodeImagePreview({ src }: { src: string }) {
   const requestSrc = imagePreviewRetryUrl(src, activeLoad.attempt);
   const loadRef = useRef(activeLoad);
   loadRef.current = activeLoad;
-  debugger;
   const clearRetryTimer = useCallback(() => {
     if (retryTimerRef.current === null) return;
     window.clearTimeout(retryTimerRef.current);
@@ -976,9 +972,6 @@ export function FreeNodeCard({
                 ) : (
                   <NodeImagePreview src={previewUrl} />
                 )}
-                {previewKind === "video" ? (
-                  <span className="chrome-fade-bottom pointer-events-none absolute inset-0 z-[2] opacity-90" />
-                ) : null}
                 {onPreview ? (
                   <button
                     type="button"

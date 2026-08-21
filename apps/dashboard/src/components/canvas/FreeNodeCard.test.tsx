@@ -222,14 +222,17 @@ describe("FreeNodeCard empty states", () => {
     )
   })
 
-  it("keeps the bottom gradient only for video metadata chrome", () => {
+  it("shows generated video without blur or fade overlay", () => {
     const html = renderNode("gen_video", {
       previewUrl: "/api/v1/media/result.mp4",
       previewKind: "video",
       status: "success",
     })
 
-    expect(html).toContain("chrome-fade-bottom")
+    expect(html).toContain("<video")
+    expect(html).not.toContain("chrome-fade-bottom")
+    expect(html).not.toContain("media-load-overlay")
+    expect(html).not.toContain("media-load-media")
   })
 
   it("exposes a resize handle for text nodes when onResize is provided", () => {
