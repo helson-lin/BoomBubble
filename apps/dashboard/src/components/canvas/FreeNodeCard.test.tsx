@@ -142,6 +142,23 @@ describe("FreeNodeCard empty states", () => {
   })
 
   it.each([
+    "remove_background",
+    "outpaint",
+    "upscale",
+    "inpaint",
+  ] as const)("leaves %s generation states to the shared image overlay", (kind) => {
+    const running = renderNode(kind, { status: "running" })
+    const failed = renderNode(kind, {
+      status: "failed",
+      message: "素材处理服务返回错误",
+    })
+    expect(running).toContain('class="node-empty-surface size-full"')
+    expect(failed).toContain('class="node-empty-surface size-full"')
+    expect(running).not.toContain("图片处理中")
+    expect(failed).not.toContain("图片处理失败")
+  })
+
+  it.each([
     ["media_qa", "等待质检视频"],
     ["variant_experiment", "等待绑定变体"],
   ] as const)("renders %s as a document capability", (kind, expected) => {

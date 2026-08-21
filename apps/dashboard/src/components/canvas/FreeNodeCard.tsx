@@ -1319,7 +1319,11 @@ export function FreeNodeCard({
                 </p>
               )}
             </div>
-          ) : (node.kind === "gen_image" || node.kind === "gen_video") &&
+          ) : (node.kind === "gen_image" ||
+            node.kind === "gen_video" ||
+            ["remove_background", "outpaint", "upscale", "inpaint"].includes(
+              node.kind,
+            )) &&
             (node.status === "running" || node.status === "failed") ? (
             <div className="node-empty-surface size-full" aria-hidden />
           ) : node.kind === "tts" ? (

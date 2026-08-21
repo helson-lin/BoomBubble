@@ -8,6 +8,22 @@ import {
 } from "@/lib/freeCanvas"
 import { cn } from "@/lib/utils"
 
+const IMAGE_PROCESSING_KINDS = [
+  "remove_background",
+  "outpaint",
+  "upscale",
+  "inpaint",
+] as const
+
+function isImageGenerationKind(kind: FreeNode["kind"]) {
+  return (
+    kind === "gen_image" ||
+    IMAGE_PROCESSING_KINDS.includes(
+      kind as (typeof IMAGE_PROCESSING_KINDS)[number],
+    )
+  )
+}
+
 function failureSummary(detail: string) {
   const normalized = detail.toLowerCase()
   if (
@@ -61,7 +77,7 @@ export function NodeGenerationOverlay({
   const [visible, setVisible] = useState(true)
   const [errorDetailsOpen, setErrorDetailsOpen] = useState(false)
   const mediaNode =
-    node.kind === "gen_image" ||
+    isImageGenerationKind(node.kind) ||
     node.kind === "gen_video" ||
     (node.kind === "tts" && node.status === "failed")
   const activeState = node.status === "running" || node.status === "failed"

@@ -48,6 +48,18 @@ describe("NodeGenerationOverlay", () => {
     expect(html).toContain("media-load-overlay")
   })
 
+  it.each([
+    "remove_background",
+    "outpaint",
+    "upscale",
+    "inpaint",
+  ] as const)("uses the image generation overlay while %s is running", (kind) => {
+    const html = renderOverlay({ kind, status: "running" })
+    expect(html).toContain('role="status"')
+    expect(html).toContain("正在生成图片")
+    expect(html).toContain("media-load-overlay")
+  })
+
   it("lets the TTS card own the in-progress plate", () => {
     const html = renderOverlay({
       id: "node-tts",
@@ -93,6 +105,24 @@ describe("NodeGenerationOverlay", () => {
     expect(html).toContain("生成失败")
     expect(html).not.toContain("正在生成图片")
     expect(html).not.toContain("media-load-overlay")
+  })
+
+  it.each([
+    "remove_background",
+    "outpaint",
+    "upscale",
+    "inpaint",
+  ] as const)("uses the image failure overlay while %s fails", (kind) => {
+    const html = renderOverlay({
+      kind,
+      status: "failed",
+      message: "素材处理服务返回错误",
+    })
+    expect(html).toContain('role="alert"')
+    expect(html).toContain("生成失败")
+    expect(html).toContain("素材处理服务返回错误")
+    expect(html).toContain('aria-label="删除节点"')
+    expect(html).not.toContain("图片处理失败")
   })
 
   it("exposes the specific failure reason through a click-controlled detail panel", () => {
