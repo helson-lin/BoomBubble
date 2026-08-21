@@ -4,15 +4,22 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   Film,
   GripVertical,
+  Loader2,
   MousePointer2,
   Pause,
   Play,
+  Redo2,
   RotateCcw,
+  Save,
   Scissors,
+  SlidersHorizontal,
   Trash2,
+  TriangleAlert,
+  Undo2,
   Volume2,
   VolumeX,
   ZoomIn,
@@ -26,6 +33,7 @@ import type {
 } from "@/lib/freeCanvas";
 import {
   clampTimelineZoom,
+  duplicateTimelineSegment,
   hydrateTimelineSegments,
   mediaDuration,
   MIN_CLIP_SECONDS,
@@ -42,7 +50,9 @@ import {
   timelineTimeToPixels,
 } from "@/lib/timelineEditorModel";
 import {
+  downloadMediaFile,
   MediaPlayer,
+  mediaDownloadFilename,
   type MediaPlayerHandle,
 } from "@/components/ui/media-player";
 import { cn } from "@/lib/utils";
@@ -52,6 +62,22 @@ export type TimelineEditorClip = {
   title: string;
   url: string | null;
   durationSec?: number;
+};
+
+/** Server-side render/download status for the composed timeline video. */
+export type TimelineExportState = {
+  status:
+    | "idle"
+    | "pending"
+    | "running"
+    | "success"
+    | "failed"
+    | "cancelled"
+    | "skipped";
+  stage?: string | null;
+  progress?: number | null;
+  error?: string | null;
+  outputUrl?: string | null;
 };
 
 type ClipDurationMap = Record<string, number>;
@@ -382,6 +408,176 @@ function TimelineClip({
   );
 }
 
+function SecondsField({
+  label,
+  value,
+  min,
+  max,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(() =>
+    (Math.round(value * 10) / 10).toFixed(1),
+  );
+
+  useEffect(() => {
+    setDraft((Math.round(value * 10) / 10).toFixed(1));
+  }, [value]);
+
+  function commit() {
+    const parsed = Number.parseFloat(draft);
+    if (!Number.isFinite(parsed)) {
+      setDraft((Math.round(value * 10) / 10).toFixed(1));
+      return;
+    }
+    onCommit(Math.min(max, Math.max(min, Math.round(parsed * 10) / 10)));
+  }
+
+  return (
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className="text-[10px] text-muted-foreground">{label}</span>
+      <input
+        type="number"
+        inputMode="decimal"
+        step={0.1}
+        min={min}
+        max={max}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+        className="h-8 w-full rounded-md bg-background px-2 text-xs tabular-nums ring-1 ring-border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      />
+    </label>
+  );
+}
+
+/** Standalone-editor properties panel for the selected segment. */
+function SegmentProperties({
+  row,
+  index,
+  total,
+  canDelete,
+  canMovePrev,
+  canMoveNext,
+  onEditTrim,
+  onCommit,
+  onDuplicate,
+  onDelete,
+  onMove,
+}: {
+  row: TrackSegment;
+  index: number;
+  total: number;
+  canDelete: boolean;
+  canMovePrev: boolean;
+  canMoveNext: boolean;
+  onEditTrim: (edit: TimelineClipEdit) => void;
+  onCommit: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onMove: (delta: number) => void;
+}) {
+  const { source, duration, edit } = row;
+  const actionClass =
+    "flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs text-foreground/85 ring-1 ring-border transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30";
+
+  return (
+    <section
+      className="hidden min-h-0 min-w-0 flex-col overflow-y-auto border-l border-border/70 bg-background lg:flex"
+      style={{ gridArea: "properties" }}
+      data-testid="segment-properties"
+    >
+      <div className="flex items-center gap-2 border-b border-border/70 px-4 py-3">
+        <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden />
+        <h2 className="text-xs font-semibold">属性</h2>
+        <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+          片段 {index + 1}/{total}
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 py-4">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-foreground/90">
+            {source.title}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            片段时长 {timeLabel(edit.end - edit.start, true)} · 源素材{" "}
+            {timeLabel(duration)}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <SecondsField
+            label="入点（秒）"
+            value={edit.start}
+            min={0}
+            max={Math.max(0, edit.end - MIN_CLIP_SECONDS)}
+            onCommit={(value) => {
+              onEditTrim({ trim_start_sec: value, trim_end_sec: edit.end });
+              onCommit();
+            }}
+          />
+          <SecondsField
+            label="出点（秒）"
+            value={edit.end}
+            min={Math.min(duration, edit.start + MIN_CLIP_SECONDS)}
+            max={duration}
+            onCommit={(value) => {
+              onEditTrim({ trim_start_sec: edit.start, trim_end_sec: value });
+              onCommit();
+            }}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className={actionClass} onClick={onDuplicate}>
+            <Copy className="size-3.5" aria-hidden /> 复制片段
+          </button>
+          <button
+            type="button"
+            className={cn(actionClass, "hover:bg-destructive/10 hover:text-destructive")}
+            onClick={onDelete}
+            disabled={!canDelete}
+            title={canDelete ? "删除选中片段 (Delete)" : "至少保留一个片段"}
+          >
+            <Trash2 className="size-3.5" aria-hidden /> 删除
+          </button>
+          <button
+            type="button"
+            className={actionClass}
+            onClick={() => onMove(-1)}
+            disabled={!canMovePrev}
+          >
+            <ChevronLeft className="size-3.5" aria-hidden /> 前移
+          </button>
+          <button
+            type="button"
+            className={actionClass}
+            onClick={() => onMove(1)}
+            disabled={!canMoveNext}
+          >
+            <ChevronRight className="size-3.5" aria-hidden /> 后移
+          </button>
+        </div>
+
+        <p className="mt-auto text-[10px] leading-relaxed text-muted-foreground">
+          提示：Cmd/Ctrl+Z 撤销，Cmd/Ctrl+Shift+Z 重做；S 在播放头切片。
+        </p>
+      </div>
+    </section>
+  );
+}
+
 export function CanvasTimelineEditor({
   clips,
   operationConfig,
@@ -389,6 +585,7 @@ export function CanvasTimelineEditor({
   onApplyAndRun,
   workspace = false,
   openCut = false,
+  exportState = null,
 }: {
   clips: TimelineEditorClip[];
   operationConfig?: FreeNodeOperationConfig;
@@ -397,6 +594,8 @@ export function CanvasTimelineEditor({
   workspace?: boolean;
   /** Render the preview and timeline as named grid areas for the standalone editor. */
   openCut?: boolean;
+  /** Latest server render status for the composed timeline (export flow). */
+  exportState?: TimelineExportState | null;
 }) {
   const clipsRef = useRef(clips);
   const rootRef = useRef<HTMLElement>(null);
@@ -428,6 +627,14 @@ export function CanvasTimelineEditor({
   const [viewportWidth, setViewportWidth] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [tool, setTool] = useState<EditorTool>("select");
+  /** Undo/redo stacks for committed timeline edits (max 50 steps). */
+  const historyRef = useRef<{
+    past: TimelineSegment[][];
+    future: TimelineSegment[][];
+  }>({ past: [], future: [] });
+  const [historyInfo, setHistoryInfo] = useState({ undo: false, redo: false });
+  const [downloadingExport, setDownloadingExport] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   /** 1 = auto-fit scale; user can zoom in/out for finer cuts. */
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
@@ -442,9 +649,14 @@ export function CanvasTimelineEditor({
       .map((segment) => segment.id)
       .join("|"),
   );
+  /** Last committed segment snapshot — the baseline every undo restores to. */
+  const committedSegmentsRef = useRef<TimelineSegment[]>(segments);
+  const committedKeyRef = useRef<string>(JSON.stringify(segments));
 
   segmentsRef.current = segments;
   selectedIdRef.current = selectedId;
+  const commitConfigRef = useRef(commitConfig);
+  commitConfigRef.current = commitConfig;
 
   function focusEditor() {
     rootRef.current?.focus({ preventScroll: true });
@@ -474,6 +686,10 @@ export function CanvasTimelineEditor({
     setDirty(false);
     setTimelineScaleLocked(false);
     lockedPixelsPerSecondRef.current = 0;
+    committedSegmentsRef.current = next;
+    committedKeyRef.current = JSON.stringify(next);
+    historyRef.current = { past: [], future: [] };
+    setHistoryInfo({ undo: false, redo: false });
     // only rehydrate when upstream sources / saved config change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceIds, configKey]);
@@ -874,9 +1090,100 @@ export function CanvasTimelineEditor({
     return configFrom(segments);
   }
 
+  /** One undo step per committed change (trim gesture, split, move, …). */
   function commitConfig(next?: FreeNodeOperationConfig) {
-    onApply(next || config());
+    const target = next || config();
+    const nextSegments: TimelineSegment[] = (target.timeline_segments || []).map(
+      (segment) => ({
+        id: String(segment.id),
+        source_id: String(segment.source_id),
+        trim_start_sec:
+          segment.trim_start_sec === undefined
+            ? undefined
+            : Number(segment.trim_start_sec),
+        trim_end_sec:
+          segment.trim_end_sec === undefined
+            ? undefined
+            : Number(segment.trim_end_sec),
+      }),
+    );
+    const key = JSON.stringify(nextSegments);
+    if (key !== committedKeyRef.current) {
+      historyRef.current = {
+        past: [...historyRef.current.past, committedSegmentsRef.current].slice(
+          -50,
+        ),
+        future: [],
+      };
+      committedSegmentsRef.current = nextSegments;
+      committedKeyRef.current = key;
+      setHistoryInfo({ undo: true, redo: false });
+    }
+    onApply(target);
     setDirty(false);
+  }
+
+  function restoreSegments(next: TimelineSegment[]) {
+    setPlaying(false);
+    setSegments(next);
+    setSelectedId((current) =>
+      current && next.some((segment) => segment.id === current)
+        ? current
+        : next[0]?.id || null,
+    );
+    onApply(configFrom(next));
+    setDirty(false);
+  }
+
+  function undoTimeline() {
+    const { past, future } = historyRef.current;
+    const previous = past[past.length - 1];
+    if (!previous) return;
+    historyRef.current = {
+      past: past.slice(0, -1),
+      future: [committedSegmentsRef.current, ...future].slice(0, 50),
+    };
+    const restored = previous.map((segment) => ({ ...segment }));
+    committedSegmentsRef.current = restored;
+    committedKeyRef.current = JSON.stringify(restored);
+    setHistoryInfo({
+      undo: historyRef.current.past.length > 0,
+      redo: true,
+    });
+    restoreSegments(restored);
+  }
+
+  function redoTimeline() {
+    const { past, future } = historyRef.current;
+    const next = future[0];
+    if (!next) return;
+    historyRef.current = {
+      past: [...past, committedSegmentsRef.current].slice(-50),
+      future: future.slice(1),
+    };
+    const restored = next.map((segment) => ({ ...segment }));
+    committedSegmentsRef.current = restored;
+    committedKeyRef.current = JSON.stringify(restored);
+    setHistoryInfo({
+      undo: true,
+      redo: historyRef.current.future.length > 0,
+    });
+    restoreSegments(restored);
+  }
+
+  function duplicateSelected() {
+    const current = segmentsRef.current;
+    if (!current.length) return;
+    const selected = selectedIdRef.current;
+    const id =
+      selected && current.some((segment) => segment.id === selected)
+        ? selected
+        : current[0]?.id;
+    if (!id) return;
+    const result = duplicateTimelineSegment(current, id);
+    if (!result) return;
+    setPlaying(false);
+    applySegments(result.next, { selectId: result.newId });
   }
 
   function applySegments(
@@ -963,8 +1270,8 @@ export function CanvasTimelineEditor({
       setPlaying(false);
       setSegments(next);
       setSelectedId(nextSelected);
-      setDirty(false);
-      onApplyRef.current({
+      // Route through commitConfig so keyboard deletes get an undo step too.
+      commitConfigRef.current({
         ...operationConfigRef.current,
         ...serializeTimelineConfig(next, operationConfigRef.current),
       });
@@ -1090,9 +1397,37 @@ export function CanvasTimelineEditor({
     splitAtOutputTime(clamped);
   }
 
+  function runExport() {
+    onApplyAndRun(config());
+    setDirty(false);
+    setPlaying(false);
+  }
+
+  async function handleExportDownload() {
+    const url = exportState?.outputUrl;
+    if (!url || downloadingExport) return;
+    setDownloadingExport(true);
+    try {
+      await downloadMediaFile(url, mediaDownloadFilename("video", { url }));
+      setDownloadError(null);
+    } catch {
+      setDownloadError("下载失败，请重试");
+    } finally {
+      setDownloadingExport(false);
+    }
+  }
+
   const previewRow = segmentAtOutputTime(playhead) || selectedSegment;
   const previewUrl = previewRow?.source.url || null;
   const splitReady = canSplitAt(playhead);
+  const exportBusy =
+    exportState?.status === "pending" || exportState?.status === "running";
+  const exportSuccess = exportState?.status === "success";
+  const exportError =
+    exportState?.status === "failed"
+      ? exportState.error || "请稍后重试"
+      : null;
+  const exportProgress = exportState?.progress ?? null;
 
   if (!trackSegments.length) {
     return (
@@ -1159,6 +1494,22 @@ export function CanvasTimelineEditor({
           togglePlay(playScope);
           return;
         }
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          (event.key === "z" ||
+            event.key === "Z" ||
+            event.key === "y" ||
+            event.key === "Y")
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.shiftKey || event.key.toLowerCase() === "y") {
+            redoTimeline();
+          } else {
+            undoTimeline();
+          }
+          return;
+        }
         if (event.key === "v" || event.key === "V") {
           event.preventDefault();
           event.stopPropagation();
@@ -1209,6 +1560,49 @@ export function CanvasTimelineEditor({
         openCut && "contents",
       )}
     >
+      {openCut && selectedSegment ? (
+        <SegmentProperties
+          row={selectedSegment}
+          index={Math.max(0, selectedIndex)}
+          total={trackSegments.length}
+          canDelete={segments.length > 1}
+          canMovePrev={selectedIndex > 0}
+          canMoveNext={selectedIndex >= 0 && selectedIndex < trackSegments.length - 1}
+          onEditTrim={(edit) => {
+            setSegments((current) =>
+              current.map((segment) =>
+                segment.id === selectedSegment.segment.id
+                  ? {
+                      ...segment,
+                      trim_start_sec: edit.trim_start_sec,
+                      trim_end_sec: edit.trim_end_sec,
+                    }
+                  : segment,
+              ),
+            );
+            setDirty(true);
+          }}
+          onCommit={() => {
+            setSegments((current) => {
+              queueMicrotask(() => commitConfig(configFrom(current)));
+              return current;
+            });
+          }}
+          onDuplicate={() => {
+            focusEditor();
+            duplicateSelected();
+          }}
+          onDelete={() => {
+            focusEditor();
+            deleteSelected();
+          }}
+          onMove={(delta) => {
+            focusEditor();
+            moveSelected(delta);
+          }}
+        />
+      ) : null}
+
       {/* Preview player — fixed 16:9 frame via shared MediaPlayer */}
       <div
         className={cn(
@@ -1378,12 +1772,47 @@ export function CanvasTimelineEditor({
               <span className="mx-1 h-5 w-px bg-border" />
               <button
                 type="button"
+                aria-label="撤销"
+                title="撤销 (Cmd/Ctrl+Z)"
+                disabled={!historyInfo.undo}
+                onClick={() => undoTimeline()}
+                className="flex h-8 size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                <Undo2 className="size-3.5" aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label="重做"
+                title="重做 (Cmd/Ctrl+Shift+Z)"
+                disabled={!historyInfo.redo}
+                onClick={() => redoTimeline()}
+                className="flex h-8 size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                <Redo2 className="size-3.5" aria-hidden />
+              </button>
+              <span className="mx-1 h-5 w-px bg-border" />
+              <button
+                type="button"
+                aria-label="复制片段"
+                title="复制选中片段（插入到其后）"
+                onClick={() => {
+                  focusEditor();
+                  duplicateSelected();
+                }}
+                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Copy className="size-3.5" aria-hidden />
+                复制
+              </button>
+              <span className="mx-1 h-5 w-px bg-border" />
+              <button
+                type="button"
                 aria-label="保存剪辑"
                 title={dirty ? "保存剪辑" : "已自动同步"}
                 onClick={() => commitConfig()}
                 className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
-                <Download className="size-3.5" aria-hidden />
+                <Save className="size-3.5" aria-hidden />
                 保存
               </button>
             </div>
@@ -1394,19 +1823,71 @@ export function CanvasTimelineEditor({
                 <span className="text-border">·</span>
                 <span>{trackSegments.length} 段 · {timeLabel(outputDuration, true)}</span>
               </div>
+              {exportError ? (
+                <span
+                  className="flex max-w-52 items-center gap-1 truncate rounded-md bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive"
+                  title={exportError}
+                >
+                  <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">导出失败：{exportError}</span>
+                </span>
+              ) : null}
+              {exportBusy ? (
+                <span
+                  className="flex items-center gap-1.5 rounded-md bg-muted px-2.5 py-1.5 text-[11px] tabular-nums text-muted-foreground"
+                  role="status"
+                >
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                  {exportState?.stage || "正在合成"}
+                  {exportProgress != null
+                    ? ` ${Math.round(exportProgress)}%`
+                    : "…"}
+                </span>
+              ) : null}
+              {downloadError ? (
+                <span className="rounded-md bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive">
+                  {downloadError}
+                </span>
+              ) : null}
+              {exportState?.status === "success" && exportState.outputUrl ? (
+                <button
+                  type="button"
+                  aria-label="下载成片"
+                  title="下载合成后的 MP4 视频"
+                  disabled={downloadingExport}
+                  onClick={() => void handleExportDownload()}
+                  className="flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60"
+                >
+                  {downloadingExport ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <Download className="size-3.5" aria-hidden />
+                  )}
+                  {downloadingExport ? "下载中…" : "下载成片"}
+                </button>
+              ) : null}
               <button
                 type="button"
-                aria-label="保存剪辑并合成"
-                title="保存并合成"
-                onClick={() => {
-                  onApplyAndRun(config());
-                  setDirty(false);
-                  setPlaying(false);
-                }}
-                className="flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                aria-label="导出视频"
+                title={
+                  exportBusy
+                    ? "正在服务端合成，请稍候"
+                    : exportSuccess
+                      ? "重新合成并导出当前剪辑"
+                      : "保存剪辑并在服务端合成，完成后可下载成片"
+                }
+                disabled={exportBusy || !trackSegments.length}
+                onClick={runExport}
+                className="flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Check className="size-3.5" aria-hidden />
-                保存并合成
+                {exportBusy ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                ) : exportSuccess ? (
+                  <RotateCcw className="size-3.5" aria-hidden />
+                ) : (
+                  <Download className="size-3.5" aria-hidden />
+                )}
+                {exportBusy ? "导出中…" : exportSuccess ? "重新导出" : "导出视频"}
               </button>
             </div>
           </div>
@@ -1777,6 +2258,38 @@ export function CanvasTimelineEditor({
           className="flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
         >
           <ChevronRight className="size-3.5" aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="撤销"
+          title="撤销 (Cmd/Ctrl+Z)"
+          onClick={undoTimeline}
+          disabled={!historyInfo.undo}
+          className="flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
+        >
+          <Undo2 className="size-3.5" aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="重做"
+          title="重做 (Cmd/Ctrl+Shift+Z)"
+          onClick={redoTimeline}
+          disabled={!historyInfo.redo}
+          className="flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
+        >
+          <Redo2 className="size-3.5" aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="复制当前片段"
+          title="复制选中片段（插入到其后）"
+          onClick={() => {
+            focusEditor();
+            duplicateSelected();
+          }}
+          className="flex h-7 items-center gap-1 rounded-md px-2 text-foreground/85 ring-1 ring-border transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <Copy className="size-3" aria-hidden /> 复制
         </button>
         <button
           type="button"

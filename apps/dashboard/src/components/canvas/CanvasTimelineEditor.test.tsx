@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   clampTimelineZoom,
+  duplicateTimelineSegment,
   hydrateTimelineSegments,
   mediaDuration,
   reorderTimelineClips,
@@ -15,7 +16,10 @@ import {
   timelineZoomedPixelsPerSecond,
 } from "@/lib/timelineEditorModel";
 
-import { CanvasTimelineEditor } from "./CanvasTimelineEditor";
+import {
+  CanvasTimelineEditor,
+  type TimelineExportState,
+} from "./CanvasTimelineEditor";
 
 describe("CanvasTimelineEditor", () => {
   it("renders ordered multi-clip trim controls inside the canvas editor", () => {
@@ -199,5 +203,99 @@ describe("CanvasTimelineEditor", () => {
     expect(timelineZoomedPixelsPerSecond(10, 0.1)).toBeGreaterThanOrEqual(8);
     expect(clampTimelineZoom(99)).toBe(6);
     expect(clampTimelineZoom(0)).toBe(0.25);
+  });
+
+  it("duplicates a segment right after itself with fresh identity", () => {
+    const segments = [
+      { id: "seg-a", source_id: "clip-a", trim_start_sec: 0.5, trim_end_sec: 2 },
+      { id: "seg-b", source_id: "clip-b" },
+    ];
+    const result = duplicateTimelineSegment(segments, "seg-a");
+    expect(result).not.toBeNull();
+    expect(result!.next).toHaveLength(3);
+    expect(result!.next.map((segment) => segment.id)).toEqual([
+      "seg-a",
+      result!.newId,
+      "seg-b",
+    ]);
+    expect(result!.newId).not.toBe("seg-a");
+    expect(result!.next[1]).toMatchObject({
+      source_id: "clip-a",
+      trim_start_sec: 0.5,
+      trim_end_sec: 2,
+    });
+    // Original list is untouched.
+    expect(segments).toHaveLength(2);
+    expect(duplicateTimelineSegment(segments, "missing")).toBeNull();
+  });
+});
+
+describe("CanvasTimelineEditor standalone editor (openCut)", () => {
+  const baseClips = [
+    { id: "clip-a", title: "开场", url: "/api/v1/media/a.mp4", durationSec: 4 },
+  ];
+
+  function renderOpenCut(overrides?: {
+    exportState?: TimelineExportState | null;
+  }) {
+    return renderToStaticMarkup(
+      <CanvasTimelineEditor
+        clips={baseClips}
+        operationConfig={{}}
+        onApply={vi.fn()}
+        onApplyAndRun={vi.fn()}
+        openCut
+        exportState={overrides?.exportState ?? null}
+      />,
+    );
+  }
+
+  it("renders the segment properties panel with numeric trim fields and clip actions", () => {
+    const html = renderOpenCut();
+    expect(html).toContain('data-testid="segment-properties"');
+    expect(html).toContain("入点（秒）");
+    expect(html).toContain("出点（秒）");
+    expect(html).toContain("复制片段");
+    expect(html).toContain("前移");
+    expect(html).toContain("后移");
+    expect(html).toContain('aria-label="撤销"');
+    expect(html).toContain('aria-label="重做"');
+  });
+
+  it("shows an idle export button without a task", () => {
+    const html = renderOpenCut();
+    expect(html).toContain('aria-label="导出视频"');
+    expect(html).not.toContain('aria-label="下载成片"');
+    expect(html).not.toContain("导出中…");
+  });
+
+  it("shows export progress while the server render runs", () => {
+    const html = renderOpenCut({
+      exportState: {
+        status: "running",
+        stage: "FFmpeg 合成",
+        progress: 42,
+      },
+    });
+    expect(html).toContain("FFmpeg 合成 42%");
+    expect(html).toContain("导出中…");
+  });
+
+  it("offers the composed video download after a successful export", () => {
+    const html = renderOpenCut({
+      exportState: {
+        status: "success",
+        outputUrl: "/api/v1/media?uri=jobs/final.mp4",
+      },
+    });
+    expect(html).toContain('aria-label="下载成片"');
+    expect(html).toContain("重新导出");
+  });
+
+  it("surfaces export failures with the server error text", () => {
+    const html = renderOpenCut({
+      exportState: { status: "failed", error: "素材缺失" },
+    });
+    expect(html).toContain("导出失败：素材缺失");
   });
 });

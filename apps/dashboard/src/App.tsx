@@ -61,6 +61,7 @@ import {
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
+import type { TimelineExportState } from "@/components/canvas/CanvasTimelineEditor";
 import { TimelineEditorPage } from "@/components/canvas/TimelineEditorPage";
 import {
   NodeContextToolbar,
@@ -195,6 +196,7 @@ import {
 import {
   canvasCancellationMessage,
   canvasRetryMessage,
+  canvasTaskFailureText,
   canvasTaskPollDelay,
   canSubmitCanvasTasks,
   createCanvasClientRequestId,
@@ -4663,6 +4665,32 @@ function DashboardShell() {
       )
     : [];
 
+  // Latest server task for the timeline node drives the editor export flow.
+  // Tasks are sorted newest-first, so the first match is the most recent run.
+  const timelineExportTask = timelineNode
+    ? canvasTaskState.tasks.find((task) => task.node_id === timelineNode.id)
+    : undefined;
+  const timelineExportState: TimelineExportState | null = timelineNode
+    ? {
+        status: !timelineExportTask
+          ? "idle"
+          : timelineExportTask.status === "cached"
+            ? "success"
+            : timelineExportTask.status,
+        stage: timelineExportTask?.stage ?? null,
+        progress: timelineExportTask?.progress ?? null,
+        error:
+          timelineExportTask?.status === "failed"
+            ? canvasTaskFailureText(timelineExportTask)
+            : null,
+        outputUrl:
+          timelineNode.previewUrl ||
+          timelineNode.outputUri ||
+          timelineNode.remoteUrl ||
+          null,
+      }
+    : null;
+
   const renameCanvas = useCallback(
     async (nextTitle: string) => {
       const previousTitle = canvasTitle;
@@ -4812,6 +4840,7 @@ function DashboardShell() {
           projectTitle={canvasTitle}
           node={timelineNode}
           clips={timelineEditorClips}
+          exportState={timelineExportState}
           onBack={() => navigate(`/projects/${jobId || routeJobId}`)}
           onApply={(operationConfig) => {
             if (timelineNode) updateFreeNode(timelineNode.id, { operationConfig });

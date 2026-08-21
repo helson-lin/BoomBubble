@@ -218,6 +218,25 @@ export function splitTimelineSegment(
   return next;
 }
 
+/**
+ * Duplicate a segment right after itself (same source and trims, new id).
+ * Returns null when the segment does not exist.
+ */
+export function duplicateTimelineSegment(
+  segments: TimelineSegmentModel[],
+  segmentId: string,
+): { next: TimelineSegmentModel[]; newId: string } | null {
+  const index = segments.findIndex((segment) => segment.id === segmentId);
+  if (index < 0) return null;
+  const copy: TimelineSegmentModel = {
+    ...segments[index],
+    id: newTimelineSegmentId("dup"),
+  };
+  const next = [...segments];
+  next.splice(index + 1, 0, copy);
+  return { next, newId: copy.id };
+}
+
 /** Serialize segments into operationConfig fields (segments + legacy mirrors). */
 export function serializeTimelineConfig(
   segments: TimelineSegmentModel[],

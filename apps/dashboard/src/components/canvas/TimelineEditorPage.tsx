@@ -4,13 +4,13 @@ import {
   Film,
   Library,
   Play,
-  SlidersHorizontal,
   Video,
 } from "lucide-react";
 
 import {
   CanvasTimelineEditor,
   type TimelineEditorClip,
+  type TimelineExportState,
 } from "@/components/canvas/CanvasTimelineEditor";
 import { Button } from "@/components/ui/button";
 import type { FreeNode, FreeNodeOperationConfig } from "@/lib/freeCanvas";
@@ -73,6 +73,7 @@ export function TimelineEditorPage({
   projectTitle,
   node,
   clips,
+  exportState = null,
   onBack,
   onApply,
   onApplyAndRun,
@@ -80,6 +81,8 @@ export function TimelineEditorPage({
   projectTitle: string;
   node: FreeNode | null;
   clips: TimelineEditorClip[];
+  /** Latest server render status for the timeline node (export flow). */
+  exportState?: TimelineExportState | null;
   onBack: () => void;
   onApply: (config: FreeNodeOperationConfig) => void;
   onApplyAndRun: (config: FreeNodeOperationConfig) => void;
@@ -147,28 +150,14 @@ export function TimelineEditorPage({
             )}
           </aside>
 
-          <section
-            className="hidden min-h-0 min-w-0 flex-col border-r border-border/70 bg-background lg:flex"
-            style={{ gridArea: "properties" }}
-          >
-            <div className="flex items-center gap-2 border-b border-border/70 px-4 py-3">
-              <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden />
-              <h2 className="text-xs font-semibold">属性</h2>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
-              <SlidersHorizontal className="size-7 text-muted-foreground/50" aria-hidden />
-              <p className="mt-3 text-sm font-medium">暂未选择片段</p>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                点击时间轴中的片段查看和编辑属性
-              </p>
-            </div>
-          </section>
+          {/* Properties panel is rendered by CanvasTimelineEditor (grid-area: properties) */}
 
           <CanvasTimelineEditor
             clips={clips}
             operationConfig={node.operationConfig}
             onApply={onApply}
             onApplyAndRun={onApplyAndRun}
+            exportState={exportState}
             openCut
           />
         </div>
