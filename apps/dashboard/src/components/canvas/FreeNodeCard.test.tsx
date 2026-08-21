@@ -123,7 +123,7 @@ describe("FreeNodeCard empty states", () => {
 
   it("renders a compact entry point for the standalone timeline editor", () => {
     const html = renderNode("timeline", { title: "时间线成片" })
-    expect(html).toContain('aria-label="时间线成片节点，点击打开独立剪辑页面"')
+    expect(html).toContain('aria-label="时间线成片节点，点击选择并配置"')
     expect(html).toContain("打开剪辑")
     expect(html).toContain("连接视频片段后开始剪辑")
     expect(html).not.toContain("画布视频剪辑台")

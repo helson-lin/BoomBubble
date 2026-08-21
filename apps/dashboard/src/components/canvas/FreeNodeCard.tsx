@@ -866,7 +866,7 @@ export function FreeNodeCard({
         isAsset
           ? `${node.title}素材节点，可连接到下游`
           : isTimeline
-            ? `${node.title}节点，点击打开独立剪辑页面`
+            ? `${node.title}节点，点击选择并配置`
             : `${node.title}节点，按 Enter 打开配置`
       }
       className={cn(
@@ -891,22 +891,14 @@ export function FreeNodeCard({
       }}
       onClick={(e) => {
         e.stopPropagation();
-        if (isTimeline) {
-          onOpenTimelineEditor?.();
-        } else {
-          onSelect();
-        }
+        onSelect();
       }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         event.stopPropagation();
-        if (isTimeline) {
-          onOpenTimelineEditor?.();
-        } else {
-          onSelect();
-        }
+        onSelect();
       }}
     >
       {/* Connection anchors stay quiet until the node is active. */}
