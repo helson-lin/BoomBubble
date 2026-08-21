@@ -977,7 +977,11 @@ export function CanvasTimelineEditor({
     };
 
     let last = performance.now();
-    let lastHead = 0;
+    // Initialize from the render that started playback. Waiting for the
+    // state updater below leaves a frame where playback is running with 0 as
+    // the head, which makes "本段" jump to the first clip and stop.
+    const start = resolveStart(playhead);
+    let lastHead = start;
 
     const syncVideo = (head: number) => {
       const row = rowAtOutputTime(head);
@@ -989,13 +993,9 @@ export function CanvasTimelineEditor({
       if (video.paused) void video.play().catch(() => setPlaying(false));
     };
 
-    setPlayhead((head) => {
-      const start = resolveStart(head);
-      lastHead = start;
-      // Defer seek until after React applies the correct src for this head.
-      queueMicrotask(() => syncVideo(start));
-      return start;
-    });
+    setPlayhead(start);
+    // Defer seek until after React applies the correct src for this head.
+    queueMicrotask(() => syncVideo(start));
 
     const tick = (now: number) => {
       const dt = (now - last) / 1000;
