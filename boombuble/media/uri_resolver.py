@@ -103,6 +103,16 @@ def consume_url(uri: str, *, request_base: str | None = None) -> str:
     return public_url(uri) or api_proxy_url(uri, request_base=request_base)
 
 
+def as_storage_uri(uri: str | None, *, request_base: str | None = None) -> str:
+    """Recover a durable storage URI from a graph field or media proxy URL."""
+
+    value = str(uri or "").strip()
+    if not value:
+        return ""
+    proxied = _proxied_storage_uri(value, request_base=request_base)
+    return proxied or value
+
+
 def _proxied_storage_uri(uri: str, *, request_base: str | None = None) -> str | None:
     """Recover the authorized storage URI from our own dashboard media proxy."""
 
@@ -110,16 +120,19 @@ def _proxied_storage_uri(uri: str, *, request_base: str | None = None) -> str | 
     if parsed.path != "/api/v1/media":
         return None
     if parsed.scheme or parsed.netloc:
-        if not request_base:
-            return None
-        expected = urlparse(request_base)
-        if (parsed.scheme.lower(), parsed.netloc.lower()) != (
-            expected.scheme.lower(),
-            expected.netloc.lower(),
-        ):
+        host = (parsed.hostname or "").strip(".").lower()
+        if request_base:
+            expected = urlparse(request_base)
+            if (parsed.scheme.lower(), parsed.netloc.lower()) != (
+                expected.scheme.lower(),
+                expected.netloc.lower(),
+            ):
+                return None
+        elif host not in {"localhost", "127.0.0.1", "::1"}:
             return None
     values = parse_qs(parsed.query).get("uri") or []
-    return unquote(values[0]).strip() if values else None
+    recovered = unquote(values[0]).strip() if values else ""
+    return recovered or None
 
 
 def _validate_image_bytes(data: bytes) -> str:

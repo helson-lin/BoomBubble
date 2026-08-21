@@ -5373,7 +5373,17 @@ function DashboardShell() {
                         freeNodes.find((item) => item.id === edge.from),
                       )
                       .filter((parent): parent is FreeNode =>
-                        Boolean(parent && parent.kind === "gen_image"),
+                        Boolean(
+                          parent &&
+                          [
+                            "gen_image",
+                            "image_asset",
+                            "remove_background",
+                            "outpaint",
+                            "upscale",
+                            "inpaint",
+                          ].includes(parent.kind),
+                        ),
                       )
                       .map((parent) => ({
                         id: `upstream:${parent.id}`,

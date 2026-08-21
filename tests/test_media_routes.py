@@ -295,6 +295,20 @@ async def test_provider_image_input_unwraps_own_http_media_proxy(monkeypatch):
     storage.get_bytes.assert_awaited_once_with("file:///uploads/reference.png")
 
 
+def test_as_storage_uri_unwraps_dashboard_media_proxy():
+    from boombuble.media.uri_resolver import as_storage_uri
+
+    assert (
+        as_storage_uri("/api/v1/media?uri=file%3A%2F%2F%2Fgenerated.png")
+        == "file:///generated.png"
+    )
+    assert (
+        as_storage_uri("http://127.0.0.1:8000/api/v1/media?uri=s3%3A%2F%2Fbucket%2Fimg.png")
+        == "s3://bucket/img.png"
+    )
+    assert as_storage_uri("s3://bucket/img.png") == "s3://bucket/img.png"
+
+
 @pytest.mark.asyncio
 async def test_provider_image_input_rejects_invalid_private_bytes(monkeypatch):
     storage = Mock(get_bytes=AsyncMock(return_value=b"not-an-image"))

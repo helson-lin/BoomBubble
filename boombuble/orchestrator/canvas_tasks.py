@@ -50,14 +50,33 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _node_field(node: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = str(node.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _node_media_uri(node: dict[str, Any], candidate: dict[str, Any] | None = None) -> str:
+    from boombuble.media.uri_resolver import as_storage_uri
+
+    source = candidate or {}
+    raw = (
+        _node_field(source, "outputUri", "output_uri", "remoteUrl", "remote_url")
+        or _node_field(node, "outputUri", "output_uri", "remoteUrl", "remote_url")
+        or _node_field(source, "previewUrl", "preview_url")
+        or _node_field(node, "previewUrl", "preview_url")
+    )
+    return as_storage_uri(raw)
+
+
 def _has_usable_output(node: dict[str, Any]) -> bool:
     if str(node.get("status") or "") != TaskStatus.SUCCESS.value:
         return False
     return bool(
-        node.get("outputUri")
-        or node.get("remoteUrl")
+        _node_media_uri(node)
         or node.get("artifactIds")
-        or node.get("variants")
         or (str(node.get("kind") or "") == "text" and (node.get("content") or node.get("prompt")))
     )
 
@@ -81,13 +100,7 @@ def _node_media_versions(
     values: list[dict[str, str]] = []
     seen: set[str] = set()
     for candidate in candidates:
-        uri = str(
-            candidate.get("outputUri")
-            or candidate.get("remoteUrl")
-            or node.get("outputUri")
-            or node.get("remoteUrl")
-            or ""
-        )
+        uri = _node_media_uri(node, candidate)
         if not uri or uri in seen:
             continue
         seen.add(uri)

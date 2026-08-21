@@ -23,16 +23,17 @@ def test_public_http_url_detection(url: str, expected: bool):
 
 async def test_local_media_proxy_is_materialized_as_bytes(monkeypatch):
     png = b"\x89PNG\r\n\x1a\ncontent"
-
-    async def fake_download(_uri: str, **_kwargs):
-        return png
-
-    monkeypatch.setattr(free_node, "download_bytes", fake_download)
+    storage = SimpleNamespace(
+        resolve_local_path=lambda _uri: None,
+        get_bytes=AsyncMock(return_value=png),
+    )
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
     parents = await free_node._load_parent_image_bytes(
         ["http://127.0.0.1:8000/api/v1/media?uri=file%3A%2F%2Fupload.png"]
     )
 
     assert parents == [(png, None)]
+    storage.get_bytes.assert_awaited_once_with("file://upload.png")
     assert free_node._image_data_url(png).startswith("data:image/png;base64,")
 
 

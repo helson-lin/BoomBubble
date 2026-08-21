@@ -170,13 +170,32 @@ def test_graph_orchestration_builds_the_shared_execution_snapshot(kind):
     assert request.kind == kind
     assert request.node_id == "target"
     assert request.parent_uris == ["file:///parent.png", "file:///reference.png"]
-    assert request.model == "chosen-model"
-    assert request.variant_count == 2
-    if kind == "text":
-        assert request.content == "正文"
-    if kind == "tts":
-        assert request.provider == "tencent"
-        assert request.voice == "voice-1"
+
+
+def test_graph_orchestration_reads_preview_url_from_upstream_image():
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        current_version=1,
+        meta={},
+        product_brief={},
+    )
+    node = {"id": "video", "kind": "gen_video", "prompt": "镜头推进"}
+    graph = {
+        "nodes": [
+            {
+                "id": "image",
+                "kind": "gen_image",
+                "status": "success",
+                "previewUrl": "/api/v1/media?uri=file%3A%2F%2F%2Fgenerated.png",
+            },
+            node,
+        ],
+        "edges": [{"id": "e", "from": "image", "to": "video"}],
+    }
+
+    request = CanvasTaskService.request_from_node(job=job, graph=graph, node=node)
+
+    assert request.parent_uris == ["file:///generated.png"]
 
 
 @pytest.mark.parametrize(

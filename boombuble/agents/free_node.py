@@ -20,7 +20,7 @@ from boombuble.media.compose import ken_burns_from_image
 from boombuble.media.download import download_bytes
 from boombuble.media.factory import get_image_client, get_video_client
 from boombuble.media.product_images import fit_product_to_portrait, parse_size
-from boombuble.media.uri_resolver import public_url
+from boombuble.media.uri_resolver import as_storage_uri, public_url
 from boombuble.media.visual_style import apply_style_lock, has_explicit_style_lock
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 from boombuble.provider_config import (
@@ -234,7 +234,8 @@ async def _load_parent_image_bytes(
     """
     storage = get_storage()
     out: list[tuple[bytes, str | None]] = []
-    for uri in parent_uris:
+    for raw_uri in parent_uris:
+        uri = as_storage_uri(raw_uri)
         if not uri:
             continue
         public: str | None = None
@@ -540,7 +541,7 @@ async def run_gen_video(
 
     model_spec = get_video_model_spec(model, provider)
     max_references = int((model_spec or {}).get("max_reference_images") or 1)
-    unique_uris = list(dict.fromkeys(uri for uri in parent_uris if uri))
+    unique_uris = list(dict.fromkeys(as_storage_uri(uri) for uri in parent_uris if as_storage_uri(uri)))
     if required_reference_count > max_references:
         raise RuntimeError(
             f"当前视频模型最多支持 {max_references} 张参考图，无法同时锁定 "
@@ -552,9 +553,13 @@ async def run_gen_video(
             f"{len(unique_uris)} 张。请切换支持更多参考图的视频模型，或减少参考图"
         )
     selected_uris = unique_uris
+    if not selected_uris:
+        raise RuntimeError(
+            "gen_video 需要参考图：请连接已生成成功的生图或图片节点，或在节点上添加参考图"
+        )
     parents = await _load_parent_image_bytes(selected_uris)
     if not parents:
-        raise RuntimeError("gen_video 需要上游生图节点输出作为参考图（请先连线生图节点并运行）")
+        raise RuntimeError("无法读取参考图，请确认上游生图已运行成功后再试")
 
     # Prefer public URLs for Seedance. Local uploads are converted to data URLs
     # so an extra reference can still participate when the local storage backend
