@@ -187,7 +187,7 @@ export type ComposerForm = {
 const DOCK_SIDE_KEY = "boombuble.composer.dock-side";
 const DOCK_Y_KEY = "boombuble.composer.dock-y";
 type DockSide = "left" | "right";
-const DEFAULT_DOCK_Y = 76;
+const LEGACY_DEFAULT_DOCK_Y = 76;
 
 const EMPTY_AGENT_STARTERS = [
   {
@@ -392,12 +392,22 @@ export function ComposerBar({
       return "right";
     }
   });
-  const [dockY, setDockY] = useState(() => {
+  // A null y means the user has not manually positioned the panel yet. Keep
+  // this as a bottom offset so the default remains anchored to the viewport
+  // when the panel height changes. Once dragged, dockY becomes an explicit
+  // top coordinate and the user's position is retained.
+  const [dockY, setDockY] = useState<number | null>(() => {
     try {
-      const value = Number(localStorage.getItem(DOCK_Y_KEY));
-      return Number.isFinite(value) ? value : DEFAULT_DOCK_Y;
+      const stored = localStorage.getItem(DOCK_Y_KEY);
+      if (!stored) return null;
+      const value = Number(stored);
+      // 76px was the previous hard-coded default, not a deliberate user
+      // position. Migrate it to the new bottom-right default.
+      return Number.isFinite(value) && value !== LEGACY_DEFAULT_DOCK_Y
+        ? value
+        : null;
     } catch {
-      return DEFAULT_DOCK_Y;
+      return null;
     }
   });
   const [dragPosition, setDragPosition] = useState<{
@@ -516,7 +526,11 @@ export function ComposerBar({
 
   useEffect(() => {
     try {
-      localStorage.setItem(DOCK_Y_KEY, String(dockY));
+      if (dockY === null) {
+        localStorage.removeItem(DOCK_Y_KEY);
+      } else {
+        localStorage.setItem(DOCK_Y_KEY, String(dockY));
+      }
     } catch {
       /* ignore */
     }
@@ -816,11 +830,18 @@ export function ComposerBar({
               ? undefined
               : compactViewport
                 ? { left: 12, right: 12, bottom: 12, top: "auto" }
-                : {
-                    left: dockSide === "left" ? 12 : "auto",
-                    right: dockSide === "right" ? 12 : "auto",
-                    top: dockY,
-                  }
+                : dockY === null
+                  ? {
+                      left: "auto",
+                      right: 12,
+                      bottom: 20,
+                      top: "auto",
+                    }
+                  : {
+                      left: dockSide === "left" ? 12 : "auto",
+                      right: dockSide === "right" ? 12 : "auto",
+                      top: dockY,
+                    }
         }
       >
         <div
