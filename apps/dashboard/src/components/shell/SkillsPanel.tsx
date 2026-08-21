@@ -105,7 +105,7 @@ function toggleListItem<T extends string>(list: T[], item: T): T[] {
 
 /** Columns-per-row options; aligned with AssetsPanel. */
 const COL_OPTIONS = [4, 5, 6, 7, 8] as const
-const DEFAULT_COLS = 6
+const DEFAULT_COLS = 7
 const COLS_STORAGE_KEY = "boombuble.skills.cols"
 const COL_CLASS: Record<(typeof COL_OPTIONS)[number], string> = {
   4: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
