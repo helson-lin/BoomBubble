@@ -76,11 +76,11 @@ function AssetItem({
         {onRemove ? (
           <button
             type="button"
+            draggable={false}
             aria-label={`从时间轴移除${clip.title}`}
             title="从时间轴移除素材"
             className="absolute right-1 top-1 z-10 flex size-5 items-center justify-center rounded-full bg-black/75 text-white opacity-0 transition hover:bg-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             onPointerDown={(event) => {
-              event.preventDefault();
               event.stopPropagation();
             }}
             onClick={(event) => {

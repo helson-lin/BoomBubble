@@ -2279,9 +2279,16 @@ function DashboardShell() {
   }
 
   function removeTimelineClip(clip: TimelineEditorClip) {
-    const targetNode = timelineNode;
+    const targetNode = freeNodesRef.current.find(
+      (node) => node.kind === "timeline",
+    );
     if (!targetNode) return;
     const sourceId = clip.id;
+    const nextEdges = freeEdgesRef.current.filter(
+      (edge) => !(edge.from === sourceId && edge.to === targetNode.id),
+    );
+    if (nextEdges.length === freeEdgesRef.current.length) return;
+
     const connected = freeEdgesRef.current.some(
       (edge) => edge.from === sourceId && edge.to === targetNode.id,
     );
@@ -2289,12 +2296,6 @@ function DashboardShell() {
 
     rememberCanvasEdit(`timeline-remove:${sourceId}`);
     userEditedCanvasRef.current = true;
-    setFreeEdgesSync((edges) =>
-      edges.filter(
-        (edge) => !(edge.from === sourceId && edge.to === targetNode.id),
-      ),
-    );
-
     const config = targetNode.operationConfig || {};
     const nextConfig: FreeNodeOperationConfig = {
       ...config,
@@ -2309,7 +2310,17 @@ function DashboardShell() {
       ),
       excluded_clip_ids: [],
     };
-    updateFreeNode(targetNode.id, { operationConfig: nextConfig });
+    // Update both halves of the timeline graph from the same imperative
+    // snapshot. Keeping the edge and node config in one render prevents the
+    // preview from briefly observing a disconnected, empty timeline and also
+    // avoids a stale render re-introducing the edge on the first click.
+    const nextNodes = freeNodesRef.current.map((node) =>
+      node.id === targetNode.id
+        ? { ...node, operationConfig: nextConfig }
+        : node,
+    );
+    setFreeNodesSync(nextNodes);
+    setFreeEdgesSync(nextEdges);
     message.success(`已从时间轴移除${clip.title}`);
   }
 
