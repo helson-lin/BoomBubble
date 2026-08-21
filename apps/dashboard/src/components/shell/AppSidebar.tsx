@@ -142,7 +142,13 @@ export function AppSidebar({
                 )}
               >
                 <span className="flex size-10 shrink-0 items-center justify-center">
-                  <Icon className="size-[18px]" strokeWidth={1.75} />
+                  <Icon
+                    className={cn(
+                      "size-[18px]",
+                      item.key === "skills" && "scale-[1.35]",
+                    )}
+                    strokeWidth={1.75}
+                  />
                 </span>
                 <span
                   data-sidebar-label={item.label}
