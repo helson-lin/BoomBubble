@@ -112,6 +112,12 @@ def test_tts_factory_builds_minimax_provider(monkeypatch):
     get_tts_provider.cache_clear()
 
 
+def test_minimax_tts_ignores_legacy_tencent_voice_as_model():
+    provider = MiniMaxTTSProvider(api_key="mm-key", model="101001")
+
+    assert provider.model == "speech-2.6-hd"
+
+
 @pytest.mark.asyncio
 async def test_minimax_tts_decodes_hex_audio(monkeypatch):
     client = MiniMaxTTSProvider(api_key="mm-key", model="speech-2.6-hd")

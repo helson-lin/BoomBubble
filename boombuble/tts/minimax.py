@@ -20,6 +20,21 @@ _DEFAULT_VOICE = "female-shaonv"
 _DEFAULT_MODEL = "speech-2.6-hd"
 
 
+def _resolve_model(model: str | None) -> str:
+    """Keep legacy Tencent voice ids out of MiniMax's model field.
+
+    Older TTS settings used the Tencent voice id (for example ``101001``)
+    as the generic ``default_model`` value.  If the provider is later
+    switched to MiniMax, that stale value is otherwise sent to ``t2a_v2``
+    and MiniMax returns ``invalid params``.
+    """
+
+    candidate = (model or "").strip()
+    if not candidate or candidate.isdigit():
+        return _DEFAULT_MODEL
+    return candidate
+
+
 class MiniMaxTTSProvider(TTSProvider):
     name = "minimax"
 
@@ -34,7 +49,7 @@ class MiniMaxTTSProvider(TTSProvider):
         self.api_key = api_key
         root = (base_url or "https://api.minimax.io").rstrip("/")
         self.api_root = root[:-3] if root.endswith("/v1") else root
-        self.model = (model or _DEFAULT_MODEL).strip() or _DEFAULT_MODEL
+        self.model = _resolve_model(model)
         self.timeout_sec = timeout_sec
         self.max_retries = 3
 
