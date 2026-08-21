@@ -106,7 +106,7 @@ export function TimelineEditorPage({
 
       {node ? (
         <div
-          className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[220px_minmax(0,1fr)_260px] lg:grid-rows-[minmax(0,1fr)_280px]"
+          className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[220px_minmax(0,1fr)_260px] lg:grid-rows-[minmax(0,1fr)_minmax(320px,36vh)]"
           style={{
             gridTemplateAreas: `
               "assets preview properties"

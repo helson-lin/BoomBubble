@@ -1210,10 +1210,93 @@ export function CanvasTimelineEditor({
         className={cn(
           "flex items-center gap-2",
           workspace && "shrink-0",
-          openCut && "[grid-area:timeline] min-h-0 border-t border-border bg-card/80 p-3",
+          openCut && "[grid-area:timeline] min-h-0 flex-col items-stretch gap-0 border-t border-border bg-card/80",
         )}
       >
-        <div className="flex shrink-0 flex-col gap-1.5">
+        {openCut && (
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/80 bg-background/70 px-4 py-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="选择工具"
+                aria-pressed={tool === "select"}
+                title="选择 (V)"
+                onClick={() => setTool("select")}
+                className={cn(
+                  "flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  tool === "select"
+                    ? "bg-accent text-foreground ring-1 ring-border"
+                    : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                )}
+              >
+                <MousePointer2 className="size-3.5" aria-hidden />
+                选择
+              </button>
+              <button
+                type="button"
+                aria-label="切片工具"
+                aria-pressed={tool === "blade"}
+                title="切片 (C)"
+                onClick={() => setTool((current) => (current === "blade" ? "select" : "blade"))}
+                className={cn(
+                  "flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  tool === "blade"
+                    ? "bg-accent text-foreground ring-1 ring-border"
+                    : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                )}
+              >
+                <Scissors className="size-3.5" aria-hidden />
+                切片
+              </button>
+              <button
+                type="button"
+                aria-label="在播放头切片"
+                title="在播放头处切片 (S)"
+                disabled={!splitReady}
+                onClick={() => splitAtPlayhead()}
+                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                <Scissors className="size-3.5" aria-hidden />
+                播放头切片
+              </button>
+              <span className="mx-1 h-5 w-px bg-border" />
+              <button
+                type="button"
+                aria-label="保存剪辑"
+                title={dirty ? "保存剪辑" : "已自动同步"}
+                onClick={() => commitConfig()}
+                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Download className="size-3.5" aria-hidden />
+                保存
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="hidden items-center gap-2 rounded-md bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground sm:flex">
+                <Film className="size-3.5" aria-hidden />
+                <span>Main scene</span>
+                <span className="text-border">·</span>
+                <span>{trackSegments.length} 段 · {timeLabel(outputDuration, true)}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="保存剪辑并合成"
+                title="保存并合成"
+                onClick={() => {
+                  onApplyAndRun(config());
+                  setDirty(false);
+                  setPlaying(false);
+                }}
+                className="flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Check className="size-3.5" aria-hidden />
+                保存并合成
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className={cn("flex shrink-0 flex-col gap-1.5", openCut && "hidden")}>
           <button
             type="button"
             aria-label="选择工具"
@@ -1272,7 +1355,10 @@ export function CanvasTimelineEditor({
           </button>
         </div>
 
-        <div className="min-w-0 flex-1 overflow-hidden rounded-2xl bg-card px-3 pb-3 pt-2.5 shadow-[var(--shadow-elevated)] ring-1 ring-border">
+        <div className={cn(
+          "min-w-0 flex-1 overflow-hidden rounded-2xl bg-card px-3 pb-3 pt-2.5 shadow-[var(--shadow-elevated)] ring-1 ring-border",
+          openCut && "flex min-h-0 flex-col rounded-none bg-transparent p-0 shadow-none ring-0",
+        )}>
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <span className="text-[10px] text-muted-foreground">
               {trackSegments.length} 段 · 成片 {timeLabel(outputDuration, true)}
@@ -1315,7 +1401,10 @@ export function CanvasTimelineEditor({
           </div>
           <div
             ref={scrollRef}
-            className="overflow-x-auto overscroll-x-contain [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            className={cn(
+              "min-h-0 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
+              openCut && "flex-1",
+            )}
           >
             <div
               ref={trackRef}
@@ -1355,7 +1444,17 @@ export function CanvasTimelineEditor({
                 ))}
               </div>
 
-              <div className="relative mt-1.5 flex items-center gap-0.5 pb-1">
+              <div className="relative mt-1.5 flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
+                <div className="pointer-events-none absolute inset-y-0 left-0 z-10 flex w-14 flex-col justify-center gap-3 border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
+                  <span className="flex items-center gap-1 text-[10px]" title="音频轨道">
+                    <Volume2 className="size-3" aria-hidden />
+                    音频
+                  </span>
+                  <span className="flex items-center gap-1 text-[10px]" title="视频轨道">
+                    <Film className="size-3" aria-hidden />
+                    视频
+                  </span>
+                </div>
                 {trackSegments.map((row, index) => (
                   <TimelineClip
                     key={row.segment.id}
@@ -1469,7 +1568,7 @@ export function CanvasTimelineEditor({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col gap-1.5">
+        <div className={cn("flex shrink-0 flex-col gap-1.5", openCut && "hidden")}>
           <button
             type="button"
             aria-label="保存剪辑并合成"
