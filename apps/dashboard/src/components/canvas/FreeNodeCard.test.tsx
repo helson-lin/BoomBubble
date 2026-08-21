@@ -55,6 +55,7 @@ function renderNode(kind: FreeNodeKind, extra: Partial<FreeNode> = {}) {
       onDelete={noop}
       onWireStart={noop}
       onRename={noop}
+      onUploadAudio={noop}
     />,
   )
 }
@@ -203,11 +204,22 @@ describe("FreeNodeCard empty states", () => {
         onDelete={vi.fn()}
         onWireStart={vi.fn()}
         onRename={vi.fn()}
-        upstreamText="旁白文案"
       />,
     )
-    expect(html).toContain("旁白文案")
+    expect(html).not.toContain("旁白文案")
     expect(html).not.toContain("点击配置配音文案")
+  })
+
+  it("renders the landscape TTS empty plate with an audio upload action", () => {
+    const html = renderNode("tts", { title: "音频2" })
+    expect(html).toContain("尝试上传或生成音频")
+    expect(html).toContain('aria-label="上传音频"')
+    expect(html).toContain('accept="audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a"')
+    expect(html).toContain("h-8")
+    expect(html).toContain("rounded-md bg-primary")
+    expect(html).toContain("text-[11px] font-medium")
+    expect(html).toContain("width:315px")
+    expect(html).toContain("height:140px")
   })
 
   it("labels the publish node as a video delivery", () => {

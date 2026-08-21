@@ -203,6 +203,9 @@ export function cameraSummary(camera?: CameraControl): string {
 /** Rendered FreeNodeCard dimensions; ports sit at each side's vertical center. */
 export const FREE_NODE_W = 208
 export const FREE_NODE_H = 277
+/** TTS nodes use a landscape audio-player plate in both empty and ready states. */
+export const FREE_TTS_NODE_W = 315
+export const FREE_TTS_NODE_H = 140
 /** Timeline/edit nodes are wide filmstrip editors embedded on the canvas. */
 export const FREE_TIMELINE_NODE_W = 720
 /** Text nodes default slightly shorter; users can resize for long copy. */
@@ -243,6 +246,7 @@ export function freeNodeWidth(kindOrNode: NodeSizeSource): number {
   if (kindOrNode && typeof kindOrNode === "object") {
     const kind = String(kindOrNode.kind || "")
     if (kind === "timeline") return FREE_TIMELINE_NODE_W
+    if (kind === "tts") return FREE_TTS_NODE_W
     if (
       kind === "text" &&
       typeof kindOrNode.width === "number" &&
@@ -252,7 +256,8 @@ export function freeNodeWidth(kindOrNode: NodeSizeSource): number {
     }
     return FREE_NODE_W
   }
-  return kindOrNode === "timeline" ? FREE_TIMELINE_NODE_W : FREE_NODE_W
+  if (kindOrNode === "timeline") return FREE_TIMELINE_NODE_W
+  return kindOrNode === "tts" ? FREE_TTS_NODE_W : FREE_NODE_W
 }
 
 export function freeNodeHeight(
@@ -261,6 +266,7 @@ export function freeNodeHeight(
 ): number {
   if (kindOrNode && typeof kindOrNode === "object") {
     const kind = String(kindOrNode.kind || "")
+    if (kind === "tts") return FREE_TTS_NODE_H
     if (
       kind === "text" &&
       typeof kindOrNode.height === "number" &&
@@ -274,6 +280,7 @@ export function freeNodeHeight(
   } else if (nodeKindOf(kindOrNode) === "text") {
     return measuredHeight ?? FREE_TEXT_NODE_DEFAULT_H
   }
+  if (nodeKindOf(kindOrNode) === "tts") return FREE_TTS_NODE_H
   return measuredHeight ?? FREE_NODE_H
 }
 

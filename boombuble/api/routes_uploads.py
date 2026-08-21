@@ -42,11 +42,13 @@ router = APIRouter(prefix="/api/v1", tags=["uploads"])
 
 _IMAGE_ALLOWED = {"image/jpeg", "image/png", "image/webp", "image/jpg"}
 _VIDEO_ALLOWED = {"video/mp4", "video/webm", "video/quicktime"}
+_AUDIO_ALLOWED = {"audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/mp4", "audio/x-m4a"}
 _IMAGE_MAX = 8 * 1024 * 1024
 _VIDEO_MAX = 200 * 1024 * 1024
 _DOCUMENT_MAX = 20 * 1024 * 1024
 _IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 _VID_EXT = {".mp4", ".webm", ".mov"}
+_AUD_EXT = {".mp3", ".wav", ".m4a"}
 _DOCUMENT_MIME_BY_EXT = {
     ".pdf": "application/pdf",
     ".html": "text/html",
@@ -71,6 +73,8 @@ def _upload_kind(filename: str, content_type: str) -> str | None:
         return "image"
     if content_type in _VIDEO_ALLOWED or ext in _VID_EXT:
         return "video"
+    if content_type in _AUDIO_ALLOWED or ext in _AUD_EXT:
+        return "audio"
     return None
 
 
@@ -528,8 +532,8 @@ async def upload_agent_attachments(
     "/uploads/media",
     summary="上传画布图片或视频",
     description=(
-        "用于拖放导入画布素材。支持 JPEG、PNG、WebP、MP4、WebM 和 MOV；"
-        "图片最大 8 MiB，视频最大 200 MiB。"
+        "用于拖放导入画布素材。支持 JPEG、PNG、WebP、MP3、WAV、M4A、MP4、WebM 和 MOV；"
+        "图片最大 8 MiB，音频最大 50 MiB，视频最大 200 MiB。"
     ),
     response_description="上传后的媒体条目、URI 和消费 URL",
     responses={400: {"description": "文件为空、类型不支持、内容无效或超过大小限制"}},
@@ -569,7 +573,7 @@ async def upload_canvas_media(
         raw = await upload.read()
         if not raw:
             continue
-        maximum = _IMAGE_MAX if kind == "image" else _VIDEO_MAX
+        maximum = _IMAGE_MAX if kind == "image" else 50 * 1024 * 1024 if kind == "audio" else _VIDEO_MAX
         if len(raw) > maximum:
             raise HTTPException(status_code=400, detail=f"file too large: {filename}")
 

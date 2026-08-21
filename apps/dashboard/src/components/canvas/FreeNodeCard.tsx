@@ -23,6 +23,7 @@ import {
   Play,
   Plus,
   X,
+  Upload,
 } from "lucide-react";
 
 import type { TimelineEditorClip } from "@/components/canvas/CanvasTimelineEditor";
@@ -422,6 +423,45 @@ function TtsProgressPlate({ message }: { message?: string | null }) {
   );
 }
 
+function TtsEmptyPlate({ onUpload }: { onUpload?: (file: File) => void }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  return (
+    <div className="node-empty-surface flex size-full flex-col items-center justify-center gap-2.5 text-muted-foreground">
+      <AudioLines className="size-7 opacity-45" strokeWidth={1.4} />
+      <span className="text-[11px] leading-[1.3]">尝试上传或生成音频</span>
+      {onUpload && (
+        <>
+          <input
+            ref={inputRef}
+            type="file"
+            accept="audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a"
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) onUpload(file);
+              event.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            data-no-drag
+            aria-label="上传音频"
+            className="flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-[11px] font-medium leading-none text-primary-foreground transition hover:bg-primary/90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            onClick={(event) => {
+              event.stopPropagation();
+              inputRef.current?.click();
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <Upload className="size-3.5" strokeWidth={2} />
+            上传音频
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Dark audio plate: centered waveform, playhead, clock, corner play. */
 function VoiceWavePlayer({ src }: { src: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -467,7 +507,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
   }
 
   return (
-    <div className="relative size-full overflow-hidden bg-[oklch(0.2_0.008_280)]">
+    <div className="relative size-full overflow-hidden rounded-lg bg-[oklch(0.2_0.008_280)] p-2.5">
       <audio
         ref={audioRef}
         src={src}
@@ -481,13 +521,13 @@ function VoiceWavePlayer({ src }: { src: string }) {
       />
       <div
         data-no-drag
-        className="absolute inset-x-3 top-8 bottom-9 z-[1] flex cursor-pointer items-center"
+        className="absolute inset-x-3 top-2.5 bottom-9 z-[1] flex cursor-pointer items-center rounded-md bg-white/[0.035]"
         onPointerDown={(event) => {
           event.stopPropagation();
           seek(event);
         }}
       >
-        <span className="relative flex h-[72%] w-full items-center gap-[1.5px]">
+        <span className="relative flex h-[76%] w-full items-center gap-[1.5px] px-1">
           {Array.from({ length: TTS_WAVEFORM_BARS }, (_, index) => {
             const scale = ttsWaveformScale(src, index);
             const past = index / TTS_WAVEFORM_BARS <= played;
@@ -510,7 +550,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
           />
         </span>
       </div>
-      <div className="absolute inset-x-3 bottom-2 z-[2] flex items-center justify-between">
+      <div className="absolute inset-x-3 bottom-1.5 z-[2] flex items-center justify-between">
         <time
           dateTime={`PT${Math.floor(currentTime)}S`}
           className="text-[10px] tabular-nums tracking-tight text-white/70"
@@ -554,11 +594,11 @@ export function FreeNodeCard({
   onPreview,
   onRename,
   onContentChange,
+  onUploadAudio,
   onResize,
   timelineClips,
   onTimelineApply,
   onTimelineApplyAndRun,
-  upstreamText = "",
 }: {
   node: FreeNode;
   selected: boolean;
@@ -579,14 +619,14 @@ export function FreeNodeCard({
   onRename: (title: string) => void;
   /** Persist direct edits to a text node's content. */
   onContentChange?: (content: string) => void;
+  /** Upload a local audio file into this TTS node. */
+  onUploadAudio?: (file: File) => void;
   /** Persist user-resized card metrics (text nodes). */
   onResize?: (size: { width: number; height: number }) => void;
   /** Wired upstream clips for timeline nodes (always rendered inline). */
   timelineClips?: TimelineEditorClip[];
   onTimelineApply?: (config: FreeNodeOperationConfig) => void;
   onTimelineApplyAndRun?: (config: FreeNodeOperationConfig) => void;
-  /** Wired parent copy shown on TTS cards that have no local prompt yet. */
-  upstreamText?: string;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [videoMetadata, setVideoMetadata] = useState<{
@@ -700,11 +740,14 @@ export function FreeNodeCard({
   const isTask = node.kind === "task";
   const isTimeline = node.kind === "timeline";
   const isText = node.kind === "text";
+  const isTts = node.kind === "tts";
   const isDocument = isDocumentNodeKind(node.kind);
   const isAsset = isMediaAssetNode(node.kind);
   const cardWidth = liveSize?.width ?? freeNodeWidth(node);
   const cardHeight = isText
     ? (liveSize?.height ?? freeNodeHeight(node))
+    : isTts
+      ? freeNodeHeight(node)
     : undefined;
   const actualVideoDuration =
     videoMetadata && videoMetadata.src === previewUrl
@@ -720,7 +763,6 @@ export function FreeNodeCard({
           ).padStart(2, "0")}`;
   const emptyState = nodeEmptyState(node.kind);
   const EmptyStateIcon = emptyState.Icon;
-  const isTts = node.kind === "tts";
   const hasAudioPreview =
     Boolean(previewUrl) && previewKind === "audio" && isTts;
   const ttsDarkPlate = isTts && (hasAudioPreview || node.status === "running");
@@ -763,8 +805,8 @@ export function FreeNodeCard({
         // the plate. The border + media clip live on the inner plate below —
         // otherwise full-bleed previews square off the rounded border.
         "group/node absolute overflow-visible transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-        isMediaFrame && "aspect-[3/4]",
-        !isMediaFrame && !isTask && !isTimeline && !isText && "aspect-[3/4]",
+        isMediaFrame && !isTts && "aspect-[3/4]",
+        !isMediaFrame && !isTask && !isTimeline && !isText && !isTts && "aspect-[3/4]",
         isTimeline && "min-h-0",
         isText && "min-h-0",
         selected && "z-10",
@@ -1179,11 +1221,7 @@ export function FreeNodeCard({
             (node.status === "running" || node.status === "failed") ? (
             <div className="node-empty-surface size-full" aria-hidden />
           ) : node.kind === "tts" ? (
-            <div className="node-empty-surface flex size-full min-h-0 items-start justify-start p-2.5">
-              <p className="line-clamp-[8] w-full whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/75">
-                {node.prompt || upstreamText || emptyState.idle}
-              </p>
-            </div>
+            <TtsEmptyPlate onUpload={onUploadAudio} />
           ) : (
             <div
               className={cn(

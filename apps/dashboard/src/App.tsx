@@ -2110,7 +2110,11 @@ function DashboardShell() {
       const result = await uploadCanvasMedia(files, job?.project_id);
       rememberCanvasEdit("drop-media");
       userEditedCanvasRef.current = true;
-      const imported = result.items.map((item, index) =>
+      const imported = result.items
+        .filter((item): item is typeof item & { kind: "image" | "video" } =>
+          item.kind === "image" || item.kind === "video",
+        )
+        .map((item, index) =>
         createImportedMediaNode(
           item,
           {
@@ -2127,7 +2131,7 @@ function DashboardShell() {
             videoProvider: videoChannelOptions[0]?.id,
           },
         ),
-      );
+        );
       setFreeNodesSync((nodes) => [...nodes, ...imported]);
       setSelectedNode(null);
       setMarqueeIds([]);
@@ -2141,6 +2145,29 @@ function DashboardShell() {
     } finally {
       closeUploading();
       setCanvasMediaUploading(false);
+    }
+  }
+
+  async function uploadTtsAudio(nodeId: string, file: File) {
+    const closeUploading = message.info("正在上传音频…", 0);
+    try {
+      const result = await uploadCanvasMedia([file], job?.project_id);
+      const item = result.items.find((candidate) => candidate.kind === "audio");
+      if (!item) throw new Error("未找到可用音频");
+      updateFreeNode(nodeId, {
+        status: "success",
+        message: "已上传音频",
+        previewUrl: item.url,
+        previewKind: "audio",
+        outputUri: item.uri,
+        remoteUrl: item.url,
+      });
+      void refreshAssets();
+      message.success("音频已上传");
+    } catch (uploadError) {
+      message.error(uploadError instanceof Error ? uploadError.message : "音频上传失败");
+    } finally {
+      closeUploading();
     }
   }
 
@@ -5263,11 +5290,15 @@ function DashboardShell() {
                       })
                   : undefined
               }
-              upstreamText={wiredUpstreamText(freeNodes, freeEdges, node.id)}
               onRename={(title) => updateFreeNode(node.id, { title })}
               onContentChange={
                 node.kind === "text"
                   ? (content) => updateFreeNode(node.id, { content, prompt: content })
+                  : undefined
+              }
+              onUploadAudio={
+                node.kind === "tts"
+                  ? (file) => void uploadTtsAudio(node.id, file)
                   : undefined
               }
             />

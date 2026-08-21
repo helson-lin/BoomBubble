@@ -1,7 +1,6 @@
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard"
 import {
   freeNodePortPosition,
-  wiredUpstreamText,
   type FreeNode,
 } from "@/lib/freeCanvas"
 
@@ -101,7 +100,6 @@ export function AgentCanvasNodes({
           onMeasure={(h) => onMeasureNode(n.id, h)}
           onPreview={() => onPreview(n)}
           onRename={(title) => onRenameNode(n.id, title)}
-          upstreamText={wiredUpstreamText(nodes, edges, n.id)}
         />
       ))}
     </>

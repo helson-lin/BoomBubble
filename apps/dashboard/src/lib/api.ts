@@ -1492,7 +1492,7 @@ export async function uploadCanvasMedia(
     items: Array<{
       uri: string
       url: string
-      kind: "image" | "video"
+      kind: "image" | "video" | "audio"
       mime_type: string
       name: string
     }>
