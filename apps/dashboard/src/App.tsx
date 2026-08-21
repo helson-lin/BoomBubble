@@ -5305,6 +5305,12 @@ function DashboardShell() {
                 setMarqueeIds([node.id]);
                 setSelectedFreeNode(node.id);
               }}
+              onDelete={() =>
+                setDeleteTarget({
+                  title: node.title,
+                  onConfirm: () => deleteFreeNode(node.id),
+                })
+              }
               onDragStart={(event) => onFreeNodeDragStart(event, node.id)}
             />
           ))}

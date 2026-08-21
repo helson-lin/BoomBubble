@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { ArrowUpRight, CircleAlert } from "lucide-react"
+import { ArrowUpRight, CircleAlert, Trash2 } from "lucide-react"
 
 import {
   freeNodeHeight,
@@ -48,11 +48,13 @@ export function NodeGenerationOverlay({
   node,
   height,
   onOpenConfig,
+  onDelete,
   onDragStart,
 }: {
   node: FreeNode
   height?: number
   onOpenConfig: () => void
+  onDelete: () => void
   onDragStart?: (event: React.PointerEvent) => void
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -149,7 +151,23 @@ export function NodeGenerationOverlay({
               <span className="size-1.5 rounded-full bg-destructive" />
               生成失败
             </span>
-            <ArrowUpRight className="size-3.5 text-muted-foreground transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
+            <span className="flex items-center gap-1">
+              <button
+                type="button"
+                data-no-drag
+                title="删除节点"
+                aria-label="删除节点"
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onDelete()
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+              <ArrowUpRight className="size-3.5 text-muted-foreground transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
+            </span>
           </span>
           <button
             type="button"

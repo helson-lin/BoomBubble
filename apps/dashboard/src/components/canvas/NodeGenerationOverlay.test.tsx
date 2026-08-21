@@ -17,7 +17,11 @@ function renderOverlay(extra: Partial<FreeNode> = {}) {
     ...extra,
   }
   return renderToStaticMarkup(
-    <NodeGenerationOverlay node={node} onOpenConfig={vi.fn()} />,
+    <NodeGenerationOverlay
+      node={node}
+      onOpenConfig={vi.fn()}
+      onDelete={vi.fn()}
+    />,
   )
 }
 
@@ -106,6 +110,7 @@ describe("NodeGenerationOverlay", () => {
     expect(html).not.toContain('role="tooltip"')
     expect(html).not.toContain("group-hover/error:opacity-100")
     expect(html).toContain("点击感叹号查看错误详情")
+    expect(html).toContain('aria-label="删除节点"')
   })
 
   it("normalizes multiline errors in the hover detail", () => {
