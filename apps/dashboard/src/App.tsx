@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  ArrowLeft,
   AudioLines,
   Bot,
   FileText,
@@ -34,6 +35,7 @@ import {
 } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
+import { InlineTitle } from "@/components/ui/inline-title";
 import { AuthGate } from "@/components/auth/AuthGate";
 import { LoginPage } from "@/components/auth/LoginPage";
 import { ProjectsPanel } from "@/components/shell/ProjectsPanel";
@@ -137,6 +139,7 @@ import {
   listProviderConfigs,
   listTemplates,
   mediaUriUrl,
+  renameVideoJob,
   unbindAgentSessionSkill,
   restoreFreeGraphVersion,
   rerunVideoJob,
@@ -559,6 +562,7 @@ function DashboardShell() {
   const [form, setForm] = useState<ComposerForm>(DEFAULT_FORM);
   const [jobId, setJobId] = useState(routeJobId);
   const [job, setJob] = useState<JobStatusResponse | null>(null);
+  const [canvasTitle, setCanvasTitle] = useState("未命名项目");
   const [artifacts, setArtifacts] = useState<ArtifactOut[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
@@ -777,6 +781,13 @@ function DashboardShell() {
   const [pan, setPan] = useState({ x: 24, y: 16 });
   const [zoom, setZoom] = useState(loadZoom);
   const layoutKey = routeJobId || jobId || draftKey;
+  useEffect(() => {
+    setCanvasTitle(
+      job?.job_id === layoutKey
+        ? job.project_name?.trim() || "未命名项目"
+        : "未命名项目",
+    );
+  }, [layoutKey, job?.project_name]);
   const [initialFreeCanvas] = useState(() => loadRecoveredFreeGraph(layoutKey));
   // A new-project draft has no route id, but its locally generated draft key
   // is already hydrated by the lazy initial snapshot on the first render.
@@ -2476,7 +2487,7 @@ function DashboardShell() {
 
     const promise = (async () => {
       const created = await createVideoJob({
-        project_name: "未命名项目",
+        project_name: canvasTitle || "未命名项目",
         image_model: form.image_model || undefined,
         video_model: form.video_model || undefined,
         variant_count: Math.max(
@@ -4443,6 +4454,7 @@ function DashboardShell() {
     setDraftKey(`draft-${Date.now()}`);
     setJob(null);
     setJobId("");
+    setCanvasTitle("未命名项目");
     setArtifacts([]);
     setSelectedNode(null);
     setError(null);
@@ -4616,6 +4628,30 @@ function DashboardShell() {
   const showCanvas = nav === "canvas";
   const showComposer = nav === "canvas";
 
+  const renameCanvas = useCallback(
+    async (nextTitle: string) => {
+      const previousTitle = canvasTitle;
+      const title = nextTitle.trim() || "未命名项目";
+      setCanvasTitle(title);
+      if (!jobId) return;
+      try {
+        const renamed = await renameVideoJob(jobId, title);
+        setJob((current) =>
+          current ? { ...current, project_name: renamed.project_name } : current,
+        );
+        void refreshProjects();
+      } catch (renameError) {
+        setCanvasTitle(previousTitle);
+        setError(
+          renameError instanceof Error
+            ? `项目重命名失败：${renameError.message}`
+            : "项目重命名失败",
+        );
+      }
+    },
+    [canvasTitle, jobId, refreshProjects],
+  );
+
   function setAgentPanelVisibility(open: boolean) {
     if (open) setAgentComposerLoaded(true);
     setAgentPanelOpen(open);
@@ -4648,23 +4684,25 @@ function DashboardShell() {
         aria-hidden
       />
 
-      <AppSidebar
-        active={nav === "canvas" ? "projects" : nav}
-        loggingOut={loggingOut}
-        onLogout={() => void handleLogout()}
-        showSettings={currentUserRole === "admin"}
-        onSelect={(key) => {
-          if (key === "projects") {
-            navigate("/projects");
-          } else if (key === "assets") {
-            navigate("/assets");
-          } else if (key === "skills") {
-            navigate("/skills");
-          } else if (key === "settings") {
-            navigate("/settings/providers");
-          }
-        }}
-      />
+      {!showCanvas && (
+        <AppSidebar
+          active={nav}
+          loggingOut={loggingOut}
+          onLogout={() => void handleLogout()}
+          showSettings={currentUserRole === "admin"}
+          onSelect={(key) => {
+            if (key === "projects") {
+              navigate("/projects");
+            } else if (key === "assets") {
+              navigate("/assets");
+            } else if (key === "skills") {
+              navigate("/skills");
+            } else if (key === "settings") {
+              navigate("/settings/providers");
+            }
+          }}
+        />
+      )}
 
       {/* Projects / Assets — frosted content shell */}
       {nav === "projects" && (
@@ -4730,6 +4768,27 @@ function DashboardShell() {
                 />
               </Suspense>
             </LazyChunkBoundary>
+          </div>
+        </div>
+      )}
+
+      {showCanvas && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-[100] flex items-center px-4 py-3 sm:px-5">
+          <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-xl border border-border/80 bg-card/80 px-2 py-1.5 shadow-[var(--shadow-elevated)] backdrop-blur-xl">
+            <button
+              type="button"
+              aria-label="返回项目列表"
+              title="返回项目列表"
+              onClick={() => navigate("/projects")}
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <ArrowLeft className="size-4" />
+            </button>
+            <InlineTitle
+              value={canvasTitle}
+              onRename={(title) => void renameCanvas(title)}
+              className="max-w-[min(42vw,20rem)] text-sm font-semibold text-foreground"
+            />
           </div>
         </div>
       )}
