@@ -18,7 +18,7 @@ from boombuble.api.authorization import ensure_uri_access, get_authorized_job
 from boombuble.api.deps import session_dep
 from boombuble.config import get_settings
 from boombuble.media.posters import ensure_video_poster
-from boombuble.media.uri_resolver import public_url
+from boombuble.media.uri_resolver import is_private_object_url, public_url
 from boombuble.orchestrator.service import OrchestratorService
 from boombuble.storage import get_storage
 
@@ -77,12 +77,6 @@ def _content_disposition(filename: str, *, attachment: bool) -> str:
     return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
 
 
-def _is_configured_storage_url(uri: str) -> bool:
-    """Whether an HTTPS URI points at our possibly-private object domain."""
-    configured = (get_settings().storage_public_base_url or "").strip().rstrip("/")
-    return bool(configured) and uri.split("?", 1)[0].startswith(f"{configured}/")
-
-
 async def _serve_uri(
     uri: str,
     *,
@@ -103,7 +97,7 @@ async def _serve_uri(
     if (
         not as_download
         and uri.startswith(("http://", "https://"))
-        and not _is_configured_storage_url(uri)
+        and not is_private_object_url(uri)
     ):
         public = public_url(uri)
         if public:

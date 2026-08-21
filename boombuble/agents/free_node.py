@@ -20,7 +20,7 @@ from boombuble.media.compose import ken_burns_from_image
 from boombuble.media.download import download_bytes
 from boombuble.media.factory import get_image_client, get_video_client
 from boombuble.media.product_images import fit_product_to_portrait, parse_size
-from boombuble.media.uri_resolver import as_storage_uri, public_url
+from boombuble.media.uri_resolver import as_storage_uri, is_private_object_url, public_url
 from boombuble.media.visual_style import apply_style_lock, has_explicit_style_lock
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 from boombuble.provider_config import (
@@ -238,9 +238,14 @@ def _candidate_parent_uris(raw_uri: str) -> list[str]:
 
 def _safe_public_url(uri: str) -> str | None:
     try:
+        if is_private_object_url(uri):
+            return None
         if uri.startswith("http"):
             return uri if _is_public_http_url(uri) else None
-        return public_url(uri)
+        public = public_url(uri)
+        if public and is_private_object_url(public):
+            return None
+        return public
     except ValueError:
         return None
 
@@ -271,15 +276,13 @@ async def _resolve_parent_image(
         if cdn and not uri.startswith("http"):
             return b"", cdn
 
-        if uri.startswith("http"):
+        if uri.startswith("http") and not is_private_object_url(uri):
             try:
                 data = await download_bytes(uri, timeout=120.0, retries=2)
                 if data:
                     return data, cdn or _safe_public_url(uri)
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
-            # The video provider can often fetch a public object even when this
-            # worker cannot (IP ACL, unsigned CDN, SSRF guards).
             if cdn:
                 return b"", cdn
 

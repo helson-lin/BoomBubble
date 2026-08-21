@@ -34,10 +34,29 @@ async def test_parent_image_keeps_public_https_when_worker_cannot_fetch(monkeypa
     )
 
     parents = await free_node._load_parent_image_bytes(
+        ["https://cdn.example.com/jobs/img.jpg"]
+    )
+
+    assert parents == [(b"", "https://cdn.example.com/jobs/img.jpg")]
+
+
+async def test_parent_image_reads_private_oss_with_storage_credentials(monkeypatch):
+    png = b"\x89PNG\r\n\x1a\ncontent"
+    storage = SimpleNamespace(
+        resolve_local_path=lambda _uri: None,
+        get_bytes=AsyncMock(return_value=png),
+    )
+    download = AsyncMock(side_effect=RuntimeError("403 Forbidden"))
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+    monkeypatch.setattr(free_node, "download_bytes", download)
+
+    parents = await free_node._load_parent_image_bytes(
         ["https://oss.helson-lin.cn/jobs/img.jpg"]
     )
 
-    assert parents == [(b"", "https://oss.helson-lin.cn/jobs/img.jpg")]
+    assert parents[0][0] == png
+    storage.get_bytes.assert_awaited_once_with("https://oss.helson-lin.cn/jobs/img.jpg")
+    download.assert_not_awaited()
 
 
 async def test_parent_image_uses_storage_when_http_download_fails(monkeypatch):

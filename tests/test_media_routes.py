@@ -295,6 +295,15 @@ async def test_provider_image_input_unwraps_own_http_media_proxy(monkeypatch):
     storage.get_bytes.assert_awaited_once_with("file:///uploads/reference.png")
 
 
+def test_private_object_url_matches_configured_oss_domain():
+    from boombuble.media.uri_resolver import is_private_object_url
+
+    assert is_private_object_url(
+        "https://oss.helson-lin.cn/jobs/d9/v1/free/fn.jpg"
+    )
+    assert not is_private_object_url("https://cdn.example.com/jobs/fn.jpg")
+
+
 def test_as_storage_uri_unwraps_dashboard_media_proxy():
     from boombuble.media.uri_resolver import as_storage_uri
 

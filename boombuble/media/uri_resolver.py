@@ -103,6 +103,27 @@ def consume_url(uri: str, *, request_base: str | None = None) -> str:
     return public_url(uri) or api_proxy_url(uri, request_base=request_base)
 
 
+# Custom domains that look public but are served from a private bucket.
+# The dashboard already proxies these; workers must use storage credentials.
+_PRIVATE_OBJECT_HOSTS = {
+    "oss.helson-lin.cn",
+    "boombubble.oss-cn-shanghai.aliyuncs.com",
+}
+
+
+def is_private_object_url(uri: str | None) -> bool:
+    """Whether an HTTPS URL is our object domain and must not be fetched anonymously."""
+
+    value = str(uri or "").strip()
+    if not value.startswith(("http://", "https://")):
+        return False
+    configured = (get_settings().storage_public_base_url or "").strip().rstrip("/")
+    if configured and value.split("?", 1)[0].startswith(f"{configured}/"):
+        return True
+    host = (urlparse(value).hostname or "").strip(".").lower()
+    return host in _PRIVATE_OBJECT_HOSTS
+
+
 def as_storage_uri(uri: str | None, *, request_base: str | None = None) -> str:
     """Recover a durable storage URI from a graph field or media proxy URL."""
 
@@ -178,10 +199,12 @@ async def provider_image_input(uri: str, *, request_base: str | None = None) -> 
     if proxied:
         value = proxied
 
-    if value.startswith(("http://", "https://")):
+    if value.startswith(("http://", "https://")) and not is_private_object_url(value):
         return validate_public_https_url(value)
 
     public = public_url(value)
+    if public and is_private_object_url(public):
+        public = None
     if public:
         return public
     try:
