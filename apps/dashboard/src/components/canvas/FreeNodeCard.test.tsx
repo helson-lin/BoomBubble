@@ -175,6 +175,12 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain('role="slider"')
     expect(html).toContain('aria-label="调整配音播放位置"')
     expect(html).toContain('aria-valuemin="0"')
+    expect(html).toContain('class="relative flex h-[76%] w-full cursor-pointer items-center gap-[1.5px]"')
+    expect(html).toContain("bg-card")
+    expect(html).toContain("bg-primary")
+    expect(html).toContain("text-muted-foreground")
+    expect(html).not.toContain("bg-[oklch(0.2_0.008_280)]")
+    expect(html).not.toContain("bg-white")
   })
 
   it("shows a percentage plate while TTS is generating", () => {
@@ -186,6 +192,8 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain("29%")
     expect(html).toContain("tts-progress-wave")
     expect(html).toContain('aria-label="配音生成中 29%"')
+    expect(html).toContain("text-primary/15")
+    expect(html).not.toContain("bg-[oklch(0.2_0.008_280)]")
   })
 
   it("does not fall back to the upload plate when TTS fails", () => {

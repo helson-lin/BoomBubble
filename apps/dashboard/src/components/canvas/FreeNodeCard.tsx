@@ -399,14 +399,14 @@ function TtsProgressPlate({ message }: { message?: string | null }) {
 
   return (
     <div
-      className="relative size-full overflow-hidden bg-[oklch(0.2_0.008_280)]"
+      className="relative size-full overflow-hidden bg-card"
       role="status"
       aria-label={`配音生成中 ${percent}%`}
     >
-      <span className="absolute inset-0 flex items-center justify-center text-[22px] font-medium tabular-nums tracking-tight text-white">
+      <span className="absolute inset-0 flex items-center justify-center text-[22px] font-medium tabular-nums tracking-tight text-foreground">
         {percent}%
       </span>
-      <span className="tts-progress-wave pointer-events-none absolute inset-x-0 bottom-0 h-[42%] text-white/12">
+      <span className="tts-progress-wave pointer-events-none absolute inset-x-0 bottom-0 h-[42%] text-primary/15">
         <svg
           viewBox="0 0 400 80"
           preserveAspectRatio="none"
@@ -483,7 +483,7 @@ function TtsFailurePlate({ message }: { message?: string | null }) {
 /** Dark audio plate: centered waveform, playhead, clock, corner play. */
 function VoiceWavePlayer({ src }: { src: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const seekTrackRef = useRef<HTMLDivElement | null>(null);
+  const seekTrackRef = useRef<HTMLElement | null>(null);
   const playheadRef = useRef<HTMLSpanElement | null>(null);
   const draggingRef = useRef(false);
   const animationFrameRef = useRef<number | null>(null);
@@ -554,24 +554,24 @@ function VoiceWavePlayer({ src }: { src: string }) {
     setCurrentTime(nextTime);
   }
 
-  function seek(event: React.PointerEvent<HTMLDivElement>) {
+  function seek(event: React.PointerEvent<HTMLElement>) {
     draggingRef.current = true;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     seekAtClientX(event.clientX);
   }
 
-  function moveSeek(event: React.PointerEvent<HTMLDivElement>) {
+  function moveSeek(event: React.PointerEvent<HTMLElement>) {
     if (draggingRef.current) seekAtClientX(event.clientX);
   }
 
-  function endSeek(event: React.PointerEvent<HTMLDivElement>) {
+  function endSeek(event: React.PointerEvent<HTMLElement>) {
     draggingRef.current = false;
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
   }
 
-  function handleSeekKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  function handleSeekKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const el = audioRef.current;
     if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -588,7 +588,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
   }
 
   return (
-    <div className="relative size-full overflow-hidden rounded-lg bg-[oklch(0.2_0.008_280)] p-2.5">
+    <div className="relative size-full overflow-hidden rounded-lg bg-card p-2.5">
       <audio
         ref={audioRef}
         src={src}
@@ -601,45 +601,43 @@ function VoiceWavePlayer({ src }: { src: string }) {
         onEnded={() => setPlaying(false)}
       />
       <div
-        ref={seekTrackRef}
         data-no-drag
-        role="slider"
-        tabIndex={0}
-        aria-label="调整配音播放位置"
-        aria-valuemin={0}
-        aria-valuemax={duration ?? 0}
-        aria-valuenow={currentTime}
-        aria-valuetext={`${formatClock(currentTime)} / ${formatClock(duration)}`}
-        className="absolute inset-x-3 top-2.5 bottom-9 z-[1] flex cursor-pointer items-center rounded-md bg-white/[0.035]"
-        onPointerDown={(event) => {
-          event.stopPropagation();
-          seek(event);
-        }}
-        onPointerMove={moveSeek}
-        onPointerUp={endSeek}
-        onPointerCancel={endSeek}
-        onKeyDown={handleSeekKeyDown}
+        className="absolute inset-x-3 top-2.5 bottom-9 z-[1] flex items-center rounded-md bg-foreground/[0.035]"
       >
-        <span className="relative flex h-[76%] w-full items-center gap-[1.5px] px-1">
+        <span
+          ref={seekTrackRef}
+          role="slider"
+          tabIndex={0}
+          aria-label="调整配音播放位置"
+          aria-valuemin={0}
+          aria-valuemax={duration ?? 0}
+          aria-valuenow={currentTime}
+          aria-valuetext={`${formatClock(currentTime)} / ${formatClock(duration)}`}
+          data-no-drag
+          className="relative flex h-[76%] w-full cursor-pointer items-center gap-[1.5px]"
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            seek(event);
+          }}
+          onPointerMove={moveSeek}
+          onPointerUp={endSeek}
+          onPointerCancel={endSeek}
+          onKeyDown={handleSeekKeyDown}
+        >
           {Array.from({ length: TTS_WAVEFORM_BARS }, (_, index) => {
             const scale = ttsWaveformScale(src, index);
             const past = index / TTS_WAVEFORM_BARS <= played;
             return (
               <span
                 key={index}
-                className="w-full max-w-[3px] rounded-full"
-                style={{
-                  height: `${Math.round(scale * 100)}%`,
-                  background: past
-                    ? "oklch(0.98 0 0)"
-                    : "oklch(0.98 0 0 / 0.32)",
-                }}
+                className={`w-full max-w-[3px] rounded-full ${past ? "bg-foreground" : "bg-muted-foreground/35"}`}
+                style={{ height: `${Math.round(scale * 100)}%` }}
               />
             );
           })}
           <span
             ref={playheadRef}
-            className="pointer-events-none absolute top-0 bottom-0 w-px bg-white"
+            className="pointer-events-none absolute top-0 bottom-0 w-px bg-primary"
             style={{ left: `${played * 100}%` }}
           />
         </span>
@@ -647,7 +645,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
       <div className="absolute inset-x-3 bottom-1.5 z-[2] flex items-center justify-between">
         <time
           dateTime={`PT${Math.floor(currentTime)}S`}
-          className="text-[10px] tabular-nums tracking-tight text-white/70"
+          className="text-[10px] tabular-nums tracking-tight text-muted-foreground"
         >
           {formatClock(currentTime)} / {formatClock(duration)}
         </time>
@@ -660,7 +658,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
             toggle();
           }}
           onPointerDown={(event) => event.stopPropagation()}
-          className="flex size-7 items-center justify-center rounded-md text-white/90 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+          className="flex size-7 items-center justify-center rounded-md text-foreground transition hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
         >
           {playing ? (
             <Pause className="size-3.5 fill-current" />
