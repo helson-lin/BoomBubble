@@ -33,6 +33,10 @@ from boombuble.storage import get_storage
 
 log = get_logger(__name__)
 
+# Data URLs inflate ~33%. Keep this as a last resort for local files only.
+_MAX_DATA_URL_IMAGE_BYTES = 1_500_000
+_PROVIDER_IMAGE_TTL_SEC = 2 * 60 * 60
+
 # Common aspect → Seedream pixel size (Ark image API)
 _ASPECT_TO_SIZE: dict[str, str] = {
     "9:16": "1440x2560",
@@ -292,6 +296,47 @@ async def _resolve_parent_image(
         error=repr(last_error) if last_error else "unreadable",
     )
     return None
+
+
+def _provider_reference_url(raw_uri: str, data: bytes, public: str | None) -> str | None:
+    """HTTPS the video provider can GET. Prefer a short-lived object signature."""
+
+    storage = get_storage()
+    presign = getattr(storage, "presign_get_url", None)
+    if callable(presign):
+        for candidate in (as_storage_uri(raw_uri), raw_uri, public):
+            if not candidate:
+                continue
+            try:
+                signed = presign(candidate, expires_in=_PROVIDER_IMAGE_TTL_SEC)
+            except TypeError:
+                signed = presign(candidate)
+            except Exception:  # noqa: BLE001
+                signed = None
+            if signed and str(signed).startswith("http"):
+                return str(signed)
+    if public and public.startswith("http") and not is_private_object_url(public):
+        return public
+    if data:
+        if len(data) > _MAX_DATA_URL_IMAGE_BYTES:
+            raise RuntimeError(
+                "参考图过大，无法内嵌提交给视频模型。请使用对象存储以便签发短时访问地址。"
+            )
+        return _image_data_url(data)
+    return None
+
+
+async def _provider_reference_urls(parent_uris: list[str]) -> list[str]:
+    urls: list[str] = []
+    for raw_uri in parent_uris:
+        loaded = await _resolve_parent_image(raw_uri)
+        if not loaded:
+            continue
+        data, public = loaded
+        url = _provider_reference_url(raw_uri, data, public)
+        if url:
+            urls.append(url)
+    return urls
 
 
 async def _load_parent_image_bytes(
@@ -601,22 +646,9 @@ async def run_gen_video(
         raise RuntimeError(
             "gen_video 需要参考图：请连接已生成成功的生图或图片节点，或在节点上添加参考图"
         )
-    parents = await _load_parent_image_bytes(selected_uris)
-    if not parents:
+    image_urls = await _provider_reference_urls(selected_uris)
+    if not image_urls:
         raise RuntimeError("无法读取参考图，请确认上游生图已运行成功后再试")
-
-    # Prefer public URLs for Seedance. Local uploads are converted to data URLs
-    # so an extra reference can still participate when the local storage backend
-    # is used; public object storage URLs remain the preferred path.
-    image_urls: list[str] = []
-    local_bytes: bytes | None = None
-    for data, public in parents:
-        if public and public.startswith("http"):
-            image_urls.append(public)
-        else:
-            if local_bytes is None:
-                local_bytes = data
-            image_urls.append(_image_data_url(data))
 
     storage = get_storage()
     ratio = (aspect_ratio or settings.volc_video_ratio or "9:16").strip().replace("：", ":")

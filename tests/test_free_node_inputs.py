@@ -114,6 +114,52 @@ async def test_local_media_proxy_is_materialized_as_bytes(monkeypatch):
     assert free_node._image_data_url(png).startswith("data:image/png;base64,")
 
 
+async def test_video_sends_presigned_https_instead_of_data_url(monkeypatch):
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * 80
+    signed = (
+        "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/img.jpg"
+        "?X-Amz-Signature=abc"
+    )
+    storage = SimpleNamespace(
+        resolve_local_path=lambda _uri: None,
+        get_bytes=AsyncMock(return_value=png),
+        presign_get_url=lambda *_args, **_kwargs: signed,
+        put_bytes=AsyncMock(return_value="file:///out.mp4"),
+    )
+    captured: dict[str, list[str]] = {}
+
+    async def generate_i2v(**kwargs):
+        captured["image_urls"] = list(kwargs.get("image_urls") or [])
+        return SimpleNamespace(video_url="https://cdn.example.com/v.mp4", model="seedance")
+
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+    monkeypatch.setattr(
+        free_node,
+        "get_video_client",
+        lambda *_args, **_kwargs: SimpleNamespace(generate_i2v=generate_i2v),
+    )
+    monkeypatch.setattr(free_node, "download_bytes", AsyncMock(return_value=b"video"))
+
+    output = await free_node.run_gen_video(
+        job_id="job",
+        version=1,
+        node_id="video",
+        prompt="镜头推进",
+        parent_uris=["https://oss.helson-lin.cn/jobs/img.jpg"],
+        product_brief={},
+        video_model="doubao-seedance-1-5-pro-251215",
+        video_provider="volcengine",
+        duration_sec=5,
+        aspect_ratio="9:16",
+        resolution="720p",
+        mode="first_frame",
+    )
+
+    assert captured["image_urls"] == [signed]
+    assert not captured["image_urls"][0].startswith("data:")
+    assert output["ok"] is True
+
+
 async def test_video_rejects_more_character_references_than_model_supports():
     with pytest.raises(RuntimeError, match="最多支持 1 张参考图"):
         await free_node.run_gen_video(

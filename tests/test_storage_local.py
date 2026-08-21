@@ -125,6 +125,14 @@ class _MemoryS3Client:
         self.objects[Key] = Path(Filename).read_bytes()
         return {}
 
+    def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
+        key = Params["Key"]
+        bucket = Params["Bucket"]
+        return (
+            f"https://{bucket}.oss-cn-shanghai.aliyuncs.com/{key}"
+            f"?X-Amz-Expires={ExpiresIn}&X-Amz-Signature=test"
+        )
+
     def get_object(self, *, Bucket, Key):
         class _Body:
             def __init__(self, data: bytes) -> None:
@@ -189,6 +197,23 @@ async def test_s3_put_persists_configured_public_base_url():
 
 
 @pytest.mark.asyncio
+async def test_s3_put_persists_oss_custom_domain():
+    store = _s3_store(public_base_url="https://oss.helson-lin.cn")
+    uri = await store.put_bytes(
+        "jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn.jpg",
+        b"png",
+        content_type="image/jpeg",
+    )
+    assert uri == (
+        "https://oss.helson-lin.cn/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn.jpg"
+    )
+    assert not uri.startswith("s3://")
+    assert store._key_from_uri(uri) == (
+        "jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn.jpg"
+    )
+
+
+@pytest.mark.asyncio
 async def test_s3_put_keeps_s3_uri_for_private_minio():
     store = _s3_store(
         endpoint_url="http://localhost:9000",
@@ -199,6 +224,18 @@ async def test_s3_put_keeps_s3_uri_for_private_minio():
     uri = await store.put_bytes("jobs/j1/hello.png", b"png", content_type="image/png")
     assert uri == "s3://bkt/jobs/j1/hello.png"
     assert await store.get_bytes(uri) == b"png"
+
+
+def test_s3_presign_get_url_is_ephemeral_https():
+    store = _s3_store(public_base_url="https://oss.helson-lin.cn")
+    url = store.presign_get_url(
+        "https://oss.helson-lin.cn/jobs/d9/v1/free/fn.jpg",
+        expires_in=120,
+    )
+    assert url is not None
+    assert url.startswith("https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/")
+    assert "X-Amz-Signature=" in url
+    assert "X-Amz-Expires=120" in url
 
 
 def test_object_key_from_public_and_legacy_uris():

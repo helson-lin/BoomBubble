@@ -176,6 +176,15 @@ class StorageBackend(ABC):
     def resolve_local_path(self, uri: str) -> Path | None:
         """Return a local path when the backend can expose one."""
 
+    def presign_get_url(self, uri: str, *, expires_in: int = 3600) -> str | None:
+        """Short-lived HTTPS GET URL for a provider to fetch this object.
+
+        Local files cannot be signed. Callers must keep durable URIs in the
+        graph and mint this URL at request time.
+        """
+
+        return None
+
 
 class LocalStorage(StorageBackend):
     def __init__(self, root: str | Path) -> None:
@@ -322,6 +331,19 @@ class S3Storage(StorageBackend):
 
     def resolve_local_path(self, uri: str) -> Path | None:
         return None
+
+    def presign_get_url(self, uri: str, *, expires_in: int = 3600) -> str | None:
+        key = self._key_from_uri(uri)
+        ttl = max(60, min(int(expires_in), 7 * 24 * 3600))
+        try:
+            return self._client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": key},
+                ExpiresIn=ttl,
+            )
+        except Exception:  # noqa: BLE001
+            log.warning("storage_presign_failed", key=key[:80])
+            return None
 
 
 @lru_cache
