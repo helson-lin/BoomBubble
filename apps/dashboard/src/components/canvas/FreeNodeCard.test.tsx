@@ -185,6 +185,17 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain('aria-label="配音生成中 29%"')
   })
 
+  it("does not fall back to the upload plate when TTS fails", () => {
+    const html = renderNode("tts", {
+      title: "配音",
+      status: "failed",
+      message: "渠道凭证校验失败",
+    })
+    expect(html).toContain('aria-label="配音生成失败"')
+    expect(html).toContain("渠道凭证校验失败")
+    expect(html).not.toContain("尝试上传或生成音频")
+  })
+
   it("shows wired parent copy on a TTS node without local prompt", () => {
     const node: FreeNode = {
       id: "tts-1",

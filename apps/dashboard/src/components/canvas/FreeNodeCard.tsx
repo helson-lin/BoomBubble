@@ -462,6 +462,24 @@ function TtsEmptyPlate({ onUpload }: { onUpload?: (file: File) => void }) {
   );
 }
 
+function TtsFailurePlate({ message }: { message?: string | null }) {
+  return (
+    <div
+      className="node-empty-surface flex size-full flex-col items-center justify-center gap-1.5 text-destructive"
+      role="alert"
+      aria-label="配音生成失败"
+    >
+      <X className="size-6 opacity-80" strokeWidth={1.7} />
+      <span className="text-[11px] font-medium leading-[1.3]">配音生成失败</span>
+      {message && (
+        <span className="max-w-[88%] truncate text-[10px] leading-[1.3] text-destructive/75">
+          {message}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Dark audio plate: centered waveform, playhead, clock, corner play. */
 function VoiceWavePlayer({ src }: { src: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -1098,6 +1116,8 @@ export function FreeNodeCard({
             </div>
           ) : isTts && node.status === "running" ? (
             <TtsProgressPlate message={node.message} />
+          ) : isTts && node.status === "failed" ? (
+            <TtsFailurePlate message={node.message} />
           ) : previewUrl ? (
             previewKind === "audio" ? (
               <VoiceWavePlayer src={previewUrl} />
