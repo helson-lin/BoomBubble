@@ -12,10 +12,14 @@ export function InlineTitle({
   value,
   onRename,
   className,
+  inputClassName,
+  renameLabel = "重命名节点",
 }: {
   value: string
   onRename: (next: string) => void
   className?: string
+  inputClassName?: string
+  renameLabel?: string
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
@@ -43,8 +47,8 @@ export function InlineTitle({
         <span className="min-w-0 truncate">{value}</span>
         <button
           type="button"
-          title="重命名节点"
-          aria-label="重命名节点"
+          title={renameLabel}
+          aria-label={renameLabel}
           onClick={(e) => {
             e.stopPropagation()
             setDraft(value)
@@ -74,7 +78,11 @@ export function InlineTitle({
       }}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
-      className="min-w-0 flex-1 rounded-sm border border-primary/50 bg-black/40 px-1 py-0.5 text-[11px] font-medium text-foreground outline-none"
+      aria-label={renameLabel}
+      className={cn(
+        "min-w-0 flex-1 rounded-md border border-primary/50 bg-card px-1 py-0.5 text-[11px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-card",
+        inputClassName,
+      )}
     />
   )
 }

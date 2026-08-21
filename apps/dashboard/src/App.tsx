@@ -4787,6 +4787,8 @@ function DashboardShell() {
             <InlineTitle
               value={canvasTitle}
               onRename={(title) => void renameCanvas(title)}
+              renameLabel="编辑项目名称"
+              inputClassName="h-8 rounded-lg border-transparent bg-transparent px-2 text-sm font-semibold leading-8 shadow-none selection:bg-primary/20 selection:text-foreground focus-visible:border-primary/40 focus-visible:bg-card/70"
               className="max-w-[min(42vw,20rem)] px-2 text-sm font-semibold leading-8 text-foreground"
             />
           </div>
