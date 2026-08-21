@@ -190,6 +190,38 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("chrome-fade-bottom")
   })
 
+  it("opens image preview only from the centered control", () => {
+    const node: FreeNode = {
+      id: "image-1",
+      kind: "gen_image",
+      title: "主图",
+      x: 0,
+      y: 0,
+      prompt: "",
+      previewUrl: "/api/v1/media/result.png",
+      previewKind: "image",
+      status: "success",
+    }
+    const html = renderToStaticMarkup(
+      <FreeNodeCard
+        node={node}
+        selected={false}
+        onSelect={vi.fn()}
+        onDragStart={vi.fn()}
+        onDelete={vi.fn()}
+        onWireStart={vi.fn()}
+        onRename={vi.fn()}
+        onPreview={vi.fn()}
+      />,
+    )
+    expect(html).toContain('aria-label="查看大图"')
+    expect(html).toContain("data-node-preview")
+    expect(html).toContain("size-8")
+    expect(html).not.toContain(
+      'title="查看大图" class="group media-void relative block size-full',
+    )
+  })
+
   it("keeps the bottom gradient only for video metadata chrome", () => {
     const html = renderNode("gen_video", {
       previewUrl: "/api/v1/media/result.mp4",

@@ -6,7 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-} from "react"
+} from "react";
 import {
   AudioLines,
   Bot,
@@ -21,18 +21,18 @@ import {
   Package,
   Plus,
   X,
-} from "lucide-react"
+} from "lucide-react";
 
-import type { TimelineEditorClip } from "@/components/canvas/CanvasTimelineEditor"
-import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
-import { InlineTitle } from "@/components/ui/inline-title"
-import { LazyChunkBoundary } from "@/components/ui/lazy-chunk-boundary"
+import type { TimelineEditorClip } from "@/components/canvas/CanvasTimelineEditor";
+import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader";
+import { InlineTitle } from "@/components/ui/inline-title";
+import { LazyChunkBoundary } from "@/components/ui/lazy-chunk-boundary";
 import {
   MediaLoadFallback,
   MediaLoadOverlay,
   imageLoadPhaseFromElement,
   videoLoadPhaseFromElement,
-} from "@/components/ui/media-player"
+} from "@/components/ui/media-player";
 import {
   FREE_TEXT_NODE_DEFAULT_H,
   clampTextNodeHeight,
@@ -43,25 +43,25 @@ import {
   isMediaAssetNode,
   type FreeNode,
   type FreeNodeOperationConfig,
-} from "@/lib/freeCanvas"
-import { browserMediaUrl } from "@/lib/api"
-import { cn } from "@/lib/utils"
+} from "@/lib/freeCanvas";
+import { browserMediaUrl } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const CanvasTimelineEditor = lazy(async () => {
-  const module = await import("@/components/canvas/CanvasTimelineEditor")
-  return { default: module.CanvasTimelineEditor }
-})
+  const module = await import("@/components/canvas/CanvasTimelineEditor");
+  return { default: module.CanvasTimelineEditor };
+});
 
 function TimelineLoadingFallback() {
   return (
     <div
       data-timeline-editor="true"
       aria-label="画布视频剪辑台"
-      className="flex min-h-32 items-center justify-center rounded-lg bg-black/15 px-4 text-center text-[10px] text-muted-foreground"
+      className="flex min-h-32 items-center justify-center rounded-lg bg-muted px-4 text-center text-[10px] text-muted-foreground"
     >
       连接一个或多个视频节点后，可直接在这里裁剪
     </div>
-  )
+  );
 }
 
 /** Agent task node icons — maps workflow_plan task ids to lucide glyphs. */
@@ -70,7 +70,7 @@ const TASK_ICONS: Record<string, typeof Bot> = {
   compliance_review: CheckCircle2,
   validate_product: Package,
   qa_check: CheckCircle2,
-}
+};
 
 function isNodeControlTarget(target: EventTarget | null) {
   return (
@@ -80,14 +80,14 @@ function isNodeControlTarget(target: EventTarget | null) {
         "button, input, textarea, select, a, [contenteditable='true'], [data-no-drag], [data-port]",
       ),
     )
-  )
+  );
 }
 
 function nodeEmptyState(kind: FreeNode["kind"]): {
-  Icon: typeof ImageIcon
-  idle: string
-  running: string
-  failed: string
+  Icon: typeof ImageIcon;
+  idle: string;
+  running: string;
+  failed: string;
 } {
   if (kind === "image_asset") {
     return {
@@ -95,7 +95,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待载入图片",
       running: "图片导入中…",
       failed: "图片载入失败",
-    }
+    };
   }
   if (kind === "video_asset") {
     return {
@@ -103,7 +103,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待载入视频",
       running: "视频导入中…",
       failed: "视频载入失败",
-    }
+    };
   }
   if (kind === "gen_video") {
     return {
@@ -111,7 +111,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待画面",
       running: "生成中…",
       failed: "生成失败",
-    }
+    };
   }
   if (kind === "subtitle") {
     return {
@@ -119,7 +119,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待生成字幕",
       running: "字幕生成中…",
       failed: "字幕生成失败",
-    }
+    };
   }
   if (kind === "bgm") {
     return {
@@ -127,7 +127,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待添加 BGM",
       running: "BGM 处理中…",
       failed: "BGM 处理失败",
-    }
+    };
   }
   if (kind === "timeline") {
     return {
@@ -143,7 +143,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待质检视频",
       running: "媒体质检中…",
       failed: "媒体质检失败",
-    }
+    };
   }
   if (kind === "variant_experiment") {
     return {
@@ -151,7 +151,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待绑定变体",
       running: "实验计算中…",
       failed: "变体实验失败",
-    }
+    };
   }
   if (kind === "publish_video") {
     return {
@@ -159,7 +159,7 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待发布交付",
       running: "交付打包中…",
       failed: "发布交付失败",
-    }
+    };
   }
   if (["remove_background", "outpaint", "upscale", "inpaint"].includes(kind)) {
     return {
@@ -167,14 +167,14 @@ function nodeEmptyState(kind: FreeNode["kind"]): {
       idle: "等待处理图片",
       running: "图片处理中…",
       failed: "图片处理失败",
-    }
+    };
   }
   return {
     Icon: ImageIcon,
     idle: "等待画面",
     running: "生成中…",
     failed: "生成失败",
-  }
+  };
 }
 
 /** Compact node video with studio exposure while metadata/first frame loads. */
@@ -182,16 +182,16 @@ function NodeVideoPreview({
   src,
   onDuration,
 }: {
-  src: string
-  onDuration: (duration: number) => void
+  src: string;
+  onDuration: (duration: number) => void;
 }) {
-  const videoRef = useRef<HTMLVideoElement | null>(null)
-  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading")
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
 
   useLayoutEffect(() => {
-    const cached = videoLoadPhaseFromElement(videoRef.current)
-    setPhase(cached ?? "loading")
-  }, [src])
+    const cached = videoLoadPhaseFromElement(videoRef.current);
+    setPhase(cached ?? "loading");
+  }, [src]);
 
   return (
     <div className="media-load-frame size-full">
@@ -212,27 +212,25 @@ function NodeVideoPreview({
         onCanPlay={() => setPhase("ready")}
         onError={() => setPhase("error")}
         onLoadedMetadata={(event) => {
-          if (event.currentTarget.readyState >= 2) setPhase("ready")
-          onDuration(event.currentTarget.duration)
+          if (event.currentTarget.readyState >= 2) setPhase("ready");
+          onDuration(event.currentTarget.duration);
         }}
       />
     </div>
-  )
+  );
 }
 
-const NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS = [250, 750] as const
+const NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS = [250, 750] as const;
 
 /** Keep a newly-created artifact alive through a short API/storage race. */
 export const NODE_IMAGE_PREVIEW_MAX_RETRIES =
-  NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS.length
+  NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS.length;
 
-export function nextImagePreviewRetryAttempt(
-  attempt: number,
-): number | null {
+export function nextImagePreviewRetryAttempt(attempt: number): number | null {
   const current = Number.isFinite(attempt)
     ? Math.max(0, Math.floor(attempt))
-    : 0
-  return current >= NODE_IMAGE_PREVIEW_MAX_RETRIES ? null : current + 1
+    : 0;
+  return current >= NODE_IMAGE_PREVIEW_MAX_RETRIES ? null : current + 1;
 }
 
 /**
@@ -241,103 +239,95 @@ export function nextImagePreviewRetryAttempt(
  * the Vite proxy and authenticated browser session remain in use.
  */
 export function imagePreviewRetryUrl(src: string, attempt: number): string {
-  if (
-    attempt <= 0 ||
-    /^(?:blob:|data:)/i.test(src) ||
-    !src.trim()
-  ) {
-    return src
+  if (attempt <= 0 || /^(?:blob:|data:)/i.test(src) || !src.trim()) {
+    return src;
   }
-  const hashIndex = src.indexOf("#")
-  const beforeHash = hashIndex === -1 ? src : src.slice(0, hashIndex)
-  const hash = hashIndex === -1 ? "" : src.slice(hashIndex)
-  const separator = beforeHash.includes("?") ? "&" : "?"
-  return `${beforeHash}${separator}preview_retry=${attempt}${hash}`
+  const hashIndex = src.indexOf("#");
+  const beforeHash = hashIndex === -1 ? src : src.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : src.slice(hashIndex);
+  const separator = beforeHash.includes("?") ? "&" : "?";
+  return `${beforeHash}${separator}preview_retry=${attempt}${hash}`;
 }
 
 type NodeImagePreviewLoad = {
-  src: string
-  attempt: number
-  phase: "loading" | "ready" | "error"
-}
+  src: string;
+  attempt: number;
+  phase: "loading" | "ready" | "error";
+};
 
 /** Canvas images stay visually literal: no gradient loader over the artwork. */
 function NodeImagePreview({ src }: { src: string }) {
-  const imgRef = useRef<HTMLImageElement | null>(null)
-  const retryTimerRef = useRef<number | null>(null)
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
   const [load, setLoad] = useState<NodeImagePreviewLoad>(() => ({
     src,
     attempt: 0,
     phase: "loading",
-  }))
+  }));
   // During the render where src changes, use a fresh logical load immediately
   // instead of briefly showing the previous image's error state.
   const activeLoad: NodeImagePreviewLoad =
-    load.src === src
-      ? load
-      : { src, attempt: 0, phase: "loading" }
-  const requestSrc = imagePreviewRetryUrl(src, activeLoad.attempt)
-  const loadRef = useRef(activeLoad)
-  loadRef.current = activeLoad
-
+    load.src === src ? load : { src, attempt: 0, phase: "loading" };
+  const requestSrc = imagePreviewRetryUrl(src, activeLoad.attempt);
+  const loadRef = useRef(activeLoad);
+  loadRef.current = activeLoad;
+  debugger;
   const clearRetryTimer = useCallback(() => {
-    if (retryTimerRef.current === null) return
-    window.clearTimeout(retryTimerRef.current)
-    retryTimerRef.current = null
-  }, [])
+    if (retryTimerRef.current === null) return;
+    window.clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = null;
+  }, []);
 
   const scheduleRetry = useCallback(() => {
-    clearRetryTimer()
-    const current = loadRef.current
-    if (current.src !== src) return
-    const nextAttempt = nextImagePreviewRetryAttempt(current.attempt)
+    clearRetryTimer();
+    const current = loadRef.current;
+    if (current.src !== src) return;
+    const nextAttempt = nextImagePreviewRetryAttempt(current.attempt);
     if (nextAttempt === null) {
       setLoad((previous) =>
         previous.src === src ? { ...previous, phase: "error" } : previous,
-      )
-      return
+      );
+      return;
     }
     setLoad((previous) =>
       previous.src === src ? { ...previous, phase: "loading" } : previous,
-    )
+    );
     const delay =
       NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS[current.attempt] ||
       NODE_IMAGE_PREVIEW_RETRY_DELAYS_MS.at(-1) ||
-      750
+      750;
     retryTimerRef.current = window.setTimeout(() => {
-      retryTimerRef.current = null
+      retryTimerRef.current = null;
       setLoad((previous) =>
         previous.src === src && previous.attempt === current.attempt
           ? { src, attempt: nextAttempt, phase: "loading" }
           : previous,
-      )
-    }, delay)
-  }, [clearRetryTimer, src])
+      );
+    }, delay);
+  }, [clearRetryTimer, src]);
 
   useEffect(() => {
-    clearRetryTimer()
+    clearRetryTimer();
     setLoad((previous) =>
-      previous.src === src
-        ? previous
-        : { src, attempt: 0, phase: "loading" },
-    )
-    return clearRetryTimer
-  }, [clearRetryTimer, src])
+      previous.src === src ? previous : { src, attempt: 0, phase: "loading" },
+    );
+    return clearRetryTimer;
+  }, [clearRetryTimer, src]);
 
   useLayoutEffect(() => {
-    const cachedPhase = imageLoadPhaseFromElement(imgRef.current)
+    const cachedPhase = imageLoadPhaseFromElement(imgRef.current);
     if (cachedPhase === "ready") {
-      clearRetryTimer()
+      clearRetryTimer();
       setLoad((previous) =>
         previous.src === src ? { ...previous, phase: "ready" } : previous,
-      )
+      );
     } else if (cachedPhase === "error") {
-      scheduleRetry()
+      scheduleRetry();
     }
-  }, [clearRetryTimer, requestSrc, scheduleRetry, src])
+  }, [clearRetryTimer, requestSrc, scheduleRetry, src]);
 
   if (activeLoad.phase === "error") {
-    return <MediaLoadFallback label="图片预览不可用" />
+    return <MediaLoadFallback label="图片预览不可用" />;
   }
 
   return (
@@ -351,14 +341,14 @@ function NodeImagePreview({ src }: { src: string }) {
       data-ready={activeLoad.phase === "ready" ? "true" : "false"}
       className="block size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
       onLoad={() => {
-        clearRetryTimer()
+        clearRetryTimer();
         setLoad((previous) =>
           previous.src === src ? { ...previous, phase: "ready" } : previous,
-        )
+        );
       }}
       onError={scheduleRetry}
     />
-  )
+  );
 }
 
 /**
@@ -367,27 +357,27 @@ function NodeImagePreview({ src }: { src: string }) {
  * wave bars (they only animate while playing).
  */
 function VoiceWavePlayer({ src }: { src: string }) {
-  const audioRef = useRef<HTMLAudioElement | null>(null)
-  const [playing, setPlaying] = useState(false)
-  const [duration, setDuration] = useState<number | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [duration, setDuration] = useState<number | null>(null);
 
   useEffect(() => {
-    const el = audioRef.current
-    if (!el) return
-    const onEnded = () => setPlaying(false)
-    el.addEventListener("ended", onEnded)
-    return () => el.removeEventListener("ended", onEnded)
-  }, [])
+    const el = audioRef.current;
+    if (!el) return;
+    const onEnded = () => setPlaying(false);
+    el.addEventListener("ended", onEnded);
+    return () => el.removeEventListener("ended", onEnded);
+  }, []);
 
   function toggle() {
-    const el = audioRef.current
-    if (!el) return
+    const el = audioRef.current;
+    if (!el) return;
     if (playing) {
-      el.pause()
-      setPlaying(false)
+      el.pause();
+      setPlaying(false);
     } else {
-      void el.play().catch(() => setPlaying(false))
-      setPlaying(true)
+      void el.play().catch(() => setPlaying(false));
+      setPlaying(true);
     }
   }
 
@@ -404,14 +394,14 @@ function VoiceWavePlayer({ src }: { src: string }) {
         type="button"
         aria-label={playing ? "暂停" : "播放"}
         onClick={(e) => {
-          e.stopPropagation()
-          toggle()
+          e.stopPropagation();
+          toggle();
         }}
         className={cn(
           "relative flex h-9 w-full items-center overflow-hidden rounded-md border px-3.5 transition active:scale-[0.98]",
           playing
             ? "border-primary/30 bg-primary/[0.06]"
-            : "border-white/10 bg-white/[0.04] hover:border-white/20",
+            : "border-border bg-muted hover:border-primary/30",
         )}
       >
         <span className="flex items-center gap-[3px]">
@@ -441,7 +431,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
         </span>
       </button>
     </>
-  )
+  );
 }
 
 /** Compact free-node card: config lives in the FreeNodeInspector popover below.
@@ -464,84 +454,84 @@ export function FreeNodeCard({
   onTimelineApply,
   onTimelineApplyAndRun,
 }: {
-  node: FreeNode
-  selected: boolean
+  node: FreeNode;
+  selected: boolean;
   /** Captured by the canvas marquee (batch selection) — outer outline marker. */
-  marqueeSelected?: boolean
+  marqueeSelected?: boolean;
   /** Live wire-drag target feedback from another node's output port. */
-  wireHighlight?: "valid" | "invalid" | null
-  onSelect: () => void
-  onDragStart: (e: React.PointerEvent) => void
-  onDelete: () => void
+  wireHighlight?: "valid" | "invalid" | null;
+  onSelect: () => void;
+  onDragStart: (e: React.PointerEvent) => void;
+  onDelete: () => void;
   /** Drag from the right output port to wire this node as upstream. */
-  onWireStart?: (e: React.PointerEvent, id: string) => void
+  onWireStart?: (e: React.PointerEvent, id: string) => void;
   /** Report rendered height so the inspector can anchor below the card. */
-  onMeasure?: (height: number) => void
+  onMeasure?: (height: number) => void;
   /** Open a full-screen preview of the node's media. */
-  onPreview?: () => void
+  onPreview?: () => void;
   /** Persist a custom node title (e.g. role / card name). */
-  onRename: (title: string) => void
+  onRename: (title: string) => void;
   /** Persist direct edits to a text node's content. */
-  onContentChange?: (content: string) => void
+  onContentChange?: (content: string) => void;
   /** Persist user-resized card metrics (text nodes). */
-  onResize?: (size: { width: number; height: number }) => void
+  onResize?: (size: { width: number; height: number }) => void;
   /** Wired upstream clips for timeline nodes (always rendered inline). */
-  timelineClips?: TimelineEditorClip[]
-  onTimelineApply?: (config: FreeNodeOperationConfig) => void
-  onTimelineApplyAndRun?: (config: FreeNodeOperationConfig) => void
+  timelineClips?: TimelineEditorClip[];
+  onTimelineApply?: (config: FreeNodeOperationConfig) => void;
+  onTimelineApplyAndRun?: (config: FreeNodeOperationConfig) => void;
 }) {
-  const cardRef = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null);
   const [videoMetadata, setVideoMetadata] = useState<{
-    src: string
-    duration: number
-  } | null>(null)
+    src: string;
+    duration: number;
+  } | null>(null);
   const [retainedPreview, setRetainedPreview] = useState<{
-    nodeId: string
-    url: string
-    kind: FreeNode["previewKind"]
+    nodeId: string;
+    url: string;
+    kind: FreeNode["previewKind"];
   } | null>(() =>
     node.previewUrl
       ? { nodeId: node.id, url: node.previewUrl, kind: node.previewKind }
       : null,
-  )
+  );
   const [liveSize, setLiveSize] = useState<{
-    width: number
-    height: number
-  } | null>(null)
-  const [editingText, setEditingText] = useState(false)
-  const [textDraft, setTextDraft] = useState("")
+    width: number;
+    height: number;
+  } | null>(null);
+  const [editingText, setEditingText] = useState(false);
+  const [textDraft, setTextDraft] = useState("");
   const resizeSession = useRef<{
-    pointerId: number
-    startX: number
-    startY: number
-    originW: number
-    originH: number
-  } | null>(null)
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originW: number;
+    originH: number;
+  } | null>(null);
 
   useEffect(() => {
-    if (!editingText) return
-    setTextDraft(node.content ?? node.prompt ?? "")
-  }, [editingText, node.content, node.prompt])
-
-  const commitTextEdit = useCallback(() => {
-    if (!editingText) return
-    setEditingText(false)
-    onContentChange?.(textDraft)
-  }, [editingText, onContentChange, textDraft])
-
-  useEffect(() => {
-    const el = cardRef.current
-    if (!el || !onMeasure) return
-    const ro = new ResizeObserver(() => onMeasure(el.offsetHeight))
-    ro.observe(el)
-    onMeasure(el.offsetHeight)
-    return () => ro.disconnect()
-  }, [onMeasure, node.width, node.height, liveSize?.width, liveSize?.height])
+    const el = cardRef.current;
+    if (!el || !onMeasure) return;
+    const ro = new ResizeObserver(() => onMeasure(el.offsetHeight));
+    ro.observe(el);
+    onMeasure(el.offsetHeight);
+    return () => ro.disconnect();
+  }, [onMeasure, node.width, node.height, liveSize?.width, liveSize?.height]);
 
   useEffect(() => {
     // Drop ephemeral drag size once the graph has absorbed the commit.
-    setLiveSize(null)
-  }, [node.width, node.height])
+    setLiveSize(null);
+  }, [node.width, node.height]);
+
+  useEffect(() => {
+    if (!editingText) return;
+    setTextDraft(node.content ?? node.prompt ?? "");
+  }, [editingText, node.content, node.prompt]);
+
+  const commitTextEdit = useCallback(() => {
+    if (!editingText) return;
+    setEditingText(false);
+    onContentChange?.(textDraft);
+  }, [editingText, onContentChange, textDraft]);
 
   useEffect(() => {
     if (node.previewUrl) {
@@ -549,22 +539,23 @@ export function FreeNodeCard({
         nodeId: node.id,
         url: node.previewUrl,
         kind: node.previewKind,
-      })
-      return
+      });
+      return;
     }
-    if (node.status !== "success") setRetainedPreview(null)
-  }, [node.id, node.previewKind, node.previewUrl, node.status])
+    if (node.status !== "success") setRetainedPreview(null);
+  }, [node.id, node.previewKind, node.previewUrl, node.status]);
 
   const rawPreviewUrl =
     node.previewUrl ||
     (node.status === "success" && retainedPreview?.nodeId === node.id
       ? retainedPreview.url
-      : null)
+      : null);
   // Keep the render boundary safe even when a live node patch bypasses graph
   // hydration and still contains a durable s3:// storage reference.
-  const previewUrl = browserMediaUrl(rawPreviewUrl)
-  const previewKind = node.previewKind ||
-    (retainedPreview?.nodeId === node.id ? retainedPreview.kind : null)
+  const previewUrl = browserMediaUrl(rawPreviewUrl);
+  const previewKind =
+    node.previewKind ||
+    (retainedPreview?.nodeId === node.id ? retainedPreview.kind : null);
 
   const icon =
     node.kind === "gen_image" || node.kind === "image_asset" ? (
@@ -592,25 +583,25 @@ export function FreeNodeCard({
         const TaskIcon =
           TASK_ICONS[node.taskName] ||
           TASK_ICONS[node.taskName.split(".")[0]] ||
-          Bot
-        return <TaskIcon className="size-3" />
+          Bot;
+        return <TaskIcon className="size-3" />;
       })()
     ) : (
       <Bot className="size-3" />
-    )
-  const isTask = node.kind === "task"
-  const isTimeline = node.kind === "timeline"
-  const isText = node.kind === "text"
-  const isDocument = isDocumentNodeKind(node.kind)
-  const isAsset = isMediaAssetNode(node.kind)
-  const cardWidth = liveSize?.width ?? freeNodeWidth(node)
+    );
+  const isTask = node.kind === "task";
+  const isTimeline = node.kind === "timeline";
+  const isText = node.kind === "text";
+  const isDocument = isDocumentNodeKind(node.kind);
+  const isAsset = isMediaAssetNode(node.kind);
+  const cardWidth = liveSize?.width ?? freeNodeWidth(node);
   const cardHeight = isText
-    ? liveSize?.height ?? freeNodeHeight(node)
-    : undefined
+    ? (liveSize?.height ?? freeNodeHeight(node))
+    : undefined;
   const actualVideoDuration =
     videoMetadata && videoMetadata.src === previewUrl
       ? videoMetadata.duration
-      : null
+      : null;
   const videoDurationLabel =
     actualVideoDuration === null
       ? null
@@ -618,9 +609,9 @@ export function FreeNodeCard({
         ? `${Number(actualVideoDuration.toFixed(1))}s`
         : `${Math.floor(actualVideoDuration / 60)}:${String(
             Math.round(actualVideoDuration) % 60,
-          ).padStart(2, "0")}`
-  const emptyState = nodeEmptyState(node.kind)
-  const EmptyStateIcon = emptyState.Icon
+          ).padStart(2, "0")}`;
+  const emptyState = nodeEmptyState(node.kind);
+  const EmptyStateIcon = emptyState.Icon;
   const isMediaFrame =
     !isTask &&
     !isTimeline &&
@@ -628,18 +619,21 @@ export function FreeNodeCard({
     !isDocument &&
     node.kind !== "tts" &&
     node.kind !== "bgm" &&
-    node.kind !== "subtitle"
-  const hasMediaPreview = Boolean(node.previewUrl) && !isTimeline
-  const overlayChrome = isMediaFrame || hasMediaPreview
+    node.kind !== "subtitle";
+  const hasMediaPreview =
+    Boolean(previewUrl) && !isTimeline && previewKind !== "audio";
+  // Overlay chrome is only for real photos/videos sitting under the title.
+  // Empty image/video cards must match TTS paper chrome, not media-on-media text.
+  const overlayChrome = hasMediaPreview;
   const runState =
     node.status === "running" ||
     node.status === "success" ||
     node.status === "failed"
       ? node.status
-      : undefined
+      : undefined;
   const showSuccessMark =
     node.status === "success" &&
-    Boolean(previewUrl || isTask || (isDocument && node.content))
+    Boolean(previewUrl || isTask || (isDocument && node.content));
 
   return (
     <div
@@ -675,15 +669,15 @@ export function FreeNodeCard({
         ...(cardHeight != null ? { height: cardHeight } : null),
       }}
       onClick={(e) => {
-        e.stopPropagation()
-        onSelect()
+        e.stopPropagation();
+        onSelect();
       }}
       onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return
-        if (event.key !== "Enter" && event.key !== " ") return
-        event.preventDefault()
-        event.stopPropagation()
-        onSelect()
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onSelect();
       }}
     >
       {/* Connection anchors stay quiet until the node is active. */}
@@ -695,7 +689,7 @@ export function FreeNodeCard({
         >
           <span
             className={cn(
-              "flex size-2.5 items-center justify-center rounded-full border border-white/45 bg-[oklch(0.15_0.01_280/0.96)] text-white/70 shadow-lg transition-all duration-150 group-hover/node:size-6",
+              "flex size-2.5 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm transition-all duration-150 group-hover/node:size-6",
               selected && "size-6 border-primary/60 text-primary",
             )}
           >
@@ -717,15 +711,15 @@ export function FreeNodeCard({
           aria-label={onWireStart ? "从该节点拖出连线" : "打开节点配置"}
           className="group/port absolute right-0 top-1/2 z-30 flex size-6 translate-x-1/2 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
           onPointerDown={(e) => {
-            e.stopPropagation()
-            e.preventDefault()
-            if (onWireStart) onWireStart(e, node.id)
-            else onSelect()
+            e.stopPropagation();
+            e.preventDefault();
+            if (onWireStart) onWireStart(e, node.id);
+            else onSelect();
           }}
         >
           <span
             className={cn(
-              "flex size-2.5 items-center justify-center rounded-full border border-white/60 bg-[oklch(0.15_0.01_280/0.96)] text-white/75 shadow-lg transition-all duration-150 group-hover/node:size-6 group-hover/node:border-primary/70 group-hover/node:text-primary group-hover/port:bg-primary group-hover/port:text-primary-foreground",
+              "flex size-2.5 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm transition-all duration-150 group-hover/node:size-6 group-hover/node:border-primary/70 group-hover/node:text-primary group-hover/port:bg-primary group-hover/port:text-primary-foreground",
               selected && "size-6 border-primary/70 text-primary",
             )}
           >
@@ -765,418 +759,435 @@ export function FreeNodeCard({
             "border-destructive/70 ring-2 ring-destructive/40",
         )}
       >
-      {/* Header — overlay on media frames; solid bar for text/timeline/task */}
-      <div
-        className={cn(
-          "flex shrink-0 cursor-grab items-center gap-1.5 active:cursor-grabbing",
-          overlayChrome
-            ? "media-title-chrome absolute inset-x-0 top-0 z-20 px-2.5 py-2"
-            : "px-2.5 pb-1.5 pt-2",
-        )}
-        onPointerDown={(e) => {
-          if (isNodeControlTarget(e.target)) return
-          e.stopPropagation()
-          onDragStart(e)
-        }}
-      >
-        <span
+        {/* Header — overlay on media frames; solid bar for text/timeline/task */}
+        <div
           className={cn(
-            "flex size-4 shrink-0 items-center justify-center",
-            overlayChrome ? "opacity-95" : "text-primary/85",
+            "flex shrink-0 cursor-grab items-center gap-1.5 active:cursor-grabbing",
+            overlayChrome
+              ? "media-title-chrome absolute inset-x-0 top-0 z-20 px-2.5 py-2"
+              : "px-2.5 pb-1.5 pt-2",
           )}
+          onPointerDown={(e) => {
+            if (isNodeControlTarget(e.target)) return;
+            e.stopPropagation();
+            onDragStart(e);
+          }}
         >
-          {icon}
-        </span>
-        <span className="min-w-0 flex-1">
           <span
             className={cn(
-              "block truncate text-[11px] font-medium tracking-tight",
+              "flex size-4 shrink-0 items-center justify-center",
+              overlayChrome ? "opacity-95" : "text-primary/85",
             )}
           >
-            <InlineTitle value={node.title} onRename={onRename} />
+            {icon}
           </span>
-          {isTask && node.subtitle && (
-            <span className="block truncate text-[9px] text-muted-foreground/70">
-              {node.subtitle}
-            </span>
-          )}
-        </span>
-        <button
-          type="button"
-          data-no-drag
-          title="删除节点"
-          aria-label="删除节点"
-          className={cn(
-            "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
-            overlayChrome
-              ? "text-white/70 hover:bg-black/25 hover:text-white hover:opacity-100"
-              : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-destructive",
-            selected && "opacity-100",
-          )}
-          onClick={(e) => {
-            e.stopPropagation()
-            onDelete()
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <X className="size-3" />
-        </button>
-      </div>
-
-      {/* Body — media fills the plate; chrome stays thin */}
-      <div
-        className={cn(
-          "min-h-0 flex-1",
-          isTimeline
-            ? "px-2 pb-2 pt-0.5"
-            : overlayChrome || (editingText && isText)
-              ? // Full-bleed; plate overflow-hidden keeps corners under the border
-                "min-h-0 overflow-hidden p-0"
-              : "px-1.5 pb-1.5 pt-0.5",
-        )}
-        onPointerDown={(e) => {
-          if (isNodeControlTarget(e.target)) return
-          e.stopPropagation()
-          onDragStart(e)
-        }}
-      >
-        {isTimeline ? (
-          <div
-            className="relative"
-            onPointerDown={(e) => {
-              // Keep trim/playhead interactions off the canvas marquee / pan path.
-              e.stopPropagation()
-              onSelect()
-            }}
-            onClick={(e) => {
-              e.stopPropagation()
-              onSelect()
-            }}
-            onWheel={(e) => {
-              // Timeline owns horizontal pan/zoom; never bubble to canvas pan.
-              e.stopPropagation()
-            }}
-          >
-            {node.status === "running" && (
-              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl bg-[var(--scrim)] backdrop-blur-[2px]">
-                <DotMatrixLoader size={5} className="text-[color:var(--warning)]" />
-                <span className="text-[11px] text-foreground">
-                  {emptyState.running}
-                </span>
-              </div>
-            )}
-            {node.status === "failed" && node.message && (
-              <p className="mb-2 rounded-md border border-destructive/35 bg-destructive/10 px-2 py-1 text-[10px] text-destructive">
-                {node.message}
-              </p>
-            )}
-            <LazyChunkBoundary label="时间线编辑器">
-              <Suspense fallback={<TimelineLoadingFallback />}>
-                <CanvasTimelineEditor
-                  clips={timelineClips || []}
-                  operationConfig={node.operationConfig}
-                  onApply={(operationConfig) => onTimelineApply?.(operationConfig)}
-                  onApplyAndRun={(operationConfig) =>
-                    onTimelineApplyAndRun?.(operationConfig)
-                  }
-                />
-              </Suspense>
-            </LazyChunkBoundary>
-          </div>
-        ) : isTask && !previewUrl ? (
-          /* Agent task node without media: status message body */
-          <div
-            className={cn(
-              "node-empty-surface flex size-full flex-col items-center justify-center gap-1.5 rounded-lg text-center",
-              node.status === "failed"
-                ? "text-destructive"
-                : node.status === "success"
-                  ? "text-[color:var(--success)]"
-                  : "text-muted-foreground",
-            )}
-          >
-            {node.status === "running" ? (
-              <DotMatrixLoader size={4} className="text-[color:var(--warning)]" />
-            ) : node.status === "success" ? (
-              <CheckCircle2 className="size-4" />
-            ) : node.status === "failed" ? (
-              <X className="size-4" />
-            ) : (
-              <Bot className="size-4 opacity-35" />
-            )}
-            <span className="line-clamp-2 px-2 text-[10px] leading-snug">
-              {node.message ||
-                (node.status === "running"
-                  ? "执行中…"
-                  : node.status === "success"
-                    ? "已完成"
-                    : node.status === "failed"
-                      ? "执行失败"
-                      : "等待执行")}
-            </span>
-          </div>
-        ) : isDocument ? (
-          <div className="node-empty-surface flex size-full min-h-0 flex-col overflow-hidden rounded-lg p-2.5">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              {node.status === "running" ? (
-                <DotMatrixLoader size={3} className="text-[color:var(--warning)]" />
-              ) : showSuccessMark ? (
-                <CheckCircle2 className="size-3 text-[color:var(--success)]" />
-              ) : (
-                <EmptyStateIcon className="size-3 opacity-50" />
+          <span className="min-w-0 flex-1">
+            <span
+              className={cn(
+                "block truncate text-[11px] font-medium tracking-tight",
               )}
-              <span>
-                {node.status === "running"
-                  ? emptyState.running
-                  : node.status === "failed"
-                    ? emptyState.failed
-                    : showSuccessMark
-                      ? "结构化产物已就绪"
-                      : emptyState.idle}
+            >
+              <InlineTitle value={node.title} onRename={onRename} />
+            </span>
+            {isTask && node.subtitle && (
+              <span className="block truncate text-[9px] text-muted-foreground/70">
+                {node.subtitle}
               </span>
-            </div>
-            <p className="line-clamp-[9] whitespace-pre-wrap text-[10px] leading-relaxed text-foreground/70">
-              {node.content || node.message || "连接上游并运行节点"}
-            </p>
-          </div>
-        ) : previewUrl ? (
-          previewKind === "audio" ? (
-            /* TTS result: WeChat-style voice player */
-            <div className="media-void-soft flex size-full items-center justify-center px-2">
-              <VoiceWavePlayer src={previewUrl} />
-            </div>
-          ) : (
-            <button
-              type="button"
-              data-node-preview
-              title="查看大图"
-              className="group media-void relative block size-full overflow-hidden"
-              onClick={(e) => {
-                e.stopPropagation()
-                onPreview?.()
-              }}
+            )}
+          </span>
+          <button
+            type="button"
+            data-no-drag
+            title="删除节点"
+            aria-label="删除节点"
+            className={cn(
+              "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
+              overlayChrome
+                ? "text-white/70 hover:bg-black/25 hover:text-white hover:opacity-100"
+                : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-destructive",
+              selected && "opacity-100",
+            )}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+
+        {/* Body — media fills the plate; chrome stays thin */}
+        <div
+          className={cn(
+            "min-h-0 flex-1",
+            isTimeline
+              ? "px-2 pb-2 pt-0.5"
+              : overlayChrome || (editingText && isText)
+                ? // Full-bleed; plate overflow-hidden keeps corners under the border
+                  "min-h-0 overflow-hidden p-0"
+                : "px-1.5 pb-1.5 pt-0.5",
+          )}
+          onPointerDown={(e) => {
+            if (isNodeControlTarget(e.target)) return;
+            e.stopPropagation();
+            onDragStart(e);
+          }}
+        >
+          {isTimeline ? (
+            <div
+              className="relative"
               onPointerDown={(e) => {
-                e.stopPropagation()
-                onDragStart(e)
+                // Keep trim/playhead interactions off the canvas marquee / pan path.
+                e.stopPropagation();
+                onSelect();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect();
+              }}
+              onWheel={(e) => {
+                // Timeline owns horizontal pan/zoom; never bubble to canvas pan.
+                e.stopPropagation();
               }}
             >
-              {previewKind === "video" ? (
-                <NodeVideoPreview
-                  src={previewUrl}
-                  onDuration={(duration) => {
-                    if (!Number.isFinite(duration) || duration <= 0) {
-                      setVideoMetadata(null)
-                      return
+              {node.status === "running" && (
+                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl bg-[var(--scrim)] backdrop-blur-[2px]">
+                  <DotMatrixLoader
+                    size={5}
+                    className="text-[color:var(--warning)]"
+                  />
+                  <span className="text-[11px] text-foreground">
+                    {emptyState.running}
+                  </span>
+                </div>
+              )}
+              {node.status === "failed" && node.message && (
+                <p className="mb-2 rounded-md border border-destructive/35 bg-destructive/10 px-2 py-1 text-[10px] text-destructive">
+                  {node.message}
+                </p>
+              )}
+              <LazyChunkBoundary label="时间线编辑器">
+                <Suspense fallback={<TimelineLoadingFallback />}>
+                  <CanvasTimelineEditor
+                    clips={timelineClips || []}
+                    operationConfig={node.operationConfig}
+                    onApply={(operationConfig) =>
+                      onTimelineApply?.(operationConfig)
                     }
-                    setVideoMetadata({
-                      src: previewUrl,
-                      duration,
-                    })
-                  }}
-                />
-              ) : (
-                <NodeImagePreview src={previewUrl} />
-              )}
-              {previewKind === "video" ? (
-                <span className="chrome-fade-bottom pointer-events-none absolute inset-0 z-[2] opacity-90" />
-              ) : null}
-              <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center opacity-0 transition group-hover:opacity-100">
-                <span className="flex size-8 items-center justify-center rounded-full bg-[var(--scrim)] backdrop-blur-sm">
-                  <Maximize2 className="size-4 chrome-on-media" />
-                </span>
-              </span>
-              {showSuccessMark && (
-                <span
-                  className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-white/15 bg-[var(--scrim)] text-[color:var(--success)] backdrop-blur-sm"
-                  title="已完成"
-                >
-                  <CheckCircle2 className="size-3" strokeWidth={2.2} />
-                </span>
-              )}
-              {previewKind === "video" && videoDurationLabel && (
-                <time
-                  dateTime={`PT${actualVideoDuration}S`}
-                  title={`实际时长 ${videoDurationLabel}`}
-                  className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-md bg-[var(--scrim)] px-1.5 py-0.5 text-[9px] tabular-nums chrome-on-media backdrop-blur-sm"
-                >
-                  {videoDurationLabel}
-                </time>
-              )}
-            </button>
-          )
-        ) : node.kind === "text" ||
-          (node.kind === "subtitle" && Boolean(node.content)) ? (
-          /* Text and completed subtitle nodes render their readable content. */
-          <div
-            className={cn(
-              "node-empty-surface relative size-full min-h-0 overflow-hidden",
-              editingText && isText
-                ? "rounded-none border border-primary/50 ring-1 ring-primary/15"
-                : "flex items-start justify-start rounded-lg p-2.5",
-            )}
-            onDoubleClick={(event) => {
-              if (!isText || !onContentChange) return
-              event.preventDefault()
-              event.stopPropagation()
-              setTextDraft(node.content ?? node.prompt ?? "")
-              setEditingText(true)
-            }}
-            title={isText ? "双击编辑文本" : undefined}
-          >
-            {editingText && isText ? (
-              <textarea
-                data-no-drag
-                autoFocus
-                value={textDraft}
-                onChange={(event) => setTextDraft(event.target.value)}
-                onBlur={commitTextEdit}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault()
-                    setEditingText(false)
-                    return
-                  }
-                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                    event.preventDefault()
-                    commitTextEdit()
-                  }
-                }}
-                className="absolute inset-0 size-full resize-none border-0 bg-transparent p-2.5 text-[11px] leading-relaxed text-foreground outline-none"
-                aria-label="编辑文本节点内容"
-              />
-            ) : (
-              <p
-                className={cn(
-                  "w-full whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/75",
-                  isText
-                    ? "max-h-full overflow-y-auto"
-                    : "line-clamp-6 overflow-hidden",
-                )}
-              >
-                {(node.content ?? node.prompt) ||
-                  (node.kind === "subtitle"
-                    ? "等待生成字幕"
-                    : "双击输入文本")}
-              </p>
-            )}
-          </div>
-        ) : node.kind !== "tts" ? (
-          /* Quiet studio plate. Image/video generation running/failed use
-             NodeGenerationOverlay for full-card exposure — keep body empty. */
-          (node.kind === "gen_image" || node.kind === "gen_video") &&
-          (node.status === "running" || node.status === "failed") ? (
-            <div className="node-empty-surface size-full" aria-hidden />
-          ) : (
+                    onApplyAndRun={(operationConfig) =>
+                      onTimelineApplyAndRun?.(operationConfig)
+                    }
+                  />
+                </Suspense>
+              </LazyChunkBoundary>
+            </div>
+          ) : isTask && !previewUrl ? (
+            /* Agent task node without media: status message body */
             <div
               className={cn(
-                "node-empty-surface flex size-full flex-col items-center justify-center gap-2",
+                "node-empty-surface flex size-full flex-col items-center justify-center gap-1.5 rounded-lg text-center",
                 node.status === "failed"
                   ? "text-destructive"
-                  : "text-muted-foreground",
+                  : node.status === "success"
+                    ? "text-[color:var(--success)]"
+                    : "text-muted-foreground",
               )}
             >
               {node.status === "running" ? (
                 <DotMatrixLoader
-                  size={5}
+                  size={4}
                   className="text-[color:var(--warning)]"
                 />
+              ) : node.status === "success" ? (
+                <CheckCircle2 className="size-4" />
+              ) : node.status === "failed" ? (
+                <X className="size-4" />
               ) : (
-                <EmptyStateIcon
-                  className="size-6 opacity-30"
-                  strokeWidth={1.5}
-                />
+                <Bot className="size-4 opacity-35" />
               )}
-              <span className="text-[10px] tracking-wide">
-                {node.status === "running"
-                  ? emptyState.running
-                  : node.status === "failed"
-                    ? emptyState.failed
-                    : emptyState.idle}
+              <span className="line-clamp-2 px-2 text-[10px] leading-snug">
+                {node.message ||
+                  (node.status === "running"
+                    ? "执行中…"
+                    : node.status === "success"
+                      ? "已完成"
+                      : node.status === "failed"
+                        ? "执行失败"
+                        : "等待执行")}
               </span>
             </div>
-          )
-        ) : (
-          /* TTS keeps a compact centered summary */
-          <div className="node-empty-surface flex size-full items-center justify-center text-center">
-            <p className="line-clamp-3 px-2 text-[10px] leading-snug text-muted-foreground">
-              {node.prompt || "点击配置配音文案"}
-            </p>
-          </div>
+          ) : isDocument ? (
+            <div className="node-empty-surface flex size-full min-h-0 flex-col overflow-hidden rounded-lg p-2.5">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                {node.status === "running" ? (
+                  <DotMatrixLoader
+                    size={3}
+                    className="text-[color:var(--warning)]"
+                  />
+                ) : showSuccessMark ? (
+                  <CheckCircle2 className="size-3 text-[color:var(--success)]" />
+                ) : (
+                  <EmptyStateIcon className="size-3 opacity-50" />
+                )}
+                <span>
+                  {node.status === "running"
+                    ? emptyState.running
+                    : node.status === "failed"
+                      ? emptyState.failed
+                      : showSuccessMark
+                        ? "结构化产物已就绪"
+                        : emptyState.idle}
+                </span>
+              </div>
+              <p className="line-clamp-[9] whitespace-pre-wrap text-[10px] leading-relaxed text-foreground/70">
+                {node.content || node.message || "连接上游并运行节点"}
+              </p>
+            </div>
+          ) : previewUrl ? (
+            previewKind === "audio" ? (
+              /* TTS result: WeChat-style voice player */
+              <div className="media-void-soft flex size-full items-center justify-center px-2">
+                <VoiceWavePlayer src={previewUrl} />
+              </div>
+            ) : (
+              <div
+                className="group media-void relative block size-full overflow-hidden"
+                onPointerDown={(e) => {
+                  if (isNodeControlTarget(e.target)) return;
+                  e.stopPropagation();
+                  onDragStart(e);
+                }}
+              >
+                {previewKind === "video" ? (
+                  <NodeVideoPreview
+                    src={previewUrl}
+                    onDuration={(duration) => {
+                      if (!Number.isFinite(duration) || duration <= 0) {
+                        setVideoMetadata(null);
+                        return;
+                      }
+                      setVideoMetadata({
+                        src: previewUrl,
+                        duration,
+                      });
+                    }}
+                  />
+                ) : (
+                  <NodeImagePreview src={previewUrl} />
+                )}
+                {previewKind === "video" ? (
+                  <span className="chrome-fade-bottom pointer-events-none absolute inset-0 z-[2] opacity-90" />
+                ) : null}
+                {onPreview ? (
+                  <button
+                    type="button"
+                    data-node-preview
+                    data-no-drag
+                    title="查看大图"
+                    aria-label="查看大图"
+                    className="absolute left-1/2 top-1/2 z-[2] flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--scrim)] opacity-0 backdrop-blur-sm transition group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPreview();
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <Maximize2 className="size-4 chrome-on-media" />
+                  </button>
+                ) : null}
+                {showSuccessMark && (
+                  <span
+                    className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-white/15 bg-[var(--scrim)] text-[color:var(--success)] backdrop-blur-sm"
+                    title="已完成"
+                  >
+                    <CheckCircle2 className="size-3" strokeWidth={2.2} />
+                  </span>
+                )}
+                {previewKind === "video" && videoDurationLabel && (
+                  <time
+                    dateTime={`PT${actualVideoDuration}S`}
+                    title={`实际时长 ${videoDurationLabel}`}
+                    className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-md bg-[var(--scrim)] px-1.5 py-0.5 text-[9px] tabular-nums chrome-on-media backdrop-blur-sm"
+                  >
+                    {videoDurationLabel}
+                  </time>
+                )}
+              </div>
+            )
+          ) : node.kind === "text" ||
+            (node.kind === "subtitle" && Boolean(node.content)) ? (
+            /* Text and completed subtitle nodes render their readable content. */
+            <div
+              className={cn(
+                "node-empty-surface relative size-full min-h-0 overflow-hidden",
+                editingText && isText
+                  ? "rounded-none border border-primary/50 ring-1 ring-primary/15"
+                  : "flex items-start justify-start rounded-lg p-2.5",
+              )}
+              onDoubleClick={(event) => {
+                if (!isText || !onContentChange) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setTextDraft(node.content ?? node.prompt ?? "");
+                setEditingText(true);
+              }}
+              title={isText ? "双击编辑文本" : undefined}
+            >
+              {editingText && isText ? (
+                <textarea
+                  data-no-drag
+                  autoFocus
+                  value={textDraft}
+                  onChange={(event) => setTextDraft(event.target.value)}
+                  onBlur={commitTextEdit}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setEditingText(false);
+                      return;
+                    }
+                    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                      event.preventDefault();
+                      commitTextEdit();
+                    }
+                  }}
+                  className="absolute inset-0 size-full resize-none border-0 bg-transparent p-2.5 text-[11px] leading-relaxed text-foreground outline-none"
+                  aria-label="编辑文本节点内容"
+                />
+              ) : (
+                <p
+                  className={cn(
+                    "w-full whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/75",
+                    isText
+                      ? "max-h-full overflow-y-auto"
+                      : "line-clamp-6 overflow-hidden",
+                  )}
+                >
+                  {(node.content ?? node.prompt) ||
+                    (node.kind === "subtitle" ? "等待生成字幕" : "双击输入文本")}
+                </p>
+              )}
+            </div>
+          ) : node.kind !== "tts" ? (
+            /* Quiet studio plate. Image/video generation running/failed use
+             NodeGenerationOverlay for full-card exposure — keep body empty. */
+            (node.kind === "gen_image" || node.kind === "gen_video") &&
+            (node.status === "running" || node.status === "failed") ? (
+              <div className="node-empty-surface size-full" aria-hidden />
+            ) : (
+              <div
+                className={cn(
+                  "node-empty-surface flex size-full flex-col items-center justify-center gap-2",
+                  node.status === "failed"
+                    ? "text-destructive"
+                    : "text-muted-foreground",
+                )}
+              >
+                {node.status === "running" ? (
+                  <DotMatrixLoader
+                    size={5}
+                    className="text-[color:var(--warning)]"
+                  />
+                ) : (
+                  <EmptyStateIcon
+                    className="size-6 opacity-30"
+                    strokeWidth={1.5}
+                  />
+                )}
+                <span className="text-[10px] tracking-wide">
+                  {node.status === "running"
+                    ? emptyState.running
+                    : node.status === "failed"
+                      ? emptyState.failed
+                      : emptyState.idle}
+                </span>
+              </div>
+            )
+          ) : (
+            /* TTS keeps a compact centered summary */
+            <div className="node-empty-surface flex size-full items-center justify-center text-center">
+              <p className="line-clamp-3 px-2 text-[10px] leading-snug text-muted-foreground">
+                {node.prompt || "点击配置配音文案"}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {isText && onResize && (
+          <button
+            type="button"
+            data-no-drag
+            title="拖动调整文本节点大小"
+            aria-label="拖动调整文本节点大小"
+            className={cn(
+              "absolute bottom-0.5 right-0.5 z-40 flex size-4 cursor-nwse-resize items-center justify-center rounded-sm border border-border bg-[var(--scrim)] text-muted-foreground transition",
+              "hover:border-primary/50 hover:bg-primary/20 hover:text-primary",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+              selected
+                ? "opacity-100"
+                : "opacity-0 group-hover/node:opacity-100",
+            )}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.stopPropagation();
+              event.preventDefault();
+              const originW = cardWidth;
+              const originH = cardHeight ?? FREE_TEXT_NODE_DEFAULT_H;
+              resizeSession.current = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                originW,
+                originH,
+              };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const session = resizeSession.current;
+              if (!session || session.pointerId !== event.pointerId) return;
+              event.stopPropagation();
+              const nextW = clampTextNodeWidth(
+                session.originW + (event.clientX - session.startX),
+              );
+              const nextH = clampTextNodeHeight(
+                session.originH + (event.clientY - session.startY),
+              );
+              setLiveSize({ width: nextW, height: nextH });
+            }}
+            onPointerUp={(event) => {
+              const session = resizeSession.current;
+              if (!session || session.pointerId !== event.pointerId) return;
+              event.stopPropagation();
+              resizeSession.current = null;
+              try {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              } catch {
+                /* already released */
+              }
+              const nextW = clampTextNodeWidth(
+                session.originW + (event.clientX - session.startX),
+              );
+              const nextH = clampTextNodeHeight(
+                session.originH + (event.clientY - session.startY),
+              );
+              setLiveSize({ width: nextW, height: nextH });
+              onResize({ width: nextW, height: nextH });
+            }}
+            onPointerCancel={(event) => {
+              if (resizeSession.current?.pointerId === event.pointerId) {
+                resizeSession.current = null;
+                setLiveSize(null);
+              }
+            }}
+          >
+            <span
+              aria-hidden
+              className="block size-2 border-b-2 border-r-2 border-current opacity-80"
+            />
+          </button>
         )}
       </div>
-
-      {isText && onResize && (
-        <button
-          type="button"
-          data-no-drag
-          title="拖动调整文本节点大小"
-          aria-label="拖动调整文本节点大小"
-          className={cn(
-            "absolute bottom-0.5 right-0.5 z-40 flex size-4 cursor-nwse-resize items-center justify-center rounded-sm border border-border bg-[var(--scrim)] text-muted-foreground transition",
-            "hover:border-primary/50 hover:bg-primary/20 hover:text-primary",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-            selected ? "opacity-100" : "opacity-0 group-hover/node:opacity-100",
-          )}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return
-            event.stopPropagation()
-            event.preventDefault()
-            const originW = cardWidth
-            const originH = cardHeight ?? FREE_TEXT_NODE_DEFAULT_H
-            resizeSession.current = {
-              pointerId: event.pointerId,
-              startX: event.clientX,
-              startY: event.clientY,
-              originW,
-              originH,
-            }
-            event.currentTarget.setPointerCapture(event.pointerId)
-          }}
-          onPointerMove={(event) => {
-            const session = resizeSession.current
-            if (!session || session.pointerId !== event.pointerId) return
-            event.stopPropagation()
-            const nextW = clampTextNodeWidth(
-              session.originW + (event.clientX - session.startX),
-            )
-            const nextH = clampTextNodeHeight(
-              session.originH + (event.clientY - session.startY),
-            )
-            setLiveSize({ width: nextW, height: nextH })
-          }}
-          onPointerUp={(event) => {
-            const session = resizeSession.current
-            if (!session || session.pointerId !== event.pointerId) return
-            event.stopPropagation()
-            resizeSession.current = null
-            try {
-              event.currentTarget.releasePointerCapture(event.pointerId)
-            } catch {
-              /* already released */
-            }
-            const nextW = clampTextNodeWidth(
-              session.originW + (event.clientX - session.startX),
-            )
-            const nextH = clampTextNodeHeight(
-              session.originH + (event.clientY - session.startY),
-            )
-            setLiveSize({ width: nextW, height: nextH })
-            onResize({ width: nextW, height: nextH })
-          }}
-          onPointerCancel={(event) => {
-            if (resizeSession.current?.pointerId === event.pointerId) {
-              resizeSession.current = null
-              setLiveSize(null)
-            }
-          }}
-        >
-          <span
-            aria-hidden
-            className="block size-2 border-b-2 border-r-2 border-current opacity-80"
-          />
-        </button>
-      )}
-      </div>
     </div>
-  )
+  );
 }
