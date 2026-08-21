@@ -1117,8 +1117,8 @@ export function FreeNodeCard({
             title="拖动调整文本节点大小"
             aria-label="拖动调整文本节点大小"
             className={cn(
-              "absolute bottom-0.5 right-0.5 z-40 flex size-4 cursor-nwse-resize items-center justify-center rounded-sm border border-border bg-[var(--scrim)] text-muted-foreground transition",
-              "hover:border-primary/50 hover:bg-primary/20 hover:text-primary",
+              "absolute bottom-0 right-0 z-40 size-8 cursor-nwse-resize bg-transparent text-muted-foreground/70 transition",
+              "hover:text-foreground",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
               selected
                 ? "opacity-100"
@@ -1179,7 +1179,7 @@ export function FreeNodeCard({
           >
             <span
               aria-hidden
-              className="block size-2 border-b-2 border-r-2 border-current opacity-80"
+              className="pointer-events-none absolute bottom-2 right-2 size-[7px] rounded-br-[1px] border-b-[1.5px] border-r-[1.5px] border-current"
             />
           </button>
         )}

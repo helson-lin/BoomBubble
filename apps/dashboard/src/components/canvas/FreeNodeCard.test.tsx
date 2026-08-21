@@ -286,6 +286,8 @@ describe("FreeNodeCard empty states", () => {
       />,
     )
     expect(html).toContain('aria-label="拖动调整文本节点大小"')
+    expect(html).toContain("cursor-nwse-resize")
+    expect(html).not.toContain("bg-[var(--scrim)]")
     expect(html).toContain("width:260px")
     expect(html).toContain("height:240px")
   })
