@@ -31,6 +31,9 @@ describe("NodeContextToolbar", () => {
       expect(html).toContain(`>${label}</span>`)
     }
     expect(html).toContain("rounded-full")
+    expect(html).toContain("glass-deep")
+    expect(html).toContain("text-popover-foreground")
+    expect(html).not.toContain("bg-foreground")
   })
 
   it("shows editing tools above video nodes", () => {

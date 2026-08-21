@@ -76,7 +76,7 @@ export function NodeContextToolbar({
       data-node-context-toolbar
       role="toolbar"
       aria-label={`${node.title}快捷工具`}
-      className="absolute z-[75] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-full bg-foreground px-1.5 py-1 text-background shadow-[0_10px_28px_oklch(0_0_0/0.28)]"
+      className="glass-deep absolute z-[75] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-full px-1.5 py-1 text-popover-foreground"
       style={{ left: node.x + freeNodeWidth(node) / 2, top: node.y - 10 }}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
@@ -94,9 +94,9 @@ export function NodeContextToolbar({
             title={active ? `正在${item.label}…` : item.label}
             onClick={() => onAction(action)}
             className={cn(
-              "flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium tracking-tight text-background/90 transition duration-150",
-              "hover:bg-background/12 hover:text-background",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-background/50",
+              "flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium tracking-tight text-muted-foreground transition duration-150",
+              "hover:bg-accent hover:text-accent-foreground",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
               "disabled:cursor-not-allowed disabled:opacity-35",
             )}
           >
