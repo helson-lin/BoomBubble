@@ -544,7 +544,7 @@ async def test_remote_model_discovery_uses_server_side_bearer_key(monkeypatch):
 
 
 async def test_apimart_model_discovery_uses_documentation_catalog(monkeypatch):
-    async def no_refresh(_session):
+    async def no_refresh(_session, *, force=False):
         return None
 
     monkeypatch.setattr(
@@ -566,7 +566,7 @@ async def test_apimart_model_discovery_uses_documentation_catalog(monkeypatch):
 
 
 async def test_minimax_model_discovery_uses_documentation_catalog(monkeypatch):
-    async def no_refresh(_session):
+    async def no_refresh(_session, *, force=False):
         return None
 
     async def fail_remote_fetch(*_args, **_kwargs):

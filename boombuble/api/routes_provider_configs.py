@@ -130,7 +130,7 @@ async def list_provider_configs(
     session: Annotated[AsyncSession, Depends(session_dep)],
     _: Annotated[UserOut, Depends(require_admin)],
 ) -> dict[str, Any]:
-    await refresh_provider_overrides(session)
+    await refresh_provider_overrides(session, force=True)
     rows = (
         (
             await session.execute(
@@ -213,7 +213,7 @@ async def update_provider_config(
     )
     await session.commit()
     clear_provider_overrides()
-    await refresh_provider_overrides(session)
+    await refresh_provider_overrides(session, force=True)
     clear_runtime_caches()
     row = await _get_row(session, provider, capability)
     return _public_row(provider, capability, row)
@@ -242,7 +242,7 @@ async def delete_provider_config(
         await session.delete(row)
         await session.commit()
     clear_provider_overrides()
-    await refresh_provider_overrides(session)
+    await refresh_provider_overrides(session, force=True)
     clear_runtime_caches()
 
 
@@ -459,7 +459,7 @@ async def list_provider_models(
     provider = provider.strip().lower()
     _validate_key(provider, capability)
     _validate_public_config(body.config)
-    await refresh_provider_overrides(session)
+    await refresh_provider_overrides(session, force=True)
     if provider == "apimart":
         return {
             "models": apimart_documented_models(capability),
@@ -504,7 +504,7 @@ async def test_provider_config(
     capability = capability.strip().lower()
     provider = provider.strip().lower()
     _validate_key(provider, capability)
-    await refresh_provider_overrides(session)
+    await refresh_provider_overrides(session, force=True)
     config = effective_config(provider, capability)
     try:
         if provider == "runninghub" and capability == "processing":
@@ -644,6 +644,6 @@ async def test_provider_config(
             detail={"provider": provider, "capability": capability, "status": status},
         )
         await session.commit()
-        await refresh_provider_overrides(session)
+        await refresh_provider_overrides(session, force=True)
         row = await _get_row(session, provider, capability)
     return {"status": status, "message": message, "config": _public_row(provider, capability, row)}

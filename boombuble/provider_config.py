@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import time
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -46,6 +47,8 @@ PROVIDER_DEFINITIONS: tuple[dict[str, Any], ...] = (
 )
 
 _OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {}
+_OVERRIDES_TTL_SECONDS = 15.0
+_OVERRIDES_REFRESHED_AT = -_OVERRIDES_TTL_SECONDS
 _PUBLIC_TOKEN_METRIC_KEYS = {
     "input_per_1k_tokens",
     "output_per_1k_tokens",
@@ -278,7 +281,18 @@ def _env_config(provider: str, capability: str) -> dict[str, Any]:
     }
 
 
-async def refresh_provider_overrides(session: AsyncSession) -> None:
+async def refresh_provider_overrides(session: AsyncSession, *, force: bool = False) -> None:
+    """Reload provider overrides from the database.
+
+    A short process-local TTL skips the full-table scan + per-row Fernet
+    decryption on bursty request paths. Admin CRUD routes pass
+    ``force=True`` so configuration edits apply immediately.
+    """
+
+    global _OVERRIDES_REFRESHED_AT
+    now = time.monotonic()
+    if not force and (now - _OVERRIDES_REFRESHED_AT) < _OVERRIDES_TTL_SECONDS:
+        return
     rows = (await session.execute(select(ProviderConfig))).scalars().all()
     refreshed: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
@@ -302,10 +316,13 @@ async def refresh_provider_overrides(session: AsyncSession) -> None:
         _OVERRIDES.clear()
         _OVERRIDES.update(refreshed)
         clear_runtime_caches()
+    _OVERRIDES_REFRESHED_AT = time.monotonic()
 
 
 def clear_provider_overrides() -> None:
+    global _OVERRIDES_REFRESHED_AT
     _OVERRIDES.clear()
+    _OVERRIDES_REFRESHED_AT = -_OVERRIDES_TTL_SECONDS
 
 
 def get_provider_override(provider: str, capability: str) -> dict[str, Any] | None:

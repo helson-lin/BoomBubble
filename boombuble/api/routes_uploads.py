@@ -115,6 +115,25 @@ def _verify_video_header(raw: bytes, ext: str) -> bool:
     return len(raw) >= 12 and raw[4:8] == b"ftyp"
 
 
+def _verify_image_format_sync(raw: bytes) -> str:
+    """PIL header verify (CPU-bound; call via ``asyncio.to_thread``).
+
+    Raises PIL errors for corrupt images and ``ValueError`` for unsupported
+    formats so callers can map each to its original API error message.
+    """
+
+    with Image.open(io.BytesIO(raw)) as image:
+        image.verify()
+        actual_format = (image.format or "").upper()
+    if actual_format not in {"JPEG", "PNG", "WEBP"}:
+        raise ValueError(f"unsupported image format: {actual_format}")
+    return actual_format
+
+
+async def _verify_image_format(raw: bytes) -> str:
+    return await asyncio.to_thread(_verify_image_format_sync, raw)
+
+
 def _media_url(uri: str, *, job_id: str | None = None, artifact_id: str | None = None) -> str:
     # The configured OSS hostname can be a private bucket alias. Returning it
     # directly makes the browser fetch it anonymously and may also expose a
@@ -352,16 +371,11 @@ async def upload_images(
         if len(raw) > _IMAGE_MAX:
             raise HTTPException(status_code=400, detail=f"file too large: {f.filename}")
         try:
-            with Image.open(io.BytesIO(raw)) as image:
-                image.verify()
-                actual_format = (image.format or "").upper()
+            await _verify_image_format(raw)
         except (UnidentifiedImageError, OSError) as exc:
             raise HTTPException(status_code=400, detail=f"invalid image: {f.filename}") from exc
-        if actual_format not in {"JPEG", "PNG", "WEBP"}:
-            raise HTTPException(
-                status_code=400,
-                detail=f"unsupported image format: {actual_format}",
-            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         ext = Path(f.filename or "img.jpg").suffix.lower() or ".jpg"
         if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
             ext = ".jpg"
@@ -459,18 +473,13 @@ async def upload_agent_attachments(
         ext = Path(filename).suffix.lower()
         if kind == "image":
             try:
-                with Image.open(io.BytesIO(raw)) as image:
-                    image.verify()
-                    actual_format = (image.format or "").upper()
+                actual_format = await _verify_image_format(raw)
             except (UnidentifiedImageError, OSError) as exc:
                 raise HTTPException(
                     status_code=400, detail=f"invalid image: {filename}"
                 ) from exc
-            if actual_format not in {"JPEG", "PNG", "WEBP"}:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"unsupported image format: {actual_format}",
-                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             stored_type = {
                 "JPEG": "image/jpeg",
                 "PNG": "image/png",
@@ -585,18 +594,13 @@ async def upload_canvas_media(
         ext = Path(filename).suffix.lower()
         if kind == "image":
             try:
-                with Image.open(io.BytesIO(raw)) as image:
-                    image.verify()
-                    actual_format = (image.format or "").upper()
+                actual_format = await _verify_image_format(raw)
             except (UnidentifiedImageError, OSError) as exc:
                 raise HTTPException(
                     status_code=400, detail=f"invalid image: {filename}"
                 ) from exc
-            if actual_format not in {"JPEG", "PNG", "WEBP"}:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"unsupported image format: {actual_format}",
-                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
                 ext = ".jpg"
             stored_type = {

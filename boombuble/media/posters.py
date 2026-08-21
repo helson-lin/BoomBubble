@@ -47,6 +47,41 @@ async def _lock_for(key: str) -> asyncio.Lock:
         return lock
 
 
+async def _stream_video_to_temp(raw: str) -> Path:
+    """Stream an object to a temp file chunk-by-chunk (memory-bounded)."""
+
+    storage = get_storage()
+    tmp = tempfile.NamedTemporaryFile(prefix="poster-src-", suffix=".mp4", delete=False)
+    tmp.close()
+    temp_path = Path(tmp.name)
+    try:
+        open_stream = getattr(storage, "open_stream", None)
+        if callable(open_stream):
+            stream = await asyncio.to_thread(open_stream, raw)
+            loop = asyncio.get_running_loop()
+
+            def _drain() -> int:
+                total = 0
+                with temp_path.open("wb") as sink:
+                    for chunk in stream.chunks:
+                        sink.write(chunk)
+                        total += len(chunk)
+                return total
+
+            written = await loop.run_in_executor(None, _drain)
+            if written <= 0:
+                raise FileNotFoundError(f"empty video for poster: {raw}")
+            return temp_path
+        data = await storage.get_bytes(raw)
+        if not data:
+            raise FileNotFoundError(f"empty video for poster: {raw}")
+        await asyncio.to_thread(temp_path.write_bytes, data)
+        return temp_path
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
 def _local_video_path(uri: str) -> Path | None:
     """Return an on-disk path when the object is already local (no network)."""
     storage = get_storage()
@@ -200,20 +235,29 @@ async def ensure_video_poster(
                             label="video-poster-local",
                         )
 
-                # 3) Last resort: download object bytes (can be large — keep rare).
+                # 3) Presigned object URL — FFmpeg seeks over HTTP range
+                # requests without pulling the object through this process.
                 if not ok:
-                    data = await get_storage().get_bytes(raw)
-                    if not data:
-                        raise FileNotFoundError(f"empty video for poster: {raw}")
-                    tmp = tempfile.NamedTemporaryFile(
-                        prefix="poster-src-", suffix=".mp4", delete=False
-                    )
-                    try:
-                        tmp.write(data)
-                        tmp.flush()
-                    finally:
-                        tmp.close()
-                    temp_path = Path(tmp.name)
+                    presign = getattr(get_storage(), "presign_get_url", None)
+                    if callable(presign):
+                        try:
+                            signed = presign(raw, expires_in=600)
+                        except Exception:  # noqa: BLE001
+                            signed = None
+                        if isinstance(signed, str) and signed.startswith(
+                            ("http://", "https://")
+                        ):
+                            ok = await _ffmpeg_poster(
+                                signed,
+                                tmp_out,
+                                timestamp_sec=timestamp_sec,
+                                label="video-poster-presigned",
+                            )
+
+                # 4) Last resort: stream the object to a temp file in chunks
+                # (never buffer a whole video in memory).
+                if not ok:
+                    temp_path = await _stream_video_to_temp(raw)
                     ok = await _ffmpeg_poster(
                         str(temp_path),
                         tmp_out,

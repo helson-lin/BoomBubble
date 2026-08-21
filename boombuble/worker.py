@@ -551,15 +551,31 @@ async def run_pipeline_task(
             return {"ok": False, "error": result.error}
 
         try:
+            # One batched dedupe lookup + one flush for the whole artifact set
+            # instead of two round-trips per artifact.
+            dedupe_keys = {
+                (
+                    f"pipeline:{jid}:{tname.value}:{version}:"
+                    f"{art.get('variant_index', 0)}:{art['uri']}"
+                )
+                for art in result.artifacts
+            }
+            existing_keys = set(
+                (
+                    await session.scalars(
+                        select(Artifact.dedupe_key).where(
+                            Artifact.dedupe_key.in_(dedupe_keys)
+                        )
+                    )
+                ).all()
+            )
+            new_rows: list[Artifact] = []
             for art in result.artifacts:
                 dedupe_key = (
                     f"pipeline:{jid}:{tname.value}:{version}:"
                     f"{art.get('variant_index', 0)}:{art['uri']}"
                 )
-                existing = await session.scalar(
-                    select(Artifact).where(Artifact.dedupe_key == dedupe_key)
-                )
-                if existing is not None:
+                if dedupe_key in existing_keys:
                     continue
                 row = Artifact(
                     job_id=jid,
@@ -572,7 +588,10 @@ async def run_pipeline_task(
                     meta=art.get("metadata") or {},
                 )
                 session.add(row)
+                new_rows.append(row)
+            if new_rows:
                 await session.flush()
+            for row in new_rows:
                 await register_artifact_asset(session, row, job)
             await session.commit()
 
