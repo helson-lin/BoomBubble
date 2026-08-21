@@ -4774,13 +4774,13 @@ function DashboardShell() {
 
       {showCanvas && (
         <div className="pointer-events-none absolute inset-x-0 top-0 z-[100] flex items-center px-3 py-3 sm:px-5">
-          <div className="glass-soft pointer-events-auto flex max-w-full items-center gap-1 rounded-xl border border-border/80 p-1 shadow-[var(--shadow-elevated)] backdrop-blur-xl">
+          <div className="pointer-events-auto flex max-w-full items-center gap-2">
             <button
               type="button"
               aria-label="返回项目列表"
               title="返回项目列表"
               onClick={() => navigate("/projects")}
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-card"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               <ArrowLeft className="size-4" strokeWidth={1.8} />
             </button>
@@ -4788,7 +4788,7 @@ function DashboardShell() {
               value={canvasTitle}
               onRename={(title) => void renameCanvas(title)}
               renameLabel="编辑项目名称"
-              inputClassName="h-8 rounded-lg border-transparent bg-transparent px-2 text-sm font-semibold leading-8 shadow-none selection:bg-primary/20 selection:text-foreground focus-visible:border-primary/40 focus-visible:bg-card/70"
+              inputClassName="h-8 rounded-lg border-0 bg-transparent px-0 text-sm font-semibold leading-8 shadow-none selection:bg-primary/20 selection:text-foreground focus-visible:outline-none focus-visible:ring-0"
               className="max-w-[min(42vw,20rem)] px-2 text-sm font-semibold leading-8 text-foreground"
             />
           </div>
