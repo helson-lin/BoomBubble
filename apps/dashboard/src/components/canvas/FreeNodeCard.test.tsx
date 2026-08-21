@@ -160,7 +160,7 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("<img")
   })
 
-  it("fills a generated TTS node with a full-plate audio player", () => {
+  it("fills a generated TTS node with a waveform player", () => {
     const html = renderNode("tts", {
       title: "配音",
       previewUrl: "/api/v1/media/voice.mp3",
@@ -168,10 +168,20 @@ describe("FreeNodeCard empty states", () => {
       status: "success",
     })
     expect(html).toContain('aria-label="播放配音"')
-    expect(html).toContain("media-void")
-    expect(html).toContain("size-full")
+    expect(html).toContain("00:00 / 00:00")
     expect(html).not.toContain("h-9 w-full")
     expect(html).not.toContain("media-void-soft")
+  })
+
+  it("shows a percentage plate while TTS is generating", () => {
+    const html = renderNode("tts", {
+      title: "配音",
+      status: "running",
+      message: "合成语音 29%",
+    })
+    expect(html).toContain("29%")
+    expect(html).toContain("tts-progress-wave")
+    expect(html).toContain('aria-label="配音生成中 29%"')
   })
 
   it("shows wired parent copy on a TTS node without local prompt", () => {

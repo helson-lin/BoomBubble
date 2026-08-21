@@ -44,17 +44,14 @@ describe("NodeGenerationOverlay", () => {
     expect(html).toContain("media-load-overlay")
   })
 
-  it("uses the same studio overlay language for TTS generation", () => {
+  it("lets the TTS card own the in-progress plate", () => {
     const html = renderOverlay({
       id: "node-tts",
       kind: "tts",
       title: "配音",
       status: "running",
     })
-    expect(html).toContain('role="status"')
-    expect(html).toContain("正在生成配音")
-    expect(html).toContain("media-load-overlay")
-    expect(html).not.toContain("正在生成图片")
+    expect(html).toBe("")
   })
 
   it("covers a TTS node with the shared failure overlay", () => {

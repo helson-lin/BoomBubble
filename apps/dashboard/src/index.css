@@ -1510,3 +1510,21 @@ html.light *::-webkit-scrollbar-thumb:hover {
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
 }
+
+@keyframes tts-progress-wave {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-18%);
+  }
+}
+.tts-progress-wave svg {
+  width: 130%;
+  animation: tts-progress-wave 5.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tts-progress-wave svg {
+    animation: none;
+  }
+}

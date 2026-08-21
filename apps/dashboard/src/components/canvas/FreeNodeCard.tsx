@@ -357,30 +357,87 @@ function NodeImagePreview({ src }: { src: string }) {
   );
 }
 
-const TTS_WAVEFORM_BARS = 28;
+const TTS_WAVEFORM_BARS = 52;
 
 function ttsWaveformScale(seed: string, index: number) {
   const unit = seed.charCodeAt(index % Math.max(seed.length, 1)) || 17;
-  return 0.22 + ((unit * (index + 3)) % 78) / 100;
+  return 0.14 + ((unit * (index + 3)) % 86) / 100;
 }
 
-function formatAudioDuration(seconds: number | null) {
-  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return null;
-  if (seconds < 60) return `${Number(seconds.toFixed(1))}s`;
-  return `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, "0")}`;
+function formatClock(seconds: number | null) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) {
+    return "00:00";
+  }
+  const total = Math.floor(seconds);
+  const minutes = Math.floor(total / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
-/** Full-plate audio preview: waveform fills the node, play is the primary hit. */
+function parseProgressPercent(message?: string | null) {
+  const match = String(message || "").match(/(\d{1,3})\s*%/);
+  if (!match) return null;
+  return Math.max(0, Math.min(100, Number(match[1])));
+}
+
+function TtsProgressPlate({ message }: { message?: string | null }) {
+  const parsed = parseProgressPercent(message);
+  const [fallback, setFallback] = useState(8);
+
+  useEffect(() => {
+    if (parsed != null) return;
+    setFallback(8);
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      const t = (Date.now() - started) / 16000;
+      setFallback(Math.round(8 + 74 * (1 - Math.exp(-t * 2.1))));
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, [parsed]);
+
+  const percent = parsed ?? fallback;
+
+  return (
+    <div
+      className="relative size-full overflow-hidden bg-[oklch(0.2_0.008_280)]"
+      role="status"
+      aria-label={`配音生成中 ${percent}%`}
+    >
+      <span className="absolute inset-0 flex items-center justify-center text-[22px] font-medium tabular-nums tracking-tight text-white">
+        {percent}%
+      </span>
+      <span className="tts-progress-wave pointer-events-none absolute inset-x-0 bottom-0 h-[42%] text-white/12">
+        <svg
+          viewBox="0 0 400 80"
+          preserveAspectRatio="none"
+          className="absolute inset-0 size-full"
+          aria-hidden
+        >
+          <path
+            d="M0 48 C 50 18 80 70 130 42 C 180 16 210 68 260 40 C 310 14 340 62 400 36 V 80 H 0 Z"
+            fill="currentColor"
+          />
+        </svg>
+      </span>
+    </div>
+  );
+}
+
+/** Dark audio plate: centered waveform, playhead, clock, corner play. */
 function VoiceWavePlayer({ src }: { src: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState<number | null>(null);
-  const durationLabel = formatAudioDuration(duration);
+  const [currentTime, setCurrentTime] = useState(0);
+  const played =
+    duration && duration > 0 ? Math.min(1, currentTime / duration) : 0;
 
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
-    const onEnded = () => setPlaying(false);
+    const onEnded = () => {
+      setPlaying(false);
+      setCurrentTime(el.duration || 0);
+    };
     el.addEventListener("ended", onEnded);
     return () => el.removeEventListener("ended", onEnded);
   }, []);
@@ -391,82 +448,93 @@ function VoiceWavePlayer({ src }: { src: string }) {
     if (playing) {
       el.pause();
       setPlaying(false);
-    } else {
-      void el.play().catch(() => setPlaying(false));
-      setPlaying(true);
+      return;
     }
+    void el.play().catch(() => setPlaying(false));
+    setPlaying(true);
+  }
+
+  function seek(event: React.PointerEvent<HTMLDivElement>) {
+    const el = audioRef.current;
+    if (!el || !el.duration) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = Math.min(
+      1,
+      Math.max(0, (event.clientX - rect.left) / Math.max(rect.width, 1)),
+    );
+    el.currentTime = ratio * el.duration;
+    setCurrentTime(el.currentTime);
   }
 
   return (
-    <div className="media-void relative size-full">
+    <div className="relative size-full overflow-hidden bg-[oklch(0.2_0.008_280)]">
       <audio
         ref={audioRef}
         src={src}
         preload="metadata"
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+        onLoadedMetadata={(event) => {
+          setDuration(event.currentTarget.duration);
+          setCurrentTime(event.currentTarget.currentTime);
+        }}
+        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
         onEnded={() => setPlaying(false)}
       />
-      <button
-        type="button"
+      <div
         data-no-drag
-        aria-label={playing ? "暂停配音" : "播放配音"}
-        onClick={(e) => {
-          e.stopPropagation();
-          toggle();
+        className="absolute inset-x-3 top-8 bottom-9 z-[1] flex cursor-pointer items-center"
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          seek(event);
         }}
-        onPointerDown={(e) => e.stopPropagation()}
-        className={cn(
-          "absolute inset-0 z-[1] flex items-center gap-3 px-3 pt-8 pb-3",
-          "text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-        )}
       >
-        <span
-          className={cn(
-            "flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-[var(--scrim)]",
-            playing ? "text-primary" : "chrome-on-media",
-          )}
-        >
-          {playing ? (
-            <Pause className="size-4 fill-current" />
-          ) : (
-            <Play className="size-4 translate-x-px fill-current" />
-          )}
-        </span>
-        <span
-          className={cn(
-            "flex h-[58%] min-h-12 min-w-0 flex-1 items-center gap-px",
-            playing ? "text-primary" : "chrome-on-media",
-          )}
-          aria-hidden
-        >
+        <span className="relative flex h-[72%] w-full items-center gap-[1.5px]">
           {Array.from({ length: TTS_WAVEFORM_BARS }, (_, index) => {
             const scale = ttsWaveformScale(src, index);
+            const past = index / TTS_WAVEFORM_BARS <= played;
             return (
               <span
                 key={index}
-                className={cn(
-                  "w-full max-w-[3px] rounded-full bg-current",
-                  playing && "animate-voice-bar",
-                )}
+                className="w-full max-w-[3px] rounded-full"
                 style={{
                   height: `${Math.round(scale * 100)}%`,
-                  opacity: 0.38 + scale * 0.55,
-                  animationDelay: playing ? `${index * 0.045}s` : undefined,
+                  background: past
+                    ? "oklch(0.98 0 0)"
+                    : "oklch(0.98 0 0 / 0.32)",
                 }}
               />
             );
           })}
+          <span
+            className="pointer-events-none absolute top-0 bottom-0 w-px bg-white"
+            style={{ left: `${played * 100}%` }}
+          />
         </span>
-      </button>
-      {durationLabel ? (
+      </div>
+      <div className="absolute inset-x-3 bottom-2 z-[2] flex items-center justify-between">
         <time
-          dateTime={`PT${duration}S`}
-          title={`实际时长 ${durationLabel}`}
-          className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-md bg-[var(--scrim)] px-1.5 py-0.5 text-[9px] tabular-nums chrome-on-media"
+          dateTime={`PT${Math.floor(currentTime)}S`}
+          className="text-[10px] tabular-nums tracking-tight text-white/70"
         >
-          {durationLabel}
+          {formatClock(currentTime)} / {formatClock(duration)}
         </time>
-      ) : null}
+        <button
+          type="button"
+          data-no-drag
+          aria-label={playing ? "暂停配音" : "播放配音"}
+          onClick={(event) => {
+            event.stopPropagation();
+            toggle();
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          className="flex size-7 items-center justify-center rounded-md text-white/90 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+        >
+          {playing ? (
+            <Pause className="size-3.5 fill-current" />
+          ) : (
+            <Play className="size-3.5 translate-x-px fill-current" />
+          )}
+        </button>
+      </div>
     </div>
   );
 }
@@ -652,8 +720,10 @@ export function FreeNodeCard({
           ).padStart(2, "0")}`;
   const emptyState = nodeEmptyState(node.kind);
   const EmptyStateIcon = emptyState.Icon;
+  const isTts = node.kind === "tts";
   const hasAudioPreview =
-    Boolean(previewUrl) && previewKind === "audio" && node.kind === "tts";
+    Boolean(previewUrl) && previewKind === "audio" && isTts;
+  const ttsDarkPlate = isTts && (hasAudioPreview || node.status === "running");
   const isMediaFrame =
     !isTask &&
     !isTimeline &&
@@ -661,10 +731,10 @@ export function FreeNodeCard({
     !isDocument &&
     node.kind !== "bgm" &&
     node.kind !== "subtitle" &&
-    (node.kind !== "tts" || hasAudioPreview);
+    (node.kind !== "tts" || ttsDarkPlate);
   const hasMediaPreview =
     Boolean(previewUrl) && !isTimeline && (previewKind !== "audio" || hasAudioPreview);
-  const overlayChrome = hasMediaPreview;
+  const overlayChrome = hasMediaPreview || ttsDarkPlate;
   const runState =
     node.status === "running" ||
     node.status === "success" ||
@@ -984,19 +1054,11 @@ export function FreeNodeCard({
                 {node.content || node.message || "连接上游并运行节点"}
               </p>
             </div>
+          ) : isTts && node.status === "running" ? (
+            <TtsProgressPlate message={node.message} />
           ) : previewUrl ? (
             previewKind === "audio" ? (
-              <div className="relative size-full overflow-hidden">
-                <VoiceWavePlayer src={previewUrl} />
-                {showSuccessMark && (
-                  <span
-                    className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-white/15 bg-[var(--scrim)] text-[color:var(--success)]"
-                    title="已完成"
-                  >
-                    <CheckCircle2 className="size-3" strokeWidth={2.2} />
-                  </span>
-                )}
-              </div>
+              <VoiceWavePlayer src={previewUrl} />
             ) : (
               <div
                 className="group media-void relative block size-full overflow-hidden"
@@ -1113,9 +1175,7 @@ export function FreeNodeCard({
                 </p>
               )}
             </div>
-          ) : (node.kind === "gen_image" ||
-              node.kind === "gen_video" ||
-              node.kind === "tts") &&
+          ) : (node.kind === "gen_image" || node.kind === "gen_video") &&
             (node.status === "running" || node.status === "failed") ? (
             <div className="node-empty-surface size-full" aria-hidden />
           ) : node.kind === "tts" ? (
