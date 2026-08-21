@@ -1711,7 +1711,10 @@ export function CanvasTimelineEditor({
       >
         <MediaPlayer
           ref={previewRef}
-          key={previewRow?.source.id || "preview"}
+          // The cache resolver can replace the original URL with a blob URL
+          // for the same clip. Remount so a previous media error/load state
+          // cannot leak into the newly resolved source.
+          key={previewUrl || previewRow?.source.id || "preview"}
           src={previewUrl}
           aspectRatio="16/9"
           fit="contain"
