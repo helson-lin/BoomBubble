@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import ipaddress
 import shutil
+import time
 from abc import ABC, abstractmethod
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from boombuble.config import get_settings
 from boombuble.logging_setup import get_logger
@@ -126,6 +130,34 @@ def _is_persistable_public_url(url: str) -> bool:
     except ValueError:
         return True
     return False
+
+
+def oss_v1_presigned_get_url(
+    *,
+    access_key: str,
+    secret_key: str,
+    bucket: str,
+    key: str,
+    expires_at: int,
+    base_url: str,
+) -> str:
+    """Aliyun OSS URL signature v1. Always sign CanonicalizedResource /{bucket}/{key}."""
+
+    object_key = key.lstrip("/")
+    canonical_resource = f"/{bucket}/{object_key}"
+    string_to_sign = f"GET\n\n\n{int(expires_at)}\n{canonical_resource}"
+    digest = hmac.new(
+        secret_key.encode("utf-8"),
+        string_to_sign.encode("utf-8"),
+        hashlib.sha1,
+    ).digest()
+    signature = quote(base64.b64encode(digest).decode("ascii"), safe="")
+    return (
+        f"{base_url.rstrip('/')}/{quote(object_key, safe='/')}"
+        f"?OSSAccessKeyId={quote(access_key, safe='')}"
+        f"&Expires={int(expires_at)}"
+        f"&Signature={signature}"
+    )
 
 
 def persist_object_uri(
@@ -251,6 +283,8 @@ class S3Storage(StorageBackend):
 
         self.bucket = bucket
         self._endpoint_url = endpoint_url
+        self._access_key = access_key
+        self._secret_key = secret_key
         self._public_base_url = (public_base_url or "").strip().rstrip("/")
         self._addressing_style = s3_addressing_style_for_endpoint(
             endpoint_url, addressing_style
@@ -335,6 +369,20 @@ class S3Storage(StorageBackend):
     def presign_get_url(self, uri: str, *, expires_in: int = 3600) -> str | None:
         key = self._key_from_uri(uri)
         ttl = max(60, min(int(expires_in), 7 * 24 * 3600))
+        endpoint_host = (urlparse(self._endpoint_url or "").hostname or "").lower()
+        if "aliyuncs.com" in endpoint_host:
+            # MiniMax/Seedance fetch this URL themselves. Do not sign the
+            # browser CDN (STORAGE_PUBLIC_BASE_URL): that host may sit behind
+            # a cert/hostname mismatch and does not verify OSS query signatures.
+            base_url = f"https://{self.bucket}.{endpoint_host}"
+            return oss_v1_presigned_get_url(
+                access_key=self._access_key,
+                secret_key=self._secret_key,
+                bucket=self.bucket,
+                key=key,
+                expires_at=int(time.time()) + ttl,
+                base_url=base_url,
+            )
         try:
             return self._client.generate_presigned_url(
                 "get_object",

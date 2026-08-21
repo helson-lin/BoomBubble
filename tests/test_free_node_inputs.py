@@ -118,7 +118,7 @@ async def test_video_sends_presigned_https_instead_of_data_url(monkeypatch):
     png = b"\x89PNG\r\n\x1a\n" + b"x" * 80
     signed = (
         "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/img.jpg"
-        "?X-Amz-Signature=abc"
+        "?OSSAccessKeyId=ak&Expires=1700000000&Signature=abc"
     )
     storage = SimpleNamespace(
         resolve_local_path=lambda _uri: None,

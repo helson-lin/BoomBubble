@@ -314,7 +314,13 @@ def _provider_reference_url(raw_uri: str, data: bytes, public: str | None) -> st
             except Exception:  # noqa: BLE001
                 signed = None
             if signed and str(signed).startswith("http"):
-                return str(signed)
+                signed_url = str(signed)
+                log.info(
+                    "provider_reference_signed",
+                    host=urlparse(signed_url).hostname,
+                    oss_v1="OSSAccessKeyId=" in signed_url,
+                )
+                return signed_url
     if public and public.startswith("http") and not is_private_object_url(public):
         return public
     if data:

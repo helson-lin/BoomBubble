@@ -165,6 +165,8 @@ def _s3_store(**kwargs) -> S3Storage:
     store.bucket = values["bucket"]
     store._endpoint_url = values["endpoint_url"]
     store._public_base_url = (values.get("public_base_url") or "").strip().rstrip("/")
+    store._access_key = values["access_key"]
+    store._secret_key = values["secret_key"]
     store._addressing_style = storage_base.s3_addressing_style_for_endpoint(
         values["endpoint_url"], values["addressing_style"]
     )
@@ -233,9 +235,41 @@ def test_s3_presign_get_url_is_ephemeral_https():
         expires_in=120,
     )
     assert url is not None
-    assert url.startswith("https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/")
-    assert "X-Amz-Signature=" in url
-    assert "X-Amz-Expires=120" in url
+    assert url.startswith(
+        "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/d9/v1/free/fn.jpg?"
+    )
+    assert "OSSAccessKeyId=ak" in url
+    assert "Signature=" in url
+    assert "X-Amz-Signature=" not in url
+    assert "oss.helson-lin.cn" not in url
+
+
+def test_oss_v1_presign_matches_aliyun_string_to_sign():
+    url = storage_base.oss_v1_presigned_get_url(
+        access_key="ak",
+        secret_key="sk",
+        bucket="boombubble",
+        key="jobs/fn.jpg",
+        expires_at=1700000000,
+        base_url="https://boombubble.oss-cn-shanghai.aliyuncs.com",
+    )
+    assert url.startswith(
+        "https://boombubble.oss-cn-shanghai.aliyuncs.com/jobs/fn.jpg?"
+    )
+    assert "Expires=1700000000" in url
+    import base64
+    import hashlib
+    import hmac
+    from urllib.parse import parse_qs, urlparse
+
+    expected = base64.b64encode(
+        hmac.new(
+            b"sk",
+            b"GET\n\n\n1700000000\n/boombubble/jobs/fn.jpg",
+            hashlib.sha1,
+        ).digest()
+    ).decode("ascii")
+    assert parse_qs(urlparse(url).query)["Signature"] == [expected]
 
 
 def test_object_key_from_public_and_legacy_uris():
