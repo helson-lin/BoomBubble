@@ -886,7 +886,11 @@ async def run_gen_tts(
 
 
 async def _media_bytes(uri: str) -> bytes:
-    if uri.startswith(("http://", "https://")):
+    # The configured OSS public hostname is a private object alias. It may
+    # have a certificate for a different endpoint, so never fetch it as an
+    # unsigned public URL from the worker. Use the authenticated storage
+    # backend instead.
+    if uri.startswith(("http://", "https://")) and not is_private_object_url(uri):
         return await download_bytes(uri, timeout=180.0, retries=2)
     storage = get_storage()
     path = storage.resolve_local_path(uri)
@@ -923,7 +927,7 @@ async def _persist_runninghub_processing(
         ".jpeg": "image/jpeg",
         ".webp": "image/webp",
     }.get(suffix, "image/png")
-    result_bytes = await download_bytes(remote_url, timeout=180.0, retries=2)
+    result_bytes = await _media_bytes(remote_url)
     run_token = _uuid.uuid4().hex[:12]
     storage = get_storage()
     uri = await storage.put_bytes(

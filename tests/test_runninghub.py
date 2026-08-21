@@ -292,7 +292,7 @@ async def test_runninghub_result_is_copied_to_durable_canvas_storage(monkeypatch
 
     storage = SimpleNamespace(put_bytes=AsyncMock(return_value="file:///stored/result.png"))
     monkeypatch.setattr(free_node, "get_storage", lambda: storage)
-    monkeypatch.setattr(free_node, "download_bytes", AsyncMock(return_value=b"png-result"))
+    monkeypatch.setattr(free_node, "_media_bytes", AsyncMock(return_value=b"png-result"))
 
     output = await free_node._persist_runninghub_processing(
         job_id="job",
@@ -309,3 +309,24 @@ async def test_runninghub_result_is_copied_to_durable_canvas_storage(monkeypatch
     assert output["variants"][0]["remote_url"].startswith("https://cdn.example/")
     assert "RunningHub AI 超分" in output["message"]
     storage.put_bytes.assert_awaited_once()
+
+
+async def test_runninghub_private_oss_result_uses_authorized_media_reader(monkeypatch):
+    from boombuble.agents import free_node
+
+    storage = SimpleNamespace(put_bytes=AsyncMock(return_value="file:///stored/result.png"))
+    media_bytes = AsyncMock(return_value=b"png-result")
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+    monkeypatch.setattr(free_node, "_media_bytes", media_bytes)
+
+    await free_node._persist_runninghub_processing(
+        job_id="job",
+        version=2,
+        node_id="upscale",
+        kind="upscale",
+        prompt="",
+        task_id="task-1",
+        remote_url="https://oss.helson-lin.cn/jobs/result.png",
+    )
+
+    media_bytes.assert_awaited_once_with("https://oss.helson-lin.cn/jobs/result.png")

@@ -80,6 +80,23 @@ async def test_parent_image_uses_storage_when_http_download_fails(monkeypatch):
     storage.get_bytes.assert_awaited_once_with("https://oss.example.com/jobs/img.jpg")
 
 
+async def test_media_bytes_reads_private_oss_alias_from_storage(monkeypatch):
+    png = b"png-data"
+    storage = SimpleNamespace(
+        resolve_local_path=lambda _uri: None,
+        get_bytes=AsyncMock(return_value=png),
+    )
+    download = AsyncMock(side_effect=RuntimeError("certificate mismatch"))
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+    monkeypatch.setattr(free_node, "download_bytes", download)
+
+    result = await free_node._media_bytes("https://oss.helson-lin.cn/jobs/img.jpg")
+
+    assert result == png
+    storage.get_bytes.assert_awaited_once_with("https://oss.helson-lin.cn/jobs/img.jpg")
+    download.assert_not_awaited()
+
+
 async def test_parent_image_reads_storage_when_local_path_is_outside_root(monkeypatch):
     png = b"\x89PNG\r\n\x1a\ncontent"
 
