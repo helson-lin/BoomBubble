@@ -7,6 +7,7 @@ import {
   Library,
   Loader2,
   Play,
+  Trash2,
   Upload,
   Video,
 } from "lucide-react";
@@ -32,10 +33,12 @@ function AssetItem({
   clip,
   index,
   selected,
+  onRemove,
 }: {
   clip: TimelineEditorClip;
   index: number;
   selected: boolean;
+  onRemove?: () => void;
 }) {
   return (
     <div
@@ -70,6 +73,25 @@ function AssetItem({
         <span className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition group-hover:opacity-100">
           <Play className="size-2.5 fill-current" aria-hidden />
         </span>
+        {onRemove ? (
+          <button
+            type="button"
+            aria-label={`从时间轴移除${clip.title}`}
+            title="从时间轴移除素材"
+            className="absolute right-1 top-1 z-10 flex size-5 items-center justify-center rounded-full bg-black/75 text-white opacity-0 transition hover:bg-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onRemove();
+            }}
+          >
+            <Trash2 className="size-2.5" aria-hidden />
+          </button>
+        ) : null}
       </div>
       <div className="min-w-0">
         <p className="truncate text-xs font-medium text-foreground/90">{clip.title}</p>
@@ -92,6 +114,7 @@ export function TimelineEditorPage({
   onApply,
   onApplyAndRun,
   onUploadFiles,
+  onRemoveClip,
 }: {
   projectTitle: string;
   node: FreeNode | null;
@@ -105,6 +128,8 @@ export function TimelineEditorPage({
   onApplyAndRun: (config: FreeNodeOperationConfig) => void;
   /** Upload local video files and wire them into the timeline as clips. */
   onUploadFiles?: (files: File[]) => void | Promise<void>;
+  /** Remove a source from this timeline while keeping its canvas node. */
+  onRemoveClip?: (clip: TimelineEditorClip) => void;
 }) {
   const [dragOverAssets, setDragOverAssets] = useState(false);
 
@@ -219,7 +244,15 @@ export function TimelineEditorPage({
             ) : null}
             <div className="space-y-1">
               {clips.map((clip, index) => (
-                <AssetItem key={clip.id} clip={clip} index={index} selected={index === 0} />
+                <AssetItem
+                  key={clip.id}
+                  clip={clip}
+                  index={index}
+                  selected={index === 0}
+                  onRemove={
+                    onRemoveClip ? () => onRemoveClip(clip) : undefined
+                  }
+                />
               ))}
             </div>
             {!clips.length && (

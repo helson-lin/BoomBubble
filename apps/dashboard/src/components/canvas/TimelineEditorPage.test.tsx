@@ -7,6 +7,7 @@ import { TimelineEditorPage } from "./TimelineEditorPage";
 
 function renderPage(overrides?: {
   onUploadFiles?: (files: File[]) => void;
+  onRemoveClip?: (clip: { id: string; title: string; url: string | null }) => void;
   uploadingFiles?: boolean;
 }) {
   return renderToStaticMarkup(
@@ -55,5 +56,21 @@ describe("TimelineEditorPage", () => {
   it("hides upload when no handler is provided", () => {
     const html = renderPage();
     expect(html).not.toContain("上传本地素材");
+  });
+
+  it("shows a remove action for assets when provided", () => {
+    const html = renderToStaticMarkup(
+      <TimelineEditorPage
+        projectTitle="测试项目"
+        node={createFreeNode("timeline", { x: 0, y: 0 })}
+        clips={[{ id: "clip-a", title: "片段 A", url: "/a.mp4" }]}
+        onBack={vi.fn()}
+        onApply={vi.fn()}
+        onApplyAndRun={vi.fn()}
+        onRemoveClip={vi.fn()}
+      />,
+    );
+    expect(html).toContain('aria-label="从时间轴移除片段 A"');
+    expect(html).toContain('title="从时间轴移除素材"');
   });
 });

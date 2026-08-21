@@ -61,7 +61,10 @@ import {
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
-import type { TimelineExportState } from "@/components/canvas/CanvasTimelineEditor";
+import type {
+  TimelineEditorClip,
+  TimelineExportState,
+} from "@/components/canvas/CanvasTimelineEditor";
 import { TimelineEditorPage } from "@/components/canvas/TimelineEditorPage";
 import {
   NodeContextToolbar,
@@ -99,6 +102,7 @@ import {
   type FreeGraph,
   type FreeNode,
   type FreeNodeKind,
+  type FreeNodeOperationConfig,
 } from "@/lib/freeCanvas";
 import { buildTimelineEditorClips } from "@/lib/timelineEditorModel";
 import {
@@ -2272,6 +2276,41 @@ function DashboardShell() {
       closeUploading();
       setTimelineUploading(false);
     }
+  }
+
+  function removeTimelineClip(clip: TimelineEditorClip) {
+    const targetNode = timelineNode;
+    if (!targetNode) return;
+    const sourceId = clip.id;
+    const connected = freeEdgesRef.current.some(
+      (edge) => edge.from === sourceId && edge.to === targetNode.id,
+    );
+    if (!connected) return;
+
+    rememberCanvasEdit(`timeline-remove:${sourceId}`);
+    userEditedCanvasRef.current = true;
+    setFreeEdgesSync((edges) =>
+      edges.filter(
+        (edge) => !(edge.from === sourceId && edge.to === targetNode.id),
+      ),
+    );
+
+    const config = targetNode.operationConfig || {};
+    const nextConfig: FreeNodeOperationConfig = {
+      ...config,
+      timeline_segments: (config.timeline_segments || []).filter(
+        (segment) => segment.source_id !== sourceId,
+      ),
+      clip_order: (config.clip_order || []).filter((id) => id !== sourceId),
+      clip_edits: Object.fromEntries(
+        Object.entries(config.clip_edits || {}).filter(
+          ([id]) => id !== sourceId,
+        ),
+      ),
+      excluded_clip_ids: [],
+    };
+    updateFreeNode(targetNode.id, { operationConfig: nextConfig });
+    message.success(`已从时间轴移除${clip.title}`);
   }
 
   function updateFreeNode(
@@ -4911,6 +4950,7 @@ function DashboardShell() {
           exportState={timelineExportState}
           uploadingFiles={timelineUploading}
           onUploadFiles={(files) => void handleTimelineUploadFiles(files)}
+          onRemoveClip={removeTimelineClip}
           onBack={() => navigate(`/projects/${jobId || routeJobId}`)}
           onApply={(operationConfig) => {
             if (timelineNode) updateFreeNode(timelineNode.id, { operationConfig });
