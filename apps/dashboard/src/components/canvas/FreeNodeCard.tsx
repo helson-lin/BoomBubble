@@ -630,7 +630,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
             return (
               <span
                 key={index}
-                className={`w-full max-w-[3px] rounded-full ${past ? "bg-foreground" : "bg-muted-foreground/35"}`}
+                className={`min-w-0 flex-1 rounded-full ${past ? "bg-foreground" : "bg-muted-foreground/35"}`}
                 style={{ height: `${Math.round(scale * 100)}%` }}
               />
             );

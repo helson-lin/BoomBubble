@@ -176,6 +176,8 @@ describe("FreeNodeCard empty states", () => {
     expect(html).toContain('aria-label="调整配音播放位置"')
     expect(html).toContain('aria-valuemin="0"')
     expect(html).toContain('class="relative flex h-[76%] w-full cursor-pointer items-center gap-[1.5px]"')
+    expect(html).toContain("min-w-0 flex-1 rounded-full")
+    expect(html).not.toContain("max-w-[3px]")
     expect(html).toContain("bg-card")
     expect(html).toContain("bg-primary")
     expect(html).toContain("text-muted-foreground")
