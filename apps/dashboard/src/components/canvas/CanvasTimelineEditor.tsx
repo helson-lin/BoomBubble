@@ -156,7 +156,7 @@ function FilmFrame({ url, time }: { url: string; time: number }) {
   );
 }
 
-function TrimHandle({
+function TrimEdge({
   side,
   value,
   min,
@@ -187,8 +187,10 @@ function TrimHandle({
       aria-valuenow={value}
       aria-valuetext={timeLabel(value, true)}
       className={cn(
-        "absolute top-0 z-30 h-full w-3 touch-none cursor-ew-resize focus-visible:outline-none",
-        side === "start" ? "left-0 -translate-x-1/2" : "right-0 translate-x-1/2",
+        // Keep the interaction on the actual border. The old 12px handle and
+        // its visible knob consumed too much of the clip's usable width.
+        "absolute inset-y-0 z-20 w-0.5 touch-none cursor-ew-resize bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+        side === "start" ? "left-0" : "right-0",
       )}
       onPointerDown={(event) => {
         event.preventDefault();
@@ -224,20 +226,7 @@ function TrimHandle({
         onTrimEnd();
         onCommit();
       }}
-    >
-      <span
-        className={cn(
-          "pointer-events-none absolute top-1/2 h-10 w-1.5 -translate-y-1/2 rounded-full bg-white shadow-[0_0_0_1px_oklch(0_0_0/0.45)]",
-          side === "start" ? "left-1/2 -translate-x-1/2" : "left-1/2 -translate-x-1/2",
-        )}
-      />
-      <span
-        className={cn(
-          "pointer-events-none absolute top-1/2 size-3 -translate-y-1/2 rounded-sm border border-white/80 bg-white",
-          side === "start" ? "left-0" : "right-0",
-        )}
-      />
-    </button>
+    />
   );
 }
 
@@ -361,7 +350,7 @@ function TimelineClip({
       </span>
       {selected && tool === "select" && (
         <>
-          <TrimHandle
+          <TrimEdge
             side="start"
             value={edit.start}
             min={0}
@@ -374,7 +363,7 @@ function TimelineClip({
             onTrimEnd={onTrimEnd}
             onCommit={onCommit}
           />
-          <TrimHandle
+          <TrimEdge
             side="end"
             value={edit.end}
             min={Math.min(duration, edit.start + MIN_CLIP_SECONDS)}
