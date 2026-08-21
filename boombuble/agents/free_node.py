@@ -225,43 +225,80 @@ def _resolve_image_size(
     return default
 
 
+def _candidate_parent_uris(raw_uri: str) -> list[str]:
+    values: list[str] = []
+    seen: set[str] = set()
+    for item in (as_storage_uri(raw_uri), raw_uri):
+        value = str(item or "").strip()
+        if value and value not in seen:
+            seen.add(value)
+            values.append(value)
+    return values
+
+
+def _safe_public_url(uri: str) -> str | None:
+    try:
+        if uri.startswith("http"):
+            return uri if _is_public_http_url(uri) else None
+        return public_url(uri)
+    except ValueError:
+        return None
+
+
+async def _resolve_parent_image(
+    raw_uri: str,
+) -> tuple[bytes, str | None] | None:
+    """Load one parent image, trying storage before a public download."""
+
+    storage = get_storage()
+    last_error: Exception | None = None
+    for uri in _candidate_parent_uris(raw_uri):
+        try:
+            path = storage.resolve_local_path(uri)
+            if path is not None and path.is_file():
+                return path.read_bytes(), _safe_public_url(uri)
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+
+        try:
+            data = await storage.get_bytes(uri)
+            if data:
+                return data, _safe_public_url(uri)
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+
+        cdn = _safe_public_url(uri) if not uri.startswith("http") else None
+        if cdn:
+            return b"", cdn
+
+        if uri.startswith("http"):
+            try:
+                data = await download_bytes(uri, timeout=120.0, retries=2)
+                if data:
+                    return data, _safe_public_url(uri)
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+
+    log.warning(
+        "parent_image_unresolved",
+        uri=(raw_uri or "")[:120],
+        error=repr(last_error) if last_error else "unreadable",
+    )
+    return None
+
+
 async def _load_parent_image_bytes(
     parent_uris: list[str],
 ) -> list[tuple[bytes, str | None]]:
     """Resolve parent image URIs (file:// / s3:// / http) to bytes + public URL.
 
-    Priority: http(s) as-is → CDN URL (R2 custom domain) → local bytes → data URL.
+    Priority: local file → authorized object storage → public CDN URL → HTTP.
     """
-    storage = get_storage()
     out: list[tuple[bytes, str | None]] = []
     for raw_uri in parent_uris:
-        uri = as_storage_uri(raw_uri)
-        if not uri:
-            continue
-        public: str | None = None
-        if uri.startswith("http"):
-            public = uri if _is_public_http_url(uri) else None
-            try:
-                data = await download_bytes(uri, timeout=120.0, retries=2)
-                out.append((data, public))
-            except Exception as exc:  # noqa: BLE001
-                log.warning("parent_image_download_failed", uri=uri[:80], error=repr(exc))
-            continue
-        cdn = public_url(uri)
-        if cdn:
-            # Public CDN URL: hand the URL straight to the model API (bytes unused).
-            out.append((b"", cdn))
-            continue
-        path = storage.resolve_local_path(uri)
-        if path and path.is_file():
-            out.append((path.read_bytes(), None))
-            continue
-        # Object storage without a public domain: pull bytes (→ data URL).
-        try:
-            data = await storage.get_bytes(uri)
-            out.append((data, None))
-        except Exception as exc:  # noqa: BLE001
-            log.warning("parent_image_storage_failed", uri=uri[:80], error=repr(exc))
+        loaded = await _resolve_parent_image(raw_uri)
+        if loaded:
+            out.append(loaded)
     return out
 
 

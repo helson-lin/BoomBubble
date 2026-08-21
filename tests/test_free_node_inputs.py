@@ -21,6 +21,45 @@ def test_public_http_url_detection(url: str, expected: bool):
     assert free_node._is_public_http_url(url) is expected
 
 
+async def test_parent_image_uses_storage_when_http_download_fails(monkeypatch):
+    png = b"\x89PNG\r\n\x1a\ncontent"
+    storage = SimpleNamespace(
+        resolve_local_path=lambda _uri: None,
+        get_bytes=AsyncMock(return_value=png),
+    )
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+    monkeypatch.setattr(
+        free_node,
+        "download_bytes",
+        AsyncMock(side_effect=RuntimeError("403 Forbidden")),
+    )
+
+    parents = await free_node._load_parent_image_bytes(
+        ["https://oss.example.com/jobs/img.jpg"]
+    )
+
+    assert parents[0][0] == png
+    storage.get_bytes.assert_awaited_once_with("https://oss.example.com/jobs/img.jpg")
+
+
+async def test_parent_image_reads_storage_when_local_path_is_outside_root(monkeypatch):
+    png = b"\x89PNG\r\n\x1a\ncontent"
+
+    def resolve(_uri: str):
+        raise ValueError("storage URI is outside the configured local root")
+
+    storage = SimpleNamespace(
+        resolve_local_path=resolve,
+        get_bytes=AsyncMock(return_value=png),
+    )
+    monkeypatch.setattr(free_node, "get_storage", lambda: storage)
+
+    parents = await free_node._load_parent_image_bytes(["file:///generated.png"])
+
+    assert parents == [(png, None)]
+    storage.get_bytes.assert_awaited_once_with("file:///generated.png")
+
+
 async def test_local_media_proxy_is_materialized_as_bytes(monkeypatch):
     png = b"\x89PNG\r\n\x1a\ncontent"
     storage = SimpleNamespace(
