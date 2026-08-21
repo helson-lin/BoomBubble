@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   FolderPlus,
   ImageOff,
+  LayoutGrid,
   Loader2,
   Package,
   Plus,
@@ -110,6 +111,19 @@ function statusBadgeClass(status: string) {
   return "!border-[color:oklch(0.8_0.12_85/0.8)] !bg-[color:oklch(0.14_0.035_85/0.92)] !text-[color:oklch(0.92_0.1_85)]";
 }
 
+/** Columns-per-row options; default 8 */
+const COL_OPTIONS = [4, 5, 6, 7, 8] as const
+const DEFAULT_COLS = 8
+const COLS_STORAGE_KEY = "boombuble.projects.cols"
+
+const COL_CLASS: Record<(typeof COL_OPTIONS)[number], string> = {
+  4: "grid-cols-4",
+  5: "grid-cols-5",
+  6: "grid-cols-6",
+  7: "grid-cols-7",
+  8: "grid-cols-8",
+}
+
 function formatTime(iso: string) {
   try {
     return new Date(iso).toLocaleString();
@@ -118,19 +132,17 @@ function formatTime(iso: string) {
   }
 }
 
-/** Circular icon button (toolbar) */
+/** Square icon button (toolbar) */
 function CircleBtn({
   onClick,
   disabled,
   title,
   children,
-  primary,
 }: {
   onClick: () => void;
   disabled?: boolean;
   title: string;
   children: React.ReactNode;
-  primary?: boolean;
 }) {
   return (
     <button
@@ -140,12 +152,10 @@ function CircleBtn({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "inline-flex size-10 items-center justify-center rounded-full transition",
+        "glass-soft inline-flex size-9 items-center justify-center rounded-md transition",
+        "text-foreground hover:bg-accent hover:text-accent-foreground",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         "disabled:pointer-events-none disabled:opacity-40",
-        primary
-          ? "bg-primary text-primary-foreground shadow-[0_4px_18px_oklch(0.86_0.04_95/0.28)] hover:opacity-90"
-          : "glass-soft text-foreground hover:bg-accent hover:text-accent-foreground",
       )}
     >
       {children}
@@ -175,6 +185,26 @@ export function ProjectsPanel({
   const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [cols, setCols] = useState<(typeof COL_OPTIONS)[number]>(() => {
+    try {
+      const raw = localStorage.getItem(COLS_STORAGE_KEY)
+      const n = Number(raw)
+      if (COL_OPTIONS.includes(n as (typeof COL_OPTIONS)[number])) {
+        return n as (typeof COL_OPTIONS)[number]
+      }
+    } catch {
+      /* ignore */
+    }
+    return DEFAULT_COLS
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLS_STORAGE_KEY, String(cols))
+    } catch {
+      /* ignore */
+    }
+  }, [cols])
 
   async function confirmDelete() {
     if (!deleteTarget || deleting) return;
@@ -193,21 +223,52 @@ export function ProjectsPanel({
   return (
     <div className="flex h-full flex-col">
       {/* Header glass strip */}
-      <div className="flex items-center justify-between gap-3 border-b border-border px-6 py-4 pl-6 sm:px-8">
-        <div>
-          <h2 className="text-base font-semibold tracking-tight">项目</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">共 {total} 个</p>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-6">
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-1.5 text-sm font-semibold tracking-tight">
+            <Package className="size-3.5 text-muted-foreground" strokeWidth={1.7} />
+            项目
+          </h2>
+          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            共 {total}
+            <span className="text-muted-foreground/70"> · 点击打开画布</span>
+          </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {/* Layout columns control */}
+          <div
+            className="glass-soft flex items-center gap-0.5 rounded-lg p-0.5"
+            title="每行显示数量"
+          >
+            <span className="flex size-7 items-center justify-center text-muted-foreground">
+              <LayoutGrid className="size-3.5" />
+            </span>
+            {COL_OPTIONS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                title={`每行 ${n} 个`}
+                aria-label={`每行 ${n} 个`}
+                aria-pressed={cols === n}
+                onClick={() => setCols(n)}
+                className={cn(
+                  "flex size-7 items-center justify-center rounded-md text-[11px] font-semibold transition",
+                  cols === n
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                )}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+
           <CircleBtn title="刷新列表" onClick={onRefresh} disabled={loading}>
             {loading ? (
-              <Loader2 className="size-4 animate-spin" />
+              <Loader2 className="size-3.5 animate-spin" />
             ) : (
-              <RefreshCw className="size-4" />
+              <RefreshCw className="size-3.5" />
             )}
-          </CircleBtn>
-          <CircleBtn title="新建项目" onClick={onNew} primary>
-            <Plus className="size-4" strokeWidth={2.25} />
           </CircleBtn>
         </div>
       </div>
@@ -253,8 +314,8 @@ export function ProjectsPanel({
           <div
             className={cn(
               "grid gap-3 sm:gap-4",
-              /* Portrait covers — media leads (DESIGN: 3:4); default density 8 cols on xl+ */
-              "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8",
+              /* Portrait covers — media leads (DESIGN: 3:4) */
+              COL_CLASS[cols],
             )}
           >
             <button
