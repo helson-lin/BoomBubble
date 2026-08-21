@@ -98,6 +98,10 @@ type TrackSegment = {
 };
 
 const FRAME_CELL_PX = 36;
+// The track lane reserves this space for the fixed audio/video labels. The
+// ruler, playhead, and pointer-to-time mapping must share the lane origin,
+// rather than using the outer timeline card's left edge.
+const TIMELINE_LANE_OFFSET_PX = 64;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -842,7 +846,7 @@ export function CanvasTimelineEditor({
   const trackWidth = Math.max(
     320,
     viewportWidth,
-    timelineDuration * timelinePixelsPerSecond + 48,
+    TIMELINE_LANE_OFFSET_PX + timelineDuration * timelinePixelsPerSecond + 48,
   );
   const selectedSegment =
     trackSegments.find((item) => item.segment.id === selectedId) ||
@@ -1084,7 +1088,7 @@ export function CanvasTimelineEditor({
   }, []);
 
   function outputTimeToPixels(seconds: number) {
-    return timelineTimeToPixels(
+    return TIMELINE_LANE_OFFSET_PX + timelineTimeToPixels(
       clamp(seconds, 0, timelineDuration),
       timelinePixelsPerSecond,
     );
@@ -1092,7 +1096,7 @@ export function CanvasTimelineEditor({
 
   function pixelsToOutputTime(pixels: number) {
     return timelinePixelsToTime(
-      pixels,
+      pixels - TIMELINE_LANE_OFFSET_PX,
       timelinePixelsPerSecond,
       timelineDuration,
     );
@@ -1403,7 +1407,9 @@ export function CanvasTimelineEditor({
       if (!scroller) return;
       const pps = timelineZoomedPixelsPerSecond(outputDuration, clamped);
       const target =
-        timelineTimeToPixels(anchorOutputTime, pps) - scroller.clientWidth / 2;
+        TIMELINE_LANE_OFFSET_PX +
+        timelineTimeToPixels(anchorOutputTime, pps) -
+        scroller.clientWidth / 2;
       scroller.scrollLeft = Math.max(0, target);
     });
   }
