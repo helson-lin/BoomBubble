@@ -1,4 +1,5 @@
-import type { FreeNode } from "@/lib/freeCanvas"
+import { browserMediaUrl } from "@/lib/api"
+import { isDocumentNodeKind, type FreeNode } from "@/lib/freeCanvas"
 
 export type CanvasTaskStatus =
   | "pending"
@@ -132,7 +133,102 @@ function completedNodePatch(
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null
   const patchId = String((patch as { id?: unknown }).id || "")
   if (patchId && patchId !== task.node_id) return null
-  return patch as Partial<FreeNode>
+  return browserMediaPatch(patch as Partial<FreeNode>)
+}
+
+function browserMediaValue(value: unknown): string | null | undefined {
+  if (value == null) return value as null | undefined
+  return browserMediaUrl(value)
+}
+
+function canPreviewMedia(value: {
+  kind?: FreeNode["kind"]
+  previewKind?: FreeNode["previewKind"]
+}): boolean {
+  if (
+    value.previewKind === "image" ||
+    value.previewKind === "video" ||
+    value.previewKind === "audio"
+  ) {
+    return true
+  }
+  const kind = value.kind
+  return Boolean(
+    kind &&
+      kind !== "text" &&
+      kind !== "subtitle" &&
+      kind !== "task" &&
+      !isDocumentNodeKind(kind),
+  )
+}
+
+function derivedBrowserPreview(value: {
+  previewUrl?: unknown
+  outputUri?: unknown
+  remoteUrl?: unknown
+}): string | null {
+  return (
+    browserMediaUrl(value.previewUrl) ||
+    browserMediaUrl(value.outputUri) ||
+    browserMediaUrl(value.remoteUrl)
+  )
+}
+
+function withBrowserVariantPreview(
+  variant: NonNullable<FreeNode["variants"]>[number],
+): NonNullable<FreeNode["variants"]>[number] {
+  const previewUrl = derivedBrowserPreview(variant)
+  if (!previewUrl || previewUrl === variant.previewUrl) return variant
+  return { ...variant, previewUrl }
+}
+
+function withBrowserVariants(
+  variants: FreeNode["variants"],
+): FreeNode["variants"] {
+  if (!Array.isArray(variants)) return variants
+  let changed = false
+  const next = variants.map((variant) => {
+    const sanitized = withBrowserVariantPreview(variant)
+    if (sanitized !== variant) changed = true
+    return sanitized
+  })
+  return changed ? next : variants
+}
+
+function withBrowserMediaPreview(node: FreeNode): FreeNode {
+  const variants = withBrowserVariants(node.variants)
+  const previewUrl = canPreviewMedia(node)
+    ? derivedBrowserPreview(node)
+    : browserMediaUrl(node.previewUrl)
+  const nextPreview = previewUrl ?? null
+  const currentPreview = node.previewUrl ?? null
+  if (nextPreview === currentPreview) {
+    return variants === node.variants ? node : { ...node, variants }
+  }
+  return {
+    ...node,
+    previewUrl,
+    ...(variants === node.variants ? {} : { variants }),
+  }
+}
+
+function browserMediaPatch(patch: Partial<FreeNode>): Partial<FreeNode> {
+  const next = { ...patch }
+  const derivedPreview = derivedBrowserPreview(next)
+  if (derivedPreview && ("previewUrl" in next || canPreviewMedia(next))) {
+    next.previewUrl = derivedPreview
+  } else if ("previewUrl" in next) {
+    next.previewUrl = browserMediaValue(next.previewUrl)
+  }
+  if (Array.isArray(next.variants)) {
+    next.variants = next.variants.map((variant) => ({
+      ...variant,
+      previewUrl:
+        derivedBrowserPreview(variant) ??
+        ("previewUrl" in variant ? browserMediaValue(variant.previewUrl) : undefined),
+    }))
+  }
+  return next
 }
 
 function hasMediaResult(node: FreeNode): boolean {
@@ -198,9 +294,9 @@ export function reconcileCanvasNodeTaskStates(
 
   return nodes.map((node) => {
     const task = latestByNode.get(node.id)
-    if (!task) return node
+    if (!task) return withBrowserMediaPreview(node)
     if (task.status === "pending" || task.status === "running") {
-      return {
+      return withBrowserMediaPreview({
         ...node,
         status: "running",
         message: task.stage
@@ -208,39 +304,43 @@ export function reconcileCanvasNodeTaskStates(
           : task.status === "pending"
             ? "等待服务器派发…"
             : "服务器正在运行…",
-      }
+      })
     }
     if (task.status === "success" || task.status === "cached") {
       const patch = completedNodePatch(task)
       const safePatch = patch
         ? preserveExistingMediaResultPatch(node, patch)
         : null
-      return {
+      return withBrowserMediaPreview({
         ...node,
         ...safePatch,
         status: "success",
         message:
           (typeof safePatch?.message === "string" && safePatch.message) ||
           (task.status === "cached" ? "已使用缓存结果" : "生成完成"),
-      }
+      })
     }
     if (task.status === "failed") {
-      return { ...node, status: "failed", message: task.error || "任务失败" }
+      return withBrowserMediaPreview({
+        ...node,
+        status: "failed",
+        message: task.error || "任务失败",
+      })
     }
     if (
       (task.status === "cancelled" || task.status === "skipped") &&
       node.status === "running"
     ) {
-      return {
+      return withBrowserMediaPreview({
         ...node,
         status: "idle",
         message:
           task.status === "cancelled"
             ? "任务已取消，结果不会写回"
             : "任务已跳过",
-      }
+      })
     }
-    return node
+    return withBrowserMediaPreview(node)
   })
 }
 

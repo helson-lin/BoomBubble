@@ -243,6 +243,7 @@ export type MediaPlayerProps = {
   empty?: ReactNode;
   poster?: string;
   onError?: () => void;
+  onPhaseChange?: (phase: MediaLoadPhase) => void;
   onLoadedMetadata?: VideoHTMLAttributes<HTMLVideoElement>["onLoadedMetadata"];
   onTimeUpdate?: VideoHTMLAttributes<HTMLVideoElement>["onTimeUpdate"];
   onPlay?: VideoHTMLAttributes<HTMLVideoElement>["onPlay"];
@@ -262,6 +263,7 @@ export type MediaImageProps = {
   onError?: () => void;
   onLoad?: ImgHTMLAttributes<HTMLImageElement>["onLoad"];
   onClick?: ImgHTMLAttributes<HTMLImageElement>["onClick"];
+  onPhaseChange?: (phase: MediaLoadPhase) => void;
 };
 
 /**
@@ -279,16 +281,29 @@ export function MediaImage({
   onError,
   onLoad,
   onClick,
+  onPhaseChange,
 }: MediaImageProps) {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [phase, setPhase] = useState<MediaLoadPhase>("loading");
+  const phaseChangeRef = useRef(onPhaseChange);
+  phaseChangeRef.current = onPhaseChange;
+
+  const markPhase = useCallback((next: MediaLoadPhase) => {
+    setPhase((current) => {
+      if (current === next) return current;
+      phaseChangeRef.current?.(next);
+      return next;
+    });
+  }, []);
 
   // After src commit: if the browser already has pixels (cache), mark ready
   // immediately. Unconditionally forcing "loading" here leaves the overlay
   // stuck because a completed image will not fire `load` again.
   useLayoutEffect(() => {
     const cached = imageLoadPhaseFromElement(imgRef.current);
-    setPhase(cached ?? "loading");
+    const next = cached ?? "loading";
+    setPhase(next);
+    phaseChangeRef.current?.(next);
   }, [src]);
 
   return (
@@ -311,11 +326,11 @@ export function MediaImage({
         )}
         data-ready={phase === "ready" ? "true" : "false"}
         onLoad={(event) => {
-          setPhase("ready");
+          markPhase("ready");
           onLoad?.(event);
         }}
         onError={() => {
-          setPhase("error");
+          markPhase("error");
           onError?.();
         }}
         onClick={onClick}
@@ -415,7 +430,8 @@ export const MediaPlayer = forwardRef<MediaPlayerHandle, MediaPlayerProps>(
       <div
         data-media-player
         className={cn(
-          "media-load-frame media-void relative w-full overflow-hidden",
+          "media-load-frame relative w-full overflow-hidden",
+          src ? "media-void" : "bg-muted",
           aspectClass,
           // When aspect is auto (lightbox max-box), still reserve space via min size.
           aspectRatio === "auto" && "min-h-[12rem]",

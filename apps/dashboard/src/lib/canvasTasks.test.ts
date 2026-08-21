@@ -107,6 +107,48 @@ describe("canvas task activity", () => {
     expect(canvasRetryMessage()).toContain("原任务记录保持不变")
   })
 
+  it("converts object-storage preview URIs before the canvas card loads them", () => {
+    const [node] = reconcileCanvasNodeTaskStates(
+      [imageNode("running")],
+      [
+        task("1", "success", {
+          output: {
+            node_patch: {
+              id: "node-1",
+              status: "success",
+              artifactIds: ["artifact-1"],
+              outputUri:
+                "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn_l9k2iik_a25d7912b52b.jpg",
+              previewUrl:
+                "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn_l9k2iik_a25d7912b52b.jpg",
+              previewKind: "image",
+              variants: [
+                {
+                  id: "v1",
+                  outputUri:
+                    "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn_l9k2iik_a25d7912b52b.jpg",
+                },
+              ],
+            },
+          },
+        }),
+      ],
+    )
+
+    expect(node).toMatchObject({
+      status: "success",
+      artifactIds: ["artifact-1"],
+      outputUri:
+        "s3://boombubble/jobs/d9a50574-b085-4a44-82e6-e5cf20cb5f2a/v1/free/fn_l9k2iik_a25d7912b52b.jpg",
+      previewUrl:
+        "/api/v1/media?uri=s3%3A%2F%2Fboombubble%2Fjobs%2Fd9a50574-b085-4a44-82e6-e5cf20cb5f2a%2Fv1%2Ffree%2Ffn_l9k2iik_a25d7912b52b.jpg",
+      previewKind: "image",
+    })
+    expect(node.variants?.[0].previewUrl).toBe(
+      "/api/v1/media?uri=s3%3A%2F%2Fboombubble%2Fjobs%2Fd9a50574-b085-4a44-82e6-e5cf20cb5f2a%2Fv1%2Ffree%2Ffn_l9k2iik_a25d7912b52b.jpg",
+    )
+  })
+
   it("closes a stale image loading state from the completed task result", () => {
     const [node] = reconcileCanvasNodeTaskStates(
       [imageNode("running")],

@@ -1,4 +1,4 @@
-import { artifactContentUrl, mediaUriUrl } from "@/lib/api"
+import { artifactContentUrl, browserMediaUrl } from "@/lib/api"
 import {
   clampTextNodeHeight,
   clampTextNodeWidth,
@@ -372,7 +372,7 @@ export function selectDisplayedFreeGraph({
   return { graph: selectedGraph, preservedRendered: false }
 }
 
-function durableMediaPreview(
+export function resolveDurableMediaPreview(
   value: {
     previewUrl?: unknown
     remoteUrl?: unknown
@@ -386,10 +386,8 @@ function durableMediaPreview(
     return artifactContentUrl(projectJobId, artifactId)
   }
   for (const candidate of [value.outputUri, value.previewUrl, value.remoteUrl]) {
-    const raw = typeof candidate === "string" ? candidate.trim() : ""
-    if (!raw) continue
-    if (/^(https?:|data:|blob:|\/)/.test(raw)) return raw
-    return mediaUriUrl(raw)
+    const resolved = browserMediaUrl(candidate)
+    if (resolved) return resolved
   }
   return null
 }
@@ -536,7 +534,7 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
               return {
                 id: String(variant.id || ""),
                 status: String(variant.status || "success") as FreeNode["status"],
-                previewUrl: durableMediaPreview(
+                previewUrl: resolveDurableMediaPreview(
                   {
                     previewUrl: firstDefined(variant, "previewUrl", "preview_url"),
                     remoteUrl: variantRemoteUrl,
@@ -588,7 +586,7 @@ export function normalizeFreeGraph(raw: unknown, projectJobId?: string): FreeGra
         previewKind: nodePreviewKind,
         previewUrl: isDocumentNodeKind(kind)
           ? null
-          : durableMediaPreview(
+          : resolveDurableMediaPreview(
               {
                 previewUrl: selectedVariant?.previewUrl || nodePreviewUrl,
                 remoteUrl: selectedVariant?.remoteUrl || nodeRemoteUrl,

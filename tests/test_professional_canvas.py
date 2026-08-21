@@ -391,6 +391,7 @@ async def test_shared_executor_dispatches_local_professional_nodes(monkeypatch):
     assert runner.await_args.kwargs["provider_config_snapshot"] == {}
     assert result.node_patch["previewKind"] == "image"
     assert result.node_patch["outputUri"] == "file:///upscaled.png"
+    assert result.node_patch["previewUrl"] == "/api/v1/media?uri=file%3A%2F%2F%2Fupscaled.png"
 
 
 async def test_shared_executor_uses_snapshotted_runninghub_processing_provider(monkeypatch):

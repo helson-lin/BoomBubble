@@ -152,9 +152,11 @@ def test_normalize_image_uses_selected_variant_and_maps_artifacts():
     assert patch["selectedVariantId"] == "two"
     assert patch["outputUri"] == "file:///two.jpg"
     assert patch["remoteUrl"] == "https://two"
+    assert patch["previewUrl"] == "/api/v1/media?uri=file%3A%2F%2F%2Ftwo.jpg"
     assert patch["previewKind"] == "image"
     assert patch["artifactIds"] == ["artifact-one", "artifact-two"]
     assert patch["variants"][1]["artifactId"] == "artifact-two"
+    assert patch["variants"][1]["previewUrl"] == "/api/v1/media?uri=file%3A%2F%2F%2Ftwo.jpg"
 
 
 @pytest.mark.parametrize(
@@ -164,12 +166,20 @@ def test_normalize_image_uses_selected_variant_and_maps_artifacts():
         (
             "tts",
             {"audio": {"local_uri": "file:///voice.mp3"}},
-            {"outputUri": "file:///voice.mp3", "previewKind": "audio"},
+            {
+                "outputUri": "file:///voice.mp3",
+                "previewKind": "audio",
+                "previewUrl": "/api/v1/media?uri=file%3A%2F%2F%2Fvoice.mp3",
+            },
         ),
         (
             "gen_video",
             {"primary_video_uri": "file:///clip.mp4"},
-            {"outputUri": "file:///clip.mp4", "previewKind": "video"},
+            {
+                "outputUri": "file:///clip.mp4",
+                "previewKind": "video",
+                "previewUrl": "/api/v1/media?uri=file%3A%2F%2F%2Fclip.mp4",
+            },
         ),
     ],
 )
@@ -178,6 +188,41 @@ def test_normalize_non_image_outputs(kind, output, expected):
     patch = normalize_node_output(request, {**output, "message": "ok"}).node_patch
     for key, value in expected.items():
         assert patch[key] == value
+
+
+def test_normalize_image_preview_never_exposes_s3_uri(monkeypatch):
+    from boombuble.config import Settings
+
+    monkeypatch.setattr(
+        "boombuble.media.uri_resolver.get_settings",
+        lambda: Settings(
+            storage_backend="s3",
+            s3_endpoint_url="https://oss-cn-shanghai.aliyuncs.com",
+            s3_bucket="boombubble",
+            s3_region="cn-shanghai",
+            s3_addressing_style="auto",
+            storage_public_base_url="https://oss.helson-lin.cn",
+        ),
+    )
+    request = NodeExecutionRequest(job_id="job", node_id="image", kind="gen_image")
+    patch = normalize_node_output(
+        request,
+        {
+            "message": "done",
+            "variants": [
+                {
+                    "id": "one",
+                    "local_uri": "s3://boombubble/jobs/d9/v1/free/fn.jpg",
+                }
+            ],
+            "selected_variant_id": "one",
+        },
+    ).node_patch
+    assert patch["outputUri"] == "s3://boombubble/jobs/d9/v1/free/fn.jpg"
+    assert patch["previewUrl"] == "https://oss.helson-lin.cn/jobs/d9/v1/free/fn.jpg"
+    assert patch["variants"][0]["previewUrl"] == (
+        "https://oss.helson-lin.cn/jobs/d9/v1/free/fn.jpg"
+    )
 
 
 class _Canvas:
