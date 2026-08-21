@@ -858,7 +858,7 @@ function AssetLightbox({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex flex-col bg-[var(--scrim-heavy)] backdrop-blur-md"
+      className="fixed inset-y-0 left-16 right-0 z-[80] flex flex-col bg-[var(--scrim-heavy)] backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label={isVideo ? "视频预览" : "图片预览"}
