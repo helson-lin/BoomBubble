@@ -26,9 +26,17 @@ function AssetItem({
 }) {
   return (
     <div
+      draggable
+      title="拖到时间轴添加片段"
+      aria-label={`${clip.title}，拖到时间轴添加片段`}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData("application/x-boombubble-clip", clip.id);
+        event.dataTransfer.setData("text/plain", clip.id);
+      }}
       className={`group flex items-center gap-2.5 rounded-lg px-2 py-2 transition ${
         selected ? "bg-accent ring-1 ring-primary/35" : "hover:bg-accent/70"
-      }`}
+      } cursor-grab active:cursor-grabbing`}
     >
       <div className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted ring-1 ring-border">
         {clip.url ? (

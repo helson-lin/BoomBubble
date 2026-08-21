@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { DragEvent } from "react";
 import {
   Check,
   ChevronLeft,
@@ -418,6 +419,8 @@ export function CanvasTimelineEditor({
   const [playScope, setPlayScope] = useState<PlayScope>("segment");
   const [muted, setMuted] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverTime, setDragOverTime] = useState<number | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [tool, setTool] = useState<EditorTool>("select");
   /** 1 = auto-fit scale; user can zoom in/out for finer cuts. */
@@ -465,6 +468,16 @@ export function CanvasTimelineEditor({
     // only rehydrate when upstream sources / saved config change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceIds, configKey]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const update = () => setViewportWidth(element.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const sourceById = useMemo(() => {
     const map = new Map<string, TimelineEditorClip>();
@@ -541,9 +554,18 @@ export function CanvasTimelineEditor({
     outputDuration,
     zoom,
   );
+  // Keep a little runway after the last clip so the ruler remains useful for
+  // adding media and always fills the visible editor width.
+  const rulerDuration = Math.max(outputDuration + 5, 10);
+  const timelineDuration = Math.max(
+    outputDuration,
+    rulerDuration,
+    viewportWidth / timelinePixelsPerSecond,
+  );
   const trackWidth = Math.max(
     320,
-    outputDuration * timelinePixelsPerSecond + 48,
+    viewportWidth,
+    timelineDuration * timelinePixelsPerSecond + 48,
   );
   const selectedSegment =
     trackSegments.find((item) => item.segment.id === selectedId) ||
@@ -745,7 +767,7 @@ export function CanvasTimelineEditor({
 
   function outputTimeToPixels(seconds: number) {
     return timelineTimeToPixels(
-      clamp(seconds, 0, outputDuration),
+      clamp(seconds, 0, timelineDuration),
       timelinePixelsPerSecond,
     );
   }
@@ -754,28 +776,82 @@ export function CanvasTimelineEditor({
     return timelinePixelsToTime(
       pixels,
       timelinePixelsPerSecond,
-      outputDuration,
+      timelineDuration,
     );
   }
 
   const rulerTicks = useMemo(() => {
-    const tickEvery = outputDuration <= 60 ? 1 : outputDuration <= 300 ? 5 : 10;
+    const tickEvery = timelineDuration <= 60 ? 1 : timelineDuration <= 300 ? 5 : 10;
     const labelEvery =
-      outputDuration <= 10
+      timelineDuration <= 10
         ? 1
-        : outputDuration <= 24
+        : timelineDuration <= 24
           ? 2
-          : outputDuration <= 60
+          : timelineDuration <= 60
             ? 5
             : 10;
     return Array.from(
-      { length: Math.floor(outputDuration / tickEvery) + 1 },
+      { length: Math.floor(timelineDuration / tickEvery) + 1 },
       (_, index) => {
         const second = index * tickEvery;
         return { second, label: second % labelEvery === 0 };
       },
     );
-  }, [outputDuration]);
+  }, [timelineDuration]);
+
+  function outputTimeFromClientX(clientX: number) {
+    const track = trackRef.current;
+    if (!track) return 0;
+    const rect = track.getBoundingClientRect();
+    return clamp(pixelsToOutputTime(clientX - rect.left), 0, timelineDuration);
+  }
+
+  function handleAssetDragOver(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes("application/x-boombubble-clip")) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDragOverTime(outputTimeFromClientX(event.clientX));
+  }
+
+  function handleAssetDragLeave(event: DragEvent<HTMLElement>) {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setDragOverTime(null);
+  }
+
+  function handleAssetDrop(event: DragEvent<HTMLElement>) {
+    const sourceId = event.dataTransfer.getData("application/x-boombubble-clip");
+    if (!sourceId) return;
+    event.preventDefault();
+    const source = clipsRef.current.find((clip) => clip.id === sourceId);
+    if (!source) return;
+
+    const dropTime = outputTimeFromClientX(event.clientX);
+    const rows = trackSegmentsRef.current;
+    const targetIndex = rows.findIndex((row) => dropTime < row.outputEnd);
+    const insertionIndex =
+      targetIndex < 0
+        ? segmentsRef.current.length
+        : dropTime <
+            rows[targetIndex].outputStart +
+              (rows[targetIndex].outputEnd - rows[targetIndex].outputStart) / 2
+          ? targetIndex
+          : targetIndex + 1;
+    const newSegment: TimelineSegment = {
+      id: `${sourceId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      source_id: sourceId,
+    };
+    const next = [...segmentsRef.current];
+    next.splice(Math.max(0, insertionIndex), 0, newSegment);
+    const insertedStart = rows
+      .slice(0, insertionIndex)
+      .reduce((sum, row) => sum + row.outputEnd - row.outputStart, 0);
+    setPlaying(false);
+    applySegments(next, { selectId: newSegment.id });
+    setPlayhead(insertedStart);
+    setDragOverTime(null);
+  }
 
   function configFrom(nextSegments: TimelineSegment[]): FreeNodeOperationConfig {
     return {
@@ -994,11 +1070,24 @@ export function CanvasTimelineEditor({
   if (!trackSegments.length) {
     return (
       <div
+        ref={trackRef}
         role="region"
         data-timeline-editor
         aria-label="画布视频剪辑台"
-        className="flex h-28 flex-col items-center justify-center gap-2 rounded-2xl bg-card px-4 text-[11px] text-muted-foreground ring-1 ring-border"
+        className={cn(
+          "relative flex min-h-28 min-w-full flex-col items-center justify-center gap-2 rounded-2xl bg-card px-4 text-[11px] text-muted-foreground ring-1 ring-border transition-colors",
+          dragOverTime !== null && "bg-primary/10 ring-2 ring-primary/60",
+        )}
+        onDragOver={handleAssetDragOver}
+        onDragLeave={handleAssetDragLeave}
+        onDrop={handleAssetDrop}
       >
+        {dragOverTime !== null && (
+          <div
+            className="pointer-events-none absolute inset-y-3 left-1/2 w-0.5 -translate-x-1/2 rounded-full bg-primary shadow-[0_0_12px_hsl(var(--primary)/0.7)]"
+            aria-hidden
+          />
+        )}
         <Film className="size-5 text-primary/70" aria-hidden />
         <p className="text-center leading-relaxed">
           {clips.length
@@ -1413,6 +1502,9 @@ export function CanvasTimelineEditor({
                 tool === "blade" && "cursor-crosshair",
               )}
               style={{ width: trackWidth }}
+              onDragOver={handleAssetDragOver}
+              onDragLeave={handleAssetDragLeave}
+              onDrop={handleAssetDrop}
               onPointerDown={(event) => {
                 if ((event.target as HTMLElement).closest('[role="slider"]')) {
                   return;
@@ -1443,6 +1535,14 @@ export function CanvasTimelineEditor({
                   </span>
                 ))}
               </div>
+
+              {dragOverTime !== null && (
+                <div
+                  className="pointer-events-none absolute inset-y-0 z-30 w-0.5 rounded-full bg-primary shadow-[0_0_12px_hsl(var(--primary)/0.7)]"
+                  style={{ left: outputTimeToPixels(dragOverTime) }}
+                  aria-hidden
+                />
+              )}
 
               <div className="relative mt-1.5 flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
                 <div className="pointer-events-none absolute inset-y-0 left-0 z-10 flex w-14 flex-col justify-center gap-3 border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
