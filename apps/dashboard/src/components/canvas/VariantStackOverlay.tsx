@@ -83,6 +83,9 @@ export function VariantStackOverlay({
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
+  const [failedVariantKeys, setFailedVariantKeys] = useState<Set<string>>(
+    () => new Set(),
+  )
   const variants = useMemo(
     () =>
       (node.variants || [])
@@ -93,6 +96,19 @@ export function VariantStackOverlay({
         ),
     [node.variants],
   )
+  const visibleVariants = variants.filter(
+    ({ variant, url }) => !failedVariantKeys.has(`${variant.id}:${url}`),
+  )
+
+  const markVariantFailed = (variantId: string, url: string) => {
+    const key = `${variantId}:${url}`
+    setFailedVariantKeys((current) => {
+      if (current.has(key)) return current
+      const next = new Set(current)
+      next.add(key)
+      return next
+    })
+  }
 
   useEffect(() => {
     if (!open) return
@@ -116,20 +132,20 @@ export function VariantStackOverlay({
     (node.kind !== "gen_image" && node.kind !== "gen_video") ||
     node.status === "running" ||
     node.status === "failed" ||
-    variants.length < 2
+    visibleVariants.length < 2
   ) {
     return null
   }
 
   const selectedId =
     node.selectedVariantId &&
-    variants.some(({ variant }) => variant.id === node.selectedVariantId)
+    visibleVariants.some(({ variant }) => variant.id === node.selectedVariantId)
       ? node.selectedVariantId
-      : variants[0].variant.id
-  const selectedVariant = variants.find(
+      : visibleVariants[0].variant.id
+  const selectedVariant = visibleVariants.find(
     ({ variant }) => variant.id === selectedId,
   )!
-  const otherVariants = variants.filter(
+  const otherVariants = visibleVariants.filter(
     ({ variant }) => variant.id !== selectedId,
   )
   const cardWidth = freeNodeWidth(node)
@@ -175,8 +191,8 @@ export function VariantStackOverlay({
         )}
         <button
           type="button"
-          title={open ? "收起候选结果" : `展开 ${variants.length} 个候选结果`}
-          aria-label={open ? "收起候选结果" : `展开 ${variants.length} 个候选结果`}
+          title={open ? "收起候选结果" : `展开 ${visibleVariants.length} 个候选结果`}
+          aria-label={open ? "收起候选结果" : `展开 ${visibleVariants.length} 个候选结果`}
           aria-expanded={open}
           aria-controls={panelId}
           className={cn(
@@ -192,19 +208,19 @@ export function VariantStackOverlay({
           ) : (
             <Layers3 className="size-3" strokeWidth={1.8} />
           )}
-          {open ? "收起" : `${variants.length} ${resultUnit}`}
+          {open ? "收起" : `${visibleVariants.length} ${resultUnit}`}
         </button>
       </div>
 
       {open && (
         <section
           id={panelId}
-          aria-label={`${variants.length} 个候选结果`}
+          aria-label={`${visibleVariants.length} 个候选结果`}
           className="absolute top-[-2px] flex gap-2"
           style={{ left: cardWidth + 8 }}
         >
           {otherVariants.map(({ variant, url }, displayIndex) => {
-            const originalIndex = variants.findIndex(
+            const originalIndex = visibleVariants.findIndex(
               ({ variant: item }) => item.id === variant.id,
             )
             const kind = variant.previewKind || node.previewKind
@@ -226,6 +242,7 @@ export function VariantStackOverlay({
                     loop
                     playsInline
                     preload="metadata"
+                    onError={() => markVariantFailed(variant.id, url)}
                   />
                 ) : (
                   <img
@@ -233,6 +250,7 @@ export function VariantStackOverlay({
                     alt={`候选结果 ${originalIndex + 1}`}
                     className="size-full object-contain"
                     draggable={false}
+                    onError={() => markVariantFailed(variant.id, url)}
                   />
                 )}
 

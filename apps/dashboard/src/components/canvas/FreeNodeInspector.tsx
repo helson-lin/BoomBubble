@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   Camera,
-  Check,
   Film,
   Image,
   Sparkles,
@@ -36,7 +35,6 @@ import {
   DEFAULT_CAMERA_CONTROL,
   fillUgcMasterPrompt,
   type FreeNode,
-  type FreeNodeVariant,
 } from "@/lib/freeCanvas";
 import type { MediaModelItem, TemplateItem } from "@/lib/api";
 import {
@@ -777,20 +775,6 @@ export function FreeNodeInspector({
     usableReferenceCount === 0;
 
   const variantCount = Math.max(1, Math.min(8, node.variantCount || 1));
-  const variantItems: ReferenceStackItem[] = (node.variants || []).map(
-    (variant: FreeNodeVariant, index) => ({
-      id: variant.id,
-      label:
-        variant.id === node.selectedVariantId
-          ? `主${node.kind === "gen_video" ? "视频" : "图"}`
-          : `候选 ${index + 1}`,
-      url:
-        variant.previewUrl ||
-        (variant.outputUri ? mediaUriUrl(String(variant.outputUri)) : ""),
-      removable: false,
-    }),
-  );
-
   async function addReferences(files: File[]) {
     if (!onAddReferences || !files.length) return;
     const slots = Math.max(0, maxReferences - referenceCount);
@@ -1166,57 +1150,6 @@ export function FreeNodeInspector({
     >
 
       <div className="min-h-0">
-        {(node.kind === "gen_image" || node.kind === "gen_video") && (
-          <div className="border-b border-border px-3 py-2">
-            {variantItems.length > 0 && (
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="text-[9px] font-medium text-foreground/75">
-                    候选结果
-                  </span>
-                  <span className="text-[9px] text-muted-foreground">
-                    点击候选设为主{node.kind === "gen_video" ? "视频" : "图"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  {variantItems.map((variant) => {
-                    const selected = variant.id === node.selectedVariantId;
-                    return (
-                      <button
-                        key={variant.id}
-                        type="button"
-                        className={cn(
-                          "group relative size-12 shrink-0 overflow-hidden rounded-md border bg-muted transition",
-                          selected
-                            ? "border-primary ring-1 ring-primary/60"
-                            : "border-border hover:border-primary/45",
-                        )}
-                        onClick={() => onChange({ selectedVariantId: variant.id })}
-                        title={selected ? "当前主图" : "设为主图"}
-                        aria-label={selected ? "当前主图" : "设为主图"}
-                      >
-                        {variant.url ? (
-                          node.kind === "gen_video" ? (
-                            <video src={variant.url} muted preload="metadata" className="size-full object-cover" />
-                          ) : (
-                            <img src={variant.url} alt={variant.label} className="size-full object-cover" />
-                          )
-                        ) : (
-                          <span className="flex size-full items-center justify-center text-[9px] text-muted-foreground">待生成</span>
-                        )}
-                        {selected && (
-                          <span className="absolute right-0.5 top-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                            <Check className="size-2.5" />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
         {supportsReferences && (
           <InspectorAttachments
             uploading={referenceUploading}
