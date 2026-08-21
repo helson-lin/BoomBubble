@@ -717,6 +717,7 @@ function DashboardShell() {
   const agentStreamAbortController = useRef<AbortController | null>(null);
   const [uploading, setUploading] = useState(false);
   const [canvasMediaUploading, setCanvasMediaUploading] = useState(false);
+  const [timelineUploading, setTimelineUploading] = useState(false);
   const [extractingKeyframeNodeId, setExtractingKeyframeNodeId] = useState<
     string | null
   >(null);
@@ -2203,6 +2204,73 @@ function DashboardShell() {
       message.error(uploadError instanceof Error ? uploadError.message : "音频上传失败");
     } finally {
       closeUploading();
+    }
+  }
+
+  async function handleTimelineUploadFiles(files: File[]) {
+    const targetNode = timelineNode;
+    if (!targetNode) return;
+    const vids = files.filter(
+      (file) =>
+        file.type.startsWith("video/") ||
+        /\.(mp4|webm|mov|m4v)$/i.test(file.name),
+    );
+    if (!vids.length) {
+      message.warning("仅支持上传 MP4、WebM 或 MOV 视频素材");
+      return;
+    }
+    setTimelineUploading(true);
+    const closeUploading = message.info(
+      `正在上传 ${vids.length} 个本地素材…`,
+      0,
+    );
+    try {
+      const result = await uploadCanvasMedia(vids, job?.project_id);
+      const videoItems = result.items.filter(
+        (item): item is typeof item & { kind: "video" } =>
+          item.kind === "video",
+      );
+      if (!videoItems.length) throw new Error("没有可用的视频素材");
+      rememberCanvasEdit("timeline-upload");
+      userEditedCanvasRef.current = true;
+      const imported = videoItems.map((item, index) =>
+        createImportedMediaNode(
+          item,
+          {
+            x: Math.max(16, targetNode.x + (index % 3) * 248),
+            y: Math.max(
+              16,
+              targetNode.y + FREE_NODE_H + 96 + Math.floor(index / 3) * 318,
+            ),
+          },
+          {
+            imageModel: form.image_model,
+            videoModel: form.video_model,
+            imageProvider: imageChannelOptions[0]?.id,
+            videoProvider: videoChannelOptions[0]?.id,
+          },
+        ),
+      );
+      setFreeNodesSync((nodes) => [...nodes, ...imported]);
+      setFreeEdgesSync((edges) => [
+        ...edges,
+        ...imported.map((node) => ({
+          id: `e_${node.id}_${targetNode.id}`,
+          from: node.id,
+          to: targetNode.id,
+          fromPort: "video",
+          toPort: "video",
+        })),
+      ]);
+      void refreshAssets();
+      message.success(`已添加 ${imported.length} 个本地素材到剪辑`);
+    } catch (uploadError) {
+      message.error(
+        uploadError instanceof Error ? uploadError.message : "本地上传失败",
+      );
+    } finally {
+      closeUploading();
+      setTimelineUploading(false);
     }
   }
 
@@ -4841,6 +4909,8 @@ function DashboardShell() {
           node={timelineNode}
           clips={timelineEditorClips}
           exportState={timelineExportState}
+          uploadingFiles={timelineUploading}
+          onUploadFiles={(files) => void handleTimelineUploadFiles(files)}
           onBack={() => navigate(`/projects/${jobId || routeJobId}`)}
           onApply={(operationConfig) => {
             if (timelineNode) updateFreeNode(timelineNode.id, { operationConfig });

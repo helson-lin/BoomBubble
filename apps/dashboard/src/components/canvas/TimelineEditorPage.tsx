@@ -1,9 +1,13 @@
+import { useState } from "react";
+import type { DragEvent } from "react";
 import {
   ArrowLeft,
   Clapperboard,
   Film,
   Library,
+  Loader2,
   Play,
+  Upload,
   Video,
 } from "lucide-react";
 
@@ -14,6 +18,15 @@ import {
 } from "@/components/canvas/CanvasTimelineEditor";
 import { Button } from "@/components/ui/button";
 import type { FreeNode, FreeNodeOperationConfig } from "@/lib/freeCanvas";
+
+const UPLOAD_ACCEPT = "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v";
+
+function isVideoFile(file: File) {
+  return (
+    file.type.startsWith("video/") ||
+    /\.(mp4|webm|mov|m4v)$/i.test(file.name)
+  );
+}
 
 function AssetItem({
   clip,
@@ -74,19 +87,37 @@ export function TimelineEditorPage({
   node,
   clips,
   exportState = null,
+  uploadingFiles = false,
   onBack,
   onApply,
   onApplyAndRun,
+  onUploadFiles,
 }: {
   projectTitle: string;
   node: FreeNode | null;
   clips: TimelineEditorClip[];
   /** Latest server render status for the timeline node (export flow). */
   exportState?: TimelineExportState | null;
+  /** True while local files are being uploaded / added as clips. */
+  uploadingFiles?: boolean;
   onBack: () => void;
   onApply: (config: FreeNodeOperationConfig) => void;
   onApplyAndRun: (config: FreeNodeOperationConfig) => void;
+  /** Upload local video files and wire them into the timeline as clips. */
+  onUploadFiles?: (files: File[]) => void | Promise<void>;
 }) {
+  const [dragOverAssets, setDragOverAssets] = useState(false);
+
+  function handleAssetDropFiles(event: DragEvent<HTMLElement>) {
+    if (!onUploadFiles) return;
+    const files = Array.from(event.dataTransfer.files || []).filter(isVideoFile);
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOverAssets(false);
+    void onUploadFiles(files);
+  }
+
   return (
     <main className="absolute inset-0 z-20 flex min-h-0 flex-col bg-background text-foreground">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/70 px-4 sm:px-6">
@@ -128,6 +159,18 @@ export function TimelineEditorPage({
           <aside
             className="hidden min-h-0 overflow-y-auto border-r border-border/70 bg-card/30 p-3 lg:block"
             style={{ gridArea: "assets" }}
+            onDragOver={(event) => {
+              if (!onUploadFiles || uploadingFiles) return;
+              if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setDragOverAssets(true);
+            }}
+            onDragLeave={(event) => {
+              if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+              setDragOverAssets(false);
+            }}
+            onDrop={handleAssetDropFiles}
           >
             <div className="mb-3 flex items-center justify-between px-2">
               <div className="flex items-center gap-2">
@@ -138,6 +181,42 @@ export function TimelineEditorPage({
                 {clips.length}
               </span>
             </div>
+            {onUploadFiles ? (
+              <label
+                className={`mb-3 flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-2 py-4 text-center transition ${
+                  dragOverAssets
+                    ? "border-primary bg-primary/10"
+                    : "border-border hover:border-primary/60 hover:bg-accent/40"
+                }`}
+                title="选择本地视频文件，上传后自动加入素材列表"
+              >
+                <input
+                  type="file"
+                  className="hidden"
+                  multiple
+                  accept={UPLOAD_ACCEPT}
+                  disabled={uploadingFiles}
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files || []);
+                    event.target.value = "";
+                    if (files.length && onUploadFiles) void onUploadFiles(files);
+                  }}
+                />
+                {uploadingFiles ? (
+                  <Loader2 className="size-4 animate-spin text-primary" aria-hidden />
+                ) : (
+                  <Upload className="size-4 text-primary" aria-hidden />
+                )}
+                <span className="text-[11px] font-medium text-foreground/90">
+                  {uploadingFiles ? "正在上传…" : "上传本地素材"}
+                </span>
+                <span className="text-[10px] leading-relaxed text-muted-foreground">
+                  {uploadingFiles
+                    ? "上传完成后自动加入剪辑"
+                    : "点击选择或拖入 MP4 / WebM / MOV"}
+                </span>
+              </label>
+            ) : null}
             <div className="space-y-1">
               {clips.map((clip, index) => (
                 <AssetItem key={clip.id} clip={clip} index={index} selected={index === 0} />

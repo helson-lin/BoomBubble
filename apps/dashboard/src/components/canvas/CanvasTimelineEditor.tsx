@@ -55,6 +55,7 @@ import {
   mediaDownloadFilename,
   type MediaPlayerHandle,
 } from "@/components/ui/media-player";
+import { resolveCachedMediaUrl } from "@/lib/mediaCache";
 import { cn } from "@/lib/utils";
 
 export type TimelineEditorClip = {
@@ -612,6 +613,10 @@ export function CanvasTimelineEditor({
   onApplyRef.current = onApply;
 
   const [durations, setDurations] = useState<ClipDurationMap>({});
+  /** blob: URLs resolved from the browser Cache API, keyed by source URL. */
+  const [cachedUrls, setCachedUrls] = useState<Record<string, string>>({});
+  const cachedBlobUrlsRef = useRef<Set<string>>(new Set());
+  const inflightCacheRef = useRef<Set<string>>(new Set());
   const [segments, setSegments] = useState<TimelineSegment[]>(() =>
     hydrateTimelineSegments(clips, operationConfig),
   );
@@ -704,11 +709,57 @@ export function CanvasTimelineEditor({
     return () => observer.disconnect();
   }, []);
 
+  // Cache clip media in the browser (Cache API + blob URLs) so playback,
+  // scrubbing, and filmstrips run on local bytes instead of re-streaming the
+  // online asset on every seek.
+  useEffect(() => {
+    let cancelled = false;
+    for (const clip of clips) {
+      const url = clip.url;
+      if (!url || cachedUrls[url] || inflightCacheRef.current.has(url)) continue;
+      inflightCacheRef.current.add(url);
+      void resolveCachedMediaUrl(url)
+        .then((blobUrl) => {
+          if (cancelled || !blobUrl) return;
+          cachedBlobUrlsRef.current.add(blobUrl);
+          setCachedUrls((current) => ({ ...current, [url]: blobUrl }));
+        })
+        .finally(() => {
+          inflightCacheRef.current.delete(url);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+    // cachedUrls is intentionally omitted: the guard above prevents refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clips]);
+
+  // Release blob handles when the editor unmounts; the Cache API copies stay.
+  useEffect(
+    () => () => {
+      for (const blobUrl of cachedBlobUrlsRef.current) {
+        URL.revokeObjectURL(blobUrl);
+      }
+      cachedBlobUrlsRef.current.clear();
+    },
+    [],
+  );
+
+  const resolvedClips = useMemo(
+    () =>
+      clips.map((clip) => ({
+        ...clip,
+        url: (clip.url && cachedUrls[clip.url]) || clip.url,
+      })),
+    [clips, cachedUrls],
+  );
+
   const sourceById = useMemo(() => {
     const map = new Map<string, TimelineEditorClip>();
-    for (const clip of clips) map.set(clip.id, clip);
+    for (const clip of resolvedClips) map.set(clip.id, clip);
     return map;
-  }, [clips]);
+  }, [resolvedClips]);
 
   const trackSegments = useMemo(() => {
     const normalized = segments
@@ -2330,7 +2381,7 @@ export function CanvasTimelineEditor({
       </div>
 
       {/* Hidden metadata probes for accurate source lengths */}
-      {clips.map((clip) =>
+      {resolvedClips.map((clip) =>
         clip.url ? (
           <video
             key={`metadata:${clip.id}`}
