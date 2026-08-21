@@ -76,12 +76,12 @@ export function NodeContextToolbar({
       data-node-context-toolbar
       role="toolbar"
       aria-label={`${node.title}快捷工具`}
-      className="absolute z-[75] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-xl border border-white/12 bg-[oklch(0.155_0.012_280/0.96)] p-1.5 shadow-[0_16px_42px_oklch(0_0_0/0.52),inset_0_1px_0_oklch(1_0_0/0.06)] backdrop-blur-xl"
+      className="absolute z-[75] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-full bg-foreground px-1.5 py-1 text-background shadow-[0_10px_28px_oklch(0_0_0/0.28)]"
       style={{ left: node.x + freeNodeWidth(node) / 2, top: node.y - 10 }}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
-      {actions.map((item, index) => {
+      {actions.map((item) => {
         const action = item.action
         const active = busyAction === action
         const Icon = active ? LoaderCircle : item.Icon
@@ -91,24 +91,20 @@ export function NodeContextToolbar({
             type="button"
             disabled={disabled || Boolean(busyAction)}
             aria-label={active ? `正在${item.label}` : item.label}
+            title={active ? `正在${item.label}…` : item.label}
             onClick={() => onAction(action)}
             className={cn(
-              "group/tool relative flex size-9 items-center justify-center rounded-lg text-muted-foreground transition duration-150",
-              "hover:bg-white/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+              "flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium tracking-tight text-background/90 transition duration-150",
+              "hover:bg-background/12 hover:text-background",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-background/50",
               "disabled:cursor-not-allowed disabled:opacity-35",
-              index === 0 && "text-foreground/85",
             )}
           >
             <Icon
-              className={cn("size-4", active && "animate-spin")}
+              className={cn("size-3.5 shrink-0", active && "animate-spin")}
               strokeWidth={1.8}
             />
-            <span
-              role="tooltip"
-              className="pointer-events-none absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md border border-white/10 bg-[oklch(0.12_0.01_280/0.98)] px-2 py-1 text-[10px] font-medium text-foreground opacity-0 shadow-xl transition group-hover/tool:opacity-100 group-focus-visible/tool:opacity-100"
-            >
-              {active ? `正在${item.label}…` : item.label}
-            </span>
+            <span>{active ? `正在${item.label}` : item.label}</span>
           </button>
         )
       })}

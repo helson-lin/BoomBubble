@@ -28,7 +28,9 @@ describe("NodeContextToolbar", () => {
     const html = renderToolbar("image_asset")
     for (const label of ["抠图", "扩图", "超分", "局部重绘"]) {
       expect(html).toContain(`aria-label="${label}"`)
+      expect(html).toContain(`>${label}</span>`)
     }
+    expect(html).toContain("rounded-full")
   })
 
   it("shows editing tools above video nodes", () => {
