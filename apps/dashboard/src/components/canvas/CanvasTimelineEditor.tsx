@@ -163,6 +163,8 @@ function TrimHandle({
   max,
   pixelsPerSecond,
   onChange,
+  onTrimStart,
+  onTrimEnd,
   onCommit,
 }: {
   side: "start" | "end";
@@ -171,6 +173,8 @@ function TrimHandle({
   max: number;
   pixelsPerSecond: number;
   onChange: (value: number) => void;
+  onTrimStart: () => void;
+  onTrimEnd: () => void;
   onCommit: () => void;
 }) {
   return (
@@ -190,6 +194,7 @@ function TrimHandle({
         event.preventDefault();
         event.stopPropagation();
         event.currentTarget.setPointerCapture(event.pointerId);
+        onTrimStart();
         const originX = event.clientX;
         const originValue = value;
         const onMove = (moveEvent: PointerEvent) => {
@@ -203,6 +208,7 @@ function TrimHandle({
         const onUp = () => {
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
+          onTrimEnd();
           onCommit();
         };
         window.addEventListener("pointermove", onMove);
@@ -212,8 +218,10 @@ function TrimHandle({
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
         event.stopPropagation();
+        onTrimStart();
         const step = event.key === "ArrowLeft" ? -0.1 : 0.1;
         onChange(clamp(value + step, min, max));
+        onTrimEnd();
         onCommit();
       }}
     >
@@ -243,6 +251,8 @@ function TimelineClip({
   onSelectAt,
   onBlade,
   onEdit,
+  onTrimStart,
+  onTrimEnd,
   onCommit,
   onDragStart,
   onDragEnd,
@@ -258,6 +268,8 @@ function TimelineClip({
   onSelectAt: (clientX: number) => void;
   onBlade: (clientX: number) => void;
   onEdit: (edit: TimelineClipEdit) => void;
+  onTrimStart: () => void;
+  onTrimEnd: () => void;
   onCommit: () => void;
   onDragStart: () => void;
   onDragEnd: () => void;
@@ -358,6 +370,8 @@ function TimelineClip({
             onChange={(value) =>
               onEdit({ trim_start_sec: value, trim_end_sec: edit.end })
             }
+            onTrimStart={onTrimStart}
+            onTrimEnd={onTrimEnd}
             onCommit={onCommit}
           />
           <TrimHandle
@@ -369,6 +383,8 @@ function TimelineClip({
             onChange={(value) =>
               onEdit({ trim_start_sec: edit.start, trim_end_sec: value })
             }
+            onTrimStart={onTrimStart}
+            onTrimEnd={onTrimEnd}
             onCommit={onCommit}
           />
         </>
@@ -426,6 +442,8 @@ export function CanvasTimelineEditor({
   /** 1 = auto-fit scale; user can zoom in/out for finer cuts. */
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
+  const [timelineScaleLocked, setTimelineScaleLocked] = useState(false);
+  const lockedPixelsPerSecondRef = useRef(0);
   const playScopeRef = useRef<PlayScope>("segment");
   const trackSegmentsRef = useRef<TrackSegment[]>([]);
   zoomRef.current = zoom;
@@ -465,6 +483,8 @@ export function CanvasTimelineEditor({
         : next[0]?.id || null,
     );
     setDirty(false);
+    setTimelineScaleLocked(false);
+    lockedPixelsPerSecondRef.current = 0;
     // only rehydrate when upstream sources / saved config change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceIds, configKey]);
@@ -514,7 +534,9 @@ export function CanvasTimelineEditor({
       (sum, item) => sum + item.edit.end - item.edit.start,
       0,
     );
-    const pixelsPerSecond = timelineZoomedPixelsPerSecond(totalOutput, zoom);
+    const pixelsPerSecond = timelineScaleLocked
+      ? lockedPixelsPerSecondRef.current
+      : timelineZoomedPixelsPerSecond(totalOutput, zoom);
     let outputCursor = 0;
 
     // Part labels: "开场" or "开场 · 2/3" when sliced
@@ -547,13 +569,12 @@ export function CanvasTimelineEditor({
       outputCursor = row.outputEnd;
       return row;
     });
-  }, [durations, segments, sourceById, zoom]);
+  }, [durations, segments, sourceById, timelineScaleLocked, zoom]);
 
   const outputDuration = trackSegments.at(-1)?.outputEnd || 0;
-  const timelinePixelsPerSecond = timelineZoomedPixelsPerSecond(
-    outputDuration,
-    zoom,
-  );
+  const timelinePixelsPerSecond = timelineScaleLocked
+    ? lockedPixelsPerSecondRef.current
+    : timelineZoomedPixelsPerSecond(outputDuration, zoom);
   // Keep a little runway after the last clip so the ruler remains useful for
   // adding media and always fills the visible editor width.
   const rulerDuration = Math.max(outputDuration + 5, 10);
@@ -985,6 +1006,8 @@ export function CanvasTimelineEditor({
 
   function changeZoom(nextZoom: number, anchorOutputTime = playhead) {
     const clamped = clampTimelineZoom(nextZoom);
+    setTimelineScaleLocked(false);
+    lockedPixelsPerSecondRef.current = 0;
     setZoom(clamped);
     // Keep playhead roughly in view after zoom.
     queueMicrotask(() => {
@@ -995,6 +1018,21 @@ export function CanvasTimelineEditor({
         timelineTimeToPixels(anchorOutputTime, pps) - scroller.clientWidth / 2;
       scroller.scrollLeft = Math.max(0, target);
     });
+  }
+
+  function beginTimelineTrim() {
+    if (timelineScaleLocked) return;
+    // Keep the current visual scale while the trim changes outputDuration.
+    // Otherwise the auto-fit scale recomputes on every pointer move and makes
+    // the whole timeline appear to zoom instead of only changing the clip.
+    lockedPixelsPerSecondRef.current = timelinePixelsPerSecond;
+    setTimelineScaleLocked(true);
+  }
+
+  function endTimelineTrim() {
+    // Keep the captured scale after the gesture too. Releasing the handle
+    // must not immediately snap the whole timeline back to a new auto-fit
+    // scale based on the trimmed duration.
   }
 
   function togglePlay(scope: PlayScope = playScope) {
@@ -1582,6 +1620,8 @@ export function CanvasTimelineEditor({
                       );
                       setDirty(true);
                     }}
+                    onTrimStart={beginTimelineTrim}
+                    onTrimEnd={endTimelineTrim}
                     onCommit={() => {
                       setSegments((current) => {
                         queueMicrotask(() =>
