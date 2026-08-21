@@ -1,6 +1,7 @@
 from unittest.mock import Mock, patch
 
 from boombuble.api.routes_uploads import _file_size
+from boombuble.api.routes_uploads import _media_url
 
 
 def test_file_size_degrades_for_uri_outside_local_storage_root():
@@ -42,3 +43,17 @@ def test_storage_key_from_public_object_url(monkeypatch):
         == "jobs/j1/hello.png"
     )
     assert storage_key("s3://boombubble/jobs/j1/hello.png") == "jobs/j1/hello.png"
+
+
+def test_media_url_proxies_private_oss_alias(monkeypatch):
+    monkeypatch.setattr(
+        "boombuble.api.routes_uploads.is_private_object_url",
+        lambda uri: uri.startswith("https://oss.helson-lin.cn/"),
+    )
+
+    assert _media_url("https://oss.helson-lin.cn/jobs/j1/image.png") == (
+        "/api/v1/media?uri=https%3A%2F%2Foss.helson-lin.cn%2Fjobs%2Fj1%2Fimage.png"
+    )
+    assert _media_url("https://cdn.example.com/jobs/j1/image.png") == (
+        "https://cdn.example.com/jobs/j1/image.png"
+    )

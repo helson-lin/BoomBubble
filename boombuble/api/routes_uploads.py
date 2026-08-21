@@ -34,7 +34,7 @@ from boombuble.assets import asset_kind, checksum_bytes, register_asset
 from boombuble.config import get_settings
 from boombuble.db.models import Artifact, Asset, ProjectMember, VideoJob
 from boombuble.media.keyframes import extract_representative_keyframes
-from boombuble.media.uri_resolver import consume_url
+from boombuble.media.uri_resolver import consume_url, is_private_object_url
 from boombuble.schemas.api import AssetItem, AssetListResponse
 from boombuble.storage import get_storage
 
@@ -115,7 +115,11 @@ def _verify_video_header(raw: bytes, ext: str) -> bool:
 
 
 def _media_url(uri: str, *, job_id: str | None = None, artifact_id: str | None = None) -> str:
-    if uri.startswith("http://") or uri.startswith("https://"):
+    # The configured OSS hostname can be a private bucket alias. Returning it
+    # directly makes the browser fetch it anonymously and may also expose a
+    # certificate/hostname mismatch. Keep those objects on the authenticated
+    # same-origin media proxy, just like s3:// and file:// URIs.
+    if (uri.startswith("http://") or uri.startswith("https://")) and not is_private_object_url(uri):
         return uri
     if job_id and artifact_id:
         return f"/api/v1/video-jobs/{job_id}/artifacts/{artifact_id}/content"
