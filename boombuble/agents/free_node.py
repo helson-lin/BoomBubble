@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 from collections.abc import Awaitable, Callable
@@ -758,7 +759,8 @@ async def run_gen_video(
         await ken_burns_from_image(img_path, out_path, duration_sec=float(dur))
         run_token = _uuid.uuid4().hex[:12]
         rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4"
-        uri = await storage.put_bytes(rel, out_path.read_bytes(), content_type="video/mp4")
+        clip_bytes = await asyncio.to_thread(out_path.read_bytes)
+        uri = await storage.put_bytes(rel, clip_bytes, content_type="video/mp4")
         clip = {
             "id": f"{node_id}_variant_{index + 1}_{run_token}",
             "node_id": node_id,
@@ -895,7 +897,7 @@ async def _media_bytes(uri: str) -> bytes:
     storage = get_storage()
     path = storage.resolve_local_path(uri)
     if path and path.is_file():
-        return path.read_bytes()
+        return await asyncio.to_thread(path.read_bytes)
     return await storage.get_bytes(uri)
 
 
@@ -903,7 +905,8 @@ async def _materialize_media(uri: str, directory: Path, name: str, default_suffi
     from boombuble.media.canvas_processing import suffix_for_uri
 
     path = directory / f"{name}{suffix_for_uri(uri, default_suffix)}"
-    path.write_bytes(await _media_bytes(uri))
+    data = await _media_bytes(uri)
+    await asyncio.to_thread(path.write_bytes, data)
     return path
 
 

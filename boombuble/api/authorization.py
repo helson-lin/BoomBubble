@@ -185,8 +185,13 @@ async def ensure_uris_access(
     uris: list[str],
     user: Any,
 ) -> None:
-    """Authorize all non-public storage URIs in an input list."""
+    """Authorize all non-public storage URIs in an input list.
 
+    Private URIs are checked with two batched queries (assets + artifacts)
+    instead of two round-trips per URI.
+    """
+
+    candidates: list[str] = []
     for uri in dict.fromkeys(str(item).strip() for item in uris if str(item).strip()):
         if uri.startswith(("http://", "https://")):
             try:
@@ -194,7 +199,59 @@ async def ensure_uris_access(
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             continue
-        await ensure_uri_access(session, uri, user)
+        candidates.append(uri)
+
+    if not candidates:
+        return
+
+    user_id = _user_uuid(user)
+    is_admin = getattr(user, "role", None) == "admin"
+
+    asset_stmt = (
+        select(Asset.uri)
+        .outerjoin(
+            ProjectMember,
+            (ProjectMember.project_id == Asset.project_id)
+            & (ProjectMember.user_id == user_id)
+            & (ProjectMember.status == "active"),
+        )
+        .where(
+            Asset.uri.in_(candidates),
+            Asset.deleted_at.is_(None),
+            or_(
+                is_admin,
+                Asset.owner_user_id == user_id,
+                ProjectMember.user_id.is_not(None),
+            ),
+        )
+    )
+    authorized = set((await session.execute(asset_stmt)).scalars().all())
+    missing = [uri for uri in candidates if uri not in authorized]
+    if not missing:
+        return
+
+    artifact_stmt = (
+        select(Artifact.uri)
+        .join(Artifact.job)
+        .join(VideoJob.project)
+        .outerjoin(
+            ProjectMember,
+            (ProjectMember.project_id == VideoJob.project_id)
+            & (ProjectMember.user_id == user_id)
+            & (ProjectMember.status == "active"),
+        )
+        .where(
+            Artifact.uri.in_(missing),
+            or_(
+                is_admin,
+                Project.owner_user_id == user_id,
+                ProjectMember.user_id.is_not(None),
+            ),
+        )
+    )
+    authorized_artifacts = set((await session.execute(artifact_stmt)).scalars().all())
+    if len(authorized_artifacts) < len(missing):
+        raise HTTPException(status_code=404, detail="media not found")
 
 
 async def authorized_assets_by_id(

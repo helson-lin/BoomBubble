@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -313,22 +314,32 @@ class LocalStorage(StorageBackend):
         return f"file://{self._path_for_key(key)}"
 
     async def put_bytes(self, key: str, data: bytes, content_type: str | None = None) -> str:
+        return await asyncio.to_thread(self._put_bytes_sync, key, data)
+
+    def _put_bytes_sync(self, key: str, data: bytes) -> str:
         self._path_for_key(key).write_bytes(data)
         return self._uri(key)
 
     async def put_file(self, key: str, path: Path, content_type: str | None = None) -> str:
+        return await asyncio.to_thread(self._put_file_sync, key, path)
+
+    def _put_file_sync(self, key: str, path: Path) -> str:
         destination = self._path_for_key(key)
         shutil.copy2(path, destination)
         return self._uri(key)
 
     async def get_bytes(self, uri: str) -> bytes:
+        return await asyncio.to_thread(self._get_bytes_sync, uri)
+
+    def _get_bytes_sync(self, uri: str) -> bytes:
         return self._path_from_uri(uri).read_bytes()
 
     async def get_bytes_limited(self, uri: str, *, max_bytes: int) -> bytes:
-        path = self._path_from_uri(uri)
-        if path.stat().st_size > max_bytes:
+        path = await asyncio.to_thread(self._path_from_uri, uri)
+        size = await asyncio.to_thread(lambda p=path: p.stat().st_size)
+        if size > max_bytes:
             raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
-        return path.read_bytes()
+        return await asyncio.to_thread(lambda p=path: p.read_bytes())
 
     def open_stream(
         self, uri: str, *, start: int | None = None, end: int | None = None
@@ -431,8 +442,12 @@ class S3Storage(StorageBackend):
 
     async def put_bytes(self, key: str, data: bytes, content_type: str | None = None) -> str:
         extra = {"ContentType": content_type} if content_type else {}
-        self._client.put_object(Bucket=self.bucket, Key=key.lstrip("/"), Body=data, **extra)
-        return self._uri(key)
+
+        def _put() -> str:
+            self._client.put_object(Bucket=self.bucket, Key=key.lstrip("/"), Body=data, **extra)
+            return self._uri(key)
+
+        return await asyncio.to_thread(_put)
 
     async def put_file(self, key: str, path: Path, content_type: str | None = None) -> str:
         kwargs: dict[str, object] = {
@@ -442,30 +457,40 @@ class S3Storage(StorageBackend):
         }
         if content_type:
             kwargs["ExtraArgs"] = {"ContentType": content_type}
-        self._client.upload_file(**kwargs)
-        return self._uri(key)
+
+        def _upload() -> str:
+            self._client.upload_file(**kwargs)
+            return self._uri(key)
+
+        return await asyncio.to_thread(_upload)
 
     async def get_bytes(self, uri: str) -> bytes:
-        response = self._client.get_object(Bucket=self.bucket, Key=self._key_from_uri(uri))
-        return response["Body"].read()
+        def _get() -> bytes:
+            response = self._client.get_object(Bucket=self.bucket, Key=self._key_from_uri(uri))
+            return response["Body"].read()
+
+        return await asyncio.to_thread(_get)
 
     async def get_bytes_limited(self, uri: str, *, max_bytes: int) -> bytes:
-        response = self._client.get_object(Bucket=self.bucket, Key=self._key_from_uri(uri))
-        declared = int(response.get("ContentLength") or 0)
-        if declared > max_bytes:
-            response["Body"].close()
-            raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
-        chunks: list[bytes] = []
-        total = 0
-        try:
-            for chunk in response["Body"].iter_chunks(chunk_size=1024 * 1024):
-                total += len(chunk)
-                if total > max_bytes:
-                    raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
-                chunks.append(chunk)
-        finally:
-            response["Body"].close()
-        return b"".join(chunks)
+        def _get_limited() -> bytes:
+            response = self._client.get_object(Bucket=self.bucket, Key=self._key_from_uri(uri))
+            declared = int(response.get("ContentLength") or 0)
+            if declared > max_bytes:
+                response["Body"].close()
+                raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
+            chunks: list[bytes] = []
+            total = 0
+            try:
+                for chunk in response["Body"].iter_chunks(chunk_size=1024 * 1024):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"storage object exceeds the {max_bytes}-byte limit")
+                    chunks.append(chunk)
+            finally:
+                response["Body"].close()
+            return b"".join(chunks)
+
+        return await asyncio.to_thread(_get_limited)
 
     def resolve_local_path(self, uri: str) -> Path | None:
         return None

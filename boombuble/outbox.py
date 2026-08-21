@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import bindparam, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -155,9 +155,53 @@ async def record_task_dispatches(
     task_names: list[str],
     version: int,
 ) -> list[OutboxEvent]:
+    """Insert dispatch intents for many tasks with two round-trips total."""
+
+    unique_tasks = list(dict.fromkeys(task_names))
+    if not unique_tasks:
+        return []
+    keys = [task_dedupe_key(job_id, task_name, version) for task_name in unique_tasks]
+    await session.execute(
+        pg_insert(OutboxEvent)
+        .values(
+            [
+                {
+                    "aggregate_type": "video_job",
+                    "aggregate_id": job_id,
+                    "event_type": "pipeline.task",
+                    "dedupe_key": key,
+                    "payload": {"task_name": task_name, "version": version},
+                    "status": "pending",
+                }
+                for task_name, key in zip(unique_tasks, keys)
+            ]
+        )
+        .on_conflict_do_nothing(index_elements=["dedupe_key"])
+    )
+    rows = (
+        await session.execute(select(OutboxEvent).where(OutboxEvent.dedupe_key.in_(keys)))
+    ).scalars().all()
+    by_key = {row.dedupe_key: row for row in rows}
+    now = datetime.now(UTC)
     events: list[OutboxEvent] = []
-    for task_name in dict.fromkeys(task_names):
-        events.append(await record_task_dispatch(session, job_id, task_name, version))
+    for task_name, key in zip(unique_tasks, keys):
+        event = by_key.get(key)
+        if event is None:
+            event = OutboxEvent(
+                aggregate_type="video_job",
+                aggregate_id=job_id,
+                event_type="pipeline.task",
+                dedupe_key=key,
+                payload={"task_name": task_name, "version": version},
+                status="pending",
+            )
+            session.add(event)
+        elif event.status not in {"sent", "processing"}:
+            event.status = "pending"
+            event.error_message = None
+            event.processed_at = None
+            event.available_at = now
+        events.append(event)
     return events
 
 
@@ -211,6 +255,8 @@ async def dispatch_pending_events(
     await session.commit()
 
     delivered = 0
+    sent_ids: list[Any] = []
+    failed_rows: list[dict[str, Any]] = []
     for event_id, aggregate_id, event_type, payload in deliveries:
         try:
             if event_type == "canvas.task":
@@ -231,23 +277,39 @@ async def dispatch_pending_events(
                     int(payload["version"]),
                 )
         except Exception as exc:  # noqa: BLE001
-            await session.execute(
-                update(OutboxEvent)
-                .where(OutboxEvent.id == event_id)
-                .values(
-                    status="pending",
-                    retry_count=OutboxEvent.retry_count + 1,
-                    error_message=str(exc)[:2000],
-                    available_at=datetime.now(UTC),
-                )
+            failed_rows.append(
+                {
+                    "_id": event_id,
+                    "status": "pending",
+                    "retry_count": 1,
+                    "error_message": str(exc)[:2000],
+                    "available_at": datetime.now(UTC),
+                }
             )
-            await session.commit()
             continue
+        sent_ids.append(event_id)
+        delivered += 1
+
+    # Batch the bookkeeping writes so a full batch costs two round-trips
+    # instead of two per event.
+    if failed_rows:
         await session.execute(
             update(OutboxEvent)
-            .where(OutboxEvent.id == event_id)
+            .where(OutboxEvent.id == bindparam("_id"))
+            .values(
+                status=bindparam("status"),
+                retry_count=OutboxEvent.retry_count + bindparam("retry_count"),
+                error_message=bindparam("error_message"),
+                available_at=bindparam("available_at"),
+            ),
+            failed_rows,
+        )
+    if sent_ids:
+        await session.execute(
+            update(OutboxEvent)
+            .where(OutboxEvent.id.in_(sent_ids))
             .values(status="sent", processed_at=datetime.now(UTC), error_message=None)
         )
+    if failed_rows or sent_ids:
         await session.commit()
-        delivered += 1
     return delivered

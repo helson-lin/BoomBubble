@@ -7,6 +7,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Annotated, Any
 
 from arq import create_pool
@@ -16,7 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased
 
 from boombuble.agents.event_security import bounded_agent_payload, sanitize_agent_payload
 from boombuble.agents.run_lifecycle import (
@@ -44,8 +45,10 @@ from boombuble.db.models import (
     AgentEvent,
     AgentRun,
     AgentRunTask,
+    Artifact,
     Asset,
     CanvasGraph,
+    CanvasNode,
     Conversation,
     ConversationSkillBinding,
     CreativeSkill,
@@ -589,12 +592,14 @@ def _graph_image_uri(project) -> str | None:
     return None
 
 
-def _project_cover(job, project=None) -> tuple[str | None, str | None, int]:
+def _project_cover(job, project=None, *, canvas_graphs=None) -> tuple[str | None, str | None, int]:
     """Return (cover_uri, cover_url, image_count) for dashboard cards.
 
     Prefers what the project *produced* (cover/poster artifact first, then the
     newest generated image) so the card reflects its own output; the first
     product input image is only a fallback when nothing was generated.
+    ``canvas_graphs`` lets callers supply preloaded graph shims so listing
+    many projects does not load every node of every graph version.
     """
     brief = job.product_brief if isinstance(job.product_brief, dict) else {}
     assets = brief.get("assets") if isinstance(brief.get("assets"), dict) else {}
@@ -621,8 +626,13 @@ def _project_cover(job, project=None) -> tuple[str | None, str | None, int]:
     # Free-canvas projects keep their generated/uploaded images in the latest
     # CanvasGraph, not in the legacy artifact list. Use one before falling
     # back to the original product input image.
-    if not cover_uri and project is not None:
-        cover_uri = _graph_image_uri(project)
+    if not cover_uri and (project is not None or canvas_graphs is not None):
+        graphs = (
+            canvas_graphs
+            if canvas_graphs is not None
+            else list(getattr(project, "canvas_graphs", None) or [])
+        )
+        cover_uri = _graph_image_uri(SimpleNamespace(canvas_graphs=graphs))
     # Fall back to the first product input image.
     if not cover_uri:
         for img in images:
@@ -711,6 +721,78 @@ def _agent_session_summary(
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
     )
+
+
+async def _agent_session_summaries(
+    session: AsyncSession,
+    conversations: list[Conversation],
+) -> list[AgentSessionSummary]:
+    """Build session summaries with three bounded queries instead of loading
+    every message of every conversation into ORM entities."""
+
+    ids = [conversation.id for conversation in conversations]
+    if not ids:
+        return []
+
+    count_rows = await session.execute(
+        select(Message.conversation_id, func.count())
+        .where(Message.conversation_id.in_(ids))
+        .group_by(Message.conversation_id)
+    )
+    counts: dict[uuid.UUID, int] = dict(count_rows.all())
+
+    user_seq = (
+        select(
+            Message.conversation_id.label("cid"),
+            Message.content.label("content"),
+            func.row_number()
+            .over(
+                partition_by=Message.conversation_id,
+                order_by=Message.sequence,
+            )
+            .label("rn"),
+        )
+        .where(Message.conversation_id.in_(ids), Message.role == "user")
+        .subquery()
+    )
+    first_user_rows = await session.execute(
+        select(user_seq.c.cid, user_seq.c.content).where(user_seq.c.rn == 1)
+    )
+    first_user: dict[uuid.UUID, str] = dict(first_user_rows.all())
+
+    last_seq = (
+        select(
+            Message.conversation_id.label("cid"),
+            Message.content.label("content"),
+            func.row_number()
+            .over(
+                partition_by=Message.conversation_id,
+                order_by=Message.sequence.desc(),
+            )
+            .label("rn"),
+        )
+        .where(Message.conversation_id.in_(ids))
+        .subquery()
+    )
+    last_rows = await session.execute(
+        select(last_seq.c.cid, last_seq.c.content).where(last_seq.c.rn == 1)
+    )
+    last_content: dict[uuid.UUID, str] = dict(last_rows.all())
+
+    summaries: list[AgentSessionSummary] = []
+    for conversation in conversations:
+        cid = conversation.id
+        summaries.append(
+            AgentSessionSummary(
+                id=str(cid),
+                title=_compact_agent_text(first_user.get(cid, ""), 48) or "新会话",
+                preview=_compact_agent_text(last_content.get(cid, ""), 80),
+                message_count=counts.get(cid, 0),
+                created_at=conversation.created_at,
+                updated_at=conversation.updated_at,
+            )
+        )
+    return summaries
 
 
 async def _project_conversation(
@@ -900,10 +982,6 @@ async def list_video_jobs(
                 ProjectMember.user_id.is_not(None),
             )
         )
-        .options(
-            selectinload(Project.jobs).selectinload(VideoJob.artifacts),
-            selectinload(Project.canvas_graphs).selectinload(CanvasGraph.nodes),
-        )
         .order_by(Project.updated_at.desc())
         .offset(max(0, offset))
         .limit(max(1, min(limit, 200)))
@@ -924,14 +1002,123 @@ async def list_video_jobs(
             )
         )
     total = await session.scalar(count_stmt)
+
+    project_ids = [project.id for project in projects]
+    latest_jobs: dict[uuid.UUID, VideoJob] = {}
+    artifacts_by_job: dict[uuid.UUID, list] = {}
+    graph_shims: dict[uuid.UUID, list] = {}
+
+    if project_ids:
+        # Latest job per project via one window-function query instead of
+        # loading every job × artifact × canvas node of every project.
+        ranked_jobs = (
+            select(
+                VideoJob,
+                func.row_number()
+                .over(
+                    partition_by=VideoJob.project_id,
+                    order_by=VideoJob.updated_at.desc(),
+                )
+                .label("rn"),
+            )
+            .where(VideoJob.project_id.in_(project_ids))
+            .subquery()
+        )
+        job_entity = aliased(VideoJob, ranked_jobs)
+        latest_rows = await session.scalars(
+            select(job_entity).where(ranked_jobs.c.rn == 1)
+        )
+        for job in latest_rows:
+            latest_jobs[job.project_id] = job
+
+        latest_job_ids = [job.id for job in latest_jobs.values()]
+        if latest_job_ids:
+            artifact_rows = await session.scalars(
+                select(Artifact).where(Artifact.job_id.in_(latest_job_ids))
+            )
+            for art in artifact_rows:
+                artifacts_by_job.setdefault(art.job_id, []).append(art)
+
+        ranked_graphs = (
+            select(
+                CanvasGraph.id.label("gid"),
+                CanvasGraph.project_id.label("pid"),
+                CanvasGraph.version.label("ver"),
+                func.row_number()
+                .over(
+                    partition_by=CanvasGraph.project_id,
+                    order_by=CanvasGraph.version.desc(),
+                )
+                .label("rn"),
+            )
+            .where(CanvasGraph.project_id.in_(project_ids))
+            .subquery()
+        )
+        graph_rows = await session.execute(
+            select(ranked_graphs.c.gid, ranked_graphs.c.pid, ranked_graphs.c.ver).where(
+                ranked_graphs.c.rn == 1
+            )
+        )
+        latest_graphs = {row.pid: (row.gid, row.ver) for row in graph_rows}
+        graph_ids = [gid for gid, _ver in latest_graphs.values()]
+        nodes_by_graph: dict[uuid.UUID, list] = {}
+        if graph_ids:
+            node_rows = await session.execute(
+                select(
+                    CanvasNode.graph_id,
+                    CanvasNode.node_type,
+                    CanvasNode.config_json,
+                    CanvasNode.updated_at,
+                    CanvasNode.created_at,
+                ).where(CanvasNode.graph_id.in_(graph_ids))
+            )
+            for row in node_rows:
+                nodes_by_graph.setdefault(row.graph_id, []).append(
+                    SimpleNamespace(
+                        node_type=row.node_type,
+                        config_json=row.config_json,
+                        updated_at=row.updated_at,
+                        created_at=row.created_at,
+                    )
+                )
+        for project_id, (gid, ver) in latest_graphs.items():
+            graph_shims[project_id] = [
+                SimpleNamespace(version=ver, nodes=nodes_by_graph.get(gid, []))
+            ]
+
     summaries = []
     for project in projects:
-        latest_job = max(project.jobs, key=lambda item: item.updated_at) if project.jobs else None
-        if latest_job is not None:
-            summaries.append(_project_summary(project, latest_job))
+        latest_job = latest_jobs.get(project.id)
+        if latest_job is None:
+            continue
+        latest_job.artifacts = artifacts_by_job.get(latest_job.id, [])
+        summaries.append(
+            _project_summary_with_graphs(project, latest_job, graph_shims.get(project.id))
+        )
     return ProjectListResponse(
         projects=summaries,
         total=int(total or 0),
+    )
+
+
+def _project_summary_with_graphs(project, job, graphs) -> ProjectSummary:
+    name = str(project.name or _project_name(job)).strip() or "未命名项目"
+    cover_uri, cover_url, image_count = _project_cover(
+        job, project, canvas_graphs=graphs
+    )
+    return ProjectSummary(
+        project_id=str(project.id),
+        job_id=str(job.id),
+        name=name,
+        product_id=job.product_id,
+        status=JobStatus(job.status),
+        duration_sec=job.duration_sec,
+        platform=job.platform,
+        cover_uri=cover_uri,
+        cover_url=cover_url,
+        image_count=image_count,
+        created_at=job.created_at,
+        updated_at=job.updated_at,
     )
 
 
@@ -1002,17 +1189,13 @@ async def list_agent_sessions(
             await session.scalars(
                 select(Conversation)
                 .where(Conversation.project_id == job.project_id)
-                .options(selectinload(Conversation.messages))
                 .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
             )
         )
         .unique()
         .all()
     )
-    summaries = [
-        _agent_session_summary(conversation, list(conversation.messages))
-        for conversation in conversations
-    ]
+    summaries = await _agent_session_summaries(session, conversations)
     return AgentSessionListResponse(
         sessions=summaries,
         latest_session_id=summaries[0].id if summaries else None,

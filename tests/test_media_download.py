@@ -127,3 +127,26 @@ async def test_download_rejects_oversized_or_non_media_response(monkeypatch):
             "https://cdn.example/media.mp4",
             transport=httpx.MockTransport(html),
         )
+
+
+async def test_shared_client_is_reused_across_downloads(monkeypatch):
+    loop = AsyncMock()
+    loop.getaddrinfo.return_value = [
+        (0, 0, 0, "", ("93.184.216.34", 80)),
+    ]
+    monkeypatch.setattr(download.asyncio, "get_running_loop", lambda: loop)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "image/png"}, content=b"png")
+
+    # Injected transport replaces the HTTP layer; the shared-client selection
+    # is what this test exercises.
+    first = await download._get_shared_client()
+    second = await download._get_shared_client()
+    assert first is second
+
+    data = await download.download_bytes(
+        "http://cdn.example/media.png",
+        transport=httpx.MockTransport(handler),
+    )
+    assert data == b"png"

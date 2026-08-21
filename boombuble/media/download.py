@@ -170,11 +170,15 @@ async def _download_once(
     url: str,
     *,
     max_bytes: int,
+    headers: dict[str, str],
+    timeout: httpx.Timeout,
 ) -> bytes:
     current_url = url
     for redirect_count in range(_MAX_REDIRECTS + 1):
         await _validate_remote_url(current_url)
-        async with client.stream("GET", current_url) as response:
+        async with client.stream(
+            "GET", current_url, headers=headers, timeout=timeout
+        ) as response:
             _validate_connected_peer(response)
             if response.is_redirect:
                 location = response.headers.get("location")
@@ -201,6 +205,27 @@ async def _download_once(
     raise UnsafeRemoteURLError("remote media URL has too many redirects")
 
 
+_shared_client: httpx.AsyncClient | None = None
+_shared_client_lock: asyncio.Lock | None = None
+
+
+async def _get_shared_client() -> httpx.AsyncClient:
+    """Process-wide client so downloads reuse pooled connections."""
+    global _shared_client, _shared_client_lock
+    if _shared_client is not None and not _shared_client.is_closed:
+        return _shared_client
+    if _shared_client_lock is None:
+        _shared_client_lock = asyncio.Lock()
+    async with _shared_client_lock:
+        if _shared_client is None or _shared_client.is_closed:
+            _shared_client = httpx.AsyncClient(
+                follow_redirects=False,
+                headers=_DEFAULT_HEADERS,
+                trust_env=False,
+            )
+    return _shared_client
+
+
 async def download_bytes(
     url: str,
     *,
@@ -221,14 +246,22 @@ async def download_bytes(
 
     for attempt in range(1, retries + 1):
         try:
-            async with httpx.AsyncClient(
-                timeout=timeout_cfg,
-                follow_redirects=False,
-                headers=hdrs,
-                transport=transport,
-                trust_env=False,
-            ) as client:
-                return await _download_once(client, url, max_bytes=max_bytes)
+            if transport is not None:
+                # Test/injected transport: keep a dedicated short-lived client.
+                async with httpx.AsyncClient(
+                    timeout=timeout_cfg,
+                    follow_redirects=False,
+                    headers=hdrs,
+                    transport=transport,
+                    trust_env=False,
+                ) as client:
+                    return await _download_once(
+                        client, url, max_bytes=max_bytes, headers=hdrs, timeout=timeout_cfg
+                    )
+            client = await _get_shared_client()
+            return await _download_once(
+                client, url, max_bytes=max_bytes, headers=hdrs, timeout=timeout_cfg
+            )
         except (
             RemoteMediaTooLargeError,
             UnsafeRemoteURLError,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import tempfile
 import uuid
@@ -731,7 +732,7 @@ async def extract_video_keyframes(
                 raise HTTPException(status_code=400, detail="无法读取视频素材") from exc
             suffix = Path(source_uri.split("?", 1)[0]).suffix.lower()
             input_path = temp_dir / f"source{suffix if suffix in _VID_EXT else '.mp4'}"
-            input_path.write_bytes(source_bytes)
+            await asyncio.to_thread(input_path.write_bytes, source_bytes)
             video_path = input_path
 
         try:
@@ -744,7 +745,7 @@ async def extract_video_keyframes(
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
         for frame in frames:
-            frame_bytes = frame.path.read_bytes()
+            frame_bytes = await asyncio.to_thread(frame.path.read_bytes)
             storage_key = f"keyframes/{batch_id}/{frame.path.name}"
             uri = await storage.put_file(storage_key, frame.path, content_type="image/jpeg")
             timestamp_label = f"{frame.timestamp_sec:.1f}".rstrip("0").rstrip(".")
