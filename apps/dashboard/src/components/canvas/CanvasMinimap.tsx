@@ -172,10 +172,15 @@ export function CanvasMinimap({
     }
   }, [pan, viewportSize, zoom])
 
-  const bounds = useMemo(
+  const liveBounds = useMemo(
     () => sceneBounds(nodes, nodes.length ? viewportWorld : null),
     [nodes, viewportWorld],
   )
+  // Freeze the projection while dragging the viewport frame so nodes and
+  // edges keep a stable scale; recompute once on release.
+  const [dragBounds, setDragBounds] = useState<Bounds | null>(null)
+  const bounds =
+    draggingViewport && dragBounds ? dragBounds : liveBounds
   const mapScale = Math.min(
     (MAP_WIDTH - MAP_PADDING * 2) / bounds.width,
     (MAP_HEIGHT - MAP_PADDING * 2) / bounds.height,
@@ -254,6 +259,7 @@ export function CanvasMinimap({
       startCenterX: viewportWorld.x + viewportWorld.width / 2,
       startCenterY: viewportWorld.y + viewportWorld.height / 2,
     }
+    setDragBounds(liveBounds)
     setDraggingViewport(true)
   }
 
@@ -276,6 +282,7 @@ export function CanvasMinimap({
     }
     viewportDragRef.current = null
     setDraggingViewport(false)
+    setDragBounds(null)
   }
 
   if (collapsed) return null
