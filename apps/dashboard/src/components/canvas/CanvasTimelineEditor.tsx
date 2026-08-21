@@ -121,11 +121,13 @@ function Filmstrip({
   start,
   end,
   width,
+  onMediaError,
 }: {
   url: string | null;
   start: number;
   end: number;
   width: number;
+  onMediaError?: () => void;
 }) {
   const frameCount = Math.max(
     4,
@@ -151,6 +153,7 @@ function Filmstrip({
             key={index}
             url={url}
             time={start + (end - start) * ratio}
+            onMediaError={onMediaError}
           />
         );
       })}
@@ -158,7 +161,15 @@ function Filmstrip({
   );
 }
 
-function FilmFrame({ url, time }: { url: string; time: number }) {
+function FilmFrame({
+  url,
+  time,
+  onMediaError,
+}: {
+  url: string;
+  time: number;
+  onMediaError?: () => void;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -183,6 +194,7 @@ function FilmFrame({ url, time }: { url: string; time: number }) {
         const duration = mediaDuration(video);
         if (duration !== null) video.currentTime = clamp(time, 0, duration);
       }}
+      onError={onMediaError}
     />
   );
 }
@@ -277,6 +289,7 @@ function TimelineClip({
   onDragStart,
   onDragEnd,
   onDrop,
+  onMediaError,
 }: {
   segment: TrackSegment;
   pixelsPerSecond: number;
@@ -294,6 +307,7 @@ function TimelineClip({
   onDragStart: () => void;
   onDragEnd: () => void;
   onDrop: (placement: "before" | "after") => void;
+  onMediaError?: (url: string | null) => void;
 }) {
   const { source, duration, edit, width, partLabel } = segment;
 
@@ -332,6 +346,7 @@ function TimelineClip({
           start={edit.start}
           end={edit.end}
           width={width}
+          onMediaError={() => onMediaError?.(source.url)}
         />
       </div>
       {/* Hit target: click always selects (and seeks). Not draggable — drag uses the grip. */}
@@ -619,6 +634,9 @@ export function CanvasTimelineEditor({
   const [durations, setDurations] = useState<ClipDurationMap>({});
   /** blob: URLs resolved from the browser Cache API, keyed by source URL. */
   const [cachedUrls, setCachedUrls] = useState<Record<string, string>>({});
+  const [failedCachedUrls, setFailedCachedUrls] = useState<Set<string>>(
+    () => new Set(),
+  );
   const cachedBlobUrlsRef = useRef<Set<string>>(new Set());
   const inflightCacheRef = useRef<Set<string>>(new Set());
   const [segments, setSegments] = useState<TimelineSegment[]>(() =>
@@ -754,10 +772,32 @@ export function CanvasTimelineEditor({
     () =>
       clips.map((clip) => ({
         ...clip,
-        url: (clip.url && cachedUrls[clip.url]) || clip.url,
+        url:
+          (clip.url && !failedCachedUrls.has(clip.url) && cachedUrls[clip.url]) ||
+          clip.url,
       })),
-    [clips, cachedUrls],
+    [clips, cachedUrls, failedCachedUrls],
   );
+
+  function fallbackFromCachedUrl(resolvedUrl: string | null) {
+    if (!resolvedUrl?.startsWith("blob:")) return;
+    const originalUrl = Object.entries(cachedUrls).find(
+      ([, cachedUrl]) => cachedUrl === resolvedUrl,
+    )?.[0];
+    if (!originalUrl) return;
+    setFailedCachedUrls((current) => {
+      if (current.has(originalUrl)) return current;
+      const next = new Set(current);
+      next.add(originalUrl);
+      return next;
+    });
+    setCachedUrls((current) => {
+      if (!current[originalUrl]) return current;
+      const next = { ...current };
+      delete next[originalUrl];
+      return next;
+    });
+  }
 
   const sourceById = useMemo(() => {
     const map = new Map<string, TimelineEditorClip>();
@@ -1739,6 +1779,7 @@ export function CanvasTimelineEditor({
             if (row) video.currentTime = sourceTimeAtPlayhead(playhead, row);
             if (playing) void video.play().catch(() => setPlaying(false));
           }}
+          onError={() => fallbackFromCachedUrl(previewUrl)}
         />
         {previewUrl ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 to-transparent" />
@@ -2224,6 +2265,7 @@ export function CanvasTimelineEditor({
                       );
                       setDraggedId(null);
                     }}
+                    onMediaError={fallbackFromCachedUrl}
                   />
                 ))}
 
