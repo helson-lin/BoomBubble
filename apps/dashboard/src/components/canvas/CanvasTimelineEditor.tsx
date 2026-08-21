@@ -101,7 +101,7 @@ function Filmstrip({
   );
   if (!url) {
     return (
-      <span className="flex size-full items-center justify-center bg-white/[0.03] text-muted-foreground">
+      <span className="flex size-full items-center justify-center bg-muted text-muted-foreground">
         <Film className="size-4" aria-hidden />
       </span>
     );
@@ -381,11 +381,13 @@ export function CanvasTimelineEditor({
   operationConfig,
   onApply,
   onApplyAndRun,
+  workspace = false,
 }: {
   clips: TimelineEditorClip[];
   operationConfig?: FreeNodeOperationConfig;
   onApply: (config: FreeNodeOperationConfig) => void;
   onApplyAndRun: (config: FreeNodeOperationConfig) => void;
+  workspace?: boolean;
 }) {
   const clipsRef = useRef(clips);
   const rootRef = useRef<HTMLElement>(null);
@@ -992,7 +994,7 @@ export function CanvasTimelineEditor({
         role="region"
         data-timeline-editor
         aria-label="画布视频剪辑台"
-        className="flex h-28 flex-col items-center justify-center gap-2 rounded-2xl bg-[oklch(0.12_0.01_280/0.96)] px-4 text-[11px] text-muted-foreground ring-1 ring-white/10"
+        className="flex h-28 flex-col items-center justify-center gap-2 rounded-2xl bg-card px-4 text-[11px] text-muted-foreground ring-1 ring-border"
       >
         <Film className="size-5 text-primary/70" aria-hidden />
         <p className="text-center leading-relaxed">
@@ -1012,7 +1014,7 @@ export function CanvasTimelineEditor({
               applySegments(next, { selectId: next[0]?.id || null });
               setPlayhead(0);
             }}
-            className="rounded-md px-2.5 py-1 text-primary hover:bg-white/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="rounded-md px-2.5 py-1 text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             恢复全部
           </button>
@@ -1082,10 +1084,18 @@ export function CanvasTimelineEditor({
           deleteSelected();
         }
       }}
-      className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className={cn(
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        workspace && "flex min-h-0 flex-1 flex-col",
+      )}
     >
       {/* Preview player — fixed 16:9 frame via shared MediaPlayer */}
-      <div className="relative mb-3 w-full overflow-hidden rounded-xl ring-1 ring-white/12">
+      <div
+        className={cn(
+          "relative mb-3 w-full overflow-hidden rounded-xl ring-1 ring-border",
+          workspace && "min-h-0 flex-1",
+        )}
+      >
         <MediaPlayer
           ref={previewRef}
           key={previewRow?.source.id || "preview"}
@@ -1094,11 +1104,15 @@ export function CanvasTimelineEditor({
           fit="contain"
           muted={muted}
           preload="auto"
-          className="rounded-xl"
+          className={cn(
+            "rounded-xl",
+            workspace && "h-full",
+            !previewUrl && "bg-muted",
+          )}
           empty={
             <>
-              <Film className="size-6 opacity-50" aria-hidden />
-              <span className="text-[11px]">等待视频素材</span>
+              <Film className="size-6 text-primary/70 opacity-80" aria-hidden />
+              <span className="text-[11px]">连接一个或多个视频节点后，可直接在这里裁剪。</span>
             </>
           }
           onLoadedMetadata={(event) => {
@@ -1109,7 +1123,10 @@ export function CanvasTimelineEditor({
             if (playing) void video.play().catch(() => setPlaying(false));
           }}
         />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 to-transparent" />
+        {previewUrl ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 to-transparent" />
+        ) : null}
+        {previewUrl ? (
         <div className="absolute inset-x-0 bottom-2 flex flex-wrap items-center justify-center gap-1.5 px-2">
           <button
             type="button"
@@ -1179,10 +1196,11 @@ export function CanvasTimelineEditor({
             )}
           </button>
         </div>
+        ) : null}
       </div>
 
       {/* Tools + filmstrip track */}
-      <div className="flex items-center gap-2">
+      <div className={cn("flex items-center gap-2", workspace && "shrink-0")}>
         <div className="flex shrink-0 flex-col gap-1.5">
           <button
             type="button"
@@ -1194,7 +1212,7 @@ export function CanvasTimelineEditor({
               "flex size-9 items-center justify-center rounded-xl ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
               tool === "select"
                 ? "bg-primary/20 text-primary ring-primary/40"
-                : "bg-white/[0.05] text-muted-foreground ring-white/10 hover:bg-white/8 hover:text-foreground",
+                : "bg-muted text-muted-foreground ring-border hover:bg-accent hover:text-foreground",
             )}
           >
             <MousePointer2 className="size-3.5" aria-hidden />
@@ -1209,7 +1227,7 @@ export function CanvasTimelineEditor({
               "flex size-9 items-center justify-center rounded-xl ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
               tool === "blade"
                 ? "bg-primary/20 text-primary ring-primary/40"
-                : "bg-white/[0.05] text-muted-foreground ring-white/10 hover:bg-white/8 hover:text-foreground",
+                : "bg-muted text-muted-foreground ring-border hover:bg-accent hover:text-foreground",
             )}
           >
             <Scissors className="size-3.5" aria-hidden />
@@ -1224,7 +1242,7 @@ export function CanvasTimelineEditor({
             }
             disabled={!splitReady}
             onClick={() => splitAtPlayhead()}
-            className="flex size-9 items-center justify-center rounded-xl bg-white/[0.05] text-muted-foreground ring-1 ring-white/10 transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
+            className="flex size-9 items-center justify-center rounded-xl bg-muted text-muted-foreground ring-1 ring-border transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
           >
             <span className="relative flex size-3.5 items-center justify-center">
               <Scissors className="size-3.5" aria-hidden />
@@ -1236,15 +1254,15 @@ export function CanvasTimelineEditor({
             aria-label="保存剪辑"
             title={dirty ? "保存剪辑" : "已自动同步"}
             onClick={() => commitConfig()}
-            className="flex size-9 items-center justify-center rounded-xl bg-white/[0.05] text-muted-foreground ring-1 ring-white/10 transition hover:bg-white/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex size-9 items-center justify-center rounded-xl bg-muted text-muted-foreground ring-1 ring-border transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <Download className="size-3.5" aria-hidden />
           </button>
         </div>
 
-        <div className="min-w-0 flex-1 overflow-hidden rounded-2xl bg-[oklch(0.13_0.01_280/0.97)] px-3 pb-3 pt-2.5 shadow-[0_18px_42px_oklch(0_0_0/0.4)] ring-1 ring-white/14">
+        <div className="min-w-0 flex-1 overflow-hidden rounded-2xl bg-card px-3 pb-3 pt-2.5 shadow-[var(--shadow-elevated)] ring-1 ring-border">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-[10px] text-white/45">
+            <span className="text-[10px] text-muted-foreground">
               {trackSegments.length} 段 · 成片 {timeLabel(outputDuration, true)}
             </span>
             <div
@@ -1258,7 +1276,7 @@ export function CanvasTimelineEditor({
                 title="缩小 (−)"
                 disabled={zoom <= TIMELINE_ZOOM_MIN}
                 onClick={() => changeZoom(zoom - TIMELINE_ZOOM_STEP)}
-                className="flex size-7 items-center justify-center rounded-md text-white/70 transition hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-30"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-30"
               >
                 <ZoomOut className="size-3.5" aria-hidden />
               </button>
@@ -1267,7 +1285,7 @@ export function CanvasTimelineEditor({
                 aria-label="重置时间轴缩放"
                 title="适应宽度 (0)"
                 onClick={() => changeZoom(1)}
-                className="min-w-12 rounded-md px-1.5 py-1 text-center text-[10px] tabular-nums text-white/75 transition hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                className="min-w-12 rounded-md px-1.5 py-1 text-center text-[10px] tabular-nums text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 {Math.round(zoom * 100)}%
               </button>
@@ -1277,7 +1295,7 @@ export function CanvasTimelineEditor({
                 title="放大 (+)"
                 disabled={zoom >= TIMELINE_ZOOM_MAX}
                 onClick={() => changeZoom(zoom + TIMELINE_ZOOM_STEP)}
-                className="flex size-7 items-center justify-center rounded-md text-white/70 transition hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-30"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-30"
               >
                 <ZoomIn className="size-3.5" aria-hidden />
               </button>
@@ -1310,13 +1328,13 @@ export function CanvasTimelineEditor({
                 seekFromClientX(event.clientX);
               }}
             >
-              <div className="relative h-5 text-[10px] tabular-nums text-white/45">
+              <div className="relative h-5 text-[10px] tabular-nums text-muted-foreground">
                 {rulerTicks.map(({ second, label }) => (
                   <span
                     key={second}
                     className={cn(
-                      "absolute bottom-0 border-l border-white/18 pl-1",
-                      label ? "h-5 text-white/55" : "h-2",
+                      "absolute bottom-0 border-l border-border pl-1",
+                      label ? "h-5 text-muted-foreground" : "h-2",
                     )}
                     style={{ left: outputTimeToPixels(second) }}
                   >
@@ -1457,7 +1475,7 @@ export function CanvasTimelineEditor({
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-11 pr-2 text-[10px] text-muted-foreground">
-        <span className="rounded-md bg-white/[0.05] px-2 py-1 text-foreground/75 ring-1 ring-white/8">
+        <span className="rounded-md bg-muted px-2 py-1 text-foreground/75 ring-1 ring-border">
           {tool === "blade"
             ? "点击片段切片 · S 切断 · Delete 删除"
             : "滚轮平移时间轴 · 本段/全片预览 · 可开声音"}
@@ -1491,7 +1509,7 @@ export function CanvasTimelineEditor({
             focusEditor();
             splitAtPlayhead();
           }}
-          className="flex h-7 items-center gap-1 rounded-md px-2 text-foreground/85 ring-1 ring-white/10 transition hover:bg-white/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-30"
+          className="flex h-7 items-center gap-1 rounded-md px-2 text-foreground/85 ring-1 ring-border transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-30"
         >
           <Scissors className="size-3" aria-hidden /> 切片
         </button>
@@ -1501,7 +1519,7 @@ export function CanvasTimelineEditor({
           title="片段前移"
           onClick={() => moveSelected(-1)}
           disabled={selectedIndex <= 0}
-          className="flex size-7 items-center justify-center rounded-md hover:bg-white/6 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
+          className="flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
         >
           <ChevronLeft className="size-3.5" aria-hidden />
         </button>
@@ -1513,7 +1531,7 @@ export function CanvasTimelineEditor({
           disabled={
             selectedIndex < 0 || selectedIndex === trackSegments.length - 1
           }
-          className="flex size-7 items-center justify-center rounded-md hover:bg-white/6 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
+          className="flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
         >
           <ChevronRight className="size-3.5" aria-hidden />
         </button>
@@ -1529,7 +1547,7 @@ export function CanvasTimelineEditor({
           className="flex h-7 items-center gap-1 rounded-md px-2 hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-25"
         >
           <Trash2 className="size-3" aria-hidden /> 删除
-          <kbd className="ml-0.5 rounded bg-white/8 px-1 text-[9px] text-muted-foreground">
+          <kbd className="ml-0.5 rounded bg-muted px-1 text-[9px] text-muted-foreground">
             Del
           </kbd>
         </button>
@@ -1549,7 +1567,7 @@ export function CanvasTimelineEditor({
             setZoom(1);
             applySegments(next, { selectId: next[0]?.id || null });
           }}
-          className="flex size-7 items-center justify-center rounded-md hover:bg-white/6 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <RotateCcw className="size-3.5" aria-hidden />
         </button>

@@ -1,8 +1,64 @@
-import { ArrowLeft, Clapperboard, Film } from "lucide-react";
+import {
+  ArrowLeft,
+  Clapperboard,
+  Film,
+  Library,
+  Play,
+  Video,
+} from "lucide-react";
 
-import { CanvasTimelineEditor, type TimelineEditorClip } from "@/components/canvas/CanvasTimelineEditor";
+import {
+  CanvasTimelineEditor,
+  type TimelineEditorClip,
+} from "@/components/canvas/CanvasTimelineEditor";
 import { Button } from "@/components/ui/button";
 import type { FreeNode, FreeNodeOperationConfig } from "@/lib/freeCanvas";
+
+function AssetItem({
+  clip,
+  index,
+  selected,
+}: {
+  clip: TimelineEditorClip;
+  index: number;
+  selected: boolean;
+}) {
+  return (
+    <div
+      className={`group flex items-center gap-2.5 rounded-lg px-2 py-2 transition ${
+        selected ? "bg-accent ring-1 ring-primary/35" : "hover:bg-accent/70"
+      }`}
+    >
+      <div className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted ring-1 ring-border">
+        {clip.url ? (
+          <video
+            src={clip.url}
+            muted
+            playsInline
+            preload="metadata"
+            aria-label={`${clip.title} 缩略图`}
+            className="size-full object-cover"
+          />
+        ) : (
+          <Film className="size-5 text-muted-foreground" aria-hidden />
+        )}
+        <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[9px] tabular-nums text-white">
+          {String(index + 1).padStart(2, "0")}
+        </span>
+        <span className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition group-hover:opacity-100">
+          <Play className="size-2.5 fill-current" aria-hidden />
+        </span>
+      </div>
+      <div className="min-w-0">
+        <p className="truncate text-xs font-medium text-foreground/90">{clip.title}</p>
+        <p className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
+          <Video className="size-3" aria-hidden />
+          {clip.durationSec ? `${Math.round(clip.durationSec)} 秒` : "视频素材"}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 export function TimelineEditorPage({
   projectTitle,
@@ -20,9 +76,9 @@ export function TimelineEditorPage({
   onApplyAndRun: (config: FreeNodeOperationConfig) => void;
 }) {
   return (
-    <main className="absolute inset-0 z-20 flex flex-col bg-background/95 text-foreground">
-      <header className="flex h-16 shrink-0 items-center justify-between border-b border-border/70 px-5 sm:px-8">
-        <div className="flex min-w-0 items-center gap-3">
+    <main className="absolute inset-0 z-20 flex min-h-0 flex-col bg-background text-foreground">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/70 px-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2.5">
           <Button
             type="button"
             variant="ghost"
@@ -35,49 +91,70 @@ export function TimelineEditorPage({
           </Button>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{projectTitle}</p>
-            <p className="flex items-center gap-1 text-xs text-muted-foreground">
-              <Clapperboard className="size-3.5" /> 独立剪辑
+            <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Clapperboard className="size-3" aria-hidden />
+              剪辑工作区
             </p>
           </div>
         </div>
-        <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
-          <Film className="size-4" />
-          {clips.length ? `${clips.length} 个视频片段` : "等待视频片段"}
+        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <Film className="size-3.5" aria-hidden />
+          <span>{clips.length} 个素材</span>
         </div>
       </header>
 
-      <section className="min-h-0 flex-1 overflow-auto px-4 py-6 sm:px-8 sm:py-8">
-        <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col">
-          <div className="mb-6">
-            <p className="text-xs font-medium uppercase tracking-[0.18em] text-primary">
-              Video editor
-            </p>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight">剪辑成片</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              在独立剪辑台中排序、裁剪和预览视频片段。
-            </p>
-          </div>
-
-          {node ? (
-            <div className="min-h-[32rem] flex-1 rounded-2xl border border-border/80 bg-card p-3 shadow-sm sm:p-5">
-              <CanvasTimelineEditor
-                clips={clips}
-                operationConfig={node.operationConfig}
-                onApply={onApply}
-                onApplyAndRun={onApplyAndRun}
-              />
+      {node ? (
+        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)]">
+          <aside className="hidden min-h-0 overflow-y-auto border-r border-border/70 bg-card/30 p-3 lg:block">
+            <div className="mb-3 flex items-center justify-between px-2">
+              <div className="flex items-center gap-2">
+                <Library className="size-4 text-primary" aria-hidden />
+                <h2 className="text-xs font-semibold">素材</h2>
+              </div>
+              <span className="text-[10px] tabular-nums text-muted-foreground">
+                {clips.length}
+              </span>
             </div>
-          ) : (
-            <div className="flex min-h-[24rem] flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/60 text-center">
-              <Clapperboard className="size-8 text-muted-foreground/60" />
-              <p className="mt-3 text-sm font-medium">还没有剪辑节点</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                返回画布后，从视频节点的快捷工具打开剪辑。
+            <div className="space-y-1">
+              {clips.map((clip, index) => (
+                <AssetItem key={clip.id} clip={clip} index={index} selected={index === 0} />
+              ))}
+            </div>
+            {!clips.length && (
+              <div className="px-2 py-8 text-center text-[11px] leading-relaxed text-muted-foreground">
+                连接视频节点后，素材会显示在这里。
+              </div>
+            )}
+          </aside>
+
+          <section className="flex min-h-0 min-w-0 flex-col bg-background p-3 sm:p-5">
+            <div className="mb-3 flex shrink-0 items-center justify-between px-1">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">预览</p>
+                <h1 className="mt-0.5 text-sm font-semibold">剪辑成片</h1>
+              </div>
+              <p className="hidden text-[11px] text-muted-foreground sm:block">
+                排序、裁剪、切片并预览素材
               </p>
             </div>
-          )}
+            <CanvasTimelineEditor
+              clips={clips}
+              operationConfig={node.operationConfig}
+              onApply={onApply}
+              onApplyAndRun={onApplyAndRun}
+              workspace
+            />
+          </section>
         </div>
-      </section>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
+          <Clapperboard className="size-8 text-muted-foreground/60" aria-hidden />
+          <p className="mt-3 text-sm font-medium">还没有剪辑节点</p>
+          <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
+            返回画布后，从视频节点的快捷工具打开剪辑。
+          </p>
+        </div>
+      )}
     </main>
   );
 }
