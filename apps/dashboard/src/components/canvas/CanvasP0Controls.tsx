@@ -123,12 +123,12 @@ export function CanvasP0Controls({
       */}
       <div
         className={cn(
-          "glass-deep flex min-h-10 items-center gap-2 rounded-lg border px-2.5 text-[10px] shadow-xl shadow-black/25",
+          "glass-soft flex min-h-10 items-center gap-2 rounded-xl border px-3 text-[10px] shadow-[var(--shadow-elevated)]",
           saveStatus === "conflict"
-            ? "border-warning/35 text-warning"
+            ? "border-warning/40 text-warning"
             : saveStatus === "failed"
-              ? "border-destructive/30 text-destructive"
-              : "border-white/12 text-muted-foreground",
+              ? "border-destructive/35 text-destructive"
+              : "border-border/80 text-muted-foreground",
         )}
         title={
           saveStatus === "conflict"
@@ -143,7 +143,7 @@ export function CanvasP0Controls({
         ) : (
           <CloudAlert
             className={cn(
-              "size-3",
+              "size-3.5",
               saveStatus === "conflict" || saveStatus === "failed"
                 ? "text-amber-400"
                 : "text-muted-foreground",
@@ -152,18 +152,18 @@ export function CanvasP0Controls({
         )}
         <span>{saveStatusLabel(saveStatus)}</span>
         {saveStatus === "failed" && (
-          <button type="button" className="text-primary" onClick={onRetrySave}>
+          <button type="button" className="rounded px-1 text-primary transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={onRetrySave}>
             重试
           </button>
         )}
       </div>
-      <div className="glass-deep flex items-center gap-0.5 rounded-lg border border-white/12 p-1 shadow-xl shadow-black/25">
+      <div className="glass-soft flex items-center gap-0.5 rounded-xl border border-border/80 p-1 shadow-[var(--shadow-elevated)]">
         <button
           type="button"
           title="撤销（Ctrl/Cmd+Z）"
           disabled={!canUndo}
           onClick={onUndo}
-          className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-30"
+          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-30"
         >
           <Undo2 className="size-3.5" />
         </button>
@@ -172,18 +172,18 @@ export function CanvasP0Controls({
           title="重做（Ctrl/Cmd+Shift+Z）"
           disabled={!canRedo}
           onClick={onRedo}
-          className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground disabled:opacity-30"
+          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-30"
         >
           <Redo2 className="size-3.5" />
         </button>
-        <span className="mx-1 h-4 w-px bg-white/10" />
+        <span className="mx-1 h-5 w-px bg-border/70" />
         {selectedNode && (
           <button
             type="button"
             onClick={onToggleLock}
             title={selectedNode.locked ? "解锁节点" : "锁定节点"}
             className={cn(
-              "flex h-8 items-center gap-1 rounded-md px-2 text-[10px] transition hover:bg-white/10",
+              "flex h-8 items-center gap-1 rounded-lg px-2 text-[10px] transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
               selectedNode.locked ? "text-primary" : "text-muted-foreground",
             )}
           >
@@ -195,14 +195,14 @@ export function CanvasP0Controls({
           <button
             type="button"
             onClick={() => setRunOpen((value) => !value)}
-            className="flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-[10px] font-semibold text-primary-foreground transition hover:brightness-105"
+            className="flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[10px] font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-card"
           >
             <Play className="size-3.5 fill-current" />
             运行
             <ChevronDown className="size-3" />
           </button>
           {runOpen && (
-            <div className="glass-deep absolute right-0 top-10 w-44 rounded-lg border border-white/12 p-1.5 shadow-2xl">
+            <div className="glass-deep absolute right-0 top-10 w-44 rounded-xl border border-border/80 p-1.5 shadow-[var(--shadow-elevated)]">
               <RunAction label="运行全部节点" onClick={() => { setRunOpen(false); onRunAll() }} />
               <RunAction label="运行当前及下游" disabled={!selectedNode} onClick={() => { setRunOpen(false); onRunDownstream() }} />
               <RunAction label={`运行已选节点${selectedCount ? `（${selectedCount}）` : ""}`} disabled={!selectedCount} onClick={() => { setRunOpen(false); onRunSelected() }} />
@@ -219,7 +219,7 @@ export function CanvasP0Controls({
                 ? "运行队列（已暂停提交）"
                 : "运行队列"
           }
-          className="relative flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
+          className="relative flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <ListVideo className="size-3.5" />
           {activeCount > 0 && <span className="absolute right-0.5 top-0.5 flex size-3.5 items-center justify-center rounded-full bg-primary text-[8px] font-bold text-primary-foreground">{activeCount}</span>}
@@ -228,7 +228,7 @@ export function CanvasP0Controls({
           type="button"
           onClick={() => { setHistoryOpen((value) => !value); onRefreshVersions() }}
           title="版本与生成历史"
-          className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground"
+          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <History className="size-3.5" />
         </button>

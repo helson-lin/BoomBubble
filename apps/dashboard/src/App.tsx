@@ -4773,21 +4773,21 @@ function DashboardShell() {
       )}
 
       {showCanvas && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-[100] flex items-center px-4 py-3 sm:px-5">
-          <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-xl border border-border/80 bg-card/80 px-2 py-1.5 shadow-[var(--shadow-elevated)] backdrop-blur-xl">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-[100] flex items-center px-3 py-3 sm:px-5">
+          <div className="glass-soft pointer-events-auto flex max-w-full items-center gap-1 rounded-xl border border-border/80 p-1 shadow-[var(--shadow-elevated)] backdrop-blur-xl">
             <button
               type="button"
               aria-label="返回项目列表"
               title="返回项目列表"
               onClick={() => navigate("/projects")}
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-card"
             >
-              <ArrowLeft className="size-4" />
+              <ArrowLeft className="size-4" strokeWidth={1.8} />
             </button>
             <InlineTitle
               value={canvasTitle}
               onRename={(title) => void renameCanvas(title)}
-              className="max-w-[min(42vw,20rem)] text-sm font-semibold text-foreground"
+              className="max-w-[min(42vw,20rem)] px-2 text-sm font-semibold leading-8 text-foreground"
             />
           </div>
         </div>
