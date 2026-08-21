@@ -973,6 +973,7 @@ export function CanvasTimelineEditor({
     };
 
     let last = performance.now();
+    let lastHead = 0;
 
     const syncVideo = (head: number) => {
       const row = rowAtOutputTime(head);
@@ -986,6 +987,7 @@ export function CanvasTimelineEditor({
 
     setPlayhead((head) => {
       const start = resolveStart(head);
+      lastHead = start;
       // Defer seek until after React applies the correct src for this head.
       queueMicrotask(() => syncVideo(start));
       return start;
@@ -994,16 +996,55 @@ export function CanvasTimelineEditor({
     const tick = (now: number) => {
       const dt = (now - last) / 1000;
       last = now;
-      setPlayhead((current) => {
-        const end = resolveEnd(current);
-        const next = current + dt;
-        if (next >= end - 0.001) {
+      const current = lastHead;
+      const row = rowAtOutputTime(current);
+      const end = resolveEnd(current);
+      let next = current + dt;
+
+      // The media element is the source of truth while it is actually
+      // playing. RAF/wall-clock time drifts from the decoder clock (and is
+      // especially noticeable after a source switch), so map the current
+      // source time back onto the virtual output timeline every frame.
+      if (
+        row &&
+        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        Number.isFinite(video.currentTime) &&
+        !video.paused
+      ) {
+        const local = clamp(
+          video.currentTime - row.edit.start,
+          0,
+          Math.max(0, row.outputEnd - row.outputStart),
+        );
+        next = row.outputStart + local;
+      }
+
+      if (row && next >= row.outputEnd - 0.04) {
+        const rows = trackSegmentsRef.current;
+        const rowIndex = rows.findIndex(
+          (candidate) => candidate.segment.id === row.segment.id,
+        );
+        const nextRow = rows[rowIndex + 1];
+        if (playScopeRef.current === "timeline" && nextRow) {
+          // Move the virtual playhead first. The key on MediaPlayer then
+          // loads the next source and onLoadedMetadata seeks to its trim in.
+          next = nextRow.outputStart;
+          lastHead = next;
+          setPlayhead(next);
+        } else {
+          next = end;
+          lastHead = next;
+          setPlayhead(next);
           setPlaying(false);
-          return end;
         }
-        syncVideo(next);
-        return next;
-      });
+      } else {
+        lastHead = next;
+        setPlayhead(next);
+        // When metadata is still loading, retain the small wall-clock
+        // fallback so playback can reach the first real media frame. Once
+        // currentTime is advancing, the branch above takes over.
+        if (video.paused) syncVideo(next);
+      }
       playRafRef.current = requestAnimationFrame(tick);
     };
     playRafRef.current = requestAnimationFrame(tick);
