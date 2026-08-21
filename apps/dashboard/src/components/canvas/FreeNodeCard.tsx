@@ -1007,7 +1007,9 @@ export function FreeNodeCard({
         <div
           className={cn(
             "flex shrink-0 cursor-grab items-center gap-1.5 active:cursor-grabbing",
-            overlayChrome
+            ttsDarkPlate
+              ? "absolute inset-x-0 top-0 z-20 px-2.5 py-2 text-foreground"
+              : overlayChrome
               ? "media-title-chrome absolute inset-x-0 top-0 z-20 px-2.5 py-2"
               : "px-2.5 pb-1.5 pt-2",
           )}
@@ -1020,7 +1022,11 @@ export function FreeNodeCard({
           <span
             className={cn(
               "flex size-4 shrink-0 items-center justify-center",
-              overlayChrome ? "opacity-95" : "text-primary/85",
+              ttsDarkPlate
+                ? "text-primary"
+                : overlayChrome
+                  ? "opacity-95"
+                  : "text-primary/85",
             )}
           >
             {icon}
@@ -1046,7 +1052,9 @@ export function FreeNodeCard({
             aria-label="删除节点"
             className={cn(
               "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
-              overlayChrome
+              isTts
+                ? "text-muted-foreground hover:bg-foreground/10 hover:text-destructive"
+                : overlayChrome
                 ? "text-white/70 hover:bg-black/25 hover:text-white hover:opacity-100"
                 : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-destructive",
               selected && "opacity-100",
