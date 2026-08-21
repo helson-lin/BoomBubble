@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -127,7 +128,46 @@ from boombuble.schemas.enums import ArtifactType, JobStatus, TaskName, TaskStatu
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/video-jobs", tags=["video-jobs"])
 LEGACY_RUN_WAIT_SECONDS = 900
+# Minimum wall-clock spacing between coalesced ``message.delta`` frames. This
+# bounds SSE frame rate without ever sleeping: the previous per-delta 35 ms
+# sleep applied backpressure straight into the LLM token stream (+35 s per
+# 1000 tokens).
 AGENT_STREAM_DELTA_INTERVAL_SECONDS = 0.035
+
+
+async def _coalesce_agent_deltas(
+    events: AsyncIterator[dict[str, Any]],
+) -> AsyncIterator[dict[str, Any]]:
+    """Merge bursts of ``message.delta`` frames into time-bounded SSE writes.
+
+    Consecutive deltas arriving within the flush window are concatenated into
+    one frame; the dashboard client appends ``delta`` text either way, so the
+    rendered message is byte-identical. Non-delta events flush the pending
+    buffer first to preserve ordering.
+    """
+    loop = asyncio.get_running_loop()
+    buffer: dict[str, Any] | None = None
+    last_flush = 0.0
+    async for event in events:
+        if event.get("type") == "message.delta":
+            if buffer is None:
+                buffer = dict(event)
+            else:
+                buffer["delta"] = str(buffer.get("delta") or "") + str(
+                    event.get("delta") or ""
+                )
+            if loop.time() - last_flush >= AGENT_STREAM_DELTA_INTERVAL_SECONDS:
+                yield buffer
+                buffer = None
+                last_flush = loop.time()
+            continue
+        if buffer is not None:
+            yield buffer
+            buffer = None
+            last_flush = loop.time()
+        yield event
+    if buffer is not None:
+        yield buffer
 
 
 @dataclass(frozen=True)
@@ -2387,7 +2427,7 @@ async def stream_agent_message(
                     *[attachment.model_dump(mode="json") for attachment in body.attachments],
                 ],
             )
-            async for raw_event in runtime.run():
+            async for raw_event in _coalesce_agent_deltas(runtime.run()):
                 event = dict(raw_event)
                 artifacts = event.pop("_artifacts", [])
                 artifact_ids: list[str] = []
@@ -2466,14 +2506,6 @@ async def stream_agent_message(
                 if event.get("type") == "done":
                     continue
                 yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
-                # A zero-length yield lets ASGI drain but is still commonly
-                # coalesced into one network read. Briefly pace visible text
-                # deltas so browsers and reverse proxies flush each SSE frame.
-                await asyncio.sleep(
-                    AGENT_STREAM_DELTA_INTERVAL_SECONDS
-                    if event.get("type") == "message.delta"
-                    else 0
-                )
 
             # Persist audit events before the shared Project→AgentRun finalizer.
             await session.commit()
