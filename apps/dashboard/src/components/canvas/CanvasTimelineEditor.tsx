@@ -633,7 +633,7 @@ function AudioTimelineTrack({
   };
 
   return (
-    <div className="mt-2 border-t border-border/70 bg-background/50 px-3 pb-2 pt-2" data-testid="audio-timeline-track">
+    <div className="mt-2 border-t border-border/70 bg-background/50 pb-2 pt-2" data-testid="audio-timeline-track">
       <div className="mb-1 flex items-center gap-2 text-[10px] text-muted-foreground">
         <Volume2 className="size-3" aria-hidden />
         <span>配音 / 音频</span>
@@ -2356,14 +2356,30 @@ export function CanvasTimelineEditor({
               )}
 
               <div className="relative mt-1.5 flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
-                <div className="pointer-events-none absolute inset-y-0 left-0 z-10 flex w-14 flex-col justify-center gap-3 border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
+                <div className="absolute inset-y-0 left-0 z-10 flex w-14 flex-col justify-center gap-3 border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
                   <span className="flex items-center gap-1 text-[10px]" title="音频轨道">
                     <Volume2 className="size-3" aria-hidden />
                     音频
                   </span>
                   <span className="flex items-center gap-1 text-[10px]" title="视频轨道">
                     <Film className="size-3" aria-hidden />
-                    视频
+                    <span>视频</span>
+                    <button
+                      type="button"
+                      aria-label={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
+                      title={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setVideoMuted((value) => {
+                          const next = !value;
+                          onApply({ ...config(), video_muted: next });
+                          return next;
+                        });
+                      }}
+                      className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                    >
+                      {videoMuted ? <VolumeX className="size-3" aria-hidden /> : <Volume2 className="size-3" aria-hidden />}
+                    </button>
                   </span>
                 </div>
                 {trackSegments.map((row, index) => (
