@@ -384,6 +384,7 @@ export function ComposerBar({
     () => typeof window !== "undefined" && window.innerWidth < 768,
   );
   const [expanded, setExpanded] = useState(false);
+  const [toolCallsExpanded, setToolCallsExpanded] = useState(true);
   const [dockSide, setDockSide] = useState<DockSide>(() => {
     try {
       return localStorage.getItem(DOCK_SIDE_KEY) === "left" ? "left" : "right";
@@ -657,6 +658,12 @@ export function ComposerBar({
       ? agentFailureStage || failureLabel
       : progressText || usageTitle;
   const hasTimelineContent = hasConversation || Boolean(toolbarCaption);
+  const toolMessageCount = messages.filter(
+    (message) => message.role === "trace" || message.role === "tool",
+  ).length;
+  const conversationMessageCount = messages.filter(
+    (message) => message.role === "user" || message.role === "assistant",
+  ).length;
 
   useEffect(() => {
     const el = logRef.current;
@@ -1063,7 +1070,27 @@ export function ComposerBar({
                 expanded ? "shrink-0 max-h-[35%]" : "min-h-0 flex-1",
               )}
             >
+              {toolMessageCount > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={toolCallsExpanded}
+                  onClick={() => setToolCallsExpanded((value) => !value)}
+                  className="-mx-1.5 flex w-fit items-center gap-1.5 rounded-[7px] px-1.5 py-1 text-[12px] text-muted-foreground transition-colors hover:bg-accent/60"
+                >
+                  <ChevronDown
+                    className={cn(
+                      "size-3 transition-transform duration-200",
+                      !toolCallsExpanded && "-rotate-90",
+                    )}
+                    aria-hidden
+                  />
+                  <span className="tabular-nums">
+                    {toolMessageCount} 次工具调用，{conversationMessageCount} 条消息
+                  </span>
+                </button>
+              ) : null}
               {messages.map((message, index) =>
+                (message.role === "trace" || message.role === "tool") && !toolCallsExpanded ? null :
                 message.role === "trace" ? (
                   <AgentToolChip
                     key={`${message.id}-${index}`}

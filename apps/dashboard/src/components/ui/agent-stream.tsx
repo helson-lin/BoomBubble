@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Check, ChevronDown, Code2, Loader2, Search, Wrench, X } from "lucide-react"
+import { ChevronDown, Code2, Search, Wrench } from "lucide-react"
 
 import { MarkdownText } from "@/components/ui/markdown"
 import { cn } from "@/lib/utils"
@@ -150,73 +150,56 @@ export function AgentToolChip({
 }) {
   const [expanded, setExpanded] = useState(false)
   const interactive = Boolean(details)
-  const statusIcon =
-    status === "running" ? Loader2 : status === "failed" ? X : status === "success" ? Check : null
-  const StatusIcon = statusIcon
-  const statusLabel =
-    status === "running" ? "执行中" : status === "failed" ? "失败" : status === "success" ? "完成" : "等待中"
+  const statusTone =
+    status === "failed"
+      ? "text-destructive"
+      : status === "success"
+        ? "text-[color:var(--success)]"
+        : status === "running"
+          ? "text-primary"
+          : "text-muted-foreground/70"
 
   return (
     <div className="max-w-full">
-      {interactive ? (
-        <button
-          type="button"
-          className={cn(
-            "group inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-left text-[10px] transition-colors",
-            "border-border/70 bg-muted/35 text-muted-foreground hover:border-primary/30 hover:bg-primary/[0.06]",
-            expanded && "rounded-b-md rounded-t-[10px] border-primary/25 bg-primary/[0.06]",
-          )}
-          aria-expanded={expanded}
-          aria-label={`${label}，${statusLabel}。${interactive ? "展开详情" : ""}`}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {StatusIcon ? (
-            <StatusIcon
-              className={cn(
-                "size-3 shrink-0",
-                status === "running" && "animate-spin text-primary",
-                status === "failed" && "text-destructive",
-                status === "success" && "text-[color:var(--success)]",
-              )}
-              aria-hidden
-            />
-          ) : (
-            <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
-          )}
-          <span className="shrink-0 font-medium text-foreground/85">{label}</span>
-          <span className="min-w-0 truncate">{text}</span>
+      <button
+        type="button"
+        className="group/row -mx-0.5 flex h-7 w-[calc(100%+4px)] min-w-0 items-center gap-2 rounded-[7px] px-0.5 text-left text-[12px] transition-colors hover:bg-accent/60"
+        aria-expanded={expanded}
+        aria-label={`${label}${interactive ? "，展开详情" : ""}`}
+        onClick={() => interactive && setExpanded((value) => !value)}
+      >
+        <span className={cn("relative flex size-4 shrink-0 items-center justify-center", statusTone)}>
+          <span
+            className={cn(
+              "size-3.5 rounded-[3px] border border-current/45 transition-opacity group-hover/row:opacity-0",
+              status === "running" && "animate-pulse",
+            )}
+          />
           <ChevronDown
             className={cn(
-              "size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover:text-primary",
-              expanded && "rotate-180",
+              "absolute size-3 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/row:opacity-100",
+              expanded && "rotate-180 opacity-100",
             )}
             aria-hidden
           />
-        </button>
-      ) : (
-        <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-muted/35 px-2.5 py-1 text-[10px] text-muted-foreground">
-          {StatusIcon ? (
-            <StatusIcon
-              className={cn(
-                "size-3 shrink-0",
-                status === "running" && "animate-spin text-primary",
-                status === "failed" && "text-destructive",
-                status === "success" && "text-[color:var(--success)]",
-              )}
-              aria-hidden
-            />
-          ) : (
-            <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+        </span>
+        <span className={cn("shrink-0 font-medium", statusTone)}>{label}</span>
+        <span
+          className={cn(
+            "inline-flex h-[22px] min-w-0 flex-1 cursor-pointer items-center truncate rounded-[6px] bg-muted/55 px-1.5 text-[11px] text-muted-foreground shadow-[0_0_0_1px_hsl(var(--border)/0.45)] transition-colors hover:bg-accent",
+            status === "failed" && "text-destructive",
           )}
-          <span className="shrink-0 font-medium text-foreground/85">{label}</span>
-          <span className="truncate">{text}</span>
-        </div>
-      )}
+        >
+          {text}
+        </span>
+      </button>
       {interactive && expanded ? (
-        <div className="-mt-px max-w-full rounded-b-[10px] border border-t-0 border-primary/25 bg-background/70 px-3 py-2">
-          <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-words font-mono text-[9px] leading-relaxed text-muted-foreground/85">
+        <div className="grid grid-cols-[1fr] transition-[grid-template-rows,opacity] duration-300">
+          <div className="min-h-0 overflow-hidden">
+            <pre className="mb-1 ml-2 mt-0.5 max-h-44 overflow-auto border-l border-border py-0.5 pl-3.5 font-mono text-[10px] leading-[1.6] text-muted-foreground">
             {details}
-          </pre>
+            </pre>
+          </div>
         </div>
       ) : null}
     </div>
