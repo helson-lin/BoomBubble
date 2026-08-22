@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     auth_session_ttl_sec: int = Field(default=60 * 60 * 24 * 7, ge=300, le=60 * 60 * 24 * 30)
     auth_login_window_sec: int = Field(default=15 * 60, ge=60, le=24 * 60 * 60)
     auth_login_max_failures: int = Field(default=10, ge=3, le=100)
+    # Cloudflare Turnstile is enabled when a server-side secret is configured.
+    # The public site key is injected into the dashboard build separately.
+    turnstile_secret_key: str = ""
     # Used to encrypt provider credentials stored by the admin console. When
     # omitted, the session secret is used as a compatibility fallback.
     provider_config_secret: str = ""

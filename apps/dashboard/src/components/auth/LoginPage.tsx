@@ -14,6 +14,10 @@ import {
 import { useLocation, useNavigate } from "react-router-dom"
 
 import { ThemeToggle } from "@/components/theme/ThemeToggle"
+import {
+  TURNSTILE_SITE_KEY,
+  TurnstileWidget,
+} from "@/components/auth/TurnstileWidget"
 import { getCurrentUser, login } from "@/lib/api"
 import { message } from "@/lib/message"
 
@@ -45,6 +49,8 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [turnstileToken, setTurnstileToken] = useState("")
+  const [turnstileResetSignal, setTurnstileResetSignal] = useState(0)
   const passwordRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -56,16 +62,25 @@ export function LoginPage() {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!username.trim() || !password) return
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setError("请完成安全验证后再登录")
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      await login(username.trim(), password)
+      await login(username.trim(), password, turnstileToken || undefined)
       const params = new URLSearchParams(location.search)
       const next = params.get("next")
       navigate(next?.startsWith("/") ? next : "/projects", { replace: true })
-    } catch {
-      const detail = "账号或密码错误，请重试"
+    } catch (cause) {
+      const apiDetail = cause instanceof Error ? cause.message : ""
+      const detail = apiDetail.startsWith("安全验证")
+        ? apiDetail
+        : "账号或密码错误，请重试"
       setError(detail)
+      setTurnstileToken("")
+      setTurnstileResetSignal((value) => value + 1)
       message.error(detail)
       window.requestAnimationFrame(() => passwordRef.current?.focus())
     } finally {
@@ -172,6 +187,18 @@ export function LoginPage() {
                 </button>
               </div>
             </div>
+
+            <TurnstileWidget
+              resetSignal={turnstileResetSignal}
+              onToken={(token) => {
+                setTurnstileToken(token)
+                if (token && error === "请完成安全验证后再登录") setError(null)
+              }}
+              onError={() => {
+                setTurnstileToken("")
+                setError("安全验证加载失败，请稍后重试")
+              }}
+            />
 
             {error && (
               <p

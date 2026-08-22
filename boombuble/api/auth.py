@@ -8,6 +8,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
@@ -23,17 +24,23 @@ from boombuble.security import hash_password, verify_password
 
 AUTH_COOKIE = "boombuble_session"
 LOGIN_FAILURE_ACTION = "auth.login.failure"
+TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
 def _secure_cookie() -> bool:
     settings = get_settings()
-    return settings.auth_cookie_secure if settings.auth_cookie_secure is not None else settings.production_mode
+    return (
+        settings.auth_cookie_secure
+        if settings.auth_cookie_secure is not None
+        else settings.production_mode
+    )
 
 
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=1, max_length=500)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
 
 class UserOut(BaseModel):
@@ -53,6 +60,28 @@ def _session_hash(token: str) -> str:
 
 def _create_session_token() -> str:
     return secrets.token_urlsafe(48)
+
+
+async def _verify_turnstile(token: str | None) -> None:
+    secret = get_settings().turnstile_secret_key.strip()
+    if not secret:
+        return
+    if not token:
+        raise HTTPException(status_code=400, detail="请完成安全验证后再登录")
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            verification = await client.post(
+                TURNSTILE_VERIFY_URL,
+                data={"secret": secret, "response": token},
+            )
+            result = verification.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="安全验证服务暂不可用，请稍后重试",
+        ) from exc
+    if verification.is_error or not bool(result.get("success")):
+        raise HTTPException(status_code=400, detail="安全验证失败，请重试")
 
 
 async def _find_session(db: AsyncSession, token: str | None) -> UserSession | None:
@@ -172,6 +201,7 @@ async def login(
     _: Annotated[None, Depends(require_csrf_origin)] = None,
 ) -> AuthResponse:
     ip_address = request.client.host if request.client else None
+    await _verify_turnstile(body.turnstile_token)
     try:
         if await _login_rate_limited(
             db, username=body.username, ip_address=ip_address
@@ -270,7 +300,6 @@ async def logout(
                 resource_id=stored.id,
             )
             await db.commit()
-    settings = get_settings()
     response.delete_cookie(
         AUTH_COOKIE,
         path="/",

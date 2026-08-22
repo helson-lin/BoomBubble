@@ -35,6 +35,8 @@ Agent 工具清单：`docs/agent-tools.md`
 # 1) 环境文件
 cp infra/docker/compose.env.example infra/docker/compose.env
 # 编辑 compose.env：AUTH_PASSWORD / AUTH_SECRET / PROVIDER_CONFIG_SECRET / POSTGRES_PASSWORD
+# 如需启用 Cloudflare Turnstile 登录保护，再填写 TURNSTILE_SECRET_KEY；
+# 并填写 VITE_TURNSTILE_SITE_KEY 让前端构建安全验证组件
 # 生成示例：
 #   openssl rand -base64 24
 #   openssl rand -hex 32
@@ -68,6 +70,17 @@ docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/c
 ```
 
 公网 HTTPS：在宿主机再套一层 Caddy/Nginx 终止 TLS，反代到 `127.0.0.1:8080`，并把 `CORS_ORIGINS` 改成你的 `https://域名`。
+
+### Cloudflare Turnstile 登录保护
+
+在 Cloudflare Turnstile 创建登录页 Widget 后，将公钥和私钥分别写入：
+
+```dotenv
+VITE_TURNSTILE_SITE_KEY=your-public-site-key
+TURNSTILE_SECRET_KEY=your-private-secret-key
+```
+
+`VITE_TURNSTILE_SITE_KEY` 只会进入浏览器构建产物；`TURNSTILE_SECRET_KEY` 仅由 API 使用。两者都配置后，登录页显示 Turnstile，API 会调用 Cloudflare Siteverify 校验 token；只配置一侧不会启用完整保护。Token 为一次性凭证，过期或重复提交需要重新验证。
 
 ---
 

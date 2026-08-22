@@ -267,6 +267,11 @@
     color-mix(in oklab, var(--destructive) 16%, transparent);
 }
 
+.login-turnstile {
+  min-height: 65px;
+  overflow: hidden;
+}
+
 .login-password-wrap {
   position: relative;
 }

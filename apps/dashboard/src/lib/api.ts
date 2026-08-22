@@ -730,10 +730,18 @@ export function getCurrentUser() {
   return request<AuthResponse>("/api/v1/auth/me")
 }
 
-export function login(username: string, password: string) {
+export function login(
+  username: string,
+  password: string,
+  turnstileToken?: string,
+) {
   return request<AuthResponse>("/api/v1/auth/login", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({
+      username,
+      password,
+      ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+    }),
   })
 }
 

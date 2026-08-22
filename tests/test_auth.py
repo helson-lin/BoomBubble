@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.sql import Select
@@ -193,6 +194,49 @@ def test_explicit_cookie_security_setting_overrides_production_default(auth_sess
 
     assert response.status_code == 200
     assert "Secure" not in response.headers.get("set-cookie", "")
+
+
+def test_turnstile_requires_and_validates_token(auth_session, monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        auth_password="a-strong-password",
+        auth_secret="a" * 32,
+        provider_config_secret="b" * 32,
+        turnstile_secret_key="turnstile-secret",
+    )
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+
+    with TestClient(app) as client:
+        missing = client.post(
+            "/api/v1/auth/login",
+            json={"username": settings.auth_username, "password": "database-only-password"},
+        )
+        assert missing.status_code == 400
+
+        class TurnstileClient:
+            def __init__(self, *args, **kwargs):
+                self.calls: list[dict] = []
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return None
+
+            async def post(self, url, *, data):
+                self.calls.append({"url": url, "data": data})
+                return httpx.Response(200, json={"success": True})
+
+        monkeypatch.setattr(auth.httpx, "AsyncClient", TurnstileClient)
+        valid = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": settings.auth_username,
+                "password": "database-only-password",
+                "turnstile_token": "token-value",
+            },
+        )
+        assert valid.status_code == 200
 
 
 def test_protected_api_rejects_anonymous_requests():
