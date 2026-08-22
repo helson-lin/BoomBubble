@@ -23,6 +23,7 @@ import {
   Undo2,
   Volume2,
   VolumeX,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -810,6 +811,7 @@ function AudioTimelineLane({
   onMove,
   onMoveCommit,
   onBlade,
+  onDelete,
 }: {
   segments: TimelineAudioSegment[];
   sources: TimelineEditorClip[];
@@ -826,6 +828,7 @@ function AudioTimelineLane({
   onMoveCommit: () => void;
   /** Blade-tool click: cut this block at the pointer's output time. */
   onBlade: (segmentId: string, clientX: number) => void;
+  onDelete?: (segmentId: string) => void;
 }) {
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const audioDragRef = useRef<{
@@ -904,7 +907,7 @@ function AudioTimelineLane({
               }
             }}
             className={cn(
-              "absolute top-1/2 z-20 h-8 -translate-y-1/2 touch-none overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              "group/audio absolute top-1/2 z-20 h-8 -translate-y-1/2 touch-none overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
               blade ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing",
               selectedId === segment.id && "ring-2 ring-primary ring-offset-1 ring-offset-background",
             )}
@@ -912,6 +915,28 @@ function AudioTimelineLane({
           >
             <span className="block truncate">{source?.title || "音频"}</span>
             <span className="block text-[9px] opacity-80">{(segment.volume ?? 1).toFixed(1)}×</span>
+            {onDelete ? (
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label={`删除音频 ${source?.title || segment.source_id}`}
+                title="删除该音频片段"
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  event.preventDefault();
+                  onDelete(segment.id);
+                }}
+                onClick={(event) => event.stopPropagation()}
+                className={cn(
+                  "absolute right-0.5 top-0.5 z-10 flex size-4 items-center justify-center rounded bg-black/65 text-white/85 transition hover:bg-destructive",
+                  selectedId === segment.id
+                    ? "opacity-100"
+                    : "pointer-events-none opacity-0 group-hover/audio:opacity-100 group-hover/audio:pointer-events-auto",
+                )}
+              >
+                <X className="size-2.5" aria-hidden />
+              </span>
+            ) : null}
           </button>
         );
       })}
@@ -1661,6 +1686,8 @@ export function CanvasTimelineEditor({
   selectedAudioIdRef.current = selectedAudioId;
   const deleteAudioRef = useRef(() => {});
   deleteAudioRef.current = deleteSelectedAudio;
+  const deleteVideoRef = useRef(() => {});
+  deleteVideoRef.current = deleteSelected;
 
   function commitOverlaySegments(next: TimelineOverlaySegment[]) {
     setOverlaySegments(next);
@@ -2024,13 +2051,34 @@ export function CanvasTimelineEditor({
 
   function applySegments(
     next: TimelineSegment[],
-    options?: { selectId?: string | null; commit?: boolean },
+    options?: {
+      selectId?: string | null;
+      commit?: boolean;
+      /** Sources fully removed by this edit — kept out on rehydrate. */
+      excludeSources?: string[];
+    },
   ) {
     setSegments(next);
     if (options?.selectId !== undefined) setSelectedId(options.selectId);
     setDirty(true);
     if (options?.commit !== false) {
-      queueMicrotask(() => commitConfig(configFrom(next)));
+      queueMicrotask(() => {
+        const base = configFrom(next);
+        const removed = options?.excludeSources || [];
+        commitConfig(
+          removed.length
+            ? {
+                ...base,
+                excluded_clip_ids: [
+                  ...new Set([
+                    ...(operationConfig?.excluded_clip_ids || []),
+                    ...removed,
+                  ]),
+                ],
+              }
+            : base,
+        );
+      });
     }
   }
 
@@ -2057,14 +2105,24 @@ export function CanvasTimelineEditor({
     const id =
       selected && current.some((segment) => segment.id === selected)
         ? selected
-        : current[0]?.id;
+        : null;
     if (!id) return;
     const index = current.findIndex((segment) => segment.id === id);
     const next = current.filter((segment) => segment.id !== id);
     const nextSelected =
       next[Math.min(Math.max(0, index), next.length - 1)]?.id || null;
+    // Sources with no remaining segments are excluded so rehydration does
+    // not silently append them back at the end of the track.
+    const remaining = new Set(next.map((segment) => segment.source_id));
+    const excludeSources = [
+      ...new Set(
+        current
+          .map((segment) => segment.source_id)
+          .filter((sourceId) => !remaining.has(sourceId)),
+      ),
+    ];
     setPlaying(false);
-    applySegments(next, { selectId: nextSelected });
+    applySegments(next, { selectId: nextSelected, excludeSources });
   }
 
   // Global Delete/Backspace while this timeline card is the active editor.
@@ -2110,28 +2168,13 @@ export function CanvasTimelineEditor({
           return;
         }
       }
-      const current = segmentsRef.current;
-      if (current.length <= 1) return;
-      const selected = selectedIdRef.current;
-      const id =
-        selected && current.some((segment) => segment.id === selected)
-          ? selected
-          : current[0]?.id;
-      if (!id) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const index = current.findIndex((segment) => segment.id === id);
-      const next = current.filter((segment) => segment.id !== id);
-      const nextSelected =
-        next[Math.min(Math.max(0, index), next.length - 1)]?.id || null;
-      setPlaying(false);
-      setSegments(next);
-      setSelectedId(nextSelected);
-      // Route through commitConfig so keyboard deletes get an undo step too.
-      commitConfigRef.current({
-        ...operationConfigRef.current,
-        ...serializeTimelineConfig(next, operationConfigRef.current),
-      });
+      // Video segments route through deleteSelected so exclusion + undo
+      // behave identically to the toolbar action.
+      if (segmentsRef.current.length > 1 && selectedIdRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        deleteVideoRef.current();
+      }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -3148,6 +3191,16 @@ export function CanvasTimelineEditor({
                   onMove={moveAudioSegment}
                   onMoveCommit={commitCurrentAudio}
                   onBlade={bladeOnAudioSegment}
+                  onDelete={(segmentId) => {
+                    focusEditor();
+                    setSelectedAudioId(segmentId);
+                    const current = audioSegmentsRef.current;
+                    if (!current.some((segment) => segment.id === segmentId)) return;
+                    commitAudioSegments(
+                      current.filter((segment) => segment.id !== segmentId),
+                    );
+                    setSelectedAudioId(null);
+                  }}
                 />
 
                 {/* Playhead spans the ruler, video lane, and audio lane. */}
