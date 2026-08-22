@@ -602,7 +602,106 @@ function SegmentProperties({
   );
 }
 
-/** Audio lane sharing the video track's coordinate space (CapCut-style). */
+/** Properties panel for the selected audio segment (volume focus). */
+function AudioSegmentProperties({
+  segment,
+  source,
+  range,
+  timelineDuration,
+  onPatch,
+}: {
+  segment: TimelineAudioSegment;
+  source: TimelineEditorClip | undefined;
+  range: { duration: number; start: number; end: number };
+  timelineDuration: number;
+  onPatch: (patch: Partial<TimelineAudioSegment>) => void;
+}) {
+  const volume = Math.min(2, Math.max(0, Number(segment.volume ?? 1)));
+
+  return (
+    <section
+      className="hidden min-h-0 min-w-0 flex-col overflow-y-auto border-l border-border/70 bg-background lg:flex"
+      style={{ gridArea: "properties" }}
+      data-testid="audio-segment-properties"
+    >
+      <div className="flex items-center gap-2 border-b border-border/70 px-4 py-3">
+        <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden />
+        <h2 className="text-xs font-semibold">属性</h2>
+        <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+          音频片段
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 py-4">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-foreground/90">
+            {source?.title || "音频"}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            片段时长 {timeLabel(range.end - range.start, true)} · 源素材{" "}
+            {timeLabel(range.duration)}
+          </p>
+        </div>
+
+        <label className="flex flex-col gap-2">
+          <span className="flex items-center justify-between text-[10px] text-muted-foreground">
+            <span>音量</span>
+            <span className="tabular-nums text-foreground/80">
+              {Math.round(volume * 100)}%
+            </span>
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={2}
+            step={0.05}
+            value={volume}
+            aria-label="音频音量"
+            onChange={(event) =>
+              onPatch({ volume: Math.min(2, Math.max(0, Number(event.target.value))) })
+            }
+            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted accent-primary"
+          />
+        </label>
+
+        <div className="grid grid-cols-2 gap-2">
+          <SecondsField
+            label="时间轴位置（秒）"
+            value={Number(segment.start_time_sec || 0)}
+            min={0}
+            max={timelineDuration}
+            onCommit={(value) => onPatch({ start_time_sec: value })}
+          />
+          <SecondsField
+            label="音量倍率"
+            value={volume}
+            min={0}
+            max={2}
+            onCommit={(value) => onPatch({ volume: value })}
+          />
+          <SecondsField
+            label="入点（秒）"
+            value={range.start}
+            min={0}
+            max={Math.max(0, range.duration - 0.2)}
+            onCommit={(value) => onPatch({ trim_start_sec: value })}
+          />
+          <SecondsField
+            label="出点（秒）"
+            value={range.end}
+            min={Math.min(range.duration, range.start + 0.2)}
+            max={range.duration}
+            onCommit={(value) => onPatch({ trim_end_sec: value })}
+          />
+        </div>
+
+        <p className="mt-auto text-[10px] leading-relaxed text-muted-foreground">
+          提示：拖动音量滑杆即时试听；导出时按此音量混入成片。
+        </p>
+      </div>
+    </section>
+  );
+}
+
 function AudioTimelineLane({
   segments,
   sources,
@@ -785,8 +884,14 @@ export function CanvasTimelineEditor({
       clip_edits: operationConfig?.clip_edits,
       excluded_clip_ids: operationConfig?.excluded_clip_ids,
     });
+    const nextAudio = hydrateTimelineAudioSegments(audioClips, operationConfig);
     setSegments(next);
-    setAudioSegments(hydrateTimelineAudioSegments(audioClips, operationConfig));
+    setAudioSegments(nextAudio);
+    setSelectedAudioId((current) =>
+      current && nextAudio.some((segment) => segment.id === current)
+        ? current
+        : null,
+    );
     setVideoMuted(operationConfig?.video_muted ?? false);
     setSelectedId((current) =>
       current && next.some((segment) => segment.id === current)
@@ -1574,6 +1679,7 @@ export function CanvasTimelineEditor({
   function selectSegmentAtClientX(segmentId: string, clientX: number) {
     focusEditor();
     setSelectedId(segmentId);
+    setSelectedAudioId(null);
     setPlaying(false);
     seekFromClientX(clientX);
   }
@@ -1667,6 +1773,7 @@ export function CanvasTimelineEditor({
   function bladeOnSegment(row: TrackSegment, clientX: number) {
     focusEditor();
     setSelectedId(row.segment.id);
+    setSelectedAudioId(null);
     const track = trackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
@@ -1852,7 +1959,17 @@ export function CanvasTimelineEditor({
         aria-hidden
         className="hidden"
       />
-      {openCut && selectedSegment ? (
+      {openCut && selectedAudio ? (
+        <AudioSegmentProperties
+          segment={selectedAudio}
+          source={audioClips.find((clip) => clip.id === selectedAudio.source_id)}
+          range={audioRange}
+          timelineDuration={timelineDuration}
+          onPatch={(patch) =>
+            commitAudioSegments(updateAudioSegment(selectedAudio.id, patch))
+          }
+        />
+      ) : openCut && selectedSegment ? (
         <SegmentProperties
           row={selectedSegment}
           index={Math.max(0, selectedIndex)}
