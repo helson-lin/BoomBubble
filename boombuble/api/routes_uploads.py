@@ -262,15 +262,6 @@ async def list_assets(
         elif asset.source == "upload":
             label = "上传"
             name = asset.name
-        elif kind == "audio":
-            if ext not in _AUD_EXT:
-                ext = ".mp3"
-            if not _verify_audio_header(raw, ext):
-                raise HTTPException(status_code=400, detail=f"invalid audio: {filename}")
-            stored_type = {
-                ".wav": "audio/wav",
-                ".m4a": "audio/mp4",
-            }.get(ext, "audio/mpeg")
         else:
             label = "生图"
             name = summary[:40] if summary else fname
@@ -509,6 +500,15 @@ async def upload_agent_attachments(
             }[actual_format]
             if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
                 ext = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}[actual_format]
+        elif kind == "audio":
+            if ext not in _AUD_EXT:
+                ext = ".mp3"
+            if not _verify_audio_header(raw, ext):
+                raise HTTPException(status_code=400, detail=f"invalid audio: {filename}")
+            stored_type = {
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
+            }.get(ext, "audio/mpeg")
         else:
             try:
                 stored_type = _validate_document(raw, filename, content_type)
@@ -630,6 +630,15 @@ async def upload_canvas_media(
                 "PNG": "image/png",
                 "WEBP": "image/webp",
             }[actual_format]
+        elif kind == "audio":
+            if ext not in _AUD_EXT:
+                ext = ".mp3"
+            if not _verify_audio_header(raw, ext):
+                raise HTTPException(status_code=400, detail=f"invalid audio: {filename}")
+            stored_type = {
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
+            }.get(ext, "audio/mpeg")
         else:
             if ext not in _VID_EXT:
                 ext = ".webm" if content_type == "video/webm" else ".mp4"
