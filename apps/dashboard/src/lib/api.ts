@@ -792,6 +792,7 @@ function humanizeApiDetail(detail: string): string {
     [/^unsupported type:\s*(.+)$/i, "不支持的文件类型：$1"],
     [/^invalid image:\s*(.+)$/i, "图片文件无效：$1"],
     [/^invalid video:\s*(.+)$/i, "视频文件无效：$1"],
+    [/^invalid audio:\s*(.+)$/i, "音频文件无效：$1"],
     [/^empty uploads$/i, "没有可上传的文件"],
     [/^no files$/i, "请选择要上传的文件"],
   ]

@@ -115,6 +115,19 @@ def _verify_video_header(raw: bytes, ext: str) -> bool:
     return len(raw) >= 12 and raw[4:8] == b"ftyp"
 
 
+def _verify_audio_header(raw: bytes, ext: str) -> bool:
+    """Reject renamed non-audio files while accepting common uploaded audio."""
+    if ext == ".wav":
+        return len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE"
+    if ext == ".m4a":
+        return len(raw) >= 12 and raw[4:8] == b"ftyp"
+    if ext == ".mp3":
+        return raw.startswith(b"ID3") or (
+            len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0
+        )
+    return False
+
+
 def _verify_image_format_sync(raw: bytes) -> str:
     """PIL header verify (CPU-bound; call via ``asyncio.to_thread``).
 
@@ -249,6 +262,15 @@ async def list_assets(
         elif asset.source == "upload":
             label = "上传"
             name = asset.name
+        elif kind == "audio":
+            if ext not in _AUD_EXT:
+                ext = ".mp3"
+            if not _verify_audio_header(raw, ext):
+                raise HTTPException(status_code=400, detail=f"invalid audio: {filename}")
+            stored_type = {
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
+            }.get(ext, "audio/mpeg")
         else:
             label = "生图"
             name = summary[:40] if summary else fname
