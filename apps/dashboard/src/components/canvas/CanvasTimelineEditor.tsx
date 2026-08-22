@@ -8,6 +8,7 @@ import {
   Download,
   Film,
   GripVertical,
+  Layers,
   Loader2,
   MousePointer2,
   Pause,
@@ -31,18 +32,22 @@ import type {
   TimelineClipEdit,
   TimelineSegment,
   TimelineAudioSegment,
+  TimelineOverlaySegment,
 } from "@/lib/freeCanvas";
 import {
   clampTimelineZoom,
   duplicateTimelineSegment,
   hydrateTimelineSegments,
+  hydrateTimelineOverlaySegments,
   mediaDuration,
   MIN_CLIP_SECONDS,
+  newTimelineSegmentId,
   normalizeSegmentEdit,
   reorderTimelineClips,
   serializeTimelineConfig,
   hydrateTimelineAudioSegments,
   serializeTimelineAudioConfig,
+  serializeTimelineOverlayConfig,
   splitTimelineSegment,
   TIMELINE_ZOOM_MAX,
   TIMELINE_ZOOM_MIN,
@@ -669,6 +674,130 @@ function AudioSegmentProperties({
   );
 }
 
+/** Overlay video lane (track 2+): blocks are draggable and blade-cuttable. */
+function OverlayTimelineLane({
+  rows,
+  pixelsPerSecond,
+  timelineDuration,
+  blade,
+  selectedId,
+  onSelect,
+  onMove,
+  onMoveCommit,
+  onBlade,
+  onDragOver,
+  onDrop,
+}: {
+  rows: TrackSegment[];
+  pixelsPerSecond: number;
+  timelineDuration: number;
+  blade?: boolean;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  onMove: (id: string, startTimeSec: number) => void;
+  onMoveCommit: () => void;
+  onBlade: (segmentId: string, clientX: number) => void;
+  onDragOver: (event: DragEvent<HTMLElement>) => void;
+  onDrop: (event: DragEvent<HTMLElement>) => void;
+}) {
+  const overlayDragRef = useRef<{
+    id: string;
+    startX: number;
+    origStart: number;
+    length: number;
+    moved: boolean;
+  } | null>(null);
+
+  return (
+    <div
+      className="relative flex min-h-[64px] items-center border-t border-border/70 bg-muted/20 pb-1 pl-16"
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+    >
+      <div className="absolute inset-y-0 left-0 z-10 flex w-14 items-center justify-center border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
+        <span title="叠加视频轨道">
+          <Layers className="size-3.5" aria-hidden />
+        </span>
+      </div>
+      {rows.map((row) => (
+        <button
+          key={row.segment.id}
+          type="button"
+          aria-label={`编辑叠加片段 ${row.partLabel}`}
+          aria-pressed={selectedId === row.segment.id}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            onSelect(selectedId === row.segment.id ? null : row.segment.id);
+            event.currentTarget.setPointerCapture(event.pointerId);
+            overlayDragRef.current = {
+              id: row.segment.id,
+              startX: event.clientX,
+              origStart: row.outputStart,
+              length: row.outputEnd - row.outputStart,
+              moved: false,
+            };
+          }}
+          onPointerMove={(event) => {
+            const drag = overlayDragRef.current;
+            if (!drag || drag.id !== row.segment.id || blade) return;
+            const deltaSec = (event.clientX - drag.startX) / pixelsPerSecond;
+            if (!drag.moved && Math.abs(deltaSec) * pixelsPerSecond < 3) return;
+            drag.moved = true;
+            const maxStart = Math.max(0, timelineDuration - drag.length);
+            onMove(drag.id, clamp(drag.origStart + deltaSec, 0, maxStart));
+          }}
+          onPointerUp={(event) => {
+            const drag = overlayDragRef.current;
+            if (!drag || drag.id !== row.segment.id) return;
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+            overlayDragRef.current = null;
+            if (drag.moved) onMoveCommit();
+          }}
+          onPointerCancel={() => {
+            overlayDragRef.current = null;
+          }}
+          onClick={(event) => {
+            if (blade) {
+              event.stopPropagation();
+              onBlade(row.segment.id, event.clientX);
+            }
+          }}
+          className={cn(
+            "absolute top-1/2 z-20 h-[52px] -translate-y-1/2 touch-none overflow-visible rounded-[7px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60",
+            blade ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing",
+            selectedId === row.segment.id
+              ? "ring-2 ring-primary shadow-[0_0_0_1px_oklch(1_0_0/0.35)]"
+              : "ring-1 ring-white/25 opacity-90 hover:opacity-100",
+          )}
+          style={{ left: TIMELINE_LANE_OFFSET_PX + row.outputStart * pixelsPerSecond, width: row.width }}
+        >
+          <span className="pointer-events-none absolute inset-0 overflow-hidden rounded-[7px]">
+            <Filmstrip
+              url={row.source.url}
+              start={row.edit.start}
+              end={row.edit.end}
+              width={row.width}
+            />
+          </span>
+          <span className="pointer-events-none absolute left-1.5 top-1 max-w-[calc(100%-12px)] truncate rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white/90">
+            {row.partLabel}
+          </span>
+          <span className="pointer-events-none absolute bottom-1 right-1.5 rounded bg-black/65 px-1 py-0.5 text-[9px] tabular-nums text-white/80">
+            {timeLabel(row.outputEnd - row.outputStart, true)}
+          </span>
+        </button>
+      ))}
+      {!rows.length && (
+        <span className="pointer-events-none absolute left-20 top-1/2 -translate-y-1/2 whitespace-nowrap text-[10px] text-muted-foreground/55">
+          从素材列表拖入视频，作为画中画叠加在主轨之上
+        </span>
+      )}
+    </div>
+  );
+}
+
 function AudioTimelineLane({
   segments,
   sources,
@@ -712,10 +841,9 @@ function AudioTimelineLane({
       className="relative flex min-h-12 items-center border-b border-border/70 bg-muted/20 pb-1"
       data-testid="audio-timeline-track"
     >
-      <div className="absolute inset-y-0 left-0 z-10 flex w-14 items-center border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
-        <span className="flex items-center gap-1 text-[10px]" title="音频轨道">
-          <Volume2 className="size-3" aria-hidden />
-          音频
+      <div className="absolute inset-y-0 left-0 z-10 flex w-14 items-center justify-center border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
+        <span title="音频轨道">
+          <Volume2 className="size-3.5" aria-hidden />
         </span>
       </div>
       {segments.map((segment) => {
@@ -846,10 +974,16 @@ export function CanvasTimelineEditor({
   const [audioSegments, setAudioSegments] = useState<TimelineAudioSegment[]>(() =>
     hydrateTimelineAudioSegments(audioClips, operationConfig),
   );
+  const [overlaySegments, setOverlaySegments] = useState<TimelineOverlaySegment[]>(
+    () => hydrateTimelineOverlaySegments(clips, operationConfig),
+  );
   const [selectedId, setSelectedId] = useState<string | null>(
     () => hydrateTimelineSegments(clips, operationConfig)[0]?.id || null,
   );
   const [selectedAudioId, setSelectedAudioId] = useState<string | null>(null);
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  /** Overlay lanes stay hidden until the user asks for one or adds a block. */
+  const [overlayLaneRequested, setOverlayLaneRequested] = useState(false);
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [playScope, setPlayScope] = useState<PlayScope>("segment");
@@ -915,10 +1049,23 @@ export function CanvasTimelineEditor({
       excluded_clip_ids: operationConfig?.excluded_clip_ids,
     });
     const nextAudio = hydrateTimelineAudioSegments(audioClips, operationConfig);
+    const nextOverlays = hydrateTimelineOverlaySegments(clipsRef.current, {
+      timeline_segments: operationConfig?.timeline_segments,
+      clip_order: operationConfig?.clip_order,
+      clip_edits: operationConfig?.clip_edits,
+      excluded_clip_ids: operationConfig?.excluded_clip_ids,
+      overlay_segments: operationConfig?.overlay_segments,
+    });
     setSegments(next);
     setAudioSegments(nextAudio);
+    setOverlaySegments(nextOverlays);
     setSelectedAudioId((current) =>
       current && nextAudio.some((segment) => segment.id === current)
+        ? current
+        : null,
+    );
+    setSelectedOverlayId((current) =>
+      current && nextOverlays.some((segment) => segment.id === current)
         ? current
         : null,
     );
@@ -1089,7 +1236,17 @@ export function CanvasTimelineEditor({
     });
   }, [durations, segments, sourceById, timelineScaleLocked, zoom]);
 
-  const outputDuration = trackSegments.at(-1)?.outputEnd || 0;
+  const mainOutputDuration = trackSegments.at(-1)?.outputEnd || 0;
+  const overlayEndMax = overlaySegments.reduce((max, segment) => {
+    const source = sourceById.get(segment.source_id);
+    const duration = Math.max(
+      MIN_CLIP_SECONDS,
+      Number(durations[segment.source_id] || source?.durationSec || 1),
+    );
+    const edit = normalizeSegmentEdit(segment, duration);
+    return Math.max(max, segment.start_time_sec + (edit.end - edit.start));
+  }, 0);
+  const outputDuration = Math.max(mainOutputDuration, overlayEndMax);
   const timelinePixelsPerSecond = timelineScaleLocked
     ? lockedPixelsPerSecondRef.current
     : timelineZoomedPixelsPerSecond(outputDuration, zoom);
@@ -1118,6 +1275,51 @@ export function CanvasTimelineEditor({
   trackSegmentsRef.current = trackSegments;
   const outputDurationRef = useRef(outputDuration);
   outputDurationRef.current = outputDuration;
+
+  /** Overlay rows shaped like TrackSegment so preview/playback share logic. */
+  const overlayVisualRows = useMemo<TrackSegment[]>(() => {
+    return [...overlaySegments]
+      .sort((a, b) => a.track - b.track)
+      .map((segment): TrackSegment | null => {
+        const source = sourceById.get(segment.source_id);
+        if (!source) return null;
+        const duration = Math.max(
+          MIN_CLIP_SECONDS,
+          Number(durations[segment.source_id] || source.durationSec || 1),
+        );
+        const edit = normalizeSegmentEdit(
+          {
+            trim_start_sec: segment.trim_start_sec,
+            trim_end_sec: segment.trim_end_sec,
+          },
+          duration,
+        );
+        const length = edit.end - edit.start;
+        return {
+          segment: { id: segment.id, source_id: segment.source_id },
+          source,
+          duration,
+          edit,
+          outputStart: segment.start_time_sec,
+          outputEnd: segment.start_time_sec + length,
+          width: Math.max(36, length * timelinePixelsPerSecond),
+          partLabel: source.title,
+        };
+      })
+      .filter((row): row is TrackSegment => Boolean(row));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlaySegments, sourceById, durations, timelinePixelsPerSecond]);
+  const overlayVisualRef = useRef(overlayVisualRows);
+  overlayVisualRef.current = overlayVisualRows;
+
+  /** Topmost visual row at an output time: overlays win over the main track. */
+  function visualRowAt(time: number): TrackSegment | null {
+    const covering = overlayVisualRef.current.filter(
+      (row) => time >= row.outputStart && time < row.outputEnd,
+    );
+    if (covering.length) return covering[covering.length - 1];
+    return rowAtOutputTime(time);
+  }
 
   function sourceTimeAtPlayhead(head: number, row = selectedSegment) {
     if (!row) return 0;
@@ -1181,7 +1383,7 @@ export function CanvasTimelineEditor({
   // Sync preview frame to playhead when paused.
   useEffect(() => {
     const video = previewRef.current?.video;
-    const row = segmentAtOutputTime(playhead) || selectedSegment;
+    const row = visualRowAt(playhead) || selectedSegment;
     if (!video || !row?.source.url || playing) return;
     const target = sourceTimeAtPlayhead(playhead, row);
     if (Math.abs(video.currentTime - target) > 0.04) {
@@ -1215,6 +1417,8 @@ export function CanvasTimelineEditor({
     const target = trimStart + (playhead - start);
     if (Math.abs(audio.currentTime - target) > 0.12) audio.currentTime = target;
     void audio.play().catch(() => undefined);
+    // durations only refines trimEnd fallback; playhead ticks cover updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioClips, audioSegments, playhead, playing]);
 
   // Playback: timeline-wide or selected-segment only, with audio when unmuted.
@@ -1270,7 +1474,7 @@ export function CanvasTimelineEditor({
     let lastHead = start;
 
     const syncVideo = (head: number) => {
-      const row = rowAtOutputTime(head);
+      const row = visualRowAt(head);
       if (!row?.source.url) return;
       const target = sourceTimeForRow(head, row);
       if (Math.abs(video.currentTime - target) > 0.12) {
@@ -1287,7 +1491,7 @@ export function CanvasTimelineEditor({
       const dt = (now - last) / 1000;
       last = now;
       const current = lastHead;
-      const row = rowAtOutputTime(current);
+      const row = visualRowAt(current);
       const end = resolveEnd(current);
       let next = current + dt;
 
@@ -1310,22 +1514,39 @@ export function CanvasTimelineEditor({
       }
 
       if (row && next >= row.outputEnd - 0.04) {
-        const rows = trackSegmentsRef.current;
-        const rowIndex = rows.findIndex(
+        const overlayActive = overlayVisualRef.current.some(
           (candidate) => candidate.segment.id === row.segment.id,
         );
-        const nextRow = rows[rowIndex + 1];
-        if (playScopeRef.current === "timeline" && nextRow) {
-          // Move the virtual playhead first. The key on MediaPlayer then
-          // loads the next source and onLoadedMetadata seeks to its trim in.
-          next = nextRow.outputStart;
-          lastHead = next;
-          setPlayhead(next);
+        if (overlayActive) {
+          if (next >= end - 0.02) {
+            lastHead = next;
+            setPlayhead(next);
+            setPlaying(false);
+          } else {
+            // Overlay finished — keep wall-clock running; visualRowAt picks
+            // the underlying main-track clip on the next frame.
+            lastHead = next;
+            setPlayhead(next);
+            if (video.paused) syncVideo(next);
+          }
         } else {
-          next = end;
-          lastHead = next;
-          setPlayhead(next);
-          setPlaying(false);
+          const rows = trackSegmentsRef.current;
+          const rowIndex = rows.findIndex(
+            (candidate) => candidate.segment.id === row.segment.id,
+          );
+          const nextRow = rows[rowIndex + 1];
+          if (playScopeRef.current === "timeline" && nextRow) {
+            // Move the virtual playhead first. The key on MediaPlayer then
+            // loads the next source and onLoadedMetadata seeks to its trim in.
+            next = nextRow.outputStart;
+            lastHead = next;
+            setPlayhead(next);
+          } else {
+            next = end;
+            lastHead = next;
+            setPlayhead(next);
+            setPlaying(false);
+          }
         }
       } else {
         lastHead = next;
@@ -1428,6 +1649,134 @@ export function CanvasTimelineEditor({
 
   function commitCurrentAudio() {
     commitAudioSegments(audioSegmentsRef.current);
+  }
+
+  const overlaySegmentsRef = useRef(overlaySegments);
+  overlaySegmentsRef.current = overlaySegments;
+  const selectedOverlayIdRef = useRef(selectedOverlayId);
+  selectedOverlayIdRef.current = selectedOverlayId;
+  const deleteOverlayRef = useRef(() => {});
+  deleteOverlayRef.current = deleteSelectedOverlay;
+
+  function commitOverlaySegments(next: TimelineOverlaySegment[]) {
+    setOverlaySegments(next);
+    onApply({
+      ...configFrom(segments),
+      ...serializeTimelineAudioConfig(audioSegmentsRef.current, operationConfig),
+      ...serializeTimelineOverlayConfig(next, operationConfig),
+    });
+    setDirty(false);
+  }
+
+  function updateOverlaySegment(
+    id: string,
+    patch: Partial<TimelineOverlaySegment>,
+  ) {
+    const next = overlaySegments.map((segment) =>
+      segment.id === id ? { ...segment, ...patch } : segment,
+    );
+    setOverlaySegments(next);
+    setDirty(true);
+    return next;
+  }
+
+  function moveOverlaySegment(id: string, startTimeSec: number) {
+    updateOverlaySegment(id, {
+      start_time_sec: Math.max(0, Math.round(startTimeSec * 100) / 100),
+    });
+  }
+
+  function commitCurrentOverlays() {
+    commitOverlaySegments(overlaySegmentsRef.current);
+  }
+
+  function deleteSelectedOverlay() {
+    const current = overlaySegmentsRef.current;
+    const id = selectedOverlayId;
+    if (!id || !current.some((segment) => segment.id === id)) return;
+    commitOverlaySegments(current.filter((segment) => segment.id !== id));
+    setSelectedOverlayId(null);
+  }
+
+  /** Blade cut of one overlay block at an output-time position. */
+  function splitOverlayAtOutputTime(
+    outputTime: number,
+    segment: TimelineOverlaySegment,
+  ) {
+    const source = sourceById.get(segment.source_id);
+    const duration = Math.max(
+      MIN_CLIP_SECONDS,
+      Number(durations[segment.source_id] || source?.durationSec || 1),
+    );
+    const edit = normalizeSegmentEdit(segment, duration);
+    const local = outputTime - segment.start_time_sec;
+    if (
+      local < MIN_CLIP_SECONDS ||
+      edit.end - edit.start - local < MIN_CLIP_SECONDS
+    ) {
+      return false;
+    }
+    const cutTrim = edit.start + local;
+    const rightId = newTimelineSegmentId("overlay");
+    commitOverlaySegments(
+      overlaySegmentsRef.current.flatMap((item) =>
+        item.id !== segment.id
+          ? [item]
+          : [
+              { ...item, trim_end_sec: cutTrim },
+              {
+                ...item,
+                id: rightId,
+                start_time_sec: Math.max(0, outputTime),
+                trim_start_sec: cutTrim,
+              },
+            ],
+      ),
+    );
+    return true;
+  }
+
+  function bladeOnOverlaySegment(segmentId: string, clientX: number) {
+    focusEditor();
+    setSelectedOverlayId(segmentId);
+    const segment = overlaySegmentsRef.current.find(
+      (item) => item.id === segmentId,
+    );
+    if (!segment) return;
+    setPlaying(false);
+    splitOverlayAtOutputTime(outputTimeFromClientX(clientX), segment);
+  }
+
+  /** Drop an asset from the library onto an overlay lane. */
+  function handleOverlayDrop(
+    event: DragEvent<HTMLElement>,
+    track: number | null,
+  ) {
+    const sourceId = event.dataTransfer.getData(
+      "application/x-boombubble-clip",
+    );
+    if (!sourceId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const source = clipsRef.current.find((clip) => clip.id === sourceId);
+    if (!source) return;
+    const dropTime = outputTimeFromClientX(event.clientX);
+    const nextTrack =
+      track ??
+      overlaySegmentsRef.current.reduce(
+        (max, segment) => Math.max(max, segment.track),
+        1,
+      ) + 1;
+    const segment: TimelineOverlaySegment = {
+      id: newTimelineSegmentId("overlay"),
+      source_id: sourceId,
+      track: Math.max(2, nextTrack),
+      start_time_sec: Math.max(0, Math.round(dropTime * 100) / 100),
+    };
+    setPlaying(false);
+    commitOverlaySegments([...overlaySegmentsRef.current, segment]);
+    setSelectedOverlayId(segment.id);
+    setDragOverTime(null);
   }
 
   /** Blade cut of one audio block at an output-time position. */
@@ -1557,6 +1906,7 @@ export function CanvasTimelineEditor({
       video_muted: videoMuted,
       ...serializeTimelineConfig(nextSegments, operationConfig),
       ...serializeTimelineAudioConfig(audioSegments, operationConfig),
+      ...serializeTimelineOverlayConfig(overlaySegments, operationConfig),
     };
   }
 
@@ -1727,6 +2077,17 @@ export function CanvasTimelineEditor({
         target?.closest?.("[data-timeline-editor]") === root ||
         Boolean(card && (card.contains(active) || card.contains(target)));
       if (!inThisEditor) return;
+      // Selected overlay blocks delete on their own lane first.
+      const overlayId = selectedOverlayIdRef.current;
+      if (overlayId) {
+        const overlays = overlaySegmentsRef.current;
+        if (overlays.some((segment) => segment.id === overlayId)) {
+          event.preventDefault();
+          event.stopPropagation();
+          deleteOverlayRef.current();
+          return;
+        }
+      }
       const current = segmentsRef.current;
       if (current.length <= 1) return;
       const selected = selectedIdRef.current;
@@ -1858,7 +2219,16 @@ export function CanvasTimelineEditor({
   }
 
   function splitAtPlayhead() {
-    // S cuts the selected clip type: audio blocks split on their own lane.
+    // S cuts the selected clip type: audio/overlay blocks split in place.
+    if (selectedOverlayId) {
+      const segment = overlaySegmentsRef.current.find(
+        (item) => item.id === selectedOverlayId,
+      );
+      if (segment && splitOverlayAtOutputTime(playhead, segment)) {
+        setTool("select");
+        return true;
+      }
+    }
     if (selectedAudioId) {
       const segment = audioSegmentsRef.current.find(
         (item) => item.id === selectedAudioId,
@@ -1905,13 +2275,23 @@ export function CanvasTimelineEditor({
     }
   }
 
-  const previewRow = segmentAtOutputTime(playhead) || selectedSegment;
+  const previewRow = visualRowAt(playhead) || selectedSegment;
   const previewUrl = previewRow?.source.url || null;
   const selectedAudio =
     audioSegments.find((segment) => segment.id === selectedAudioId) || null;
   const audioRange = selectedAudio
     ? audioClipRange(selectedAudio)
     : { duration: 1, start: 0, end: 1 };
+  const overlayRowsByTrack = new Map<number, TrackSegment[]>();
+  for (const row of overlayVisualRows) {
+    const track =
+      overlaySegments.find((segment) => segment.id === row.segment.id)?.track ??
+      2;
+    overlayRowsByTrack.set(track, [...(overlayRowsByTrack.get(track) || []), row]);
+  }
+  const overlayTracksDesc = [...overlayRowsByTrack.keys()].sort(
+    (a, b) => b - a,
+  );
   const splitReady = canSplitAt(playhead);
   const exportBusy =
     exportState?.status === "pending" || exportState?.status === "running";
@@ -2044,7 +2424,8 @@ export function CanvasTimelineEditor({
         if (event.key === "Delete" || event.key === "Backspace") {
           event.preventDefault();
           event.stopPropagation();
-          deleteSelected();
+          if (selectedOverlayId) deleteSelectedOverlay();
+          else deleteSelected();
         }
       }}
       className={cn(
@@ -2146,7 +2527,7 @@ export function CanvasTimelineEditor({
           onLoadedMetadata={(event) => {
             const video = event.currentTarget;
             video.muted = previewMuted;
-            const row = segmentAtOutputTime(playhead) || selectedSegment;
+            const row = visualRowAt(playhead) || selectedSegment;
             if (row) video.currentTime = sourceTimeAtPlayhead(playhead, row);
             if (playing) void video.play().catch(() => setPlaying(false));
           }}
@@ -2497,6 +2878,23 @@ export function CanvasTimelineEditor({
             >
               <button
                 type="button"
+                aria-label={overlayLaneRequested || overlaySegments.length > 0 ? "叠加轨道已显示" : "添加叠加轨道（画中画）"}
+                aria-pressed={overlayLaneRequested || overlaySegments.length > 0}
+                title={
+                  overlaySegments.length > 0
+                    ? "已有叠加轨道"
+                    : overlayLaneRequested
+                      ? "已显示叠加轨放置区，拖入素材即可创建"
+                      : "添加叠加轨道（画中画）：拖入素材叠放在主轨之上"
+                }
+                onClick={() => setOverlayLaneRequested(true)}
+                disabled={overlaySegments.length > 0}
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-60"
+              >
+                <Layers className="size-3.5" aria-hidden />
+              </button>
+              <button
+                type="button"
                 aria-label="缩小时间轴"
                 title="缩小 (−)"
                 disabled={zoom <= TIMELINE_ZOOM_MIN}
@@ -2585,28 +2983,67 @@ export function CanvasTimelineEditor({
               {/* Video + audio lanes share one coordinate space so clips and
                   audio blocks stay aligned, and the playhead spans both. */}
               <div className="relative mt-1.5">
-                <div className="relative flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
-                  <div className="absolute inset-y-0 left-0 z-10 flex w-14 flex-col justify-center gap-3 border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
-                    <span className="flex items-center gap-1 text-[10px]" title="视频轨道">
-                      <Film className="size-3" aria-hidden />
-                      <span>视频</span>
-                      <button
-                        type="button"
-                        aria-label={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
-                        title={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setVideoMuted((value) => {
-                            const next = !value;
-                            onApply({ ...config(), video_muted: next });
-                            return next;
-                          });
+                {/* Overlay video tracks (V2+), highest first. Hidden until
+                    the user adds one or drops media onto the drop lane. */}
+                {(overlaySegments.length > 0 || overlayLaneRequested) && (
+                  <>
+                    {[...overlayTracksDesc].map((track) => (
+                      <OverlayTimelineLane
+                        key={track}
+                        rows={overlayRowsByTrack.get(track) || []}
+                        pixelsPerSecond={timelinePixelsPerSecond}
+                        timelineDuration={timelineDuration}
+                        blade={tool === "blade"}
+                        selectedId={selectedOverlayId}
+                        onSelect={(id) => {
+                          setSelectedOverlayId(id);
+                          if (id) setPlaying(false);
                         }}
-                        className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-                      >
-                        {videoMuted ? <VolumeX className="size-3" aria-hidden /> : <Volume2 className="size-3" aria-hidden />}
-                      </button>
+                        onMove={moveOverlaySegment}
+                        onMoveCommit={commitCurrentOverlays}
+                        onBlade={bladeOnOverlaySegment}
+                        onDragOver={handleAssetDragOver}
+                        onDrop={(event) => handleOverlayDrop(event, track)}
+                      />
+                    ))}
+                    {/* Drop lane: drop an asset here to create the next track. */}
+                    <div
+                      className="relative flex min-h-9 items-center border-t border-dashed border-border/60 bg-muted/10 pb-1 pl-16"
+                      onDragOver={handleAssetDragOver}
+                      onDrop={(event) => handleOverlayDrop(event, null)}
+                    >
+                      <div className="absolute inset-y-0 left-0 z-10 flex w-14 items-center justify-center border-r border-border/60 bg-background/80 px-2 text-muted-foreground/70">
+                        <span title="新建叠加轨道">
+                          <Layers className="size-3.5" aria-hidden />
+                        </span>
+                      </div>
+                      <span className="pointer-events-none absolute left-20 top-1/2 -translate-y-1/2 whitespace-nowrap text-[10px] text-muted-foreground/50">
+                        拖入素材创建新的叠加轨（画中画）
+                      </span>
+                    </div>
+                  </>
+                )}
+                <div className="relative flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
+                  <div className="absolute inset-y-0 left-0 z-10 flex w-14 flex-col items-center justify-center gap-3 border-r border-border/70 bg-background/80 py-2 text-muted-foreground">
+                    <span title="视频轨道">
+                      <Film className="size-3.5" aria-hidden />
                     </span>
+                    <button
+                      type="button"
+                      aria-label={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
+                      title={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setVideoMuted((value) => {
+                          const next = !value;
+                          onApply({ ...config(), video_muted: next });
+                          return next;
+                        });
+                      }}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                    >
+                      {videoMuted ? <VolumeX className="size-3.5" aria-hidden /> : <Volume2 className="size-3.5" aria-hidden />}
+                    </button>
                   </div>
                   {trackSegments.map((row, index) => (
                   <TimelineClip
