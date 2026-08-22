@@ -1292,15 +1292,17 @@ export function FreeNodeCard({
                   }}
                   className="absolute inset-0 size-full resize-none border-0 bg-transparent p-2.5 text-[11px] leading-relaxed text-foreground outline-none"
                   aria-label="编辑文本节点内容"
+                  onWheel={(event) => event.stopPropagation()}
                 />
               ) : (
                 <p
                   className={cn(
                     "w-full whitespace-pre-wrap text-[11px] leading-relaxed text-[color:var(--node-foreground)]",
                     isText
-                      ? "max-h-full overflow-y-auto"
+                      ? "max-h-full overflow-y-auto overscroll-contain"
                       : "line-clamp-6 overflow-hidden",
                   )}
+                  onWheel={(event) => event.stopPropagation()}
                 >
                   {(node.content ?? node.prompt) ||
                     (node.kind === "subtitle" ? "等待生成字幕" : "双击输入文本")}
