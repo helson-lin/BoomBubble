@@ -80,7 +80,7 @@ export function InlineTitle({
       onPointerDown={(e) => e.stopPropagation()}
       aria-label={renameLabel}
       className={cn(
-        "min-w-0 flex-1 rounded-md border border-primary/50 bg-card px-1 py-0.5 text-[11px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-card",
+        "min-w-0 flex-1 rounded-md border border-border/80 bg-[var(--node-surface)] px-1 py-0.5 text-[11px] font-medium text-foreground outline-none focus-visible:border-foreground/35 focus-visible:ring-2 focus-visible:ring-foreground/20 focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--node-surface)]",
         inputClassName,
       )}
     />
