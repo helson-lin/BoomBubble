@@ -1320,7 +1320,7 @@ export function ComposerBar({
               then one focused input with tools anchored along its lower edge. */}
           <div
             className={cn(
-              "mt-auto flex min-h-0 flex-col rounded-[24px] bg-muted/65 p-2",
+              "mt-auto flex min-h-0 flex-col rounded-[24px]",
               expanded || compactViewport ? "mx-3 mb-3" : "mx-4 mb-4",
               expanded && "flex-1",
             )}
