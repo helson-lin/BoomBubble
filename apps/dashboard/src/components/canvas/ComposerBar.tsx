@@ -410,7 +410,7 @@ export function ComposerBar({
     () => typeof window !== "undefined" && window.innerWidth < 768,
   );
   const [expanded, setExpanded] = useState(false);
-  const [toolCallsExpanded, setToolCallsExpanded] = useState(false);
+  const [toolCallsExpanded, setToolCallsExpanded] = useState(true);
   const [dockSide, setDockSide] = useState<DockSide>(() => {
     try {
       return localStorage.getItem(DOCK_SIDE_KEY) === "left" ? "left" : "right";
