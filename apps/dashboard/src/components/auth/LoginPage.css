@@ -101,8 +101,6 @@
   place-items: center;
   object-fit: contain;
   border-radius: 12px;
-  background: color-mix(in oklab, var(--primary) 12%, transparent);
-  box-shadow: 0 8px 22px color-mix(in oklab, var(--foreground) 14%, transparent);
 }
 
 .login-brand-text,
