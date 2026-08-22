@@ -1657,6 +1657,10 @@ export function CanvasTimelineEditor({
   selectedOverlayIdRef.current = selectedOverlayId;
   const deleteOverlayRef = useRef(() => {});
   deleteOverlayRef.current = deleteSelectedOverlay;
+  const selectedAudioIdRef = useRef(selectedAudioId);
+  selectedAudioIdRef.current = selectedAudioId;
+  const deleteAudioRef = useRef(() => {});
+  deleteAudioRef.current = deleteSelectedAudio;
 
   function commitOverlaySegments(next: TimelineOverlaySegment[]) {
     setOverlaySegments(next);
@@ -1696,6 +1700,14 @@ export function CanvasTimelineEditor({
     if (!id || !current.some((segment) => segment.id === id)) return;
     commitOverlaySegments(current.filter((segment) => segment.id !== id));
     setSelectedOverlayId(null);
+  }
+
+  function deleteSelectedAudio() {
+    const current = audioSegmentsRef.current;
+    const id = selectedAudioId;
+    if (!id || !current.some((segment) => segment.id === id)) return;
+    commitAudioSegments(current.filter((segment) => segment.id !== id));
+    setSelectedAudioId(null);
   }
 
   /** Blade cut of one overlay block at an output-time position. */
@@ -2077,7 +2089,7 @@ export function CanvasTimelineEditor({
         target?.closest?.("[data-timeline-editor]") === root ||
         Boolean(card && (card.contains(active) || card.contains(target)));
       if (!inThisEditor) return;
-      // Selected overlay blocks delete on their own lane first.
+      // Selected overlay / audio blocks delete on their own lane first.
       const overlayId = selectedOverlayIdRef.current;
       if (overlayId) {
         const overlays = overlaySegmentsRef.current;
@@ -2085,6 +2097,16 @@ export function CanvasTimelineEditor({
           event.preventDefault();
           event.stopPropagation();
           deleteOverlayRef.current();
+          return;
+        }
+      }
+      const audioId = selectedAudioIdRef.current;
+      if (audioId) {
+        const audio = audioSegmentsRef.current;
+        if (audio.some((segment) => segment.id === audioId)) {
+          event.preventDefault();
+          event.stopPropagation();
+          deleteAudioRef.current();
           return;
         }
       }
@@ -2425,6 +2447,7 @@ export function CanvasTimelineEditor({
           event.preventDefault();
           event.stopPropagation();
           if (selectedOverlayId) deleteSelectedOverlay();
+          else if (selectedAudioId) deleteSelectedAudio();
           else deleteSelected();
         }
       }}
