@@ -8,7 +8,7 @@
 */
 
 @theme inline {
-  /* Shape scale: compact 8 / control 12 / card 16 / panel 20. */
+  /* Shape scale: compact 6 / control 8 / card 12 / panel 16. */
   --radius-sm: var(--radius-sm-token);
   --radius-md: var(--radius-md-token);
   --radius-lg: var(--radius-lg-token);
@@ -39,10 +39,10 @@
 
 :root {
   --radius: var(--radius-md-token);
-  --radius-sm-token: 0.5rem;
-  --radius-md-token: 0.75rem;
-  --radius-lg-token: 1rem;
-  --radius-xl-token: 1.25rem;
+  --radius-sm-token: 0.375rem;
+  --radius-md-token: 0.5rem;
+  --radius-lg-token: 0.75rem;
+  --radius-xl-token: 1rem;
 }
 
 html.dark {
@@ -88,6 +88,8 @@ html.dark {
   --node-surface: oklch(0.16 0.01 280);
   --node-surface-elevated: oklch(0.18 0.012 280);
   --node-empty: oklch(0.13 0.01 280);
+  --node-foreground: oklch(0.93 0.005 95);
+  --node-muted-foreground: oklch(0.76 0.015 280);
 
   --glass-blur: 20px;
   --glass-blur-soft: 14px;
@@ -179,6 +181,8 @@ html.light {
   --node-surface: oklch(1 0.001 165);
   --node-surface-elevated: oklch(1 0.001 165);
   --node-empty: oklch(0.983 0.0025 165);
+  --node-foreground: oklch(0.24 0.005 174);
+  --node-muted-foreground: oklch(0.42 0.011 172);
 
   --node-border: oklch(0.879 0.009 169);
   --glass-border: oklch(0.927 0.005 165);

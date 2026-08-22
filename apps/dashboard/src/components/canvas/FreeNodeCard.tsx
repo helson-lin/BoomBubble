@@ -1017,7 +1017,14 @@ export function FreeNodeCard({
               <InlineTitle value={node.title} onRename={onRename} />
             </span>
             {isTask && node.subtitle && (
-              <span className="block truncate text-[9px] text-muted-foreground/70">
+              <span
+                className={cn(
+                  "block truncate text-[10px]",
+                  overlayChrome
+                    ? "text-[color:var(--chrome-on-media-muted)]"
+                    : "text-[color:var(--node-muted-foreground)]",
+                )}
+              >
                 {node.subtitle}
               </span>
             )}
@@ -1124,7 +1131,7 @@ export function FreeNodeCard({
                   ? "text-destructive"
                   : node.status === "success"
                     ? "text-[color:var(--success)]"
-                    : "text-muted-foreground",
+                    : "text-[color:var(--node-muted-foreground)]",
               )}
             >
               {node.status === "running" ? (
@@ -1139,7 +1146,7 @@ export function FreeNodeCard({
               ) : (
                 <Bot className="size-4 opacity-35" />
               )}
-              <span className="line-clamp-2 px-2 text-[10px] leading-snug">
+              <span className="line-clamp-2 px-2 text-[11px] leading-snug">
                 {node.message ||
                   (node.status === "running"
                     ? "执行中…"
@@ -1152,7 +1159,7 @@ export function FreeNodeCard({
             </div>
           ) : isDocument ? (
             <div className="node-empty-surface flex size-full min-h-0 flex-col overflow-hidden rounded-lg p-2.5">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-[color:var(--node-muted-foreground)]">
                 {node.status === "running" ? (
                   <DotMatrixLoader
                     size={3}
@@ -1173,7 +1180,7 @@ export function FreeNodeCard({
                         : emptyState.idle}
                 </span>
               </div>
-              <p className="line-clamp-[9] whitespace-pre-wrap text-[10px] leading-relaxed text-foreground/70">
+              <p className="line-clamp-[9] whitespace-pre-wrap text-[11px] leading-relaxed text-[color:var(--node-foreground)]">
                 {node.content || node.message || "连接上游并运行节点"}
               </p>
             </div>
@@ -1289,7 +1296,7 @@ export function FreeNodeCard({
               ) : (
                 <p
                   className={cn(
-                    "w-full whitespace-pre-wrap text-[11px] leading-relaxed text-foreground/75",
+                    "w-full whitespace-pre-wrap text-[11px] leading-relaxed text-[color:var(--node-foreground)]",
                     isText
                       ? "max-h-full overflow-y-auto"
                       : "line-clamp-6 overflow-hidden",

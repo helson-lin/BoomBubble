@@ -16,6 +16,8 @@ colors:
   destructive: "oklch(0.62 0.18 25)"
   success: "oklch(0.72 0.12 155)"
   warning: "oklch(0.78 0.12 85)"
+  node-foreground: "oklch(0.93 0.005 95)"
+  node-muted-foreground: "oklch(0.76 0.015 280)"
 typography:
   title:
     fontFamily: "DM Sans, ui-sans-serif, system-ui, sans-serif"
@@ -193,6 +195,14 @@ BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收
 - **项目卡:** 实心/弱玻璃 + 封面图；选中 primary 环  
 - **节点卡:** 实心 studio plate（`.glass-node`），**无外阴影**；hairline 边 + 选中 primary 边 + 运行态内环  
 - **面板:** Standard / Deep 玻璃  
+
+### Canvas Nodes / Text Contrast
+
+- **Node surfaces:** 画布节点使用专用 `--node-foreground` 与 `--node-muted-foreground`，不通过随意降低全局文字透明度制造层级。
+- **Primary text:** 节点正文最低 11px；节点标题可使用 11px semibold。
+- **Secondary text:** 节点辅助文字最低 10px，并使用 node-muted token 的完整不透明度；禁止内容文字使用 `muted-foreground/55` 或更低透明度。
+- **Media overlays:** 图片/视频上的文字使用 `--chrome-on-media` / `--chrome-on-media-muted`，并配合 scrim 或底部渐变；不能把普通灰色文字直接叠在不可控的媒体像素上。
+- **Contrast target:** 固态节点内容文字至少达到 4.5:1；媒体文字通过专用 chrome 色与 scrim 保持跨画面可读。
 
 ### Inputs / Fields
 

@@ -154,9 +154,9 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
   const urls = media.urls.slice(0, 3)
   if (!urls.length) {
     return (
-      <div className="media-void-soft flex min-h-0 flex-1 flex-col items-center justify-center gap-1 text-muted-foreground">
+      <div className="media-void-soft flex min-h-0 flex-1 flex-col items-center justify-center gap-1 text-[color:var(--node-muted-foreground)]">
         <ImageIcon className="size-6 opacity-40" />
-        <span className="text-[10px]">暂无预览</span>
+        <span className="text-[11px]">暂无预览</span>
       </div>
     )
   }
@@ -283,7 +283,7 @@ export function PipelineNodeCard({
             </span>
             <StatusGlyph status={status} />
           </div>
-          <p className="truncate text-[10px] text-muted-foreground">
+          <p className="truncate text-[11px] text-[color:var(--node-muted-foreground)]">
             {showMedia
               ? message?.includes("模型")
                 ? message
@@ -297,7 +297,7 @@ export function PipelineNodeCard({
         <>
           <MediaBody media={media} />
           <div className="shrink-0 border-t border-border px-2 py-1">
-            <p className="line-clamp-1 text-[10px] text-muted-foreground">
+            <p className="line-clamp-1 text-[11px] text-[color:var(--node-muted-foreground)]">
               {message ||
                 (running
                   ? "生成中…"
@@ -321,7 +321,7 @@ export function PipelineNodeCard({
               draggable={false}
             />
           ) : null}
-          <p className="line-clamp-2 min-w-0 flex-1 text-[10px] leading-snug text-muted-foreground">
+          <p className="line-clamp-2 min-w-0 flex-1 text-[11px] leading-snug text-[color:var(--node-muted-foreground)]">
             {message ||
               (status === "pending" || status === "idle"
                 ? "等待中"

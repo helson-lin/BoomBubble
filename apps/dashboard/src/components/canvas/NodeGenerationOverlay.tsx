@@ -200,7 +200,7 @@ export function NodeGenerationOverlay({
             <span className="block truncate text-[11px] font-medium text-foreground/90">
               {summary}
             </span>
-            <span className="mt-1 block text-[9px] text-muted-foreground">
+            <span className="mt-1 block text-[10px] text-[color:var(--node-muted-foreground)]">
               点击感叹号查看错误详情
             </span>
           </span>
