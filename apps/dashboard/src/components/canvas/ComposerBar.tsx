@@ -694,7 +694,7 @@ export function ComposerBar({
     });
   }
 
-  async function copyAgentMessage(text: string, key: string) {
+  async function copyMessage(text: string, key: string) {
     if (!text.trim()) return;
 
     try {
@@ -726,9 +726,9 @@ export function ComposerBar({
     return (
       <button
         type="button"
-        onClick={() => void copyAgentMessage(text, key)}
-        className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        aria-label={copied ? "已复制 Agent 回复" : "复制 Agent 回复"}
+        onClick={() => void copyMessage(text, key)}
+        className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        aria-label={copied ? "已复制消息" : "复制消息"}
         title={copied ? "已复制" : "复制"}
       >
         {copied ? (
@@ -736,7 +736,6 @@ export function ComposerBar({
         ) : (
           <Copy className="size-3" aria-hidden />
         )}
-        <span>{copied ? "已复制" : "复制"}</span>
       </button>
     );
   }
@@ -1177,7 +1176,12 @@ export function ComposerBar({
                       message.role === "user" ? "justify-end" : "justify-start",
                     )}
                   >
-                    <div className="flex max-w-[82%] flex-col items-start">
+                    <div
+                      className={cn(
+                        "flex max-w-[82%] flex-col",
+                        message.role === "user" ? "items-end" : "items-start",
+                      )}
+                    >
                       <div
                         className={cn(
                           "w-fit max-w-full rounded-lg px-3 py-2 leading-relaxed",
@@ -1196,7 +1200,7 @@ export function ComposerBar({
                           <MarkdownText text={message.text || "…"} />
                         )}
                       </div>
-                      {message.role === "assistant" && !message.streaming
+                      {!message.streaming
                         ? renderCopyButton(message.text, `message-${index}`)
                         : null}
                     </div>
