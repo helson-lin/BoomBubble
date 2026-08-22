@@ -5,7 +5,6 @@ import {
   Loader2,
   LogOut,
   Settings2,
-  Sparkles,
 } from "lucide-react";
 
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
@@ -100,9 +99,12 @@ export function AppSidebar({
         )}
       >
         <div className="flex h-16 shrink-0 items-center px-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-sm">
-            <Sparkles className="size-[18px]" strokeWidth={1.8} />
-          </span>
+          <img
+            className="size-10 shrink-0 rounded-md bg-primary/10 object-contain shadow-sm"
+            src="/assets/boombuble-icon.png"
+            alt=""
+            aria-hidden
+          />
           <span
             aria-hidden
             className={cn(

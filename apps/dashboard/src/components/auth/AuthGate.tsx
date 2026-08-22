@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import { Sparkles } from "lucide-react"
 import { Navigate, useLocation } from "react-router-dom"
 
 import { getCurrentUser } from "@/lib/api"
@@ -35,9 +34,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
           <div className="auth-session-glow" aria-hidden />
 
           <div className="auth-brand" aria-hidden>
-            <span className="auth-mark">
-              <Sparkles size={16} strokeWidth={2.1} />
-            </span>
+            <img
+              className="auth-mark"
+              src="/assets/boombuble-icon.png"
+              alt=""
+            />
             <div className="auth-brand-text">
               <span className="auth-brand-name">BoomBuble</span>
               <span className="auth-brand-tag">AI 创作工作室</span>

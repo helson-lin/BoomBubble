@@ -84,22 +84,6 @@
   pointer-events: none;
 }
 
-.login-story::after {
-  position: absolute;
-  z-index: 0;
-  right: 22%;
-  bottom: 15%;
-  width: 110px;
-  height: 110px;
-  content: "";
-  border: 1px solid color-mix(in oklab, var(--primary) 28%, transparent);
-  border-radius: 50%;
-  opacity: 0.75;
-  transform: rotate(-15deg);
-  box-shadow: 0 0 0 12px color-mix(in oklab, var(--primary) 5%, transparent);
-  pointer-events: none;
-}
-
 .login-brand {
   position: relative;
   z-index: 1;
@@ -115,12 +99,10 @@
   height: 40px;
   flex: 0 0 auto;
   place-items: center;
+  object-fit: contain;
   border-radius: 12px;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, white 30%, transparent),
-    0 8px 22px color-mix(in oklab, var(--foreground) 14%, transparent);
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+  box-shadow: 0 8px 22px color-mix(in oklab, var(--foreground) 14%, transparent);
 }
 
 .login-brand-text,
@@ -610,8 +592,7 @@
     background: var(--login-story-surface);
   }
 
-  .login-story::before,
-  .login-story::after {
+  .login-story::before {
     display: none;
   }
 }

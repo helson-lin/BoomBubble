@@ -9,7 +9,6 @@ import {
   Layers3,
   Loader2,
   Lock,
-  Sparkles,
 } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
 
@@ -93,9 +92,12 @@ export function LoginPage() {
       <div className="login-shell">
         <section className="login-story" aria-labelledby="login-story-title">
           <div className="login-brand" aria-label="BoomBuble">
-            <span className="login-mark" aria-hidden>
-              <Sparkles size={16} strokeWidth={2.1} />
-            </span>
+            <img
+              className="login-mark"
+              src="/assets/boombuble-icon.png"
+              alt=""
+              aria-hidden
+            />
             <div className="login-brand-text">
               <span className="login-brand-name">BoomBuble</span>
               <span className="login-brand-tag">AI 创作工作室</span>
