@@ -1422,7 +1422,7 @@ export function ComposerBar({
             )}
             <div
               className={cn(
-                "relative flex flex-col overflow-visible rounded-[12px] border border-border/80 bg-background transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
+                "relative flex flex-col overflow-visible rounded-[12px] bg-background transition focus-within:ring-2 focus-within:ring-primary/15",
               )}
             >
               <input
@@ -1445,13 +1445,13 @@ export function ComposerBar({
                 }
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                minRows={expanded ? 3 : 2}
+                minRows={1}
                 maxRows={expanded ? 10 : 8}
                 className={cn(
                   "resize-none border-none bg-transparent px-3.5 pb-2.5 pt-3 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/65 focus-visible:outline-none focus-visible:ring-0",
                   expanded
-                    ? "min-h-20 px-4 pb-3 pt-4"
-                    : "min-h-16",
+                    ? "min-h-0 px-4 pb-3 pt-3"
+                    : "min-h-0",
                 )}
                 disabled={busy}
                 onKeyDown={(e) => {
@@ -1521,7 +1521,7 @@ export function ComposerBar({
 
               {/* Input tools only: runtime feedback belongs to the timeline above. */}
               <div
-                className="flex shrink-0 items-center gap-1 border-t border-border/60 px-2.5 pb-2 pt-2"
+                className="flex shrink-0 items-center gap-1 px-2.5 pb-2 pt-2"
                 data-testid="agent-composer-toolbar"
               >
                 <button
