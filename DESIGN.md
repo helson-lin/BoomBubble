@@ -38,10 +38,10 @@ typography:
     fontSize: "10px"
     fontWeight: 400
 rounded:
-  sm: "8px — 紧凑控件、菜单项、徽章"
-  md: "12px — 输入、按钮、节点、普通卡片"
-  lg: "16px — 内容卡片、浮层容器"
-  xl: "20px — Composer / 大型面板外壳"
+  sm: "6px — 紧凑控件、菜单项、徽章"
+  md: "8px — 输入、按钮、节点与内部控件"
+  lg: "12px — 内容卡片、弹窗与浮层容器"
+  xl: "16px — 大型面板外壳与 Composer"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -52,7 +52,7 @@ components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.primary-foreground}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "8px 16px"
     height: "36px"
   button-primary-hover:
@@ -60,7 +60,7 @@ components:
   button-outline:
     backgroundColor: "transparent"
     textColor: "{colors.foreground}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "8px 16px"
   card-glass:
     backgroundColor: "{colors.card-glass}"
@@ -166,14 +166,17 @@ BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收
 
 ## Shapes
 
-- **形状尺度:** 8px（紧凑控件）/ 12px（输入、按钮、节点）/ 16px（卡片、浮层）/ 20px（大型面板）
-- **卡片 / 节点:** 12px；节点内部媒体可使用 8px
-- **面板壳:** 16px；Composer 和全屏级工作区外壳最多 20px
-- **Composer 外壳:** 20px；不再扩展到 24px
-- **小控件 / Badge:** 6–8px 或 pill（仅 badge）  
+- **形状尺度:** 6px（紧凑控件与菜单项）/ 8px（输入、按钮、节点内部控件）/ 12px（卡片、弹窗、浮层）/ 16px（大型面板外壳）
+- **全局卡片上限:** 卡片、弹窗、浮层和面板容器不得超过 16px；禁止新组件默认使用 `rounded-2xl` 或 17px 以上自定义圆角。
+- **卡片 / 节点:** 12px；节点内部媒体与小控件使用 8px 或 6px
+- **面板壳:** 12px；大型工作区和 Composer 外壳最多 16px
+- **Composer 外壳:** 16px；内部输入、快捷栏和设置弹窗按 8px / 6px 分层
+- **小控件 / Badge:** 6px 或 pill（仅 badge）；圆形只用于明确的图标按钮、状态点和发送控件
 - **边:** 1px 半透明白，不用 >1px 彩色侧条装饰  
 
-**The Soft Studio Corner Rule.** 12–16px 圆角为主；过大「气泡」仅限对话壳。
+**The Radius Ceiling Rule.** 卡片与面板圆角的系统上限为 16px；层级越小圆角越小，不能用更大的圆角弥补弱层级。
+
+**The Soft Studio Corner Rule.** 12–16px 只用于卡片和面板外壳；菜单项、按钮和输入控件保持 6–8px，避免界面变成连续气泡。
 
 ## Components
 
@@ -208,7 +211,8 @@ BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收
 - 新项目 Composer 使用 `Agent 对话` 标题与 Bot 图标，承载用户目标、Agent 分析、能力调用、结果反馈与持续修改，不把 Agent 收窄为节点规划器。
 - 对话输入承载通用图片与视频创作目标；题材、平台、时长、商品信息等都只是相关任务的可选上下文。图片上传与消息发送共用同一条 Composer。
 - Composer 按 libtv 交互分为快捷标签栏、主输入区和底部控制栏；展开按钮可切换为工作区级配置窗口。
-- Composer 默认是紧凑停靠条：快捷标签仅在空会话出现，对话历史限制为摘要高度，输入默认两行；参考、状态、设置与窗口控制合并到底部单一控制栏。长对话和完整历史通过展开态承载，避免遮挡画布与生成结果。
+- Composer 默认是紧凑停靠条：快捷标签仅在空会话出现，对话历史限制为摘要高度，输入默认一行并随用户输入自动增高；参考、状态、设置与窗口控制合并到底部单一控制栏。长对话和完整历史通过展开态承载，避免遮挡画布与生成结果。
+- Agent 设置弹窗遵循 12px 外壳 / 8px 内部控件 / 6px 权限 item 的圆角层级；权限图标保持 16px，避免设置卡片纵向过高。
 - Agent 补充信息采用单问题交互：问题正文保持可读，下面提供少量推荐答案；选项只填入输入区，必须由用户发送确认，不在一次界面中堆叠多个问题。
 - Agent 对话使用聊天语义：用户消息靠右，Agent 回复靠左并流式增长；观察、决策摘要、工具调用与结果以内嵌可展开轨迹显示，默认折叠参数和输出，避免调试信息压过主要对话。
 - 节点配置使用紧凑编辑器结构：参考素材进入顶部工具条，提示词居中，模型 / 模式 / 规格摘要 / 运行集中在底部控制栏；比例、分辨率、时长等低频参数按需展开，避免纵向堆叠。
@@ -226,6 +230,7 @@ BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收
 - **Do** 侧栏、顶栏、Composer、Inspector 使用 `.glass` 系列  
 - **Do** 状态色仅表达 Agent、能力调用与节点的真实状态
 - **Do** 在 `prefers-reduced-transparency` 下回退实心 card  
+- **Do** 将卡片与面板圆角限制在 16px 以内，并按 12px / 8px / 6px 建立容器层级
 
 ### Don't:
 
@@ -234,6 +239,7 @@ BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收
 - **Don't** 满屏毛玻璃或每个 list row 都 blur  
 - **Don't** 装饰性 gradient 字、kicker 小标签  
 - **Don't** 用 emoji 替代统一线性图标  
+- **Don't** 为普通卡片、弹窗或列表项使用 `rounded-2xl`、20px 或更大的圆角
 
 ---
 
