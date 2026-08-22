@@ -5111,7 +5111,7 @@ function DashboardShell() {
           aria-hidden
         />
         {canvasFileDragActive && (
-          <div className="pointer-events-none absolute inset-3 top-14 z-[90] flex items-center justify-center rounded-2xl border border-dashed border-primary/55 bg-background/80 backdrop-blur-sm">
+          <div className="pointer-events-none absolute inset-3 top-14 z-[90] flex items-center justify-center rounded-xl border border-dashed border-primary/55 bg-background/80 backdrop-blur-sm">
             <div className="flex items-center gap-3 rounded-xl border border-border bg-popover text-popover-foreground px-5 py-4 shadow-[0_18px_50px_oklch(0_0_0/0.5)]">
               <span className="flex size-10 items-center justify-center rounded-lg bg-primary/12 text-primary">
                 <ImageIcon className="size-5" />
@@ -5966,7 +5966,7 @@ function DashboardShell() {
             visibleCanvasNodes.length,
           ) && (
             <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center px-6">
-              <div className="canvas-empty-hint pointer-events-auto w-full max-w-xl rounded-2xl px-5 py-6 text-center sm:px-7 sm:py-7">
+              <div className="canvas-empty-hint pointer-events-auto w-full max-w-xl rounded-xl px-5 py-6 text-center sm:px-7 sm:py-7">
                 <p className="text-[17px] font-semibold tracking-tight text-foreground">
                   先做出第一份素材
                 </p>
@@ -6035,7 +6035,7 @@ function DashboardShell() {
             visibleCanvasNodes.length,
           ) && (
           <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
-            <div className="canvas-palette-dock flex items-center gap-0.5 rounded-2xl p-1.5">
+            <div className="canvas-palette-dock flex items-center gap-0.5 rounded-xl p-1.5">
               <button
                 type="button"
                 onClick={() => addFreeNode("gen_image")}

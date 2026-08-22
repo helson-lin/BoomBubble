@@ -939,7 +939,7 @@ export function ComposerBar({
         }
       >
         <div
-          className="pointer-events-auto relative flex h-full w-full flex-col overflow-visible rounded-[20px] border border-border bg-card text-card-foreground shadow-[0_18px_50px_rgb(23_26_25/0.12)]"
+          className="pointer-events-auto relative flex h-full w-full flex-col overflow-visible rounded-xl border border-border bg-card text-card-foreground shadow-[0_18px_50px_rgb(23_26_25/0.12)]"
         >
           {/* Drag the title area to move; releasing snaps to the nearest side. */}
           <div
@@ -1104,7 +1104,7 @@ export function ComposerBar({
 
           {!hasTimelineContent && (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8 text-center">
-              <div className="mb-5 flex size-14 items-center justify-center rounded-[18px] bg-primary/10 text-primary shadow-sm">
+              <div className="mb-5 flex size-14 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-sm">
                 <Bot className="size-7" strokeWidth={1.6} />
               </div>
               <h2 className="max-w-[16rem] text-base font-semibold leading-snug tracking-tight text-foreground">
@@ -1386,9 +1386,9 @@ export function ComposerBar({
 
           {/* The composer follows the reference's two-level rhythm: starters,
               then one focused input with tools anchored along its lower edge. */}
-          <div className="mx-3 mb-3 mt-auto flex min-h-0 flex-col rounded-[20px]">
+          <div className="mx-3 mb-3 mt-auto flex min-h-0 flex-col rounded-xl">
             {startersVisible && !pendingApproval && (
-              <div className="mb-1 flex min-h-11 items-center gap-1.5 rounded-[14px] bg-muted/45 px-2 py-1.5">
+              <div className="mb-1 flex min-h-11 items-center gap-1.5 rounded-xl bg-muted/45 px-2 py-1.5">
                 <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {EMPTY_AGENT_STARTERS.map((starter) => (
                     <button

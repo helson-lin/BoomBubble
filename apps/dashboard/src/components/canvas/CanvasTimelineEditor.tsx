@@ -2375,7 +2375,7 @@ export function CanvasTimelineEditor({
         data-timeline-editor
         aria-label="画布视频剪辑台"
         className={cn(
-          "relative flex min-h-28 min-w-full flex-col items-center justify-center gap-2 rounded-2xl bg-card px-4 text-[11px] text-muted-foreground ring-1 ring-border transition-colors",
+          "relative flex min-h-28 min-w-full flex-col items-center justify-center gap-2 rounded-xl bg-card px-4 text-[11px] text-muted-foreground ring-1 ring-border transition-colors",
           dragOverTime !== null && "bg-primary/10 ring-2 ring-primary/60",
         )}
         onDragOver={handleAssetDragOver}
@@ -2930,7 +2930,7 @@ export function CanvasTimelineEditor({
         </div>
 
         <div className={cn(
-          "min-w-0 flex-1 overflow-hidden rounded-2xl bg-card px-3 pb-3 pt-2.5 shadow-[var(--shadow-elevated)] ring-1 ring-border",
+          "min-w-0 flex-1 overflow-hidden rounded-xl bg-card px-3 pb-3 pt-2.5 shadow-[var(--shadow-elevated)] ring-1 ring-border",
           openCut && "flex min-h-0 flex-col rounded-none bg-transparent p-0 shadow-none ring-0",
         )}>
           <div className="mb-1.5 flex items-center justify-between gap-2">

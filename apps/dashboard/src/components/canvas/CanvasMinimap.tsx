@@ -289,7 +289,7 @@ export function CanvasMinimap({
 
   return (
     <div
-      className="minimap-panel w-[280px] overflow-hidden rounded-2xl border backdrop-blur-xl"
+      className="minimap-panel w-[280px] overflow-hidden rounded-xl border backdrop-blur-xl"
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className="flex h-8 items-center justify-between border-b border-border/70 px-2.5">
