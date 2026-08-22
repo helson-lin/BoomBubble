@@ -1003,7 +1003,7 @@ async def run_canvas_media_operation(
         timeline_document,
         upscale_image,
     )
-    from boombuble.media.compose import compose_timeline, probe_duration_sec, trim_video_clip
+    from boombuble.media.compose import compose_timeline, edit_timeline_audio, probe_duration_sec, trim_video_clip
 
     storage = get_storage()
     run_token = _uuid.uuid4().hex[:12]
@@ -1252,11 +1252,24 @@ async def run_canvas_media_operation(
                 end_sec=end,
             )
             clip_paths.append(edited_path)
-        voice_path = (
-            await _materialize_media(str(voice["uri"]), directory, "voice", ".mp3")
-            if voice
-            else None
-        )
+        voice_path = None
+        if voice:
+            raw_voice_path = await _materialize_media(str(voice["uri"]), directory, "voice_source", ".mp3")
+            audio_segments = operation_config.get("audio_segments")
+            segment = next((item for item in audio_segments or [] if isinstance(item, dict) and str(item.get("source_id")) == str(voice.get("node_id"))), None)
+            if isinstance(segment, dict):
+                voice_path = await edit_timeline_audio(
+                    raw_voice_path,
+                    directory / "voice_edited.mp3",
+                    start_sec=float(segment.get("trim_start_sec") or 0),
+                    end_sec=float(segment["trim_end_sec"]) if segment.get("trim_end_sec") is not None else None,
+                    timeline_start_sec=float(segment.get("start_time_sec") or 0),
+                    volume=float(segment.get("volume", 1)),
+                    fade_in_sec=float(segment.get("fade_in_sec") or 0),
+                    fade_out_sec=float(segment.get("fade_out_sec") or 0),
+                )
+            else:
+                voice_path = raw_voice_path
         bgm_path = (
             await _materialize_media(str(bgm["uri"]), directory, "bgm", ".mp3") if bgm else None
         )

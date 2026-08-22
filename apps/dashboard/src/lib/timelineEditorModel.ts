@@ -28,6 +28,7 @@ export type TimelineEditorClipModel = {
   title: string;
   url: string | null;
   durationSec?: number;
+  mediaKind?: "video" | "audio";
 };
 
 export type TimelineSegmentModel = {
@@ -47,6 +48,18 @@ export type TimelineOperationConfigModel = {
   clip_order?: string[];
   clip_edits?: Record<string, TimelineClipEditModel>;
   excluded_clip_ids?: string[];
+  audio_segments?: TimelineAudioSegmentModel[];
+};
+
+export type TimelineAudioSegmentModel = {
+  id: string;
+  source_id: string;
+  start_time_sec?: number;
+  trim_start_sec?: number;
+  trim_end_sec?: number;
+  volume?: number;
+  fade_in_sec?: number;
+  fade_out_sec?: number;
 };
 
 const TIMELINE_SOURCE_KINDS = new Set([
@@ -102,6 +115,70 @@ export function buildTimelineEditorClips(
       }, null),
     };
   });
+}
+
+/** Build TTS/BGM assets wired to the timeline's audio inputs. */
+export function buildTimelineEditorAudioClips(
+  upstream: TimelineUpstreamSource[],
+): TimelineEditorClipModel[] {
+  return upstream
+    .filter((item) => item.kind === "tts" || item.kind === "bgm")
+    .map((item) => ({
+      id: item.id,
+      title: item.title,
+      durationSec: item.durationSec,
+      mediaKind: "audio",
+      url: [item.previewUrl, item.remoteUrl, item.outputUri].reduce<string | null>(
+        (resolved, candidate) => resolved || (candidate ? browserMediaUrl(candidate) : null),
+        null,
+      ),
+    }));
+}
+
+export function hydrateTimelineAudioSegments(
+  sources: Array<{ id: string; durationSec?: number }>,
+  config?: TimelineOperationConfigModel | null,
+): TimelineAudioSegmentModel[] {
+  const sourceIds = new Set(sources.map((source) => source.id));
+  const existing = Array.isArray(config?.audio_segments) ? config.audio_segments : [];
+  const hydrated = existing
+    .filter((segment) => segment && sourceIds.has(String(segment.source_id)))
+    .map((segment) => ({
+      id: String(segment.id || newTimelineSegmentId("audio")),
+      source_id: String(segment.source_id),
+      start_time_sec: Math.max(0, Number(segment.start_time_sec || 0)),
+      trim_start_sec: segment.trim_start_sec === undefined ? undefined : Number(segment.trim_start_sec),
+      trim_end_sec: segment.trim_end_sec === undefined ? undefined : Number(segment.trim_end_sec),
+      volume: Math.min(2, Math.max(0, Number(segment.volume ?? 1))),
+      fade_in_sec: Math.max(0, Number(segment.fade_in_sec || 0)),
+      fade_out_sec: Math.max(0, Number(segment.fade_out_sec || 0)),
+    }));
+  const present = new Set(hydrated.map((segment) => segment.source_id));
+  for (const source of sources) {
+    if (present.has(source.id)) continue;
+    hydrated.push({
+      id: `audio:${source.id}`,
+      source_id: source.id,
+      start_time_sec: 0,
+      trim_start_sec: 0,
+      trim_end_sec: source.durationSec,
+      volume: 1,
+      fade_in_sec: 0,
+      fade_out_sec: 0,
+    });
+    present.add(source.id);
+  }
+  return hydrated;
+}
+
+export function serializeTimelineAudioConfig(
+  segments: TimelineAudioSegmentModel[],
+  base?: TimelineOperationConfigModel | null,
+): TimelineOperationConfigModel {
+  return {
+    ...base,
+    audio_segments: segments.map((segment) => ({ ...segment })),
+  };
 }
 
 export function newTimelineSegmentId(prefix = "seg") {

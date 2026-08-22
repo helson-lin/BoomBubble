@@ -30,6 +30,7 @@ import type {
   FreeNodeOperationConfig,
   TimelineClipEdit,
   TimelineSegment,
+  TimelineAudioSegment,
 } from "@/lib/freeCanvas";
 import {
   clampTimelineZoom,
@@ -40,6 +41,8 @@ import {
   normalizeSegmentEdit,
   reorderTimelineClips,
   serializeTimelineConfig,
+  hydrateTimelineAudioSegments,
+  serializeTimelineAudioConfig,
   splitTimelineSegment,
   TIMELINE_ZOOM_MAX,
   TIMELINE_ZOOM_MIN,
@@ -598,8 +601,101 @@ function SegmentProperties({
   );
 }
 
+function AudioTimelineTrack({
+  segments,
+  sources,
+  timelineDuration,
+  pixelsPerSecond,
+  onChange,
+  onCommit,
+}: {
+  segments: TimelineAudioSegment[];
+  sources: TimelineEditorClip[];
+  timelineDuration: number;
+  pixelsPerSecond: number;
+  onChange: (segments: TimelineAudioSegment[]) => void;
+  onCommit: (segments: TimelineAudioSegment[]) => void;
+}) {
+  const sourceById = new Map(sources.map((source) => [source.id, source]));
+  const [selectedId, setSelectedId] = useState<string | null>(segments[0]?.id || null);
+  const selected = segments.find((segment) => segment.id === selectedId) || null;
+  const durationOf = (segment: TimelineAudioSegment) => {
+    const duration = Math.max(0.2, Number(sourceById.get(segment.source_id)?.durationSec || 1));
+    const start = Math.min(duration - 0.2, Math.max(0, Number(segment.trim_start_sec || 0)));
+    const end = Math.min(duration, Math.max(start + 0.2, Number(segment.trim_end_sec ?? duration)));
+    return { duration, start, end };
+  };
+  const update = (id: string, patch: Partial<TimelineAudioSegment>) => {
+    const next = segments.map((segment) => segment.id === id ? { ...segment, ...patch } : segment);
+    onChange(next);
+    return next;
+  };
+
+  return (
+    <div className="mt-2 border-t border-border/70 bg-background/50 px-3 pb-2 pt-2" data-testid="audio-timeline-track">
+      <div className="mb-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+        <Volume2 className="size-3" aria-hidden />
+        <span>配音 / 音频</span>
+        {!segments.length && <span>连接 TTS 或 BGM 节点后可添加</span>}
+      </div>
+      <div className="relative min-h-12 overflow-hidden rounded-md bg-muted/30 ring-1 ring-border/60" style={{ width: Math.max(320, timelineDuration * pixelsPerSecond) }}>
+        {segments.map((segment) => {
+          const source = sourceById.get(segment.source_id);
+          const { start, end } = durationOf(segment);
+          const startTime = Math.max(0, Number(segment.start_time_sec || 0));
+          const width = Math.max(40, (end - start) * pixelsPerSecond);
+          return (
+            <button
+              key={segment.id}
+              type="button"
+              aria-label={`编辑音频 ${source?.title || segment.source_id}`}
+              onClick={() => setSelectedId(segment.id)}
+              className={cn("absolute top-2 h-8 overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground", selectedId === segment.id && "ring-2 ring-primary ring-offset-1 ring-offset-background")}
+              style={{ left: startTime * pixelsPerSecond, width }}
+            >
+              <span className="block truncate">{source?.title || "音频"}</span>
+              <span className="block text-[9px] opacity-80">{(segment.volume ?? 1).toFixed(1)}×</span>
+            </button>
+          );
+        })}
+      </div>
+      {selected && (
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {([
+            ["start_time_sec", "时间轴位置", 0, timelineDuration],
+            ["trim_start_sec", "入点", 0, durationOf(selected).duration - 0.2],
+            ["trim_end_sec", "出点", durationOf(selected).start + 0.2, durationOf(selected).duration],
+            ["volume", "音量", 0, 2],
+          ] as const).map(([key, label, min, max]) => {
+            const value = Number(selected[key] ?? (key === "trim_end_sec" ? durationOf(selected).duration : key === "volume" ? 1 : 0));
+            return (
+              <label key={key} className="text-[10px] text-muted-foreground">
+                <span className="mb-1 block">{label}</span>
+                <input
+                  type="number"
+                  min={min}
+                  max={max}
+                  step={0.1}
+                  value={Math.round(value * 10) / 10}
+                  onChange={(event) => {
+                    const nextValue = Math.min(max, Math.max(min, Number(event.target.value)));
+                    const next = update(selected.id, { [key]: nextValue });
+                    onCommit(next);
+                  }}
+                  className="h-7 w-full rounded bg-background px-1.5 tabular-nums ring-1 ring-border focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CanvasTimelineEditor({
   clips,
+  audioClips = [],
   operationConfig,
   onApply,
   onApplyAndRun,
@@ -608,6 +704,7 @@ export function CanvasTimelineEditor({
   exportState = null,
 }: {
   clips: TimelineEditorClip[];
+  audioClips?: TimelineEditorClip[];
   operationConfig?: FreeNodeOperationConfig;
   onApply: (config: FreeNodeOperationConfig) => void;
   onApplyAndRun: (config: FreeNodeOperationConfig) => void;
@@ -622,6 +719,7 @@ export function CanvasTimelineEditor({
   const trackRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<MediaPlayerHandle>(null);
+  const audioPreviewRef = useRef<HTMLAudioElement>(null);
   const playRafRef = useRef<number | null>(null);
   const segmentsRef = useRef<TimelineSegment[]>([]);
   const selectedIdRef = useRef<string | null>(null);
@@ -641,6 +739,9 @@ export function CanvasTimelineEditor({
   const inflightCacheRef = useRef<Set<string>>(new Set());
   const [segments, setSegments] = useState<TimelineSegment[]>(() =>
     hydrateTimelineSegments(clips, operationConfig),
+  );
+  const [audioSegments, setAudioSegments] = useState<TimelineAudioSegment[]>(() =>
+    hydrateTimelineAudioSegments(audioClips, operationConfig),
   );
   const [selectedId, setSelectedId] = useState<string | null>(
     () => hydrateTimelineSegments(clips, operationConfig)[0]?.id || null,
@@ -690,11 +791,13 @@ export function CanvasTimelineEditor({
   }
 
   const sourceIds = clips.map((clip) => clip.id).join("|");
+  const audioSourceIds = audioClips.map((clip) => clip.id).join("|");
   const configKey = JSON.stringify({
     segments: operationConfig?.timeline_segments || [],
     order: operationConfig?.clip_order || [],
     edits: operationConfig?.clip_edits || {},
     excluded: operationConfig?.excluded_clip_ids || [],
+    audio: operationConfig?.audio_segments || [],
   });
 
   useEffect(() => {
@@ -705,6 +808,7 @@ export function CanvasTimelineEditor({
       excluded_clip_ids: operationConfig?.excluded_clip_ids,
     });
     setSegments(next);
+    setAudioSegments(hydrateTimelineAudioSegments(audioClips, operationConfig));
     setSelectedId((current) =>
       current && next.some((segment) => segment.id === current)
         ? current
@@ -719,7 +823,7 @@ export function CanvasTimelineEditor({
     setHistoryInfo({ undo: false, redo: false });
     // only rehydrate when upstream sources / saved config change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceIds, configKey]);
+  }, [sourceIds, audioSourceIds, configKey]);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -971,6 +1075,28 @@ export function CanvasTimelineEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playhead, playing, selectedSegment?.segment.id, trackSegments]);
 
+  // Keep the first connected voice track aligned with the virtual playhead.
+  // The exported mix is authoritative; this lightweight preview gives users
+  // immediate feedback while they edit the TTS clip in the timeline.
+  useEffect(() => {
+    const audio = audioPreviewRef.current;
+    const segment = audioSegments[0];
+    const source = segment && audioClips.find((clip) => clip.id === segment.source_id);
+    if (!audio || !segment || !source?.url) return;
+    const trimStart = Math.max(0, Number(segment.trim_start_sec || 0));
+    const trimEnd = Number(segment.trim_end_sec ?? source.durationSec ?? trimStart + 1);
+    const start = Math.max(0, Number(segment.start_time_sec || 0));
+    const end = start + Math.max(0.2, trimEnd - trimStart);
+    audio.volume = Math.min(1, Math.max(0, Number(segment.volume ?? 1)));
+    if (!playing || playhead < start || playhead >= end) {
+      audio.pause();
+      return;
+    }
+    const target = trimStart + (playhead - start);
+    if (Math.abs(audio.currentTime - target) > 0.12) audio.currentTime = target;
+    void audio.play().catch(() => undefined);
+  }, [audioClips, audioSegments, playhead, playing]);
+
   // Playback: timeline-wide or selected-segment only, with audio when unmuted.
   useEffect(() => {
     if (!playing) {
@@ -1219,6 +1345,7 @@ export function CanvasTimelineEditor({
     return {
       ...operationConfig,
       ...serializeTimelineConfig(nextSegments, operationConfig),
+      ...serializeTimelineAudioConfig(audioSegments, operationConfig),
     };
   }
 
@@ -1698,6 +1825,13 @@ export function CanvasTimelineEditor({
         openCut && "contents",
       )}
     >
+      <audio
+        ref={audioPreviewRef}
+        src={audioClips[0]?.url || undefined}
+        preload="auto"
+        aria-hidden
+        className="hidden"
+      />
       {openCut && selectedSegment ? (
         <SegmentProperties
           row={selectedSegment}
@@ -2317,6 +2451,24 @@ export function CanvasTimelineEditor({
                   <span className="pointer-events-none absolute left-1/2 top-0 h-3.5 w-2.5 -translate-x-1/2 rounded-b-md bg-white shadow-sm" />
                 </button>
               </div>
+              <AudioTimelineTrack
+                segments={audioSegments}
+                sources={audioClips}
+                timelineDuration={timelineDuration}
+                pixelsPerSecond={timelinePixelsPerSecond}
+                onChange={(next) => {
+                  setAudioSegments(next);
+                  setDirty(true);
+                }}
+                onCommit={(next) => {
+                  setAudioSegments(next);
+                  onApply({
+                    ...configFrom(segments),
+                    ...serializeTimelineAudioConfig(next, operationConfig),
+                  });
+                  setDirty(false);
+                }}
+              />
             </div>
           </div>
         </div>

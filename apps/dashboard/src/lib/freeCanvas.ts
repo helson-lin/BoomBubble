@@ -55,6 +55,17 @@ export type TimelineSegment = {
   trim_end_sec?: number
 }
 
+export type TimelineAudioSegment = {
+  id: string
+  source_id: string
+  start_time_sec?: number
+  trim_start_sec?: number
+  trim_end_sec?: number
+  volume?: number
+  fade_in_sec?: number
+  fade_out_sec?: number
+}
+
 export type FreeNodeOperationConfig = {
   bgm_volume?: number
   burn_subtitles?: boolean
@@ -78,6 +89,7 @@ export type FreeNodeOperationConfig = {
   target?: "project_download"
   /** Preferred ordered segments (supports multi-cut from one source). */
   timeline_segments?: TimelineSegment[]
+  audio_segments?: TimelineAudioSegment[]
   /** Legacy source order; still written for older readers. */
   clip_order?: string[]
   clip_edits?: Record<string, TimelineClipEdit>

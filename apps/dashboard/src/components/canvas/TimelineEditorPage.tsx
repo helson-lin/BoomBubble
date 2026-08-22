@@ -108,6 +108,7 @@ export function TimelineEditorPage({
   projectTitle,
   node,
   clips,
+  audioClips = [],
   exportState = null,
   uploadingFiles = false,
   onBack,
@@ -119,6 +120,7 @@ export function TimelineEditorPage({
   projectTitle: string;
   node: FreeNode | null;
   clips: TimelineEditorClip[];
+  audioClips?: TimelineEditorClip[];
   /** Latest server render status for the timeline node (export flow). */
   exportState?: TimelineExportState | null;
   /** True while local files are being uploaded / added as clips. */
@@ -266,6 +268,7 @@ export function TimelineEditorPage({
 
           <CanvasTimelineEditor
             clips={clips}
+            audioClips={audioClips}
             operationConfig={node.operationConfig}
             onApply={onApply}
             onApplyAndRun={onApplyAndRun}

@@ -170,6 +170,40 @@ async def trim_video_clip(
     return target
 
 
+async def edit_timeline_audio(
+    input_path: Path,
+    output_path: Path,
+    *,
+    start_sec: float = 0,
+    end_sec: float | None = None,
+    timeline_start_sec: float = 0,
+    volume: float = 1,
+    fade_in_sec: float = 0,
+    fade_out_sec: float = 0,
+) -> Path:
+    """Trim and place one audio clip on the composed timeline."""
+    start = max(0.0, float(start_sec))
+    filters = [f"volume={max(0.0, min(2.0, float(volume))):.4f}"]
+    if fade_in_sec > 0:
+        filters.append(f"afade=t=in:st=0:d={max(0.01, float(fade_in_sec)):.4f}")
+    if fade_out_sec > 0 and end_sec is not None:
+        length = max(0.01, float(end_sec) - start)
+        filters.append(f"afade=t=out:st={max(0, length - float(fade_out_sec)):.4f}:d={max(0.01, float(fade_out_sec)):.4f}")
+    if timeline_start_sec > 0:
+        delay = int(round(float(timeline_start_sec) * 1000))
+        filters.append(f"adelay={delay}:all=1")
+    args = [find_ffmpeg(), "-y", "-i", str(input_path), "-af", ",".join(filters)]
+    if end_sec is not None:
+        args[4:4] = ["-ss", f"{start:.4f}", "-to", f"{float(end_sec):.4f}"]
+    elif start > 0:
+        args[4:4] = ["-ss", f"{start:.4f}"]
+    args += ["-ac", "2", "-ar", "48000", str(output_path)]
+    code, _, err = await _run(args, label="timeline-audio-edit")
+    if code != 0:
+        raise RuntimeError(f"ffmpeg audio edit failed: {(err or '')[-600:]}")
+    return output_path
+
+
 @dataclass
 class ComposeResult:
     output_path: Path

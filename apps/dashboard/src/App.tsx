@@ -104,7 +104,7 @@ import {
   type FreeNodeKind,
   type FreeNodeOperationConfig,
 } from "@/lib/freeCanvas";
-import { buildTimelineEditorClips } from "@/lib/timelineEditorModel";
+import { buildTimelineEditorAudioClips, buildTimelineEditorClips } from "@/lib/timelineEditorModel";
 import {
   canvasGraphRevision,
   hasMissingRecoveredMedia,
@@ -4775,14 +4775,17 @@ function DashboardShell() {
   const showComposer = showCanvas;
 
   const timelineNode = freeNodes.find((node) => node.kind === "timeline") ?? null;
+  const timelineUpstreamSources = timelineNode
+    ? freeEdges
+        .filter((edge) => edge.to === timelineNode.id)
+        .map((edge) => freeNodes.find((item) => item.id === edge.from))
+        .filter((item): item is FreeNode => Boolean(item))
+    : [];
   const timelineEditorClips = timelineNode
-    ? buildTimelineEditorClips(
-        freeEdges
-          .filter((edge) => edge.to === timelineNode.id)
-          .map((edge) => freeNodes.find((item) => item.id === edge.from))
-          .filter((item): item is FreeNode => Boolean(item)),
-        timelineNode.operationConfig?.clip_order,
-      )
+    ? buildTimelineEditorClips(timelineUpstreamSources, timelineNode.operationConfig?.clip_order)
+    : [];
+  const timelineEditorAudioClips = timelineNode
+    ? buildTimelineEditorAudioClips(timelineUpstreamSources)
     : [];
 
   // Latest server task for the timeline node drives the editor export flow.
@@ -4960,6 +4963,7 @@ function DashboardShell() {
           projectTitle={canvasTitle}
           node={timelineNode}
           clips={timelineEditorClips}
+          audioClips={timelineEditorAudioClips}
           exportState={timelineExportState}
           uploadingFiles={timelineUploading}
           onUploadFiles={(files) => void handleTimelineUploadFiles(files)}
