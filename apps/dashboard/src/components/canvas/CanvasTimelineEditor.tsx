@@ -606,12 +606,14 @@ function SegmentProperties({
 function AudioTimelineLane({
   segments,
   sources,
+  durations,
   pixelsPerSecond,
   selectedId,
   onSelect,
 }: {
   segments: TimelineAudioSegment[];
   sources: TimelineEditorClip[];
+  durations: ClipDurationMap;
   pixelsPerSecond: number;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -631,7 +633,10 @@ function AudioTimelineLane({
       {segments.map((segment) => {
         const source = sourceById.get(segment.source_id);
         const startTime = Math.max(0, Number(segment.start_time_sec || 0));
-        const duration = Math.max(0.2, Number(source?.durationSec || 1));
+        const duration = Math.max(
+          0.2,
+          Number(durations[segment.source_id] || source?.durationSec || 1),
+        );
         const trimStart = Math.min(duration - 0.2, Math.max(0, Number(segment.trim_start_sec || 0)));
         const trimEnd = Math.min(duration, Math.max(trimStart + 0.2, Number(segment.trim_end_sec ?? duration)));
         const width = Math.max(40, (trimEnd - trimStart) * pixelsPerSecond);
@@ -1059,7 +1064,12 @@ export function CanvasTimelineEditor({
     const source = segment && audioClips.find((clip) => clip.id === segment.source_id);
     if (!audio || !segment || !source?.url) return;
     const trimStart = Math.max(0, Number(segment.trim_start_sec || 0));
-    const trimEnd = Number(segment.trim_end_sec ?? source.durationSec ?? trimStart + 1);
+    const trimEnd = Number(
+      segment.trim_end_sec ??
+        durations[segment.source_id] ??
+        source.durationSec ??
+        trimStart + 1,
+    );
     const start = Math.max(0, Number(segment.start_time_sec || 0));
     const end = start + Math.max(0.2, trimEnd - trimStart);
     audio.volume = Math.min(1, Math.max(0, Number(segment.volume ?? 1)));
@@ -1245,7 +1255,10 @@ export function CanvasTimelineEditor({
 
   function audioClipRange(segment: TimelineAudioSegment) {
     const source = audioClips.find((clip) => clip.id === segment.source_id);
-    const duration = Math.max(0.2, Number(source?.durationSec || 1));
+    const duration = Math.max(
+      0.2,
+      Number(durations[segment.source_id] || source?.durationSec || 1),
+    );
     const start = Math.min(duration - 0.2, Math.max(0, Number(segment.trim_start_sec || 0)));
     const end = Math.min(duration, Math.max(start + 0.2, Number(segment.trim_end_sec ?? duration)));
     return { duration, start, end };
@@ -2446,6 +2459,7 @@ export function CanvasTimelineEditor({
                 <AudioTimelineLane
                   segments={audioSegments}
                   sources={audioClips}
+                  durations={durations}
                   pixelsPerSecond={timelinePixelsPerSecond}
                   selectedId={selectedAudioId}
                   onSelect={setSelectedAudioId}
@@ -2711,6 +2725,25 @@ export function CanvasTimelineEditor({
                 ...current,
                 [clip.id]: duration,
               }));
+            }}
+          />
+        ) : null,
+      )}
+      {audioClips.map((clip) =>
+        clip.url ? (
+          <audio
+            key={`audio-metadata:${clip.id}`}
+            src={clip.url}
+            aria-hidden
+            preload="metadata"
+            className="hidden"
+            onLoadedMetadata={(event) => {
+              const duration = event.currentTarget.duration;
+              if (!Number.isFinite(duration) || duration <= 0) return;
+              setDurations((current) => {
+                if (current[clip.id] === duration) return current;
+                return { ...current, [clip.id]: duration };
+              });
             }}
           />
         ) : null,
