@@ -1156,7 +1156,7 @@ export function ComposerBar({
                 if (isToolMessage) {
                   if (message.role === "trace" && message.kind === "thinking") {
                     return (
-                      <div key={`thinking-${index}`} className="overflow-hidden rounded-[9px] border border-border/50 bg-muted/25">
+                      <div key={`thinking-${index}`} className="overflow-hidden">
                         <AgentThinkingTrace
                           label={message.label}
                           text={message.text}

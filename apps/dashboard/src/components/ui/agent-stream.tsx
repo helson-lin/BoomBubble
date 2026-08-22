@@ -113,24 +113,34 @@ export function AgentThinkingTrace({
       ? Code2
       : Wrench
   const active = status === "running" || status === "planned"
-  const tone = status === "failed" ? "text-destructive" : active ? "text-primary" : "text-muted-foreground"
+  const tone =
+    status === "failed"
+      ? "text-destructive"
+      : status === "success"
+        ? "text-[color:var(--success)]"
+        : active
+          ? "text-primary"
+          : "text-muted-foreground/70"
 
   return (
-    <div className="text-[11px]">
+    <div className="max-w-full text-[11px]">
       <button
         type="button"
-        className="flex h-9 w-full items-center gap-2 px-2.5 text-left transition-colors hover:bg-accent/60"
+        className="group/row -mx-0.5 flex h-7 w-[calc(100%+4px)] min-w-0 items-center gap-2 rounded-[7px] px-0.5 text-left transition-colors hover:bg-accent/60"
         aria-expanded={expanded}
+        aria-label={`${label}${details ? "，展开详情" : ""}`}
         onClick={() => details && setExpanded((value) => !value)}
       >
-        <Icon className={cn("size-3.5 shrink-0", tone)} aria-hidden />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">{label}</span>
-        <span className="min-w-0 max-w-[55%] truncate text-muted-foreground/80">{text}</span>
-        {details ? <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground/60 transition-transform", expanded && "rotate-180")} aria-hidden /> : null}
+        <span className={cn("flex size-4 shrink-0 items-center justify-center", tone)}>
+          <Icon className="size-3.5" aria-hidden />
+        </span>
+        <span className={cn("shrink-0 font-medium", tone)}>{label}</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground/80">{text}</span>
+        {details ? <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-150", expanded && "rotate-180")} aria-hidden /> : null}
       </button>
       {details && expanded ? (
-        <div className="mt-1 border-l border-border/60 pl-3">
-          <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[9px] leading-relaxed text-muted-foreground/80">{details}</pre>
+        <div className="ml-2 border-l border-border/60 pl-3">
+          <pre className="mb-1 mt-0.5 max-h-36 overflow-auto whitespace-pre-wrap py-0.5 font-mono text-[10px] leading-[1.6] text-muted-foreground">{details}</pre>
         </div>
       ) : null}
     </div>
