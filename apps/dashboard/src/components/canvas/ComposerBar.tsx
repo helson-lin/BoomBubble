@@ -21,6 +21,7 @@ import {
   Plus,
   ShieldAlert,
   Square,
+  Settings2,
   WandSparkles,
   X,
   XCircle,
@@ -584,7 +585,6 @@ export function ComposerBar({
   const currentExecutionMode =
     EXECUTION_MODE_OPTIONS.find((option) => option.value === executionMode) ??
     EXECUTION_MODE_OPTIONS[0];
-  const ExecutionModeIcon = currentExecutionMode.Icon;
   const usageCaption = useMemo(() => {
     if (!agentUsage) return null;
     const parts: string[] = [];
@@ -873,7 +873,7 @@ export function ComposerBar({
       <div
         ref={composerRef}
         className={cn(
-          "pointer-events-none absolute z-30",
+          "pointer-events-none absolute z-50",
           expanded
             ? compactViewport
               ? "inset-3"
@@ -915,12 +915,7 @@ export function ComposerBar({
         }
       >
         <div
-          className={cn(
-            "pointer-events-auto relative flex flex-col overflow-hidden rounded-[20px] border border-border bg-card text-card-foreground shadow-[0_18px_50px_rgb(23_26_25/0.12)]",
-            expanded || compactViewport
-              ? "h-full w-full"
-              : "h-full w-full",
-          )}
+          className="pointer-events-auto relative flex h-full w-full flex-col overflow-visible rounded-[20px] border border-border bg-card text-card-foreground shadow-[0_18px_50px_rgb(23_26_25/0.12)]"
         >
           {/* Drag the title area to move; releasing snaps to the nearest side. */}
           <div
@@ -1121,22 +1116,33 @@ export function ComposerBar({
                     aria-hidden
                   />
                   <span className="tabular-nums">
-                    {toolMessageCount} 次工具调用，{conversationMessageCount} 条消息
+                    {toolMessageCount} 次工具调用，{conversationMessageCount}{" "}
+                    条消息
                   </span>
                 </button>
               ) : null}
               {messages.map((message, index) => {
-                const isToolMessage = message.role === "trace" || message.role === "tool"
-                if (isToolMessage && !toolCallsExpanded) return null
+                const isToolMessage =
+                  message.role === "trace" || message.role === "tool";
+                if (isToolMessage && !toolCallsExpanded) return null;
                 if (isToolMessage) {
-                  if (index > 0 && (messages[index - 1].role === "trace" || messages[index - 1].role === "tool")) {
-                    return null
+                  if (
+                    index > 0 &&
+                    (messages[index - 1].role === "trace" ||
+                      messages[index - 1].role === "tool")
+                  ) {
+                    return null;
                   }
-                  const toolMessages = []
-                  for (let toolIndex = index; toolIndex < messages.length; toolIndex += 1) {
-                    const candidate = messages[toolIndex]
-                    if (candidate.role !== "trace" && candidate.role !== "tool") break
-                    toolMessages.push(candidate)
+                  const toolMessages = [];
+                  for (
+                    let toolIndex = index;
+                    toolIndex < messages.length;
+                    toolIndex += 1
+                  ) {
+                    const candidate = messages[toolIndex];
+                    if (candidate.role !== "trace" && candidate.role !== "tool")
+                      break;
+                    toolMessages.push(candidate);
                   }
                   const toolCalls = toolMessages.map((toolMessage) => ({
                     label: toolMessage.label,
@@ -1148,12 +1154,15 @@ export function ComposerBar({
                       toolMessage.status === "cached"
                         ? ("planned" as const)
                         : toolMessage.status,
-                  }))
+                  }));
                   return toolCalls.length > 1 ? (
-                    <AgentToolGroup key={`tool-group-${index}`} calls={toolCalls} />
+                    <AgentToolGroup
+                      key={`tool-group-${index}`}
+                      calls={toolCalls}
+                    />
                   ) : (
                     <AgentToolChip key={`tool-${index}`} {...toolCalls[0]} />
-                  )
+                  );
                 }
                 return (
                   <div
@@ -1192,7 +1201,7 @@ export function ComposerBar({
                         : null}
                     </div>
                   </div>
-                )
+                );
               })}
               {agentReply &&
                 !messages.some(
@@ -1225,9 +1234,15 @@ export function ComposerBar({
                     data-testid="agent-timeline-status"
                   >
                     {statusText ? (
-                      <XCircle className="size-3.5 shrink-0 text-destructive" aria-hidden />
+                      <XCircle
+                        className="size-3.5 shrink-0 text-destructive"
+                        aria-hidden
+                      />
                     ) : failureLabel ? (
-                      <ShieldAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
+                      <ShieldAlert
+                        className="size-3.5 shrink-0 text-warning"
+                        aria-hidden
+                      />
                     ) : (
                       <CheckCircle2
                         className="size-3.5 shrink-0 text-[color:var(--success)]"
@@ -1249,32 +1264,36 @@ export function ComposerBar({
               {agentQuestions.length > 0 && !pendingApproval && (
                 <div className="pb-1">
                   <div className="rounded-[14px] border border-warning/20 bg-warning/[0.06] px-3 py-2.5">
-                    <p className="text-xs leading-relaxed text-foreground/90">{agentQuestions[0]}</p>
-                  {agentQuestionOptions.length > 0 ? (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {agentQuestionOptions.map((option) => (
-                        <button
-                          key={option}
-                          type="button"
-                          onClick={() => {
-                            setDraft(option);
-                            answerRef.current?.focus();
-                          }}
-                          className={cn(
-                            "rounded-md border px-2.5 py-1.5 text-left text-[11px] transition",
-                            draft === option
-                              ? "border-primary/40 bg-primary/10 text-foreground"
-                              : "border-border bg-muted text-muted-foreground hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground",
-                          )}
-                          title="选择后可编辑，发送才会确认"
-                        >
-                          {option}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
+                    <p className="text-xs leading-relaxed text-foreground/90">
+                      {agentQuestions[0]}
+                    </p>
+                    {agentQuestionOptions.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {agentQuestionOptions.map((option) => (
+                          <button
+                            key={option}
+                            type="button"
+                            onClick={() => {
+                              setDraft(option);
+                              answerRef.current?.focus();
+                            }}
+                            className={cn(
+                              "rounded-md border px-2.5 py-1.5 text-left text-[11px] transition",
+                              draft === option
+                                ? "border-primary/40 bg-primary/10 text-foreground"
+                                : "border-border bg-muted text-muted-foreground hover:border-primary/35 hover:bg-primary/[0.06] hover:text-foreground",
+                            )}
+                            title="选择后可编辑，发送才会确认"
+                          >
+                            {option}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
-                  <p className="mt-1.5 text-[10px] text-muted-foreground/65">选择一个答案或自行输入，发送后确认</p>
+                  <p className="mt-1.5 text-[10px] text-muted-foreground/65">
+                    选择一个答案或自行输入，发送后确认
+                  </p>
                 </div>
               )}
             </div>
@@ -1283,7 +1302,8 @@ export function ComposerBar({
           {pendingApproval ? (
             <div className="relative z-20 mx-3 mb-2 shrink-0 rounded-[14px] border border-warning/25 bg-warning/[0.08] px-3 py-2.5 shadow-[0_8px_20px_rgb(0_0_0/0.18)]">
               <p className="max-h-20 overflow-y-auto text-[12px] leading-relaxed text-foreground/90">
-                {agentQuestions[0] || "Agent 请求执行需要额外权限，请确认是否继续。"}
+                {agentQuestions[0] ||
+                  "Agent 请求执行需要额外权限，请确认是否继续。"}
               </p>
               <p className="mt-1.5 text-[10px] text-muted-foreground/75">
                 确认仅对当前操作与画布版本生效；发送失败时可直接重试
@@ -1612,44 +1632,9 @@ export function ComposerBar({
                   )}
                 </div>
 
-                <Select
-                  variant="toolbar"
-                  menuPlacement="top"
-                  className="w-[7.5rem] shrink-0 rounded-xl bg-muted/65 p-1"
-                  value={selectedAgentModel?.value || ""}
-                  onChange={(value) => {
-                    const selected = agentModelOptions.find(
-                      (option) => option.value === value,
-                    );
-                    if (selected) {
-                      onLlmSelectionChange?.({
-                        provider: selected.provider,
-                        model: selected.model,
-                      });
-                    }
-                  }}
-                  disabled={busy || agentModelOptions.length === 0}
-                  placeholder="无模型"
-                  title={
-                    selectedAgentModel
-                      ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
-                      : "没有已配置并可用的 LLM 模型"
-                  }
-                  ariaLabel="选择 Agent 模型"
-                  options={
-                    agentModelOptions.length === 0
-                      ? [{ value: "", label: "无模型", disabled: true }]
-                      : agentModelOptions.map((option) => ({
-                          value: option.value,
-                          label: option.model,
-                        }))
-                  }
-                />
-
                 <div className="min-w-0 flex-1" aria-hidden="true" />
 
-                {/* Permission is an icon selector on the right, immediately
-                    before the primary send action. */}
+                {/* Low-frequency model and permission controls stay together. */}
                 <div className="relative shrink-0">
                   <button
                     type="button"
@@ -1659,28 +1644,66 @@ export function ComposerBar({
                     }}
                     disabled={busy}
                     className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
-                    title={`Agent 权限：${currentExecutionMode.label}`}
-                    aria-label={`选择 Agent 权限，当前${currentExecutionMode.label}`}
+                    title={`Agent 设置，当前权限：${currentExecutionMode.label}`}
+                    aria-label={`打开 Agent 设置，当前权限：${currentExecutionMode.label}`}
                     aria-expanded={moreMenuOpen}
                   >
-                    <ExecutionModeIcon
-                      className="size-[18px]"
-                      strokeWidth={1.8}
-                    />
+                    <Settings2 className="size-[18px]" strokeWidth={1.8} />
                   </button>
                   {moreMenuOpen && (
                     <div
                       className={cn(
-                        "animate-spawn-pop z-50 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl",
+                        "animate-spawn-pop z-50 rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl",
                         compactViewport
                           ? "fixed inset-x-4 bottom-4 w-auto origin-bottom"
                           : "absolute bottom-full right-0 mb-2 w-[min(20rem,calc(100vw-2rem))] origin-bottom-right",
                       )}
                     >
-                      <div className="border-b border-border px-4 py-3">
-                        <p className="text-[12px] font-medium text-muted-foreground">
-                          应允许 Agent 做什么？
-                        </p>
+                      <div className="border-b border-border px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <p className="text-[12px] font-medium text-foreground/90">
+                            Agent 设置
+                          </p>
+                          <span className="text-[10px] text-muted-foreground">
+                            {currentExecutionMode.label}
+                          </span>
+                        </div>
+                        <Select
+                          variant="toolbar"
+                          menuPlacement="bottom"
+                          className="mt-2 w-full rounded-lg bg-muted/65 p-1"
+                          value={selectedAgentModel?.value || ""}
+                          onChange={(value) => {
+                            const selected = agentModelOptions.find(
+                              (option) => option.value === value,
+                            );
+                            if (selected) {
+                              onLlmSelectionChange?.({
+                                provider: selected.provider,
+                                model: selected.model,
+                              });
+                            }
+                          }}
+                          disabled={busy || agentModelOptions.length === 0}
+                          placeholder="无模型"
+                          title={
+                            selectedAgentModel
+                              ? `${selectedAgentModel.providerLabel} · ${selectedAgentModel.model}`
+                              : "没有已配置并可用的 LLM 模型"
+                          }
+                          ariaLabel="选择 Agent 模型"
+                          options={
+                            agentModelOptions.length === 0
+                              ? [{ value: "", label: "无模型", disabled: true }]
+                              : agentModelOptions.map((option) => ({
+                                  value: option.value,
+                                  label: option.model,
+                                }))
+                          }
+                        />
+                      </div>
+                      <div className="border-b border-border px-3 py-2 text-[11px] font-medium text-muted-foreground">
+                        权限范围
                       </div>
                       <div className="space-y-0.5 p-1.5" role="menu">
                         {EXECUTION_MODE_OPTIONS.map((option) => {

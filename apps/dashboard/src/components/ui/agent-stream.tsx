@@ -116,7 +116,7 @@ export function AgentThinkingTrace({
   const tone = status === "failed" ? "text-destructive" : active ? "text-primary" : "text-muted-foreground"
 
   return (
-    <div className="overflow-hidden rounded-[10px] border border-border/60 bg-muted/30 text-[11px]">
+    <div className="text-[11px]">
       <button
         type="button"
         className="flex h-9 w-full items-center gap-2 px-2.5 text-left transition-colors hover:bg-accent/60"
@@ -129,7 +129,7 @@ export function AgentThinkingTrace({
         {details ? <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground/60 transition-transform", expanded && "rotate-180")} aria-hidden /> : null}
       </button>
       {details && expanded ? (
-        <div className="border-t border-border/60 bg-background/35 px-2.5 py-2">
+        <div className="mt-1 border-l border-border/60 pl-3">
           <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[9px] leading-relaxed text-muted-foreground/80">{details}</pre>
         </div>
       ) : null}
@@ -178,7 +178,7 @@ export function AgentToolChip({
         <span className={cn("shrink-0 font-medium", statusTone)}>{label}</span>
         <span
           className={cn(
-            "inline-flex h-[22px] min-w-0 flex-1 cursor-pointer items-center truncate rounded-[6px] bg-muted/55 px-1.5 text-[11px] text-muted-foreground shadow-[0_0_0_1px_hsl(var(--border)/0.45)] transition-colors hover:bg-accent",
+            "inline-flex h-[22px] min-w-0 flex-1 cursor-pointer items-center truncate rounded-[6px] bg-muted/45 px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent",
             status === "failed" && "text-destructive",
           )}
         >
