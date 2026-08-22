@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { normalizeAgentMarkdown, parseMarkdownTable } from "./markdown"
+import { normalizeAgentMarkdown } from "./markdown"
 
 describe("normalizeAgentMarkdown", () => {
   it("converts agent HTML blocks into renderable markdown", () => {
@@ -21,21 +21,11 @@ describe("normalizeAgentMarkdown", () => {
     )
   })
 
-  it("parses markdown tables with alignment and inline content", () => {
+  it("keeps standard markdown tables intact for MarkdownIt", () => {
     expect(
-      parseMarkdownTable([
-        "| 节点 | 状态 | 费用 |",
-        "| :--- | :---: | ---: |",
-        "| 图片 | **完成** | `¥0.20` |",
-        "| 视频 | 运行中 | ¥1.00 |",
-      ]),
-    ).toEqual({
-      headers: ["节点", "状态", "费用"],
-      alignments: ["left", "center", "right"],
-      rows: [
-        ["图片", "**完成**", "`¥0.20`"],
-        ["视频", "运行中", "¥1.00"],
-      ],
-    })
+      normalizeAgentMarkdown(
+        "| 节点 | 状态 |\n| --- | :---: |\n| 图片 | **完成** |",
+      ),
+    ).toBe("| 节点 | 状态 |\n| --- | :---: |\n| 图片 | **完成** |")
   })
 })
