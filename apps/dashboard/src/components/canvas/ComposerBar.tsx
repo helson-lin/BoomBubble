@@ -1448,7 +1448,7 @@ export function ComposerBar({
                 minRows={1}
                 maxRows={expanded ? 10 : 8}
                 className={cn(
-                  "resize-none border-none bg-transparent px-3.5 pb-2.5 pt-3 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/65 focus-visible:outline-none focus-visible:ring-0",
+                  "resize-none border-none bg-transparent px-3.5 pb-2.5 pt-3 text-[14px] leading-relaxed shadow-none placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis placeholder:text-muted-foreground/65 focus-visible:outline-none focus-visible:ring-0",
                   expanded
                     ? "min-h-0 px-4 pb-3 pt-3"
                     : "min-h-0",
