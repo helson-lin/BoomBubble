@@ -602,96 +602,61 @@ function SegmentProperties({
   );
 }
 
-function AudioTimelineTrack({
+/** Audio lane sharing the video track's coordinate space (CapCut-style). */
+function AudioTimelineLane({
   segments,
   sources,
-  timelineDuration,
   pixelsPerSecond,
-  onChange,
-  onCommit,
+  selectedId,
+  onSelect,
 }: {
   segments: TimelineAudioSegment[];
   sources: TimelineEditorClip[];
-  timelineDuration: number;
   pixelsPerSecond: number;
-  onChange: (segments: TimelineAudioSegment[]) => void;
-  onCommit: (segments: TimelineAudioSegment[]) => void;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
 }) {
   const sourceById = new Map(sources.map((source) => [source.id, source]));
-  const [selectedId, setSelectedId] = useState<string | null>(segments[0]?.id || null);
-  const selected = segments.find((segment) => segment.id === selectedId) || null;
-  const durationOf = (segment: TimelineAudioSegment) => {
-    const duration = Math.max(0.2, Number(sourceById.get(segment.source_id)?.durationSec || 1));
-    const start = Math.min(duration - 0.2, Math.max(0, Number(segment.trim_start_sec || 0)));
-    const end = Math.min(duration, Math.max(start + 0.2, Number(segment.trim_end_sec ?? duration)));
-    return { duration, start, end };
-  };
-  const update = (id: string, patch: Partial<TimelineAudioSegment>) => {
-    const next = segments.map((segment) => segment.id === id ? { ...segment, ...patch } : segment);
-    onChange(next);
-    return next;
-  };
-
   return (
-    <div className="mt-2 border-t border-border/70 bg-background/50 pb-2 pt-2" data-testid="audio-timeline-track">
-      <div className="mb-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-        <Volume2 className="size-3" aria-hidden />
-        <span>配音 / 音频</span>
-        {!segments.length && <span>连接 TTS 或 BGM 节点后可添加</span>}
-      </div>
-      <div className="relative min-h-12 overflow-hidden rounded-md bg-muted/30 ring-1 ring-border/60" style={{ width: Math.max(320, TIMELINE_LANE_OFFSET_PX + timelineDuration * pixelsPerSecond) }}>
-        <div className="pointer-events-none absolute inset-y-0 left-0 flex w-14 items-center border-r border-border/70 bg-background/80 px-2 text-[10px] text-muted-foreground">
+    <div
+      className="relative flex min-h-12 items-center border-b border-border/70 bg-muted/20 pb-1"
+      data-testid="audio-timeline-track"
+    >
+      <div className="absolute inset-y-0 left-0 z-10 flex w-14 items-center border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
+        <span className="flex items-center gap-1 text-[10px]" title="音频轨道">
+          <Volume2 className="size-3" aria-hidden />
           音频
-        </div>
-        {segments.map((segment) => {
-          const source = sourceById.get(segment.source_id);
-          const { start, end } = durationOf(segment);
-          const startTime = Math.max(0, Number(segment.start_time_sec || 0));
-          const width = Math.max(40, (end - start) * pixelsPerSecond);
-          return (
-            <button
-              key={segment.id}
-              type="button"
-              aria-label={`编辑音频 ${source?.title || segment.source_id}`}
-              onClick={() => setSelectedId(segment.id)}
-              className={cn("absolute top-2 h-8 overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground", selectedId === segment.id && "ring-2 ring-primary ring-offset-1 ring-offset-background")}
-              style={{ left: TIMELINE_LANE_OFFSET_PX + startTime * pixelsPerSecond, width }}
-            >
-              <span className="block truncate">{source?.title || "音频"}</span>
-              <span className="block text-[9px] opacity-80">{(segment.volume ?? 1).toFixed(1)}×</span>
-            </button>
-          );
-        })}
+        </span>
       </div>
-      {selected && (
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {([
-            ["start_time_sec", "时间轴位置", 0, timelineDuration],
-            ["trim_start_sec", "入点", 0, durationOf(selected).duration - 0.2],
-            ["trim_end_sec", "出点", durationOf(selected).start + 0.2, durationOf(selected).duration],
-            ["volume", "音量", 0, 2],
-          ] as const).map(([key, label, min, max]) => {
-            const value = Number(selected[key] ?? (key === "trim_end_sec" ? durationOf(selected).duration : key === "volume" ? 1 : 0));
-            return (
-              <label key={key} className="text-[10px] text-muted-foreground">
-                <span className="mb-1 block">{label}</span>
-                <input
-                  type="number"
-                  min={min}
-                  max={max}
-                  step={0.1}
-                  value={Math.round(value * 10) / 10}
-                  onChange={(event) => {
-                    const nextValue = Math.min(max, Math.max(min, Number(event.target.value)));
-                    const next = update(selected.id, { [key]: nextValue });
-                    onCommit(next);
-                  }}
-                  className="h-7 w-full rounded bg-background px-1.5 tabular-nums ring-1 ring-border focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-              </label>
-            );
-          })}
-        </div>
+      {segments.map((segment) => {
+        const source = sourceById.get(segment.source_id);
+        const startTime = Math.max(0, Number(segment.start_time_sec || 0));
+        const duration = Math.max(0.2, Number(source?.durationSec || 1));
+        const trimStart = Math.min(duration - 0.2, Math.max(0, Number(segment.trim_start_sec || 0)));
+        const trimEnd = Math.min(duration, Math.max(trimStart + 0.2, Number(segment.trim_end_sec ?? duration)));
+        const width = Math.max(40, (trimEnd - trimStart) * pixelsPerSecond);
+        return (
+          <button
+            key={segment.id}
+            type="button"
+            aria-label={`编辑音频 ${source?.title || segment.source_id}`}
+            aria-pressed={selectedId === segment.id}
+            onClick={() => onSelect(selectedId === segment.id ? null : segment.id)}
+            className={cn(
+              "absolute top-1/2 h-8 -translate-y-1/2 overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              selectedId === segment.id && "ring-2 ring-primary ring-offset-1 ring-offset-background",
+            )}
+            style={{ left: TIMELINE_LANE_OFFSET_PX + startTime * pixelsPerSecond, width }}
+          >
+            <span className="block truncate">{source?.title || "音频"}</span>
+            <span className="block text-[9px] opacity-80">{(segment.volume ?? 1).toFixed(1)}×</span>
+          </button>
+        );
+      })}
+      {!segments.length && (
+        <span className="pointer-events-none absolute left-20 top-1/2 -translate-y-1/2 whitespace-nowrap text-[10px] text-muted-foreground/55">
+          连接 TTS 或 BGM 节点后，音频会显示在这里并与视频轨道对齐
+        </span>
       )}
     </div>
   );
@@ -750,6 +715,7 @@ export function CanvasTimelineEditor({
   const [selectedId, setSelectedId] = useState<string | null>(
     () => hydrateTimelineSegments(clips, operationConfig)[0]?.id || null,
   );
+  const [selectedAudioId, setSelectedAudioId] = useState<string | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [playScope, setPlayScope] = useState<PlayScope>("segment");
@@ -1277,6 +1243,32 @@ export function CanvasTimelineEditor({
     );
   }
 
+  function audioClipRange(segment: TimelineAudioSegment) {
+    const source = audioClips.find((clip) => clip.id === segment.source_id);
+    const duration = Math.max(0.2, Number(source?.durationSec || 1));
+    const start = Math.min(duration - 0.2, Math.max(0, Number(segment.trim_start_sec || 0)));
+    const end = Math.min(duration, Math.max(start + 0.2, Number(segment.trim_end_sec ?? duration)));
+    return { duration, start, end };
+  }
+
+  function updateAudioSegment(id: string, patch: Partial<TimelineAudioSegment>) {
+    const next = audioSegments.map((segment) =>
+      segment.id === id ? { ...segment, ...patch } : segment,
+    );
+    setAudioSegments(next);
+    setDirty(true);
+    return next;
+  }
+
+  function commitAudioSegments(next: TimelineAudioSegment[]) {
+    setAudioSegments(next);
+    onApply({
+      ...configFrom(segments),
+      ...serializeTimelineAudioConfig(next, operationConfig),
+    });
+    setDirty(false);
+  }
+
   const rulerTicks = useMemo(() => {
     const tickEvery = timelineDuration <= 60 ? 1 : timelineDuration <= 300 ? 5 : 10;
     const labelEvery =
@@ -1694,6 +1686,11 @@ export function CanvasTimelineEditor({
 
   const previewRow = segmentAtOutputTime(playhead) || selectedSegment;
   const previewUrl = previewRow?.source.url || null;
+  const selectedAudio =
+    audioSegments.find((segment) => segment.id === selectedAudioId) || null;
+  const audioRange = selectedAudio
+    ? audioClipRange(selectedAudio)
+    : { duration: 1, start: 0, end: 1 };
   const splitReady = canSplitAt(playhead);
   const exportBusy =
     exportState?.status === "pending" || exportState?.status === "running";
@@ -2355,34 +2352,33 @@ export function CanvasTimelineEditor({
                 />
               )}
 
-              <div className="relative mt-1.5 flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
-                <div className="absolute inset-y-0 left-0 z-10 flex w-14 flex-col justify-center gap-3 border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
-                  <span className="flex items-center gap-1 text-[10px]" title="音频轨道">
-                    <Volume2 className="size-3" aria-hidden />
-                    音频
-                  </span>
-                  <span className="flex items-center gap-1 text-[10px]" title="视频轨道">
-                    <Film className="size-3" aria-hidden />
-                    <span>视频</span>
-                    <button
-                      type="button"
-                      aria-label={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
-                      title={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setVideoMuted((value) => {
-                          const next = !value;
-                          onApply({ ...config(), video_muted: next });
-                          return next;
-                        });
-                      }}
-                      className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-                    >
-                      {videoMuted ? <VolumeX className="size-3" aria-hidden /> : <Volume2 className="size-3" aria-hidden />}
-                    </button>
-                  </span>
-                </div>
-                {trackSegments.map((row, index) => (
+              {/* Video + audio lanes share one coordinate space so clips and
+                  audio blocks stay aligned, and the playhead spans both. */}
+              <div className="relative mt-1.5">
+                <div className="flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
+                  <div className="absolute inset-y-0 left-0 z-10 flex w-14 flex-col justify-center gap-3 border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
+                    <span className="flex items-center gap-1 text-[10px]" title="视频轨道">
+                      <Film className="size-3" aria-hidden />
+                      <span>视频</span>
+                      <button
+                        type="button"
+                        aria-label={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
+                        title={videoMuted ? "打开视频轨道原声" : "静音视频轨道"}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setVideoMuted((value) => {
+                            const next = !value;
+                            onApply({ ...config(), video_muted: next });
+                            return next;
+                          });
+                        }}
+                        className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                      >
+                        {videoMuted ? <VolumeX className="size-3" aria-hidden /> : <Volume2 className="size-3" aria-hidden />}
+                      </button>
+                    </span>
+                  </div>
+                  {trackSegments.map((row, index) => (
                   <TimelineClip
                     key={row.segment.id}
                     segment={row}
@@ -2445,8 +2441,17 @@ export function CanvasTimelineEditor({
                     onMediaError={fallbackFromCachedUrl}
                   />
                 ))}
+                </div>
 
-                {/* Playhead */}
+                <AudioTimelineLane
+                  segments={audioSegments}
+                  sources={audioClips}
+                  pixelsPerSecond={timelinePixelsPerSecond}
+                  selectedId={selectedAudioId}
+                  onSelect={setSelectedAudioId}
+                />
+
+                {/* Playhead spans the ruler, video lane, and audio lane. */}
                 <button
                   type="button"
                   role="slider"
@@ -2494,24 +2499,45 @@ export function CanvasTimelineEditor({
                   <span className="pointer-events-none absolute left-1/2 top-0 h-3.5 w-2.5 -translate-x-1/2 rounded-b-md bg-white shadow-sm" />
                 </button>
               </div>
-              <AudioTimelineTrack
-                segments={audioSegments}
-                sources={audioClips}
-                timelineDuration={timelineDuration}
-                pixelsPerSecond={timelinePixelsPerSecond}
-                onChange={(next) => {
-                  setAudioSegments(next);
-                  setDirty(true);
-                }}
-                onCommit={(next) => {
-                  setAudioSegments(next);
-                  onApply({
-                    ...configFrom(segments),
-                    ...serializeTimelineAudioConfig(next, operationConfig),
-                  });
-                  setDirty(false);
-                }}
-              />
+
+              {selectedAudio && (
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {([
+                    ["start_time_sec", "时间轴位置", 0, timelineDuration],
+                    ["trim_start_sec", "入点", 0, audioRange.duration - 0.2],
+                    ["trim_end_sec", "出点", audioRange.start + 0.2, audioRange.duration],
+                    ["volume", "音量", 0, 2],
+                  ] as const).map(([key, label, min, max]) => {
+                    const value = Number(
+                      selectedAudio[key] ??
+                        (key === "trim_end_sec"
+                          ? audioRange.duration
+                          : key === "volume"
+                            ? 1
+                            : 0),
+                    );
+                    return (
+                      <label key={key} className="text-[10px] text-muted-foreground">
+                        <span className="mb-1 block">{label}</span>
+                        <input
+                          type="number"
+                          min={min}
+                          max={max}
+                          step={0.1}
+                          value={Math.round(value * 10) / 10}
+                          onChange={(event) => {
+                            const nextValue = Math.min(max, Math.max(min, Number(event.target.value)));
+                            commitAudioSegments(
+                              updateAudioSegment(selectedAudio.id, { [key]: nextValue }),
+                            );
+                          }}
+                          className="h-7 w-full rounded bg-background px-1.5 tabular-nums ring-1 ring-border focus:outline-none focus:ring-2 focus:ring-primary"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>
