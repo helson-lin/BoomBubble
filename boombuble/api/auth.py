@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import httpx
+import structlog
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
@@ -25,6 +26,7 @@ from boombuble.security import hash_password, verify_password
 AUTH_COOKIE = "boombuble_session"
 LOGIN_FAILURE_ACTION = "auth.login.failure"
 TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
@@ -76,11 +78,17 @@ async def _verify_turnstile(token: str | None) -> None:
             )
             result = verification.json()
     except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("turnstile_verification_unavailable", error=str(exc))
         raise HTTPException(
             status_code=503,
             detail="安全验证服务暂不可用，请稍后重试",
         ) from exc
     if verification.is_error or not bool(result.get("success")):
+        logger.warning(
+            "turnstile_verification_rejected",
+            status_code=verification.status_code,
+            error_codes=result.get("error-codes", []),
+        )
         raise HTTPException(status_code=400, detail="安全验证失败，请重试")
 
 
