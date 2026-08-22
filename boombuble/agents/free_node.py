@@ -1287,6 +1287,7 @@ async def run_canvas_media_operation(
             subtitle_path=subtitle_path,
             bgm_volume=float(operation_config.get("bgm_volume", 0.2)),
             target_duration_sec=operation_config.get("target_duration_sec"),
+            mute_video=bool(operation_config.get("video_muted", False)),
         )
         video_uri = await storage.put_file(
             f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4",

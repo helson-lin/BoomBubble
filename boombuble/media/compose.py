@@ -574,6 +574,7 @@ async def compose_final_video(
     *,
     audio_path: Path | None = None,
     target_duration_sec: float | None = None,
+    mute_video: bool = False,
 ) -> ComposeResult:
     """Build final mp4 from one+ clips, optionally mixed with TTS narration.
 
@@ -622,7 +623,16 @@ async def compose_final_video(
             if cap:
                 method += f"+cap{int(cap)}s"
         else:
-            if cap and video_dur and video_dur > cap + 0.2:
+            if mute_video:
+                ffmpeg = find_ffmpeg()
+                code, _, err = await _run(
+                    [ffmpeg, "-y", "-i", str(concat_path), "-map", "0:v:0", "-c:v", "copy", "-an", str(output_path)],
+                    label="mute-video-audio",
+                )
+                if code != 0:
+                    raise RuntimeError(f"ffmpeg mute video failed: {(err or '')[-600:]}")
+                method = "concat_muted"
+            elif cap and video_dur and video_dur > cap + 0.2:
                 ffmpeg = find_ffmpeg()
                 code, _, err = await _run(
                     [
@@ -673,6 +683,7 @@ async def compose_timeline(
     subtitle_path: Path | None = None,
     bgm_volume: float = 0.2,
     target_duration_sec: float | None = None,
+    mute_video: bool = False,
 ) -> ComposeResult:
     """Render the manual timeline with optional voice, BGM, and burned subtitles."""
 
@@ -685,6 +696,7 @@ async def compose_timeline(
             base,
             audio_path=voice_path,
             target_duration_sec=target_duration_sec,
+            mute_video=mute_video,
         )
         if bgm_path or subtitle_path:
             await _apply_timeline_layers(

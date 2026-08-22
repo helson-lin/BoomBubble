@@ -639,7 +639,10 @@ function AudioTimelineTrack({
         <span>配音 / 音频</span>
         {!segments.length && <span>连接 TTS 或 BGM 节点后可添加</span>}
       </div>
-      <div className="relative min-h-12 overflow-hidden rounded-md bg-muted/30 ring-1 ring-border/60" style={{ width: Math.max(320, timelineDuration * pixelsPerSecond) }}>
+      <div className="relative min-h-12 overflow-hidden rounded-md bg-muted/30 ring-1 ring-border/60" style={{ width: Math.max(320, TIMELINE_LANE_OFFSET_PX + timelineDuration * pixelsPerSecond), paddingLeft: TIMELINE_LANE_OFFSET_PX }}>
+        <div className="pointer-events-none absolute inset-y-0 left-0 flex w-14 items-center border-r border-border/70 bg-background/80 px-2 text-[10px] text-muted-foreground">
+          音频
+        </div>
         {segments.map((segment) => {
           const source = sourceById.get(segment.source_id);
           const { start, end } = durationOf(segment);
@@ -751,6 +754,9 @@ export function CanvasTimelineEditor({
   const [playing, setPlaying] = useState(false);
   const [playScope, setPlayScope] = useState<PlayScope>("segment");
   const [muted, setMuted] = useState(false);
+  const [videoMuted, setVideoMuted] = useState(
+    () => operationConfig?.video_muted ?? false,
+  );
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverTime, setDragOverTime] = useState<number | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -810,6 +816,7 @@ export function CanvasTimelineEditor({
     });
     setSegments(next);
     setAudioSegments(hydrateTimelineAudioSegments(audioClips, operationConfig));
+    setVideoMuted(operationConfig?.video_muted ?? false);
     setSelectedId((current) =>
       current && next.some((segment) => segment.id === current)
         ? current
@@ -1001,6 +1008,7 @@ export function CanvasTimelineEditor({
         (item) => item.segment.id === selectedSegment.segment.id,
       )
     : -1;
+  const previewMuted = muted || videoMuted;
   trackSegmentsRef.current = trackSegments;
   const outputDurationRef = useRef(outputDuration);
   outputDurationRef.current = outputDuration;
@@ -1061,8 +1069,8 @@ export function CanvasTimelineEditor({
   // Keep muted flag on the element (also after src changes).
   useEffect(() => {
     const video = previewRef.current?.video;
-    if (video) video.muted = muted;
-  }, [muted, playhead, playing]);
+    if (video) video.muted = previewMuted;
+  }, [previewMuted, playhead, playing]);
 
   // Sync preview frame to playhead when paused.
   useEffect(() => {
@@ -1114,7 +1122,7 @@ export function CanvasTimelineEditor({
       setPlaying(false);
       return;
     }
-    video.muted = muted;
+    video.muted = previewMuted;
 
     const resolveEnd = (head: number) => {
       if (playScopeRef.current !== "segment") return total;
@@ -1227,7 +1235,7 @@ export function CanvasTimelineEditor({
       video.pause();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, muted, playScope]);
+  }, [playing, previewMuted, playScope]);
 
   // Trap wheel on the whole editor so trackpad pan never moves the canvas.
   useEffect(() => {
@@ -1345,6 +1353,7 @@ export function CanvasTimelineEditor({
   function configFrom(nextSegments: TimelineSegment[]): FreeNodeOperationConfig {
     return {
       ...operationConfig,
+      video_muted: videoMuted,
       ...serializeTimelineConfig(nextSegments, operationConfig),
       ...serializeTimelineAudioConfig(audioSegments, operationConfig),
     };
@@ -1893,7 +1902,7 @@ export function CanvasTimelineEditor({
           src={previewUrl}
           aspectRatio="16/9"
           fit="contain"
-          muted={muted}
+          muted={previewMuted}
           preload="auto"
           className={cn(
             "rounded-xl",
@@ -1909,7 +1918,7 @@ export function CanvasTimelineEditor({
           }
           onLoadedMetadata={(event) => {
             const video = event.currentTarget;
-            video.muted = muted;
+            video.muted = previewMuted;
             const row = segmentAtOutputTime(playhead) || selectedSegment;
             if (row) video.currentTime = sourceTimeAtPlayhead(playhead, row);
             if (playing) void video.play().catch(() => setPlaying(false));
@@ -1976,7 +1985,7 @@ export function CanvasTimelineEditor({
               setMuted((value) => {
                 const next = !value;
                 const video = previewRef.current?.video;
-                if (video) video.muted = next;
+                if (video) video.muted = next || videoMuted;
                 return next;
               });
             }}
@@ -1987,6 +1996,23 @@ export function CanvasTimelineEditor({
             ) : (
               <Volume2 className="size-3.5" aria-hidden />
             )}
+          </button>
+          <button
+            type="button"
+            aria-label={videoMuted ? "打开视频原声" : "静音视频原声"}
+            aria-pressed={!videoMuted}
+            title={videoMuted ? "打开视频原声" : "静音视频原声"}
+            onClick={() => {
+              setVideoMuted((value) => {
+                const next = !value;
+                onApply({ ...config(), video_muted: next });
+                return next;
+              });
+            }}
+            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            {videoMuted ? <VolumeX className="size-3.5" aria-hidden /> : <Volume2 className="size-3.5" aria-hidden />}
+            {videoMuted ? "视频已静音" : "视频原声"}
           </button>
         </div>
         ) : null}

@@ -68,6 +68,7 @@ export type TimelineAudioSegment = {
 
 export type FreeNodeOperationConfig = {
   bgm_volume?: number
+  video_muted?: boolean
   burn_subtitles?: boolean
   target_duration_sec?: number
   scale_factor?: 2 | 4
