@@ -1772,7 +1772,7 @@ export function ComposerBar({
                               role="menuitemradio"
                               aria-checked={active}
                               className={cn(
-                                "flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                                 elevated
                                   ? "text-warning hover:text-warning"
                                   : "text-foreground hover:text-accent-foreground",
@@ -1784,7 +1784,7 @@ export function ComposerBar({
                             >
                               <ModeIcon
                                 className={cn(
-                                  "mt-0.5 size-5 shrink-0",
+                                  "mt-0.5 size-4 shrink-0",
                                   elevated
                                     ? "text-warning"
                                     : active
@@ -1794,12 +1794,12 @@ export function ComposerBar({
                                 strokeWidth={1.8}
                               />
                               <span className="min-w-0 flex-1">
-                                <span className="flex items-center justify-between gap-3 text-[13px] font-medium leading-5">
+                                <span className="flex items-center justify-between gap-2 text-[12px] font-medium leading-4">
                                   <span>{option.label}</span>
                                   {active ? (
                                     <Check
                                       className={cn(
-                                        "size-4 shrink-0",
+                                        "size-3.5 shrink-0",
                                         elevated
                                           ? "text-warning"
                                           : "text-foreground",
@@ -1810,7 +1810,7 @@ export function ComposerBar({
                                 </span>
                                 <span
                                   className={cn(
-                                    "block text-[11px] leading-[1.45]",
+                                    "block text-[10px] leading-[1.35]",
                                     elevated
                                       ? "text-warning/80"
                                       : "text-muted-foreground",
