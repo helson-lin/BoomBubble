@@ -777,7 +777,7 @@ function DashboardShell() {
     hoverValid?: boolean | null;
   } | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
-  const [minimapCollapsed, setMinimapCollapsed] = useState(false);
+  const [minimapCollapsed, setMinimapCollapsed] = useState(true);
   const freeDrag = useRef<{
     id: string;
     ox: number;
