@@ -643,7 +643,6 @@ function AudioTimelineTrack({
         <div className="pointer-events-none absolute inset-y-0 left-0 flex w-14 items-center border-r border-border/70 bg-background/80 px-2 text-[10px] text-muted-foreground">
           音频
         </div>
-        <div className="relative min-h-12" style={{ marginLeft: TIMELINE_LANE_OFFSET_PX, width: Math.max(256, timelineDuration * pixelsPerSecond) }}>
         {segments.map((segment) => {
           const source = sourceById.get(segment.source_id);
           const { start, end } = durationOf(segment);
@@ -656,14 +655,13 @@ function AudioTimelineTrack({
               aria-label={`编辑音频 ${source?.title || segment.source_id}`}
               onClick={() => setSelectedId(segment.id)}
               className={cn("absolute top-2 h-8 overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground", selectedId === segment.id && "ring-2 ring-primary ring-offset-1 ring-offset-background")}
-              style={{ left: startTime * pixelsPerSecond, width }}
+              style={{ left: TIMELINE_LANE_OFFSET_PX + startTime * pixelsPerSecond, width }}
             >
               <span className="block truncate">{source?.title || "音频"}</span>
               <span className="block text-[9px] opacity-80">{(segment.volume ?? 1).toFixed(1)}×</span>
             </button>
           );
         })}
-        </div>
       </div>
       {selected && (
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
