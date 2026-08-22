@@ -3437,12 +3437,31 @@ export function CanvasTimelineEditor({
             preload="metadata"
             className="hidden"
             onLoadedMetadata={(event) => {
-              const duration = event.currentTarget.duration;
-              if (!Number.isFinite(duration) || duration <= 0) return;
-              setDurations((current) => {
-                if (current[clip.id] === duration) return current;
-                return { ...current, [clip.id]: duration };
-              });
+              const el = event.currentTarget;
+              const store = () => {
+                const duration = el.duration;
+                if (!Number.isFinite(duration) || duration <= 0) return;
+                setDurations((current) => {
+                  if (current[clip.id] === duration) return current;
+                  return { ...current, [clip.id]: duration };
+                });
+              };
+              if (Number.isFinite(el.duration)) {
+                store();
+                return;
+              }
+              // Streamed MP3s without a Xing header report Infinity until
+              // seeked to the end; force the decoder to resolve the length.
+              try {
+                el.currentTime = 1e101;
+              } catch {
+                return;
+              }
+              el.ontimeupdate = () => {
+                el.ontimeupdate = null;
+                store();
+                el.currentTime = 0;
+              };
             }}
           />
         ) : null,

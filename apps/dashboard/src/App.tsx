@@ -4294,6 +4294,12 @@ function DashboardShell() {
             : "audio",
       outputUri: media ? String(media.local_uri || "") : null,
       remoteUrl: media?.remote_url ? String(media.remote_url) : null,
+      // Real measured duration keeps timeline clip widths correct without
+      // waiting on client-side metadata probes.
+      durationSec:
+        kind === "gen_image"
+          ? undefined
+          : Number(media?.duration_sec) || undefined,
       referenceUris: lines(form.images),
     };
     // A tool.result can contain the artifact before the authoritative server
