@@ -1023,6 +1023,17 @@ body {
   -webkit-backdrop-filter: blur(18px) saturate(1.1);
 }
 
+.canvas-first-action {
+  transition:
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    transform 0.18s ease;
+}
+
+.canvas-first-action:hover {
+  transform: translateY(-1px);
+}
+
 .canvas-palette-dock {
   background: var(--glass-deep-bg);
   border: 1px solid var(--glass-border);
@@ -1047,7 +1058,8 @@ body {
   }
 
   .canvas-empty-hint,
-  .canvas-palette-dock {
+  .canvas-palette-dock,
+  .canvas-first-action {
     background: var(--card);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;

@@ -23,6 +23,7 @@ import {
   RotateCcw,
   Scissors,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import {
@@ -797,6 +798,7 @@ function DashboardShell() {
   // pan / zoom / free node layout
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasLayerRef = useRef<HTMLDivElement>(null);
+  const canvasImportInputRef = useRef<HTMLInputElement>(null);
   const [pan, setPan] = useState({ x: 24, y: 16 });
   const [zoom, setZoom] = useState(loadZoom);
   const layoutKey = routeJobId || jobId || draftKey;
@@ -2127,11 +2129,11 @@ function DashboardShell() {
     addContextNode(sourceId, action);
   }
 
-  async function importDroppedMedia(event: React.DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    canvasFileDragDepth.current = 0;
-    setCanvasFileDragActive(false);
-    const files = Array.from(event.dataTransfer.files)
+  async function importCanvasFiles(files: File[], point = {
+    x: (window.innerWidth / 2 - pan.x) / zoom,
+    y: (window.innerHeight / 2 - pan.y - 52) / zoom,
+  }) {
+    const supportedFiles = files
       .filter(
         (file) =>
           file.type.startsWith("image/") ||
@@ -2139,16 +2141,18 @@ function DashboardShell() {
           /\.(jpe?g|png|webp|mp4|webm|mov)$/i.test(file.name),
       )
       .slice(0, 10);
-    if (!files.length) {
+    if (!supportedFiles.length) {
       message.warning("仅支持拖入 JPG、PNG、WebP、MP4、WebM 或 MOV 素材");
       return;
     }
 
-    const point = toCanvasPoint(event.clientX, event.clientY);
-    const closeUploading = message.info(`正在导入 ${files.length} 个素材…`, 0);
+    const closeUploading = message.info(
+      `正在导入 ${supportedFiles.length} 个素材…`,
+      0,
+    );
     setCanvasMediaUploading(true);
     try {
-      const result = await uploadCanvasMedia(files, job?.project_id);
+      const result = await uploadCanvasMedia(supportedFiles, job?.project_id);
       rememberCanvasEdit("drop-media");
       userEditedCanvasRef.current = true;
       const imported = result.items
@@ -2187,6 +2191,16 @@ function DashboardShell() {
       closeUploading();
       setCanvasMediaUploading(false);
     }
+  }
+
+  async function importDroppedMedia(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    canvasFileDragDepth.current = 0;
+    setCanvasFileDragActive(false);
+    await importCanvasFiles(
+      Array.from(event.dataTransfer.files),
+      toCanvasPoint(event.clientX, event.clientY),
+    );
   }
 
   async function uploadTtsAudio(nodeId: string, file: File) {
@@ -5938,50 +5952,81 @@ function DashboardShell() {
           );
         })()}
 
-        {/* Empty studio — media C-bit invitation, not a settings wall */}
+        {/* First-run canvas — real creation actions, not a separate tutorial */}
         {showCanvas &&
           shouldShowCanvasEmptyState(
             freeNodes.length,
             visibleCanvasNodes.length,
           ) && (
             <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center px-6">
-              <div className="canvas-empty-hint pointer-events-auto max-w-sm rounded-2xl px-6 py-5 text-center">
-                <p className="text-[15px] font-semibold tracking-tight text-foreground">
-                  空白工作室
+              <div className="canvas-empty-hint pointer-events-auto w-full max-w-xl rounded-2xl px-5 py-6 text-center sm:px-7 sm:py-7">
+                <p className="text-[17px] font-semibold tracking-tight text-foreground">
+                  先做出第一份素材
                 </p>
-                <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-                  从底部添加工具，或直接拖入图片 /
-                  视频。媒体是主角，节点只是工作台。
+                <p className="mx-auto mt-1.5 max-w-md text-[12px] leading-relaxed text-muted-foreground">
+                  选择一个起点，节点会直接出现在画布上。之后可以继续连接、调整和重跑。
                 </p>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <div className="mt-5 grid gap-2 sm:grid-cols-3">
                   <button
                     type="button"
                     onClick={() => addFreeNode("gen_image")}
-                    className="rounded-lg border border-border bg-muted px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                    className="canvas-first-action group flex min-h-20 flex-col items-start justify-between rounded-xl border border-primary/35 bg-primary/10 p-3 text-left transition hover:border-primary/65 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
                   >
-                    生图
+                    <ImageIcon className="size-4 text-primary" />
+                    <span>
+                      <span className="block text-[12px] font-semibold text-foreground">生成图片</span>
+                      <span className="mt-0.5 block text-[10px] text-muted-foreground">从提示词开始</span>
+                    </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => addFreeNode("gen_video")}
-                    className="rounded-lg border border-border bg-muted px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                    className="canvas-first-action group flex min-h-20 flex-col items-start justify-between rounded-xl border border-border bg-muted/70 p-3 text-left transition hover:border-primary/45 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
                   >
-                    生视频
+                    <Film className="size-4 text-primary" />
+                    <span>
+                      <span className="block text-[12px] font-semibold text-foreground">生成视频</span>
+                      <span className="mt-0.5 block text-[10px] text-muted-foreground">从画面或描述开始</span>
+                    </span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => addFreeNode("text")}
-                    className="rounded-lg border border-border bg-muted px-3 py-1.5 text-[11px] font-medium text-foreground transition hover:border-primary/35 hover:bg-primary/10"
+                    onClick={() => canvasImportInputRef.current?.click()}
+                    className="canvas-first-action group flex min-h-20 flex-col items-start justify-between rounded-xl border border-border bg-muted/70 p-3 text-left transition hover:border-primary/45 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
                   >
-                    文本
+                    <Upload className="size-4 text-primary" />
+                    <span>
+                      <span className="block text-[12px] font-semibold text-foreground">导入素材</span>
+                      <span className="mt-0.5 block text-[10px] text-muted-foreground">图片或视频都可以</span>
+                    </span>
                   </button>
                 </div>
+                <p className="mt-4 text-[10px] text-muted-foreground/80">
+                  也可以直接把图片或视频拖到画布
+                </p>
               </div>
             </div>
           )}
 
-        {/* Node palette — quiet dock, not a second control plane */}
-        {showCanvas && (
+        <input
+          ref={canvasImportInputRef}
+          type="file"
+          accept="image/*,video/*,.mov"
+          multiple
+          className="sr-only"
+          onChange={(event) => {
+            const files = Array.from(event.target.files ?? []);
+            event.target.value = "";
+            void importCanvasFiles(files);
+          }}
+        />
+
+        {/* Node palette — full controls appear after the first creation */}
+        {showCanvas &&
+          !shouldShowCanvasEmptyState(
+            freeNodes.length,
+            visibleCanvasNodes.length,
+          ) && (
           <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
             <div className="canvas-palette-dock flex items-center gap-0.5 rounded-2xl p-1.5">
               <button
