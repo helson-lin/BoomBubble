@@ -1691,7 +1691,7 @@ export function ComposerBar({
                         "animate-spawn-pop z-50 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl",
                         compactViewport
                           ? "fixed inset-x-4 bottom-4 w-auto origin-bottom"
-                          : "absolute bottom-full right-0 mb-2 w-[min(22rem,calc(100vw-2rem))] origin-bottom-right",
+                          : "absolute bottom-full right-0 mb-2 w-[min(20rem,calc(100vw-2rem))] origin-bottom-right",
                       )}
                     >
                       <div className="border-b border-border px-4 py-3">
