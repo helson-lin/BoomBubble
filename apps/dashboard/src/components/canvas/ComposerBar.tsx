@@ -907,7 +907,7 @@ export function ComposerBar({
       >
         <div
           className={cn(
-            "pointer-events-auto relative flex flex-col overflow-hidden rounded-[22px] border border-border bg-card text-card-foreground shadow-[0_18px_50px_rgb(23_26_25/0.12)]",
+            "pointer-events-auto relative flex flex-col overflow-hidden rounded-[20px] border border-border bg-card text-card-foreground shadow-[0_18px_50px_rgb(23_26_25/0.12)]",
             expanded || compactViewport
               ? "h-full w-full"
               : "h-full w-full",
@@ -1115,7 +1115,7 @@ export function ComposerBar({
             <div
               ref={logRef}
               className={cn(
-                "space-y-2 overflow-y-auto px-4 pt-2.5",
+                "space-y-1.5 overflow-y-auto px-4 pt-2.5",
                 expanded ? "shrink-0 max-h-[35%]" : "min-h-0 flex-1",
               )}
             >
@@ -1172,19 +1172,19 @@ export function ComposerBar({
                   <div
                     key={`${message.role}-${index}`}
                     className={cn(
-                      "flex text-[13px]",
+                      "flex text-[12px]",
                       message.role === "user" ? "justify-end" : "justify-start",
                     )}
                   >
                     <div
                       className={cn(
-                        "flex max-w-[90%] flex-col",
+                        "flex max-w-[88%] flex-col",
                         message.role === "user" ? "items-end" : "items-start",
                       )}
                     >
                       <div
                         className={cn(
-                          "w-fit max-w-full rounded-[12px] px-3 py-2.5 leading-relaxed",
+                          "w-fit max-w-full rounded-[12px] px-3 py-2 leading-[1.55]",
                           message.role === "user"
                             ? "rounded-br-sm bg-primary/12 text-foreground"
                             : "rounded-bl-sm bg-muted text-foreground/85",
@@ -1212,12 +1212,12 @@ export function ComposerBar({
                   (message) =>
                     message.role === "assistant" && message.text === agentReply,
                 ) && (
-                  <div className="flex gap-2 text-[13px]">
+                  <div className="flex gap-2 text-[12px]">
                     {/*<span className="shrink-0 text-[10px] font-semibold text-muted-foreground/55">Agent</span>*/}
-                    <div className="flex max-w-[90%] flex-col items-start">
+                    <div className="flex max-w-[88%] flex-col items-start">
                       <MarkdownText
                         text={agentReply}
-                        className="min-w-0 rounded-[12px] bg-muted px-3 py-2.5 leading-relaxed text-foreground/85"
+                        className="min-w-0 rounded-[12px] bg-muted px-3 py-2 leading-[1.55] text-foreground/85"
                       />
                       {renderCopyButton(agentReply, "agent-reply")}
                     </div>
@@ -1320,8 +1320,7 @@ export function ComposerBar({
               then one focused input with tools anchored along its lower edge. */}
           <div
             className={cn(
-              "mt-auto flex min-h-0 flex-col rounded-[24px]",
-              expanded || compactViewport ? "mx-3 mb-3" : "mx-4 mb-4",
+              "mx-3 mb-3 mt-auto flex min-h-0 flex-col rounded-[20px]",
               expanded && "flex-1",
             )}
           >
@@ -1360,7 +1359,7 @@ export function ComposerBar({
             )}
             <div
               className={cn(
-                "relative flex flex-col overflow-visible rounded-[14px] border border-border/80 bg-background transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
+                "relative flex flex-col overflow-visible rounded-[12px] border border-border/80 bg-background transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
                 expanded ? "min-h-0 flex-1" : "",
               )}
             >
