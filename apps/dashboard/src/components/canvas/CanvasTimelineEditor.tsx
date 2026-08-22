@@ -607,13 +607,11 @@ function AudioSegmentProperties({
   segment,
   source,
   range,
-  timelineDuration,
   onPatch,
 }: {
   segment: TimelineAudioSegment;
   source: TimelineEditorClip | undefined;
   range: { duration: number; start: number; end: number };
-  timelineDuration: number;
   onPatch: (patch: Partial<TimelineAudioSegment>) => void;
 }) {
   const volume = Math.min(2, Math.max(0, Number(segment.volume ?? 1)));
@@ -663,39 +661,8 @@ function AudioSegmentProperties({
           />
         </label>
 
-        <div className="grid grid-cols-2 gap-2">
-          <SecondsField
-            label="时间轴位置（秒）"
-            value={Number(segment.start_time_sec || 0)}
-            min={0}
-            max={timelineDuration}
-            onCommit={(value) => onPatch({ start_time_sec: value })}
-          />
-          <SecondsField
-            label="音量倍率"
-            value={volume}
-            min={0}
-            max={2}
-            onCommit={(value) => onPatch({ volume: value })}
-          />
-          <SecondsField
-            label="入点（秒）"
-            value={range.start}
-            min={0}
-            max={Math.max(0, range.duration - 0.2)}
-            onCommit={(value) => onPatch({ trim_start_sec: value })}
-          />
-          <SecondsField
-            label="出点（秒）"
-            value={range.end}
-            min={Math.min(range.duration, range.start + 0.2)}
-            max={range.duration}
-            onCommit={(value) => onPatch({ trim_end_sec: value })}
-          />
-        </div>
-
         <p className="mt-auto text-[10px] leading-relaxed text-muted-foreground">
-          提示：拖动音量滑杆即时试听；导出时按此音量混入成片。
+          提示：在时间轴上拖动音频块调整位置；切片工具 (C) 或 S 可切断音频，音量导出时混入成片。
         </p>
       </div>
     </section>
@@ -707,17 +674,39 @@ function AudioTimelineLane({
   sources,
   durations,
   pixelsPerSecond,
+  timelineDuration,
+  blade,
   selectedId,
   onSelect,
+  onMove,
+  onMoveCommit,
+  onBlade,
 }: {
   segments: TimelineAudioSegment[];
   sources: TimelineEditorClip[];
   durations: ClipDurationMap;
   pixelsPerSecond: number;
+  timelineDuration: number;
+  /** Blade tool active — clicking a block cuts it at that position. */
+  blade?: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Live update of start_time_sec while dragging. */
+  onMove: (id: string, startTimeSec: number) => void;
+  /** Called once when a drag gesture ends. */
+  onMoveCommit: () => void;
+  /** Blade-tool click: cut this block at the pointer's output time. */
+  onBlade: (segmentId: string, clientX: number) => void;
 }) {
   const sourceById = new Map(sources.map((source) => [source.id, source]));
+  const audioDragRef = useRef<{
+    id: string;
+    startX: number;
+    origStart: number;
+    length: number;
+    moved: boolean;
+  } | null>(null);
+
   return (
     <div
       className="relative flex min-h-12 items-center border-b border-border/70 bg-muted/20 pb-1"
@@ -747,13 +736,48 @@ function AudioTimelineLane({
             aria-pressed={selectedId === segment.id}
             onPointerDown={(event) => {
               // Mirror video clips: keep the track's seek handler out of the
-              // way so the click reliably lands on selection.
+              // way so clicks land on selection / dragging.
               event.stopPropagation();
               onSelect(selectedId === segment.id ? null : segment.id);
+              event.currentTarget.setPointerCapture(event.pointerId);
+              audioDragRef.current = {
+                id: segment.id,
+                startX: event.clientX,
+                origStart: startTime,
+                length: trimEnd - trimStart,
+                moved: false,
+              };
             }}
-            onClick={(event) => event.stopPropagation()}
+            onPointerMove={(event) => {
+              const drag = audioDragRef.current;
+              if (!drag || drag.id !== segment.id || blade) return;
+              const deltaSec = (event.clientX - drag.startX) / pixelsPerSecond;
+              if (!drag.moved && Math.abs(deltaSec) * pixelsPerSecond < 3) return;
+              drag.moved = true;
+              const maxStart = Math.max(0, timelineDuration - drag.length);
+              onMove(drag.id, clamp(drag.origStart + deltaSec, 0, maxStart));
+            }}
+            onPointerUp={(event) => {
+              const drag = audioDragRef.current;
+              if (!drag || drag.id !== segment.id) return;
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+              audioDragRef.current = null;
+              if (drag.moved) onMoveCommit();
+            }}
+            onPointerCancel={() => {
+              audioDragRef.current = null;
+            }}
+            onClick={(event) => {
+              if (blade) {
+                event.stopPropagation();
+                onBlade(segment.id, event.clientX);
+              }
+            }}
             className={cn(
-              "absolute top-1/2 z-20 h-8 -translate-y-1/2 overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              "absolute top-1/2 z-20 h-8 -translate-y-1/2 touch-none overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              blade ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing",
               selectedId === segment.id && "ring-2 ring-primary ring-offset-1 ring-offset-background",
             )}
             style={{ left: TIMELINE_LANE_OFFSET_PX + startTime * pixelsPerSecond, width }}
@@ -765,7 +789,7 @@ function AudioTimelineLane({
       })}
       {!segments.length && (
         <span className="pointer-events-none absolute left-20 top-1/2 -translate-y-1/2 whitespace-nowrap text-[10px] text-muted-foreground/55">
-          连接 TTS 或 BGM 节点后，音频会显示在这里并与视频轨道对齐
+          连接 TTS 或 BGM 节点后，音频会显示在这里；拖动调整位置
         </span>
       )}
     </div>
@@ -1393,6 +1417,67 @@ export function CanvasTimelineEditor({
     setDirty(false);
   }
 
+  const audioSegmentsRef = useRef(audioSegments);
+  audioSegmentsRef.current = audioSegments;
+
+  function moveAudioSegment(id: string, startTimeSec: number) {
+    updateAudioSegment(id, {
+      start_time_sec: Math.max(0, Math.round(startTimeSec * 100) / 100),
+    });
+  }
+
+  function commitCurrentAudio() {
+    commitAudioSegments(audioSegmentsRef.current);
+  }
+
+  /** Blade cut of one audio block at an output-time position. */
+  function splitAudioAtOutputTime(
+    outputTime: number,
+    segment: TimelineAudioSegment,
+  ) {
+    const range = audioClipRange(segment);
+    const local = outputTime - Math.max(0, Number(segment.start_time_sec || 0));
+    if (
+      local < MIN_CLIP_SECONDS ||
+      range.end - range.start - local < MIN_CLIP_SECONDS
+    ) {
+      return false;
+    }
+    const cutTrim = range.start + local;
+    const rightId = `${segment.id}-b${Date.now().toString(36)}`;
+    commitAudioSegments(
+      audioSegmentsRef.current.flatMap((item) =>
+        item.id !== segment.id
+          ? [item]
+          : [
+              { ...item, trim_end_sec: cutTrim },
+              {
+                id: rightId,
+                source_id: item.source_id,
+                start_time_sec: Math.max(0, outputTime),
+                trim_start_sec: cutTrim,
+                trim_end_sec: range.end,
+                volume: item.volume ?? 1,
+                fade_in_sec: 0,
+                fade_out_sec: item.fade_out_sec ?? 0,
+              },
+            ],
+      ),
+    );
+    return true;
+  }
+
+  function bladeOnAudioSegment(segmentId: string, clientX: number) {
+    focusEditor();
+    setSelectedAudioId(segmentId);
+    const segment = audioSegmentsRef.current.find(
+      (item) => item.id === segmentId,
+    );
+    if (!segment) return;
+    setPlaying(false);
+    splitAudioAtOutputTime(outputTimeFromClientX(clientX), segment);
+  }
+
   const rulerTicks = useMemo(() => {
     const tickEvery = timelineDuration <= 60 ? 1 : timelineDuration <= 300 ? 5 : 10;
     const labelEvery =
@@ -1773,6 +1858,16 @@ export function CanvasTimelineEditor({
   }
 
   function splitAtPlayhead() {
+    // S cuts the selected clip type: audio blocks split on their own lane.
+    if (selectedAudioId) {
+      const segment = audioSegmentsRef.current.find(
+        (item) => item.id === selectedAudioId,
+      );
+      if (segment && splitAudioAtOutputTime(playhead, segment)) {
+        setTool("select");
+        return true;
+      }
+    }
     return splitAtOutputTime(playhead);
   }
 
@@ -1970,7 +2065,6 @@ export function CanvasTimelineEditor({
           segment={selectedAudio}
           source={audioClips.find((clip) => clip.id === selectedAudio.source_id)}
           range={audioRange}
-          timelineDuration={timelineDuration}
           onPatch={(patch) =>
             commitAudioSegments(updateAudioSegment(selectedAudio.id, patch))
           }
@@ -2584,8 +2678,16 @@ export function CanvasTimelineEditor({
                   sources={audioClips}
                   durations={durations}
                   pixelsPerSecond={timelinePixelsPerSecond}
+                  timelineDuration={timelineDuration}
+                  blade={tool === "blade"}
                   selectedId={selectedAudioId}
-                  onSelect={setSelectedAudioId}
+                  onSelect={(id) => {
+                    setSelectedAudioId(id);
+                    if (id) setPlaying(false);
+                  }}
+                  onMove={moveAudioSegment}
+                  onMoveCommit={commitCurrentAudio}
+                  onBlade={bladeOnAudioSegment}
                 />
 
                 {/* Playhead spans the ruler, video lane, and audio lane. */}
@@ -2636,45 +2738,6 @@ export function CanvasTimelineEditor({
                   <span className="pointer-events-none absolute left-1/2 top-0 h-3.5 w-2.5 -translate-x-1/2 rounded-b-md bg-white shadow-sm" />
                 </button>
               </div>
-
-              {selectedAudio && (
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {([
-                    ["start_time_sec", "时间轴位置", 0, timelineDuration],
-                    ["trim_start_sec", "入点", 0, audioRange.duration - 0.2],
-                    ["trim_end_sec", "出点", audioRange.start + 0.2, audioRange.duration],
-                    ["volume", "音量", 0, 2],
-                  ] as const).map(([key, label, min, max]) => {
-                    const value = Number(
-                      selectedAudio[key] ??
-                        (key === "trim_end_sec"
-                          ? audioRange.duration
-                          : key === "volume"
-                            ? 1
-                            : 0),
-                    );
-                    return (
-                      <label key={key} className="text-[10px] text-muted-foreground">
-                        <span className="mb-1 block">{label}</span>
-                        <input
-                          type="number"
-                          min={min}
-                          max={max}
-                          step={0.1}
-                          value={Math.round(value * 10) / 10}
-                          onChange={(event) => {
-                            const nextValue = Math.min(max, Math.max(min, Number(event.target.value)));
-                            commitAudioSegments(
-                              updateAudioSegment(selectedAudio.id, { [key]: nextValue }),
-                            );
-                          }}
-                          className="h-7 w-full rounded bg-background px-1.5 tabular-nums ring-1 ring-border focus:outline-none focus:ring-2 focus:ring-primary"
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
             </div>
           </div>
         </div>
