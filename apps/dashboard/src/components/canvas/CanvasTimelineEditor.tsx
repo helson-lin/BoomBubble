@@ -745,9 +745,15 @@ function AudioTimelineLane({
             type="button"
             aria-label={`编辑音频 ${source?.title || segment.source_id}`}
             aria-pressed={selectedId === segment.id}
-            onClick={() => onSelect(selectedId === segment.id ? null : segment.id)}
+            onPointerDown={(event) => {
+              // Mirror video clips: keep the track's seek handler out of the
+              // way so the click reliably lands on selection.
+              event.stopPropagation();
+              onSelect(selectedId === segment.id ? null : segment.id);
+            }}
+            onClick={(event) => event.stopPropagation()}
             className={cn(
-              "absolute top-1/2 h-8 -translate-y-1/2 overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              "absolute top-1/2 z-20 h-8 -translate-y-1/2 overflow-hidden rounded bg-primary/75 px-2 text-left text-[10px] text-primary-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
               selectedId === segment.id && "ring-2 ring-primary ring-offset-1 ring-offset-background",
             )}
             style={{ left: TIMELINE_LANE_OFFSET_PX + startTime * pixelsPerSecond, width }}
@@ -2485,7 +2491,7 @@ export function CanvasTimelineEditor({
               {/* Video + audio lanes share one coordinate space so clips and
                   audio blocks stay aligned, and the playhead spans both. */}
               <div className="relative mt-1.5">
-                <div className="flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
+                <div className="relative flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
                   <div className="absolute inset-y-0 left-0 z-10 flex w-14 flex-col justify-center gap-3 border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
                     <span className="flex items-center gap-1 text-[10px]" title="视频轨道">
                       <Film className="size-3" aria-hidden />
