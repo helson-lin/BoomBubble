@@ -1259,7 +1259,7 @@ export function ComposerBar({
               then one focused input with tools anchored along its lower edge. */}
           <div
             className={cn(
-              "mt-auto flex min-h-0 flex-col rounded-[24px] border border-border/70 bg-muted/65 p-2 shadow-[0_12px_30px_rgb(23_26_25/0.08),0_1px_0_oklch(1_0_0/0.6)_inset]",
+              "mt-auto flex min-h-0 flex-col rounded-[24px] border border-border/70 bg-muted/65 p-2",
               expanded || compactViewport ? "mx-3 mb-3" : "mx-4 mb-4",
               expanded && "flex-1",
             )}
@@ -1299,7 +1299,7 @@ export function ComposerBar({
             )}
             <div
               className={cn(
-                "relative flex flex-col overflow-visible rounded-[19px] border border-border/80 bg-background shadow-[0_2px_8px_rgb(23_26_25/0.05),0_1px_0_oklch(1_0_0/0.8)_inset] transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
+                "relative flex flex-col overflow-visible rounded-[19px] border border-border/80 bg-background transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
                 expanded ? "min-h-0 flex-1" : "",
               )}
             >
@@ -1742,7 +1742,7 @@ export function ComposerBar({
                 >
                   <span
                     className={cn(
-                      "flex size-8 items-center justify-center rounded-full shadow-sm transition",
+                      "flex size-8 items-center justify-center rounded-full transition",
                       canStop || draft.trim()
                         ? "bg-primary text-primary-foreground group-hover:bg-primary/90"
                         : "bg-muted text-muted-foreground",
