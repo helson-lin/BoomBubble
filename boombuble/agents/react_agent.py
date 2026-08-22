@@ -400,7 +400,7 @@ canvas_inspect_media：检查成功媒体节点；参数 node_id。图片和已�
 - 按依赖顺序执行：文本（可选）→ 生图 → 生视频/配音；每步执行后查询结果，失败则修正节点配置后重试。
 - 若 query_guard.repeated >= 2，禁止再次调用完全相同的 canvas_query；应根据当前画布和用户目标选择下一个未完成节点、修正失败节点，或仅在确实满足用户目标后回复。重复查询被抑制时不能把任务判定为完成。
 - 生成类结果必须通过 canvas_run_node 写回被执行的同一个节点。
-- 当工具返回 cost_approval_required 或 media_budget_exhausted 时，不得继续尝试付费工具；必须把 confirmation_prompt 原样说明给用户，并提供“确认并继续生成”“调整方案”选项。
+- 先完成生成节点的创建、配置和连线，再在首次执行任何付费媒体节点前请求确认；不得因为用户描述了目标就直接提交生图、生视频或 TTS 任务。工具返回 cost_approval_required 或 media_budget_exhausted 时，不得继续尝试付费工具；必须把 confirmation_prompt 原样说明给用户，并提供“确认并继续生成”“调整方案”选项。用户拒绝时保留节点，不得执行。
 - 删除、断开连线、恢复历史版本或重置非空画布前，必须先 ask 用户确认；不能自行在 tool_input 中伪造确认。
 - 图片节点成功后使用 canvas_inspect_media 观察实际结果再评价；视频没有缩略图时只评价工具返回的时长、模型和状态等元数据，不得假装审看了视频画面。
 - 如果 completed_nodes 中已有目标节点，且节点 status=success 并有产物，禁止再次调用 canvas_run_node；应查询下一个未完成节点或直接回复。
@@ -2868,9 +2868,6 @@ class ReactAgentRuntime:
         kind = str(node.get("kind") or "")
         if kind not in _PAID_CANVAS_KINDS:
             return None
-        if self.cost_unlimited:
-            # Do not estimate, reserve, or confirm costs in this mode.
-            return None
         planned_outputs = max(1, int(node.get("variantCount") or 1))
         if self.media_runs_started + planned_outputs > self.max_media_runs:
             return {
@@ -2889,7 +2886,11 @@ class ReactAgentRuntime:
                 **graph,
             }
 
-        estimate = await self._estimate_media_node(node)
+        estimate = (
+            {"known_cost_cny": 0.0, "unknown_cost_nodes": 1}
+            if self.cost_unlimited
+            else await self._estimate_media_node(node)
+        )
         self.media_rate_snapshots.append(
             {
                 "node_id": str(node.get("id") or ""),
@@ -2909,11 +2910,10 @@ class ReactAgentRuntime:
         # Joint projection: incurred LLM + incurred media + next media.
         # Unknown media rates always require confirmation; known totals use the
         # Skill-tightened threshold.
-        requires_confirmation = requires_cost_confirmation(
-            joint,
-            confirmation_cny=self.cost_confirmation_cny,
-            treat_unknown_as_confirmation=True,
-        )
+        # Every paid media submission is an explicit user decision. The cost
+        # threshold remains useful for the estimate, but must not be the only
+        # guard: low-cost image/video/TTS nodes can still spend money.
+        requires_confirmation = True
         # Only charge the approval against known totals so a higher actual bill
         # still re-triggers confirmation.
         approval_limit = (
@@ -2929,9 +2929,11 @@ class ReactAgentRuntime:
         )
         if requires_confirmation and not approval_id:
             known_total = float(joint.get("total_known_cost_cny") or 0.0)
-            if has_unknown_cost:
+            if self.cost_unlimited or has_unknown_cost:
                 cost_text = (
-                    f"已知预计累计约 ¥{known_total:.2f}（含 LLM 与媒体），且本节点费率未知"
+                    "本次会提交付费媒体生成任务，当前费率未配置"
+                    if self.cost_unlimited
+                    else f"已知预计累计约 ¥{known_total:.2f}（含 LLM 与媒体），且本节点费率未知"
                     if known_total
                     else "本节点没有可用费率，实际费用未知"
                 )

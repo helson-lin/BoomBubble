@@ -32,6 +32,7 @@ import {
   AgentToolGroup,
   AgentToolChip,
   AgentThinking,
+  AgentThinkingTrace,
   StreamingAgentMessage,
 } from "@/components/ui/agent-stream";
 import { MarkdownText } from "@/components/ui/markdown";
@@ -124,9 +125,29 @@ function applyAgentStreamEvent(
     }
     return next;
   }
-  // Internal observe/decide traces are useful for diagnostics, but they are
-  // not conversation content. Keep them out of the user-facing chat log.
-  if (event.type === "trace") return messages;
+  if (event.type === "trace") {
+    const labels: Record<string, string> = {
+      observe: "观察上下文",
+      decide: "思考下一步",
+      completion_guard: "完成检查",
+      visual_input: "检查视觉输入",
+      style: "检查风格设置",
+    };
+    return [
+      ...messages,
+      {
+        role: "trace",
+        id: event.id || `thinking-${envelope.sequence}`,
+        label: labels[event.stage || ""] || "Agent 思考",
+        status: event.status === "failed" ? "failed" : "success",
+        kind: "thinking",
+        text: event.summary || event.message || "正在分析下一步。",
+        details: event.output
+          ? JSON.stringify(event.output, null, 2)
+          : undefined,
+      },
+    ];
+  }
   if (event.type === "tool.call") {
     return [
       ...messages,
@@ -135,6 +156,7 @@ function applyAgentStreamEvent(
         id: event.id || `trace-${envelope.sequence}`,
         label: event.label || event.name || "调用能力",
         status: "running",
+        kind: "tool",
         text: event.summary || "",
         details: event.arguments
           ? JSON.stringify(event.arguments, null, 2)
@@ -152,6 +174,7 @@ function applyAgentStreamEvent(
       id,
       label: event.label || event.name || "能力结果",
       status: event.status === "failed" ? "failed" : "success",
+      kind: "tool",
       text: event.summary || "调用完成",
       details: event.output ? JSON.stringify(event.output, null, 2) : undefined,
     };
@@ -387,7 +410,7 @@ export function ComposerBar({
     () => typeof window !== "undefined" && window.innerWidth < 768,
   );
   const [expanded, setExpanded] = useState(false);
-  const [toolCallsExpanded, setToolCallsExpanded] = useState(true);
+  const [toolCallsExpanded, setToolCallsExpanded] = useState(false);
   const [dockSide, setDockSide] = useState<DockSide>(() => {
     try {
       return localStorage.getItem(DOCK_SIDE_KEY) === "left" ? "left" : "right";
@@ -1124,12 +1147,36 @@ export function ComposerBar({
               {messages.map((message, index) => {
                 const isToolMessage =
                   message.role === "trace" || message.role === "tool";
-                if (isToolMessage && !toolCallsExpanded) return null;
+                if (
+                  isToolMessage &&
+                  !toolCallsExpanded &&
+                  !(message.role === "trace" && message.kind === "thinking")
+                )
+                  return null;
                 if (isToolMessage) {
+                  if (message.role === "trace" && message.kind === "thinking") {
+                    return (
+                      <div key={`thinking-${index}`} className="overflow-hidden rounded-[9px] border border-border/50 bg-muted/25">
+                        <AgentThinkingTrace
+                          label={message.label}
+                          text={message.text}
+                          details={message.details}
+                          status={
+                            message.status === "pending" ||
+                            message.status === "cancelled" ||
+                            message.status === "cached"
+                              ? "planned"
+                              : message.status
+                          }
+                        />
+                      </div>
+                    );
+                  }
+                  const previousMessage = index > 0 ? messages[index - 1] : null;
                   if (
-                    index > 0 &&
-                    (messages[index - 1].role === "trace" ||
-                      messages[index - 1].role === "tool")
+                    previousMessage?.role === "tool" ||
+                    (previousMessage?.role === "trace" &&
+                      previousMessage.kind !== "thinking")
                   ) {
                     return null;
                   }
@@ -1140,6 +1187,10 @@ export function ComposerBar({
                     toolIndex += 1
                   ) {
                     const candidate = messages[toolIndex];
+                    if (
+                      candidate.role === "trace" && candidate.kind === "thinking"
+                    )
+                      break;
                     if (candidate.role !== "trace" && candidate.role !== "tool")
                       break;
                     toolMessages.push(candidate);

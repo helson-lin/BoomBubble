@@ -23,6 +23,7 @@ export type AgentHistoryMessage =
       status: AgentHistoryToolStatus;
       text: string;
       details?: string;
+      kind?: "thinking" | "tool";
     };
 
 export type RecoverableAgentPrompt = {
@@ -77,11 +78,22 @@ function eventStatus(event: AgentEventSummary): AgentHistoryToolStatus {
 }
 
 function eventMessage(run: AgentRunHistory, event: AgentEventSummary) {
+  const thinkingLabels: Record<string, string> = {
+    observe: "观察上下文",
+    decide: "思考下一步",
+    completion_guard: "完成检查",
+    visual_input: "检查视觉输入",
+    style: "检查风格设置",
+  };
   return {
     role: "trace" as const,
     id: `${run.id}:${event.sequence}`,
-    label: event.tool_name || event.event_type,
+    label:
+      event.event_type === "trace"
+        ? thinkingLabels[String(event.output.stage || "")] || "Agent 思考"
+        : event.tool_name || event.event_type,
     status: eventStatus(event),
+    kind: event.event_type === "trace" ? ("thinking" as const) : ("tool" as const),
     text:
       String(
         event.output.summary ||

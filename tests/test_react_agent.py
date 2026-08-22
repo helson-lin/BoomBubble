@@ -2063,6 +2063,32 @@ async def test_media_budget_caps_calls_and_requires_high_cost_confirmation(monke
     assert enqueue.await_count == 1
 
 
+async def test_first_low_cost_media_run_requires_explicit_confirmation(monkeypatch):
+    node_id = "low-cost-image"
+    node = {"id": node_id, "kind": "gen_image", "prompt": "产品图"}
+    job = _canvas_job([node])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="low-cost-media-approval",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成产品图"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        cost_confirmation_cny=5,
+    )
+    enqueue = _mock_node_execution(monkeypatch, {})
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        return_value={"known_cost_cny": 0.2, "unknown_cost_nodes": 0}
+    )
+
+    rejected, _ = await runtime._run_canvas_node(CanvasService(runtime.session), node_id)
+
+    assert rejected["error"] == "cost_approval_required"
+    assert rejected["approval"]["operation"] == "media_cost"
+    enqueue.assert_not_awaited()
+
+
 async def test_first_unknown_cost_media_run_requires_bound_confirmation():
     node = {"id": "unknown-price", "kind": "gen_image", "prompt": "产品图"}
     job = _canvas_job([node])
