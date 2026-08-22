@@ -1103,7 +1103,7 @@ export function ComposerBar({
               ref={logRef}
               className={cn(
                 "space-y-1.5 overflow-y-auto px-4 pt-2.5",
-                expanded ? "shrink-0 max-h-[35%]" : "min-h-0 flex-1",
+                "min-h-0 flex-1",
               )}
             >
               {toolMessageCount > 0 ? (
@@ -1311,12 +1311,7 @@ export function ComposerBar({
 
           {/* The composer follows the reference's two-level rhythm: starters,
               then one focused input with tools anchored along its lower edge. */}
-          <div
-            className={cn(
-              "mx-3 mb-3 mt-auto flex min-h-0 flex-col rounded-[20px]",
-              expanded && "flex-1",
-            )}
-          >
+          <div className="mx-3 mb-3 mt-auto flex min-h-0 flex-col rounded-[20px]">
             {startersVisible && !pendingApproval && (
               <div className="mb-1 flex min-h-11 items-center gap-1.5 rounded-[14px] bg-muted/45 px-2 py-1.5">
                 <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -1353,7 +1348,6 @@ export function ComposerBar({
             <div
               className={cn(
                 "relative flex flex-col overflow-visible rounded-[12px] border border-border/80 bg-background transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
-                expanded ? "min-h-0 flex-1" : "",
               )}
             >
               <input
@@ -1376,11 +1370,13 @@ export function ComposerBar({
                 }
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                minRows={expanded ? 8 : 2}
-                maxRows={expanded ? 18 : 8}
+                minRows={expanded ? 3 : 2}
+                maxRows={expanded ? 10 : 8}
                 className={cn(
                   "resize-none border-none bg-transparent px-3.5 pb-2.5 pt-3 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/65 focus-visible:outline-none focus-visible:ring-0",
-                  expanded ? "min-h-0 flex-1 px-4 pb-3 pt-4 text-base" : "min-h-16",
+                  expanded
+                    ? "min-h-20 px-4 pb-3 pt-4"
+                    : "min-h-16",
                 )}
                 disabled={busy}
                 onKeyDown={(e) => {
