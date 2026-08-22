@@ -1172,19 +1172,19 @@ export function ComposerBar({
                   <div
                     key={`${message.role}-${index}`}
                     className={cn(
-                      "flex text-[12px]",
+                      "flex text-[13px]",
                       message.role === "user" ? "justify-end" : "justify-start",
                     )}
                   >
                     <div
                       className={cn(
-                        "flex max-w-[88%] flex-col",
+                        "flex max-w-[90%] flex-col",
                         message.role === "user" ? "items-end" : "items-start",
                       )}
                     >
                       <div
                         className={cn(
-                          "w-fit max-w-full rounded-[12px] px-3 py-2 leading-[1.55]",
+                          "w-fit max-w-full rounded-[12px] px-3 py-2.5 leading-relaxed",
                           message.role === "user"
                             ? "rounded-br-sm bg-primary/12 text-foreground"
                             : "rounded-bl-sm bg-muted text-foreground/85",
@@ -1212,12 +1212,12 @@ export function ComposerBar({
                   (message) =>
                     message.role === "assistant" && message.text === agentReply,
                 ) && (
-                  <div className="flex gap-2 text-[12px]">
+                  <div className="flex gap-2 text-[13px]">
                     {/*<span className="shrink-0 text-[10px] font-semibold text-muted-foreground/55">Agent</span>*/}
-                    <div className="flex max-w-[88%] flex-col items-start">
+                    <div className="flex max-w-[90%] flex-col items-start">
                       <MarkdownText
                         text={agentReply}
-                        className="min-w-0 rounded-[12px] bg-muted px-3 py-2 leading-[1.55] text-foreground/85"
+                        className="min-w-0 rounded-[12px] bg-muted px-3 py-2.5 leading-relaxed text-foreground/85"
                       />
                       {renderCopyButton(agentReply, "agent-reply")}
                     </div>
@@ -1330,8 +1330,8 @@ export function ComposerBar({
               expanded && "flex-1",
             )}
           >
-            {!hasConversation && startersVisible && (
-              <div className="flex min-h-11 items-center gap-1.5 px-1 pb-1.5">
+            {startersVisible && !pendingApproval && (
+              <div className="mb-1 flex min-h-11 items-center gap-1.5 rounded-[14px] bg-muted/45 px-2 py-1.5">
                 <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {EMPTY_AGENT_STARTERS.map((starter) => (
                     <button
@@ -1341,7 +1341,7 @@ export function ComposerBar({
                         setDraft(starter.draft);
                         answerRef.current?.focus();
                       }}
-                      className="flex h-9 shrink-0 items-center gap-2 rounded-xl border border-border bg-background px-3 text-[12px] font-medium text-foreground/85 shadow-sm transition hover:border-primary/35 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      className="flex h-8 shrink-0 items-center gap-2 rounded-[10px] border border-border/70 bg-background/80 px-3 text-[12px] font-medium text-foreground/85 transition hover:border-primary/35 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       {starter.id === "polish" ? (
                         <WandSparkles className="size-3.5" aria-hidden />
@@ -1355,7 +1355,7 @@ export function ComposerBar({
                 <button
                   type="button"
                   onClick={() => setStartersVisible(false)}
-                  className="flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   title="隐藏快捷建议"
                   aria-label="隐藏快捷建议"
                 >
