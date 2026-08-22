@@ -46,15 +46,63 @@
 }
 
 .login-story {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
   min-width: 0;
   flex-direction: column;
   padding: clamp(32px, 5vw, 54px);
   border-right: 1px solid var(--border);
-  background: var(--login-story-surface);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--login-story-surface) 74%, transparent),
+      color-mix(in oklab, var(--login-story-surface) 92%, transparent) 66%,
+      var(--login-story-surface)
+    ),
+    url("/assets/auth/login-studio-art.png") center / cover no-repeat;
+}
+
+.login-story::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  content: "";
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--background) 12%, transparent),
+      transparent 40%,
+      color-mix(in oklab, var(--background) 52%, transparent)
+    ),
+    linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--background) 36%, transparent),
+      transparent 72%
+    );
+  pointer-events: none;
+}
+
+.login-story::after {
+  position: absolute;
+  z-index: 0;
+  right: 22%;
+  bottom: 15%;
+  width: 110px;
+  height: 110px;
+  content: "";
+  border: 1px solid color-mix(in oklab, var(--primary) 28%, transparent);
+  border-radius: 50%;
+  opacity: 0.75;
+  transform: rotate(-15deg);
+  box-shadow: 0 0 0 12px color-mix(in oklab, var(--primary) 5%, transparent);
+  pointer-events: none;
 }
 
 .login-brand {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 12px;
@@ -98,8 +146,19 @@
 }
 
 .login-story-copy {
+  position: relative;
+  z-index: 1;
   max-width: 440px;
   margin-top: clamp(48px, 8vh, 82px);
+}
+
+.login-story-kicker {
+  display: block;
+  margin-bottom: 14px;
+  color: color-mix(in oklab, var(--primary) 74%, var(--foreground));
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
 }
 
 .login-story-copy h2 {
@@ -121,6 +180,8 @@
 }
 
 .login-points {
+  position: relative;
+  z-index: 1;
   display: grid;
   gap: 0;
   margin: auto 0 0;
@@ -541,5 +602,16 @@
   .login-submit:hover:not(:disabled),
   .login-submit:hover:not(:disabled) .login-submit-arrow {
     transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .login-story {
+    background: var(--login-story-surface);
+  }
+
+  .login-story::before,
+  .login-story::after {
+    display: none;
   }
 }

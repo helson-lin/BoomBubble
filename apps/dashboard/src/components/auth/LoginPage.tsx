@@ -103,10 +103,11 @@ export function LoginPage() {
           </div>
 
           <div className="login-story-copy">
-            <h2 id="login-story-title">进入你的创作工作室</h2>
+            <span className="login-story-kicker">从想法到画面</span>
+            <h2 id="login-story-title">把想法变成画面</h2>
             <p>
-              画布、节点与资产在同一工作区。Agent
-              是可选助手，不是进入创作的前置条件。
+              在自由画布里组织素材、节点与版本。需要时，让 Agent
+              协助你推进每一步。
             </p>
           </div>
 
