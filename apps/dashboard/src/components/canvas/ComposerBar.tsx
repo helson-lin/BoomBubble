@@ -1098,13 +1098,13 @@ export function ComposerBar({
 
           {!hasTimelineContent && (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8 text-center">
-              <div className="mb-5 flex size-16 items-center justify-center rounded-[22px] bg-primary/10 text-primary shadow-sm">
+              <div className="mb-5 flex size-14 items-center justify-center rounded-[18px] bg-primary/10 text-primary shadow-sm">
                 <Bot className="size-7" strokeWidth={1.6} />
               </div>
-              <h2 className="max-w-[16rem] text-[17px] font-semibold leading-snug tracking-tight text-foreground">
+              <h2 className="max-w-[16rem] text-base font-semibold leading-snug tracking-tight text-foreground">
                 创作 Agent，随时可以开始
               </h2>
-              <p className="mt-2 max-w-[18rem] text-[12px] leading-relaxed text-muted-foreground">
+              <p className="mt-2 max-w-[18rem] text-[13px] leading-relaxed text-muted-foreground">
                 描述目标后，我可以帮你改画布、跑节点、整理结果。你也可以先自己加节点。
               </p>
             </div>
@@ -1115,7 +1115,7 @@ export function ComposerBar({
             <div
               ref={logRef}
               className={cn(
-                "space-y-1.5 overflow-y-auto px-4 pt-2.5 sm:px-5",
+                "space-y-2 overflow-y-auto px-4 pt-2.5",
                 expanded ? "shrink-0 max-h-[35%]" : "min-h-0 flex-1",
               )}
             >
@@ -1172,19 +1172,19 @@ export function ComposerBar({
                   <div
                     key={`${message.role}-${index}`}
                     className={cn(
-                      "flex text-xs",
+                      "flex text-[13px]",
                       message.role === "user" ? "justify-end" : "justify-start",
                     )}
                   >
                     <div
                       className={cn(
-                        "flex max-w-[82%] flex-col",
+                        "flex max-w-[90%] flex-col",
                         message.role === "user" ? "items-end" : "items-start",
                       )}
                     >
                       <div
                         className={cn(
-                          "w-fit max-w-full rounded-lg px-3 py-2 leading-relaxed",
+                          "w-fit max-w-full rounded-[12px] px-3 py-2.5 leading-relaxed",
                           message.role === "user"
                             ? "rounded-br-sm bg-primary/12 text-foreground"
                             : "rounded-bl-sm bg-muted text-foreground/85",
@@ -1212,12 +1212,12 @@ export function ComposerBar({
                   (message) =>
                     message.role === "assistant" && message.text === agentReply,
                 ) && (
-                  <div className="flex gap-2 text-xs">
+                  <div className="flex gap-2 text-[13px]">
                     {/*<span className="shrink-0 text-[10px] font-semibold text-muted-foreground/55">Agent</span>*/}
-                    <div className="flex max-w-[82%] flex-col items-start">
+                    <div className="flex max-w-[90%] flex-col items-start">
                       <MarkdownText
                         text={agentReply}
-                        className="min-w-0 leading-relaxed text-muted-foreground"
+                        className="min-w-0 rounded-[12px] bg-muted px-3 py-2.5 leading-relaxed text-foreground/85"
                       />
                       {renderCopyButton(agentReply, "agent-reply")}
                     </div>
@@ -1360,7 +1360,7 @@ export function ComposerBar({
             )}
             <div
               className={cn(
-                "relative flex flex-col overflow-visible rounded-[19px] border border-border/80 bg-background transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
+                "relative flex flex-col overflow-visible rounded-[14px] border border-border/80 bg-background transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
                 expanded ? "min-h-0 flex-1" : "",
               )}
             >
@@ -1384,11 +1384,11 @@ export function ComposerBar({
                 }
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                minRows={expanded ? 8 : 3}
-                maxRows={expanded ? 18 : 10}
+                minRows={expanded ? 8 : 2}
+                maxRows={expanded ? 18 : 8}
                 className={cn(
-                  "resize-none border-none bg-transparent px-4 pb-3 pt-4 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/65 focus-visible:outline-none focus-visible:ring-0",
-                  expanded ? "min-h-0 flex-1 text-base" : "min-h-20",
+                  "resize-none border-none bg-transparent px-3.5 pb-2.5 pt-3 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/65 focus-visible:outline-none focus-visible:ring-0",
+                  expanded ? "min-h-0 flex-1 px-4 pb-3 pt-4 text-base" : "min-h-16",
                 )}
                 disabled={busy}
                 onKeyDown={(e) => {
@@ -1458,7 +1458,7 @@ export function ComposerBar({
 
               {/* Input tools only: runtime feedback belongs to the timeline above. */}
               <div
-                className="mt-1 flex shrink-0 items-center gap-1 border-t border-border/60 px-2.5 pb-2 pt-2"
+                className="flex shrink-0 items-center gap-1 border-t border-border/60 px-2.5 pb-2 pt-2"
                 data-testid="agent-composer-toolbar"
               >
                 <button
