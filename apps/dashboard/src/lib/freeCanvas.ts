@@ -541,6 +541,22 @@ export function createImportedMediaNode(
   }
 }
 
+export function createImportedAudioNode(
+  media: { uri: string; url: string; name: string },
+  pos: { x: number; y: number },
+): FreeNode {
+  return {
+    ...createFreeNode("bgm", pos),
+    title: media.name.replace(/\.[^.]+$/, "") || "音频素材",
+    status: "success",
+    message: "已导入音频素材",
+    previewUrl: media.url,
+    previewKind: "audio",
+    outputUri: media.uri,
+    remoteUrl: media.url,
+  };
+}
+
 export function createKeyframeMediaNodes(
   source: FreeNode,
   frames: Array<{

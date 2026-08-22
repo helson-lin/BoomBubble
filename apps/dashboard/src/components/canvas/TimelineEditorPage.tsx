@@ -9,6 +9,7 @@ import {
   Play,
   Trash2,
   Upload,
+  Music2,
   Video,
 } from "lucide-react";
 
@@ -20,13 +21,17 @@ import {
 import { Button } from "@/components/ui/button";
 import type { FreeNode, FreeNodeOperationConfig } from "@/lib/freeCanvas";
 
-const UPLOAD_ACCEPT = "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v";
+const UPLOAD_ACCEPT = "video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg,.mp4,.webm,.mov,.m4v,.mp3,.wav,.m4a,.ogg,.aac";
 
 function isVideoFile(file: File) {
   return (
     file.type.startsWith("video/") ||
     /\.(mp4|webm|mov|m4v)$/i.test(file.name)
   );
+}
+
+function isAudioFile(file: File) {
+  return file.type.startsWith("audio/") || /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(file.name);
 }
 
 function AssetItem({
@@ -55,7 +60,7 @@ function AssetItem({
       } cursor-grab active:cursor-grabbing`}
     >
       <div className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted ring-1 ring-border">
-        {clip.url ? (
+        {clip.url && clip.mediaKind !== "audio" ? (
           <video
             src={clip.url}
             muted
@@ -65,7 +70,11 @@ function AssetItem({
             className="size-full object-cover"
           />
         ) : (
-          <Film className="size-5 text-muted-foreground" aria-hidden />
+          clip.mediaKind === "audio" ? (
+            <Music2 className="size-5 text-primary" aria-hidden />
+          ) : (
+            <Film className="size-5 text-muted-foreground" aria-hidden />
+          )
         )}
         <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[9px] tabular-nums text-white">
           {String(index + 1).padStart(2, "0")}
@@ -96,8 +105,8 @@ function AssetItem({
       <div className="min-w-0">
         <p className="truncate text-xs font-medium text-foreground/90">{clip.title}</p>
         <p className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
-          <Video className="size-3" aria-hidden />
-          {clip.durationSec ? `${Math.round(clip.durationSec)} 秒` : "视频素材"}
+          {clip.mediaKind === "audio" ? <Music2 className="size-3" aria-hidden /> : <Video className="size-3" aria-hidden />}
+          {clip.durationSec ? `${Math.round(clip.durationSec)} 秒` : clip.mediaKind === "audio" ? "音频素材" : "视频素材"}
         </p>
       </div>
     </div>
@@ -137,7 +146,7 @@ export function TimelineEditorPage({
 
   function handleAssetDropFiles(event: DragEvent<HTMLElement>) {
     if (!onUploadFiles) return;
-    const files = Array.from(event.dataTransfer.files || []).filter(isVideoFile);
+    const files = Array.from(event.dataTransfer.files || []).filter((file) => isVideoFile(file) || isAudioFile(file));
     if (!files.length) return;
     event.preventDefault();
     event.stopPropagation();
@@ -240,7 +249,7 @@ export function TimelineEditorPage({
                 <span className="text-[10px] leading-relaxed text-muted-foreground">
                   {uploadingFiles
                     ? "上传完成后自动加入剪辑"
-                    : "点击选择或拖入 MP4 / WebM / MOV"}
+                    : "点击选择或拖入视频或 MP3 / WAV / M4A"}
                 </span>
               </label>
             ) : null}
@@ -256,10 +265,19 @@ export function TimelineEditorPage({
                   }
                 />
               ))}
+              {audioClips.map((clip, index) => (
+                <AssetItem
+                  key={clip.id}
+                  clip={clip}
+                  index={clips.length + index}
+                  selected={false}
+                  onRemove={onRemoveClip ? () => onRemoveClip(clip) : undefined}
+                />
+              ))}
             </div>
-            {!clips.length && (
+            {!clips.length && !audioClips.length && (
               <div className="px-2 py-8 text-center text-[11px] leading-relaxed text-muted-foreground">
-                连接视频节点后，素材会显示在这里。
+                连接视频或音频节点后，素材会显示在这里。
               </div>
             )}
           </aside>

@@ -90,6 +90,7 @@ import {
   connectBlockedReason,
   createContextNode,
   createFreeNode,
+  createImportedAudioNode,
   createImportedMediaNode,
   createKeyframeMediaNodes,
   freeNodeHeight,
@@ -2214,30 +2215,34 @@ function DashboardShell() {
   async function handleTimelineUploadFiles(files: File[]) {
     const targetNode = timelineNode;
     if (!targetNode) return;
-    const vids = files.filter(
+    const mediaFiles = files.filter(
       (file) =>
         file.type.startsWith("video/") ||
-        /\.(mp4|webm|mov|m4v)$/i.test(file.name),
+        file.type.startsWith("audio/") ||
+        /\.(mp4|webm|mov|m4v|mp3|wav|m4a|ogg|aac|flac)$/i.test(file.name),
     );
-    if (!vids.length) {
-      message.warning("仅支持上传 MP4、WebM 或 MOV 视频素材");
+    if (!mediaFiles.length) {
+      message.warning("仅支持上传视频或 MP3、WAV、M4A 等音频素材");
       return;
     }
     setTimelineUploading(true);
     const closeUploading = message.info(
-      `正在上传 ${vids.length} 个本地素材…`,
+      `正在上传 ${mediaFiles.length} 个本地素材…`,
       0,
     );
     try {
-      const result = await uploadCanvasMedia(vids, job?.project_id);
+      const result = await uploadCanvasMedia(mediaFiles, job?.project_id);
       const videoItems = result.items.filter(
         (item): item is typeof item & { kind: "video" } =>
           item.kind === "video",
       );
-      if (!videoItems.length) throw new Error("没有可用的视频素材");
+      const audioItems = result.items.filter(
+        (item): item is typeof item & { kind: "audio" } => item.kind === "audio",
+      );
+      if (!videoItems.length && !audioItems.length) throw new Error("没有可用的音视频素材");
       rememberCanvasEdit("timeline-upload");
       userEditedCanvasRef.current = true;
-      const imported = videoItems.map((item, index) =>
+      const importedVideos = videoItems.map((item, index) =>
         createImportedMediaNode(
           item,
           {
@@ -2255,6 +2260,13 @@ function DashboardShell() {
           },
         ),
       );
+      const importedAudio = audioItems.map((item, index) =>
+        createImportedAudioNode(item, {
+          x: Math.max(16, targetNode.x + ((videoItems.length + index) % 3) * 248),
+          y: Math.max(16, targetNode.y + FREE_NODE_H + 96 + Math.floor((videoItems.length + index) / 3) * 318),
+        }),
+      );
+      const imported = [...importedVideos, ...importedAudio];
       setFreeNodesSync((nodes) => [...nodes, ...imported]);
       setFreeEdgesSync((edges) => [
         ...edges,
@@ -2262,8 +2274,8 @@ function DashboardShell() {
           id: `e_${node.id}_${targetNode.id}`,
           from: node.id,
           to: targetNode.id,
-          fromPort: "video",
-          toPort: "video",
+          fromPort: node.kind === "bgm" ? "bgm" : "video",
+          toPort: node.kind === "bgm" ? "bgm" : "video",
         })),
       ]);
       void refreshAssets();

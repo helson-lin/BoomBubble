@@ -66,6 +66,7 @@ export type TimelineEditorClip = {
   title: string;
   url: string | null;
   durationSec?: number;
+  mediaKind?: "video" | "audio";
 };
 
 /** Server-side render/download status for the composed timeline video. */

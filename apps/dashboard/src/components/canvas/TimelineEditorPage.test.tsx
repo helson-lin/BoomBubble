@@ -42,7 +42,7 @@ describe("TimelineEditorPage", () => {
     const html = renderPage({ onUploadFiles: vi.fn() });
     expect(html).toContain("上传本地素材");
     expect(html).toContain('type="file"');
-    expect(html).toContain("MP4 / WebM / MOV");
+    expect(html).toContain("MP3 / WAV / M4A");
   });
 
   it("shows the uploading state while files are in flight", () => {
