@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
   Eye,
   Expand,
   FileText,
@@ -419,6 +420,7 @@ export function ComposerBar({
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [startersVisible, setStartersVisible] = useState(true);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -690,6 +692,53 @@ export function ComposerBar({
         decision,
       },
     });
+  }
+
+  async function copyAgentMessage(text: string, key: string) {
+    if (!text.trim()) return;
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        textarea.remove();
+      }
+      setCopiedMessageKey(key);
+      window.setTimeout(() => {
+        setCopiedMessageKey((current) => (current === key ? null : current));
+      }, 1600);
+    } catch {
+      // Clipboard access can be denied by the browser or document context.
+    }
+  }
+
+  function renderCopyButton(text: string, key: string) {
+    if (!text.trim()) return null;
+    const copied = copiedMessageKey === key;
+    return (
+      <button
+        type="button"
+        onClick={() => void copyAgentMessage(text, key)}
+        className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        aria-label={copied ? "已复制 Agent 回复" : "复制 Agent 回复"}
+        title={copied ? "已复制" : "复制"}
+      >
+        {copied ? (
+          <Check className="size-3" aria-hidden />
+        ) : (
+          <Copy className="size-3" aria-hidden />
+        )}
+        <span>{copied ? "已复制" : "复制"}</span>
+      </button>
+    );
   }
 
   function rootRect() {
@@ -1128,23 +1177,28 @@ export function ComposerBar({
                       message.role === "user" ? "justify-end" : "justify-start",
                     )}
                   >
-                    <div
-                      className={cn(
-                        "max-w-[82%] rounded-lg px-3 py-2 leading-relaxed",
-                        message.role === "user"
-                          ? "rounded-br-sm bg-primary/12 text-foreground"
-                          : "rounded-bl-sm bg-muted text-foreground/85",
-                      )}
-                    >
-                      {message.role === "assistant" ? (
-                        <StreamingAgentMessage
-                          text={message.text}
-                          streaming={message.streaming}
-                          className="border-0 bg-transparent p-0 shadow-none"
-                        />
-                      ) : (
-                        <MarkdownText text={message.text || "…"} />
-                      )}
+                    <div className="flex max-w-[82%] flex-col items-start">
+                      <div
+                        className={cn(
+                          "w-fit max-w-full rounded-lg px-3 py-2 leading-relaxed",
+                          message.role === "user"
+                            ? "rounded-br-sm bg-primary/12 text-foreground"
+                            : "rounded-bl-sm bg-muted text-foreground/85",
+                        )}
+                      >
+                        {message.role === "assistant" ? (
+                          <StreamingAgentMessage
+                            text={message.text}
+                            streaming={message.streaming}
+                            className="border-0 bg-transparent p-0 shadow-none"
+                          />
+                        ) : (
+                          <MarkdownText text={message.text || "…"} />
+                        )}
+                      </div>
+                      {message.role === "assistant" && !message.streaming
+                        ? renderCopyButton(message.text, `message-${index}`)
+                        : null}
                     </div>
                   </div>
                 )
@@ -1156,10 +1210,13 @@ export function ComposerBar({
                 ) && (
                   <div className="flex gap-2 text-xs">
                     {/*<span className="shrink-0 text-[10px] font-semibold text-muted-foreground/55">Agent</span>*/}
-                    <MarkdownText
-                      text={agentReply}
-                      className="min-w-0 leading-relaxed text-muted-foreground"
-                    />
+                    <div className="flex max-w-[82%] flex-col items-start">
+                      <MarkdownText
+                        text={agentReply}
+                        className="min-w-0 leading-relaxed text-muted-foreground"
+                      />
+                      {renderCopyButton(agentReply, "agent-reply")}
+                    </div>
                   </div>
                 )}
               {toolbarCaption ? (
