@@ -1708,7 +1708,7 @@ export function ComposerBar({
                   {moreMenuOpen && (
                     <div
                       className={cn(
-                        "animate-spawn-pop z-50 rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl",
+                        "animate-spawn-pop z-50 rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/35 backdrop-blur-xl",
                         compactViewport
                           ? "fixed inset-x-4 bottom-4 w-auto origin-bottom"
                           : "absolute bottom-full right-0 mb-2 w-[min(20rem,calc(100vw-2rem))] origin-bottom-right",
@@ -1772,7 +1772,7 @@ export function ComposerBar({
                               role="menuitemradio"
                               aria-checked={active}
                               className={cn(
-                                "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                "flex w-full items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                                 elevated
                                   ? "text-warning hover:text-warning"
                                   : "text-foreground hover:text-accent-foreground",
@@ -1827,7 +1827,7 @@ export function ComposerBar({
                         <button
                           type="button"
                           disabled={agentReleaseBusy}
-                          className="mx-1.5 mb-1.5 flex w-[calc(100%-0.75rem)] items-center rounded-xl border border-warning/20 px-3 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
+                          className="mx-1.5 mb-1.5 flex w-[calc(100%-0.75rem)] items-center rounded-md border border-warning/20 px-3 py-2 text-left text-[11px] text-warning transition hover:bg-warning/10 disabled:opacity-50"
                           onClick={() => {
                             onReleaseStuckAgent?.();
                             setMoreMenuOpen(false);
