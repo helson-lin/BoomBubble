@@ -103,7 +103,7 @@ export function LoginPage() {
           </div>
 
           <div className="login-story-copy">
-            <h2 id="login-story-title">继续你的创作</h2>
+            <h2 id="login-story-title">进入你的创作工作室</h2>
             <p>
               画布、节点与资产在同一工作区。Agent
               是可选助手，不是进入创作的前置条件。
