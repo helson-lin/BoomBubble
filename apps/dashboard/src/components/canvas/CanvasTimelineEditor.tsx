@@ -639,10 +639,11 @@ function AudioTimelineTrack({
         <span>配音 / 音频</span>
         {!segments.length && <span>连接 TTS 或 BGM 节点后可添加</span>}
       </div>
-      <div className="relative min-h-12 overflow-hidden rounded-md bg-muted/30 ring-1 ring-border/60" style={{ width: Math.max(320, TIMELINE_LANE_OFFSET_PX + timelineDuration * pixelsPerSecond), paddingLeft: TIMELINE_LANE_OFFSET_PX }}>
+      <div className="relative min-h-12 overflow-hidden rounded-md bg-muted/30 ring-1 ring-border/60" style={{ width: Math.max(320, TIMELINE_LANE_OFFSET_PX + timelineDuration * pixelsPerSecond) }}>
         <div className="pointer-events-none absolute inset-y-0 left-0 flex w-14 items-center border-r border-border/70 bg-background/80 px-2 text-[10px] text-muted-foreground">
           音频
         </div>
+        <div className="relative min-h-12" style={{ marginLeft: TIMELINE_LANE_OFFSET_PX, width: Math.max(256, timelineDuration * pixelsPerSecond) }}>
         {segments.map((segment) => {
           const source = sourceById.get(segment.source_id);
           const { start, end } = durationOf(segment);
@@ -662,6 +663,7 @@ function AudioTimelineTrack({
             </button>
           );
         })}
+        </div>
       </div>
       {selected && (
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
