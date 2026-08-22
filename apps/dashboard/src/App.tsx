@@ -4557,13 +4557,15 @@ function DashboardShell() {
   }
 
   function stopAgent() {
-    if (!agentStreamAbortController.current) return;
-    setAgentStatus("正在停止本轮 Agent…");
-    agentStreamAbortController.current.abort();
+    const localStream = agentStreamAbortController.current;
+    // Support terminating background/durable runs too: no local stream is
+    // attached when the slot is held by a previous tab or a resumed run.
+    if (!localStream && !agentSlotActive) return;
+    setAgentStatus("正在终止 Agent 执行…");
+    localStream?.abort();
     // Aborting the browser stream does not cancel the durable server-side
-    // run. Release it as part of Stop so a disconnected SSE request cannot
-    // leave the project slot occupied and force the user into the overflow
-    // menu to recover it.
+    // run. Release it as part of Stop so the project slot frees up and the
+    // user can immediately send a new request.
     void releaseStuckAgent();
   }
 

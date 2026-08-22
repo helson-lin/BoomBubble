@@ -637,6 +637,11 @@ export function ComposerBar({
   const showReleaseAction = Boolean(
     !busy && agentSlotActive && onReleaseStuckAgent,
   );
+  // Agent occupies the run slot either via the local stream (busy) or a
+  // background/durable run. In both cases sending is blocked and the primary
+  // button becomes "stop" so the user can terminate and re-run.
+  const agentExecuting = busy || agentSlotActive;
+  const canStop = agentExecuting && Boolean(onStop);
   const lifecycle = agentLifecyclePresentation(
     agentRunStatus,
     agentSlotActive || busy,
@@ -660,7 +665,7 @@ export function ComposerBar({
 
   function submitMessage() {
     const message = draft.trim();
-    if (!message || busy) return;
+    if (!message || agentExecuting) return;
     setMessages((prev) => [...prev, { role: "user", text: message }]);
     setDraft("");
     onSend(message, { executionMode });
@@ -1682,33 +1687,35 @@ export function ComposerBar({
 
                 <button
                   type="button"
-                  onClick={busy ? onStop : submitMessage}
-                  disabled={busy ? !onStop : !draft.trim()}
+                  onClick={canStop ? onStop : submitMessage}
+                  disabled={canStop ? !onStop : !draft.trim() || agentExecuting}
                   className="group flex size-10 shrink-0 items-center justify-center rounded-xl text-primary-foreground transition hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:translate-y-0"
                   aria-label={
-                    busy
-                      ? "停止 Agent"
+                    canStop
+                      ? "终止 Agent 执行"
                       : agentQuestions.length > 0
                         ? "回答 Agent"
                         : "发送给 Agent"
                   }
                   title={
-                    busy
-                      ? "停止 Agent"
+                    canStop
+                      ? "终止 Agent 执行，终止后可重新发送"
                       : agentQuestions.length > 0
                         ? "回答 Agent"
-                        : "发送给 Agent"
+                        : agentExecuting
+                          ? "Agent 正在执行，可先终止当前运行"
+                          : "发送给 Agent"
                   }
                 >
                   <span
                     className={cn(
                       "flex size-8 items-center justify-center rounded-full shadow-sm transition",
-                      busy || draft.trim()
+                      canStop || draft.trim()
                         ? "bg-primary text-primary-foreground group-hover:bg-primary/90"
                         : "bg-muted text-muted-foreground",
                     )}
                   >
-                    {busy ? (
+                    {canStop ? (
                       <Square
                         className="size-[18px] fill-current"
                         strokeWidth={1.8}
