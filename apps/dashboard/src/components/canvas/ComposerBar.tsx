@@ -878,7 +878,7 @@ export function ComposerBar({
             ? "inset-3"
             : compactViewport
               ? "h-[min(36rem,62vh)] w-auto"
-              : "h-[min(42rem,calc(100%-5rem))] w-[min(28rem,92vw)]",
+              : "h-[671px] w-[352px]",
           dragging && "z-40",
           !dragging &&
             !expanded &&
@@ -910,7 +910,7 @@ export function ComposerBar({
             "pointer-events-auto relative flex flex-col overflow-hidden rounded-[22px] border border-border bg-card text-card-foreground shadow-[0_18px_50px_rgb(23_26_25/0.12)]",
             expanded || compactViewport
               ? "h-full w-full"
-              : "h-full w-[min(28rem,92vw)]",
+              : "h-full w-full",
           )}
         >
           {/* Drag the title area to move; releasing snaps to the nearest side. */}
