@@ -1,4 +1,4 @@
-import { Fragment } from "react"
+import { Fragment, type ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
 
@@ -104,6 +104,89 @@ function renderItalicAndLinks(text: string) {
   })
 }
 
+type TableAlignment = "left" | "center" | "right"
+
+type MarkdownTable = {
+  headers: string[]
+  rows: string[][]
+  alignments: TableAlignment[]
+}
+
+function tableCells(line: string) {
+  const raw = line.trim().replace(/^\|/, "").replace(/\|$/, "")
+  return raw.split(/(?<!\\)\|/g).map((cell) => cell.trim().replace(/\\\|/g, "|"))
+}
+
+function tableAlignment(cell: string): TableAlignment {
+  const trimmed = cell.trim()
+  if (trimmed.startsWith(":") && trimmed.endsWith(":")) return "center"
+  if (trimmed.endsWith(":")) return "right"
+  return "left"
+}
+
+function isTableDelimiter(line: string) {
+  const cells = tableCells(line)
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell))
+}
+
+/** Parse a CommonMark-style table without treating pipe text as HTML. */
+export function parseMarkdownTable(lines: string[]): MarkdownTable | null {
+  if (lines.length < 2 || !lines[0].includes("|") || !isTableDelimiter(lines[1])) {
+    return null
+  }
+
+  const headers = tableCells(lines[0])
+  const delimiterCells = tableCells(lines[1])
+  if (headers.length < 2 || delimiterCells.length !== headers.length) return null
+
+  return {
+    headers,
+    alignments: delimiterCells.map(tableAlignment),
+    rows: lines.slice(2).map((line) => {
+      const cells = tableCells(line)
+      return headers.map((_, index) => cells[index] || "")
+    }),
+  }
+}
+
+function MarkdownTableBlock({ table }: { table: MarkdownTable }) {
+  return (
+    <div className="overflow-x-auto rounded-md border border-border">
+      <table className="w-full min-w-max border-collapse text-left text-[11px]">
+        <thead className="bg-muted/60">
+          <tr>
+            {table.headers.map((header, index) => (
+              <th
+                key={`header-${index}`}
+                scope="col"
+                className="border-b border-border px-2.5 py-1.5 font-semibold text-foreground"
+                style={{ textAlign: table.alignments[index] }}
+              >
+                {renderInline(header)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, rowIndex) => (
+            <tr key={`row-${rowIndex}`} className="border-b border-border last:border-b-0">
+              {row.map((cell, cellIndex) => (
+                <td
+                  key={`cell-${rowIndex}-${cellIndex}`}
+                  className="px-2.5 py-1.5 align-top text-foreground/85"
+                  style={{ textAlign: table.alignments[cellIndex] }}
+                >
+                  {renderInline(cell)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 /** One paragraph / list line, preserving newlines as separate rows. */
 function Block({ text }: { text: string }) {
   const heading = text.match(/^(#{1,6})\s+(.*)$/)
@@ -166,13 +249,23 @@ export function MarkdownText({
             </pre>
           )
         }
-        return (
-          <div key={i} className="space-y-1">
-            {part.split("\n").map((line, j) => (
-              <Block key={j} text={line} />
-            ))}
-          </div>
-        )
+        const lines = part.split("\n")
+        const blocks: ReactNode[] = []
+        for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+          const table = parseMarkdownTable(lines.slice(lineIndex, lineIndex + 2))
+          if (table) {
+            let end = lineIndex + 2
+            while (end < lines.length && lines[end].includes("|")) end += 1
+            const completeTable = parseMarkdownTable(lines.slice(lineIndex, end))
+            blocks.push(
+              <MarkdownTableBlock key={`table-${lineIndex}`} table={completeTable || table} />,
+            )
+            lineIndex = end - 1
+            continue
+          }
+          blocks.push(<Block key={`line-${lineIndex}`} text={lines[lineIndex]} />)
+        }
+        return <div key={i} className="space-y-1">{blocks}</div>
       })}
     </div>
   )
