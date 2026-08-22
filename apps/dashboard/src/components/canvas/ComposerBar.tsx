@@ -934,28 +934,6 @@ export function ComposerBar({
                   : "新对话"}
               </span>
             </span>
-            {lifecycle ? (
-              <span
-                className={cn(
-                  "min-w-0 truncate rounded-full border px-2 py-0.5 text-[9px] font-medium",
-                  lifecycle.tone === "active" &&
-                    "border-primary/25 bg-primary/10 text-primary",
-                  lifecycle.tone === "warning" &&
-                    "border-warning/25 bg-warning/10 text-warning",
-                  lifecycle.tone === "danger" &&
-                    "border-destructive/25 bg-destructive/10 text-destructive",
-                  lifecycle.tone === "success" &&
-                    "border-[color:var(--success)]/25 bg-[color:var(--success)]/10 text-[color:var(--success)]",
-                  lifecycle.tone === "neutral" &&
-                    "border-border bg-muted text-muted-foreground",
-                )}
-                title={lifecycle.detail}
-                role="status"
-                aria-live="polite"
-              >
-                {lifecycle.label}
-              </span>
-            ) : null}
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
