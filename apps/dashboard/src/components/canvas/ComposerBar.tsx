@@ -27,6 +27,7 @@ import {
 
 import { AutoTextarea } from "@/components/ui/auto-textarea";
 import {
+  AgentToolGroup,
   AgentToolChip,
   AgentThinking,
   StreamingAgentMessage,
@@ -1089,33 +1090,37 @@ export function ComposerBar({
                   </span>
                 </button>
               ) : null}
-              {messages.map((message, index) =>
-                (message.role === "trace" || message.role === "tool") && !toolCallsExpanded ? null :
-                message.role === "trace" ? (
-                  <AgentToolChip
-                    key={`${message.id}-${index}`}
-                    label={message.label}
-                    text={message.text}
-                    details={message.details}
-                    status={
-                      message.status === "pending" || message.status === "cancelled" || message.status === "cached"
-                        ? "planned"
-                        : message.status
-                    }
-                  />
-                ) : message.role === "tool" ? (
-                  <AgentToolChip
-                    key={`tool-${index}`}
-                    label={message.label}
-                    text={message.text}
-                    details={message.details}
-                    status={
-                      message.status === "pending" || message.status === "cancelled" || message.status === "cached"
-                        ? "planned"
-                        : message.status
-                    }
-                  />
-                ) : (
+              {messages.map((message, index) => {
+                const isToolMessage = message.role === "trace" || message.role === "tool"
+                if (isToolMessage && !toolCallsExpanded) return null
+                if (isToolMessage) {
+                  if (index > 0 && (messages[index - 1].role === "trace" || messages[index - 1].role === "tool")) {
+                    return null
+                  }
+                  const toolMessages = []
+                  for (let toolIndex = index; toolIndex < messages.length; toolIndex += 1) {
+                    const candidate = messages[toolIndex]
+                    if (candidate.role !== "trace" && candidate.role !== "tool") break
+                    toolMessages.push(candidate)
+                  }
+                  const toolCalls = toolMessages.map((toolMessage) => ({
+                    label: toolMessage.label,
+                    text: toolMessage.text,
+                    details: toolMessage.details,
+                    status:
+                      toolMessage.status === "pending" ||
+                      toolMessage.status === "cancelled" ||
+                      toolMessage.status === "cached"
+                        ? ("planned" as const)
+                        : toolMessage.status,
+                  }))
+                  return toolCalls.length > 1 ? (
+                    <AgentToolGroup key={`tool-group-${index}`} calls={toolCalls} />
+                  ) : (
+                    <AgentToolChip key={`tool-${index}`} {...toolCalls[0]} />
+                  )
+                }
+                return (
                   <div
                     key={`${message.role}-${index}`}
                     className={cn(
@@ -1142,8 +1147,8 @@ export function ComposerBar({
                       )}
                     </div>
                   </div>
-                ),
-              )}
+                )
+              })}
               {agentReply &&
                 !messages.some(
                   (message) =>

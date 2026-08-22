@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ChevronDown, Code2, Search, Wrench } from "lucide-react"
+import { ChevronDown, ChevronRight, Code2, Search, Wrench } from "lucide-react"
 
 import { MarkdownText } from "@/components/ui/markdown"
 import { cn } from "@/lib/utils"
@@ -168,20 +168,12 @@ export function AgentToolChip({
         aria-label={`${label}${interactive ? "，展开详情" : ""}`}
         onClick={() => interactive && setExpanded((value) => !value)}
       >
-        <span className={cn("relative flex size-4 shrink-0 items-center justify-center", statusTone)}>
-          <span
-            className={cn(
-              "size-3.5 rounded-[3px] border border-current/45 transition-opacity group-hover/row:opacity-0",
-              status === "running" && "animate-pulse",
-            )}
-          />
-          <ChevronDown
-            className={cn(
-              "absolute size-3 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/row:opacity-100",
-              expanded && "rotate-180 opacity-100",
-            )}
-            aria-hidden
-          />
+        <span className={cn("flex size-4 shrink-0 items-center justify-center", statusTone)}>
+          {expanded ? (
+            <ChevronDown className="size-3.5" aria-hidden />
+          ) : (
+            <ChevronRight className="size-3.5" aria-hidden />
+          )}
         </span>
         <span className={cn("shrink-0 font-medium", statusTone)}>{label}</span>
         <span
@@ -200,6 +192,43 @@ export function AgentToolChip({
             {details}
             </pre>
           </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export type AgentToolChipData = {
+  label: string
+  text: string
+  status: "running" | "success" | "failed" | "skipped" | "planned"
+  details?: string
+}
+
+export function AgentToolGroup({ calls }: { calls: AgentToolChipData[] }) {
+  const [expanded, setExpanded] = useState(true)
+
+  return (
+    <div className="max-w-full">
+      <button
+        type="button"
+        className="-mx-1 flex h-7 w-[calc(100%+8px)] items-center gap-1.5 rounded-[7px] px-1 text-left text-[11px] text-muted-foreground transition-colors hover:bg-accent/60"
+        aria-expanded={expanded}
+        aria-label={`${calls.length} 次连续工具调用${expanded ? "，收起" : "，展开"}`}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        {expanded ? (
+          <ChevronDown className="size-3.5" aria-hidden />
+        ) : (
+          <ChevronRight className="size-3.5" aria-hidden />
+        )}
+        <span className="tabular-nums">{calls.length} 次工具调用</span>
+      </button>
+      {expanded ? (
+        <div className="ml-1 border-l border-border/60 pl-2">
+          {calls.map((call, index) => (
+            <AgentToolChip key={`${call.label}-${index}`} {...call} />
+          ))}
         </div>
       ) : null}
     </div>
