@@ -14,6 +14,7 @@ export type AgentHistoryMessage =
       label: string;
       status: AgentHistoryToolStatus;
       text: string;
+      details?: string;
     }
   | {
       role: "trace";

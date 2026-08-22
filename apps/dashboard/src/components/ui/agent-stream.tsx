@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ChevronDown, Code2, Search, Wrench } from "lucide-react"
+import { Check, ChevronDown, Code2, Loader2, Search, Wrench, X } from "lucide-react"
 
 import { MarkdownText } from "@/components/ui/markdown"
 import { cn } from "@/lib/utils"
@@ -141,16 +141,84 @@ export function AgentToolChip({
   label,
   text,
   status,
+  details,
 }: {
   label: string
   text: string
   status: "running" | "success" | "failed" | "skipped" | "planned"
+  details?: string
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const interactive = Boolean(details)
+  const statusIcon =
+    status === "running" ? Loader2 : status === "failed" ? X : status === "success" ? Check : null
+  const StatusIcon = statusIcon
+  const statusLabel =
+    status === "running" ? "执行中" : status === "failed" ? "失败" : status === "success" ? "完成" : "等待中"
+
   return (
-    <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-muted/35 px-2.5 py-1 text-[10px] text-muted-foreground">
-      <span className={cn("size-1.5 shrink-0 rounded-full", status === "running" ? "bg-primary motion-safe:animate-pulse" : status === "failed" ? "bg-destructive" : status === "success" ? "bg-[color:var(--success)]" : "bg-muted-foreground/50")} />
-      <span className="shrink-0 font-medium text-foreground/80">{label}</span>
-      <span className="truncate">{text}</span>
+    <div className="max-w-full">
+      {interactive ? (
+        <button
+          type="button"
+          className={cn(
+            "group inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-left text-[10px] transition-colors",
+            "border-border/70 bg-muted/35 text-muted-foreground hover:border-primary/30 hover:bg-primary/[0.06]",
+            expanded && "rounded-b-md rounded-t-[10px] border-primary/25 bg-primary/[0.06]",
+          )}
+          aria-expanded={expanded}
+          aria-label={`${label}，${statusLabel}。${interactive ? "展开详情" : ""}`}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {StatusIcon ? (
+            <StatusIcon
+              className={cn(
+                "size-3 shrink-0",
+                status === "running" && "animate-spin text-primary",
+                status === "failed" && "text-destructive",
+                status === "success" && "text-[color:var(--success)]",
+              )}
+              aria-hidden
+            />
+          ) : (
+            <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+          )}
+          <span className="shrink-0 font-medium text-foreground/85">{label}</span>
+          <span className="min-w-0 truncate">{text}</span>
+          <ChevronDown
+            className={cn(
+              "size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover:text-primary",
+              expanded && "rotate-180",
+            )}
+            aria-hidden
+          />
+        </button>
+      ) : (
+        <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-muted/35 px-2.5 py-1 text-[10px] text-muted-foreground">
+          {StatusIcon ? (
+            <StatusIcon
+              className={cn(
+                "size-3 shrink-0",
+                status === "running" && "animate-spin text-primary",
+                status === "failed" && "text-destructive",
+                status === "success" && "text-[color:var(--success)]",
+              )}
+              aria-hidden
+            />
+          ) : (
+            <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+          )}
+          <span className="shrink-0 font-medium text-foreground/85">{label}</span>
+          <span className="truncate">{text}</span>
+        </div>
+      )}
+      {interactive && expanded ? (
+        <div className="-mt-px max-w-full rounded-b-[10px] border border-t-0 border-primary/25 bg-background/70 px-3 py-2">
+          <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-words font-mono text-[9px] leading-relaxed text-muted-foreground/85">
+            {details}
+          </pre>
+        </div>
+      ) : null}
     </div>
   )
 }

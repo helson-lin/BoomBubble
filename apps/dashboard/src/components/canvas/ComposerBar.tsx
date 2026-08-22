@@ -27,7 +27,6 @@ import {
 
 import { AutoTextarea } from "@/components/ui/auto-textarea";
 import {
-  AgentThinkingTrace,
   AgentToolChip,
   AgentThinking,
   StreamingAgentMessage,
@@ -482,6 +481,7 @@ export function ComposerBar({
             : call.status === "failed"
               ? call.error || "执行失败"
               : call.message || (call.status === "skipped" ? "已跳过" : "完成"),
+        details: call.reason || call.error || undefined,
       });
     }
     if (events.length) setMessages((prev) => [...prev, ...events]);
@@ -1065,7 +1065,7 @@ export function ComposerBar({
             >
               {messages.map((message, index) =>
                 message.role === "trace" ? (
-                  <AgentThinkingTrace
+                  <AgentToolChip
                     key={`${message.id}-${index}`}
                     label={message.label}
                     text={message.text}
@@ -1081,6 +1081,7 @@ export function ComposerBar({
                     key={`tool-${index}`}
                     label={message.label}
                     text={message.text}
+                    details={message.details}
                     status={
                       message.status === "pending" || message.status === "cancelled" || message.status === "cached"
                         ? "planned"
