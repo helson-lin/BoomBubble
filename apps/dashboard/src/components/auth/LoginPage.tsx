@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import {
   ArrowRight,
-  Bot,
   CircleAlert,
-  Clapperboard,
   Eye,
   EyeOff,
-  Layers3,
   Loader2,
   Lock,
 } from "lucide-react"
@@ -21,24 +18,6 @@ import { getCurrentUser, login } from "@/lib/api"
 import { message } from "@/lib/message"
 
 import "./LoginPage.css"
-
-const STUDIO_POINTS = [
-  {
-    Icon: Layers3,
-    label: "自由画布",
-    detail: "空白项目即可添加、连接并运行节点",
-  },
-  {
-    Icon: Clapperboard,
-    label: "图片与视频",
-    detail: "参考、生成、预览在同一工作室完成",
-  },
-  {
-    Icon: Bot,
-    label: "Agent 可选",
-    detail: "需要时协作编排；从不阻断手动创作",
-  },
-] as const
 
 export function LoginPage() {
   const navigate = useNavigate()
@@ -105,27 +84,9 @@ export function LoginPage() {
           </div>
 
           <div className="login-story-copy">
-            <span className="login-story-kicker">从想法到画面</span>
-            <h2 id="login-story-title">把想法变成画面</h2>
-            <p>
-              在自由画布里组织素材、节点与版本。需要时，让 Agent
-              协助你推进每一步。
-            </p>
+            <h2 id="login-story-title">从想法开始，构建你的画面</h2>
+            <p>一个自由的创作空间，连接素材、节点与灵感。</p>
           </div>
-
-          <ul className="login-points" aria-label="产品能力">
-            {STUDIO_POINTS.map(({ Icon, label, detail }) => (
-              <li key={label}>
-                <span className="login-point-icon" aria-hidden>
-                  <Icon size={15} strokeWidth={1.9} />
-                </span>
-                <span className="login-point-body">
-                  <span className="login-point-label">{label}</span>
-                  <span className="login-point-detail">{detail}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
         </section>
 
         <section className="login-panel" aria-labelledby="login-title">
