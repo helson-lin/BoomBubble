@@ -62,6 +62,7 @@ import {
 } from "@/lib/agentHistory";
 import {
   AGENT_PANEL_OPEN_STORAGE_KEY,
+  agentQuestionOptions as getAgentQuestionOptions,
   agentLifecyclePresentation,
   initialAgentPanelOpen,
   type AgentExecutionContinuation,
@@ -1318,9 +1319,12 @@ export function ComposerBar({
                     <p className="text-xs leading-relaxed text-foreground/90">
                       {agentQuestions[0]}
                     </p>
-                    {agentQuestionOptions.length > 0 ? (
+                    {getAgentQuestionOptions(agentQuestions[0], agentQuestionOptions).length > 0 ? (
                       <div className="mt-2 flex flex-wrap gap-1.5">
-                        {agentQuestionOptions.map((option) => (
+                        {getAgentQuestionOptions(
+                          agentQuestions[0],
+                          agentQuestionOptions,
+                        ).map((option) => (
                           <button
                             key={option}
                             type="button"

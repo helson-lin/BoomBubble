@@ -186,6 +186,7 @@ import {
 import { findRecoverableAgentPrompt } from "@/lib/agentHistory";
 import {
   AGENT_PANEL_OPEN_STORAGE_KEY,
+  agentQuestionOptions as normalizeAgentQuestionOptions,
   executionContinuationForEvent,
   initialAgentPanelOpen,
 } from "@/lib/agentPresentation";
@@ -3587,9 +3588,13 @@ function DashboardShell() {
         const questions = Array.isArray(metadata.agent_questions)
           ? metadata.agent_questions.map(String).filter(Boolean)
           : [];
-        const questionOptions = Array.isArray(metadata.agent_question_options)
+        const rawQuestionOptions = Array.isArray(metadata.agent_question_options)
           ? metadata.agent_question_options.map(String).filter(Boolean)
           : [];
+        const questionOptions = normalizeAgentQuestionOptions(
+          questions[0],
+          rawQuestionOptions,
+        );
         const metadataSessionId = String(metadata.agent_session_id || "");
         const selectedSessionId = activeAgentSessionIdRef.current;
         const metadataMatchesSession =
@@ -4529,7 +4534,9 @@ function DashboardShell() {
             }
           } else if (event.type === "question") {
             setAgentQuestions(event.message ? [event.message] : []);
-            setAgentQuestionOptions(event.options || []);
+            setAgentQuestionOptions(
+              normalizeAgentQuestionOptions(event.message, event.options),
+            );
             setAgentPendingApproval(event.approval || null);
           } else if (event.type === "message.done") {
             setAgentReply(event.message || "");

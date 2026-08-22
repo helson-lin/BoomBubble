@@ -1,5 +1,25 @@
 import type { AgentExecutionMode, AgentStreamEvent } from "@/lib/api";
 
+export function agentQuestionOptions(
+  question: string | null | undefined,
+  options: string[] | null | undefined,
+): string[] {
+  const normalized = (options || []).map((item) => item.trim()).filter(Boolean);
+  if (normalized.length >= 2) return normalized.slice(0, 4);
+  const text = String(question || "");
+  const fallback = /拆解|拆分|剧本/.test(text)
+    ? ["按角色、场景和道具拆解", "按镜头顺序拆解", "由 Agent 推荐"]
+    : /风格|画风|视觉/.test(text)
+      ? ["写实摄影", "电影概念风", "由 Agent 推荐"]
+      : /比例|画幅|尺寸/.test(text)
+        ? ["竖屏 9:16", "横屏 16:9", "由 Agent 推荐"]
+        : ["由 Agent 推荐", "使用常见默认值"];
+  return [
+    ...normalized,
+    ...fallback.filter((item) => !normalized.includes(item)),
+  ].slice(0, 4);
+}
+
 export type AgentLifecyclePresentation = {
   key: string;
   label: string;

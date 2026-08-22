@@ -89,6 +89,21 @@ def test_react_decision_normalizes_excess_clarifying_options():
     ]
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("您希望如何拆解这个侦探剧本？请选择：", ["按角色、场景和道具拆解", "按镜头顺序拆解"]),
+        ("需要确定画风", ["写实摄影", "电影概念风"]),
+        ("您希望使用什么比例？", ["竖屏 9:16", "横屏 16:9"]),
+        ("缺少一个关键条件，请选择", ["由 Agent 推荐", "使用常见默认值"]),
+    ],
+)
+def test_react_decision_supplies_choices_when_ask_omits_options(message, expected):
+    decision = ReactDecision(action="ask", message=message)
+
+    assert decision.options[:2] == expected
+
+
 def test_react_decision_enforces_per_tool_input_contracts():
     valid = ReactDecision(
         action="tool",

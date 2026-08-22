@@ -333,6 +333,27 @@ class ReactDecision(BaseModel):
         return [*unique[:3], fallback] if fallback else unique[:4]
 
     @model_validator(mode="after")
+    def ensure_question_options(self) -> "ReactDecision":
+        """Keep every clarification actionable even when the model omits choices."""
+
+        if self.action != "ask" or len(self.options) >= 2:
+            return self
+        message = self.message.strip()
+        if any(marker in message for marker in ("拆解", "拆分", "剧本")):
+            fallback = ["按角色、场景和道具拆解", "按镜头顺序拆解", "由 Agent 推荐"]
+        elif any(marker in message for marker in ("风格", "画风", "视觉")):
+            fallback = ["写实摄影", "电影概念风", "由 Agent 推荐"]
+        elif any(marker in message for marker in ("比例", "画幅", "尺寸")):
+            fallback = ["竖屏 9:16", "横屏 16:9", "由 Agent 推荐"]
+        else:
+            fallback = ["由 Agent 推荐", "使用常见默认值"]
+        self.options = [
+            *self.options,
+            *[item for item in fallback if item not in self.options],
+        ][:4]
+        return self
+
+    @model_validator(mode="after")
     def validate_tool_contract(self) -> ReactDecision:
         if self.action != "tool":
             if self.tool_name or self.tool_input:

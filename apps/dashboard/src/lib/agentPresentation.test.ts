@@ -1,10 +1,27 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  agentQuestionOptions,
   agentLifecyclePresentation,
   executionContinuationForEvent,
   initialAgentPanelOpen,
 } from "@/lib/agentPresentation";
+
+describe("agent question options", () => {
+  it("provides choices when a clarification event omits them", () => {
+    expect(agentQuestionOptions("您希望如何拆解这个剧本？请选择", [])).toEqual([
+      "按角色、场景和道具拆解",
+      "按镜头顺序拆解",
+      "由 Agent 推荐",
+    ]);
+  });
+
+  it("preserves supplied choices and caps the rendered set", () => {
+    expect(
+      agentQuestionOptions("请选择", ["选项 A", "选项 B", "选项 C", "选项 D", "选项 E"]),
+    ).toEqual(["选项 A", "选项 B", "选项 C", "选项 D"]);
+  });
+});
 
 describe("agent lifecycle presentation", () => {
   it.each([
