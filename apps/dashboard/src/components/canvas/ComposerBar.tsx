@@ -1259,30 +1259,11 @@ export function ComposerBar({
                   </div>
                 )
               ) : null}
-              {agentQuestions.length > 0 && (
+              {agentQuestions.length > 0 && !pendingApproval && (
                 <div className="pb-1">
                   <div className="rounded-[14px] border border-warning/20 bg-warning/[0.06] px-3 py-2.5">
                     <p className="text-xs leading-relaxed text-foreground/90">{agentQuestions[0]}</p>
-                  {pendingApproval ? (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => submitApproval("approve")}
-                        disabled={busy}
-                        className="rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-left text-[11px] text-foreground transition hover:bg-primary/18 disabled:opacity-40"
-                      >
-                        {agentQuestionOptions[0] || "确认并继续"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => submitApproval("reject")}
-                        disabled={busy}
-                        className="rounded-md border border-border bg-muted px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition hover:border-destructive/35 hover:text-foreground disabled:opacity-40"
-                      >
-                        {agentQuestionOptions[1] || "取消操作"}
-                      </button>
-                    </div>
-                  ) : agentQuestionOptions.length > 0 ? (
+                  {agentQuestionOptions.length > 0 ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {agentQuestionOptions.map((option) => (
                         <button
@@ -1306,15 +1287,40 @@ export function ComposerBar({
                     </div>
                   ) : null}
                   </div>
-                  <p className="mt-1.5 text-[10px] text-muted-foreground/65">
-                    {pendingApproval
-                      ? "确认仅对当前操作与画布版本生效；发送失败时可直接重试"
-                      : "选择一个答案或自行输入，发送后确认"}
-                  </p>
+                  <p className="mt-1.5 text-[10px] text-muted-foreground/65">选择一个答案或自行输入，发送后确认</p>
                 </div>
               )}
             </div>
           )}
+
+          {pendingApproval ? (
+            <div className="relative z-20 mx-3 mb-2 shrink-0 rounded-[14px] border border-warning/25 bg-warning/[0.08] px-3 py-2.5 shadow-[0_8px_20px_rgb(0_0_0/0.18)]">
+              <p className="max-h-20 overflow-y-auto text-[12px] leading-relaxed text-foreground/90">
+                {agentQuestions[0] || "Agent 请求执行需要额外权限，请确认是否继续。"}
+              </p>
+              <p className="mt-1.5 text-[10px] text-muted-foreground/75">
+                确认仅对当前操作与画布版本生效；发送失败时可直接重试
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => submitApproval("approve")}
+                  disabled={busy}
+                  className="rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-left text-[11px] text-foreground transition hover:bg-primary/18 disabled:opacity-40"
+                >
+                  {agentQuestionOptions[0] || "确认并继续"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => submitApproval("reject")}
+                  disabled={busy}
+                  className="rounded-md border border-border bg-muted px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition hover:border-destructive/35 hover:text-foreground disabled:opacity-40"
+                >
+                  {agentQuestionOptions[1] || "取消操作"}
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {/* The composer follows the reference's two-level rhythm: starters,
               then one focused input with tools anchored along its lower edge. */}
