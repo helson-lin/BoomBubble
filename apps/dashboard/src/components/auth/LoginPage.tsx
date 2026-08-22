@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import {
   ArrowRight,
   Bot,
@@ -45,6 +45,7 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const passwordRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     getCurrentUser()
@@ -66,6 +67,7 @@ export function LoginPage() {
       const detail = "账号或密码错误，请重试"
       setError(detail)
       message.error(detail)
+      window.requestAnimationFrame(() => passwordRef.current?.focus())
     } finally {
       setBusy(false)
     }
@@ -132,7 +134,6 @@ export function LoginPage() {
                 }}
                 autoComplete="username"
                 placeholder="输入账号"
-                aria-invalid={Boolean(error)}
                 aria-required="true"
                 aria-describedby={error ? "login-error" : undefined}
                 disabled={busy}
@@ -145,6 +146,7 @@ export function LoginPage() {
                 <input
                   id="login-password"
                   name="password"
+                  ref={passwordRef}
                   type={showPassword ? "text" : "password"}
                   required
                   value={password}
@@ -154,7 +156,6 @@ export function LoginPage() {
                   }}
                   autoComplete="current-password"
                   placeholder="输入密码"
-                  aria-invalid={Boolean(error)}
                   aria-required="true"
                   aria-describedby={error ? "login-error" : undefined}
                   disabled={busy}
@@ -173,7 +174,12 @@ export function LoginPage() {
             </div>
 
             {error && (
-              <p className="login-error" id="login-error" role="alert">
+              <p
+                className="login-error"
+                id="login-error"
+                role="alert"
+                aria-live="assertive"
+              >
                 <CircleAlert size={15} aria-hidden />
                 <span>{error}</span>
               </p>
@@ -191,7 +197,7 @@ export function LoginPage() {
                 </>
               ) : (
                 <>
-                  <span>进入工作区</span>
+                  <span>登录并进入工作区</span>
                   <ArrowRight
                     className="login-submit-arrow"
                     size={16}

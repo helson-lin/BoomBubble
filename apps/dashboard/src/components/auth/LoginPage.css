@@ -165,7 +165,7 @@
 .login-point-detail {
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -251,9 +251,9 @@
 }
 
 .login-form input:focus {
-  border-color: var(--primary);
+  border-color: color-mix(in oklab, var(--foreground) 42%, var(--input));
   background: var(--card);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 22%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--foreground) 14%, transparent);
 }
 
 .login-form input:disabled {
