@@ -1259,7 +1259,7 @@ export function ComposerBar({
               then one focused input with tools anchored along its lower edge. */}
           <div
             className={cn(
-              "mt-auto flex min-h-0 flex-col rounded-[20px] bg-muted/70 p-1.5 shadow-[0_1px_0_oklch(1_0_0/0.55)_inset]",
+              "mt-auto flex min-h-0 flex-col rounded-[24px] border border-border/70 bg-muted/65 p-2 shadow-[0_12px_30px_rgb(23_26_25/0.08),0_1px_0_oklch(1_0_0/0.6)_inset]",
               expanded || compactViewport ? "mx-3 mb-3" : "mx-4 mb-4",
               expanded && "flex-1",
             )}
@@ -1299,7 +1299,7 @@ export function ComposerBar({
             )}
             <div
               className={cn(
-                "relative flex flex-col overflow-visible rounded-[16px] border border-input bg-background shadow-[0_1px_0_oklch(1_0_0/0.8)_inset] transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-ring/35",
+                "relative flex flex-col overflow-visible rounded-[19px] border border-border/80 bg-background shadow-[0_2px_8px_rgb(23_26_25/0.05),0_1px_0_oklch(1_0_0/0.8)_inset] transition focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15",
                 expanded ? "min-h-0 flex-1" : "",
               )}
             >
@@ -1326,7 +1326,7 @@ export function ComposerBar({
                 minRows={expanded ? 8 : 3}
                 maxRows={expanded ? 18 : 10}
                 className={cn(
-                  "resize-none border-none bg-transparent px-4 pb-2 pt-3 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-0",
+                  "resize-none border-none bg-transparent px-4 pb-3 pt-4 text-[14px] leading-relaxed shadow-none placeholder:text-muted-foreground/65 focus-visible:outline-none focus-visible:ring-0",
                   expanded ? "min-h-0 flex-1 text-base" : "min-h-20",
                 )}
                 disabled={busy}
@@ -1339,7 +1339,7 @@ export function ComposerBar({
               />
 
               {imageList.length > 0 || documentAttachments.length > 0 ? (
-                <div className="flex items-center gap-1.5 overflow-x-auto px-3 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="mx-2 flex items-center gap-1.5 overflow-x-auto rounded-xl bg-muted/45 px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <ReferenceStack
                     size="sm"
                     references={imageList.slice(0, 5).map((uri, index) => ({
@@ -1397,7 +1397,7 @@ export function ComposerBar({
 
               {/* Input tools only: runtime feedback belongs to the timeline above. */}
               <div
-                className="flex shrink-0 items-center gap-1 px-2.5 pb-2 pt-1"
+                className="mt-1 flex shrink-0 items-center gap-1 border-t border-border/60 px-2.5 pb-2 pt-2"
                 data-testid="agent-composer-toolbar"
               >
                 <button
@@ -1405,7 +1405,7 @@ export function ComposerBar({
                   onClick={() => fileRef.current?.click()}
                   disabled={uploading || busy}
                   className={cn(
-                    "flex size-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40",
+                    "flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40",
                     (imageList.length > 0 || documentAttachments.length > 0) &&
                       "bg-primary/10 text-primary",
                   )}
@@ -1432,7 +1432,7 @@ export function ComposerBar({
                     }}
                     disabled={busy || skillBusy || !skillProjectReady}
                     className={cn(
-                      "flex size-10 items-center justify-center rounded-xl transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
+                      "flex size-9 items-center justify-center rounded-xl transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
                       skillBinding?.name
                         ? "bg-primary/12 text-primary"
                         : "text-muted-foreground hover:text-foreground",
@@ -1566,7 +1566,7 @@ export function ComposerBar({
                 <Select
                   variant="toolbar"
                   menuPlacement="top"
-                  className="w-[7.5rem] shrink-0 rounded-xl bg-muted/70 p-1"
+                  className="w-[7.5rem] shrink-0 rounded-xl bg-muted/65 p-1"
                   value={selectedAgentModel?.value || ""}
                   onChange={(value) => {
                     const selected = agentModelOptions.find(
@@ -1609,7 +1609,7 @@ export function ComposerBar({
                       setMoreMenuOpen((open) => !open);
                     }}
                     disabled={busy}
-                    className="flex size-10 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
+                    className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
                     title={`Agent 权限：${currentExecutionMode.label}`}
                     aria-label={`选择 Agent 权限，当前${currentExecutionMode.label}`}
                     aria-expanded={moreMenuOpen}
