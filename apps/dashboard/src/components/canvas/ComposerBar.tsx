@@ -875,7 +875,9 @@ export function ComposerBar({
         className={cn(
           "pointer-events-none absolute z-30",
           expanded
-            ? "inset-3"
+            ? compactViewport
+              ? "inset-3"
+              : "top-3 bottom-3 w-[352px]"
             : compactViewport
               ? "h-[min(36rem,62vh)] w-auto"
               : "h-[671px] w-[352px]",
@@ -888,7 +890,14 @@ export function ComposerBar({
           dragging && dragPosition
             ? { left: dragPosition.x, top: dragPosition.y, right: "auto" }
             : expanded
-              ? undefined
+              ? compactViewport
+                ? { left: 12, right: 12, top: 12, bottom: 12 }
+                : {
+                    left: dockSide === "left" ? 12 : "auto",
+                    right: dockSide === "right" ? 12 : "auto",
+                    top: 12,
+                    bottom: 12,
+                  }
               : compactViewport
                 ? { left: 12, right: 12, bottom: 12, top: "auto" }
                 : dockY === null
