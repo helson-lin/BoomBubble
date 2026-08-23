@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   AudioLines,
   Bot,
+  Eye,
   FileText,
   Film,
   Image as ImageIcon,
@@ -5261,10 +5262,21 @@ function DashboardShell() {
         {!projectCanWrite && jobId && (
           <div
             role="status"
-            className="pointer-events-none absolute left-1/2 top-16 z-[92] -translate-x-1/2 rounded-lg border border-border bg-popover/95 px-3 py-2 text-[11px] text-muted-foreground shadow-xl backdrop-blur-xl"
+            aria-label="当前项目为查看者只读模式"
+            className="pointer-events-none absolute left-1/2 top-14 z-[110] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-primary/20 bg-[color:var(--panel)]/95 px-3 py-2 text-[11px] shadow-[0_12px_32px_oklch(0_0_0/0.38)] backdrop-blur-xl sm:top-3"
           >
-            {projectAccessRole === "viewer" ? "查看者模式" : "只读模式"} ·
-            可浏览画布和预览素材，编辑与运行操作仅对可写角色开放
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary">
+              <Eye className="size-3.5" strokeWidth={1.9} aria-hidden />
+            </span>
+            <span className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
+              <strong className="font-semibold text-foreground">
+                {projectAccessRole === "viewer" ? "查看者模式" : "只读模式"}
+              </strong>
+              <span className="text-muted-foreground sm:hidden">项目只读</span>
+              <span className="hidden truncate text-muted-foreground sm:inline">
+                当前项目只读，可浏览画布与素材，无法编辑或运行节点
+              </span>
+            </span>
           </div>
         )}
         {showCanvas && agentCanvasView === "legacy_pipeline" && (
