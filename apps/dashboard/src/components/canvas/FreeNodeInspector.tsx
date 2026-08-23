@@ -810,7 +810,7 @@ export function FreeNodeInspector({
         data-spec-menu
         role="dialog"
         aria-label="生成参数"
-        className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-3 text-card-foreground shadow-2xl shadow-black/35"
+        className="canvas-popover-enter absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-3 text-card-foreground shadow-2xl shadow-black/35"
       >
         <div className="mb-3 flex justify-end">
           <button
@@ -1000,7 +1000,7 @@ export function FreeNodeInspector({
         data-camera-menu
         role="dialog"
         aria-label="镜头控制"
-        className="absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-3 text-card-foreground shadow-2xl shadow-black/35"
+        className="canvas-popover-enter absolute bottom-full left-0 z-50 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-3 text-card-foreground shadow-2xl shadow-black/35"
       >
         <div className="mb-3 flex items-center justify-between">
           <div>
@@ -1424,7 +1424,7 @@ export function FreeNodeInspector({
                   <div
                     role="listbox"
                     aria-label="UGC 风格"
-                    className="absolute bottom-full left-0 z-50 mb-2 w-56 max-h-64 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground p-1.5 shadow-2xl shadow-black/45 backdrop-blur-xl"
+                    className="canvas-popover-enter absolute bottom-full left-0 z-50 mb-2 w-56 max-h-64 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground p-1.5 shadow-2xl shadow-black/45 backdrop-blur-xl"
                     onPointerDown={(event) => event.stopPropagation()}
                   >
                     <button

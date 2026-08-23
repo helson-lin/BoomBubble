@@ -1236,7 +1236,7 @@ export function FreeNodeCard({
                 ) : null}
                 {showSuccessMark && (
                   <span
-                    className="pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-white/15 bg-[var(--scrim)] text-[color:var(--success)] backdrop-blur-sm"
+                    className="node-success-badge pointer-events-none absolute bottom-2 left-2 z-[3] flex size-5 items-center justify-center rounded-full border border-white/15 bg-[var(--scrim)] text-[color:var(--success)] backdrop-blur-sm"
                     title="已完成"
                   >
                     <CheckCircle2 className="size-3" strokeWidth={2.2} />
