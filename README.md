@@ -29,7 +29,7 @@ Agent 工具清单：`docs/agent-tools.md`
 
 ## 单机 Docker 部署（推荐上线方式）
 
-仓库提供完整单机栈：`web (Nginx)` + `api` + `worker` + `postgres` + `redis`。
+仓库提供完整单机栈：`web/admin (Nginx)` + `api` + `worker` + `postgres` + `redis`。
 
 ```bash
 # 1) 环境文件
@@ -49,18 +49,28 @@ docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/c
 curl -s http://localhost:8080/healthz
 ```
 
-浏览器打开 **http://localhost:8080**（端口由 `WEB_PORT` 控制）。
+浏览器打开 **http://localhost:8080**（端口由 `WEB_PORT` 控制）。管理端默认只监听
+**http://127.0.0.1:5667**（端口由 `ADMIN_PORT` 控制），应通过宿主机 1Panel/Nginx
+配置独立 HTTPS 域名后访问，不建议直接暴露公网端口。
 
 - 首次用 `AUTH_USERNAME` / `AUTH_PASSWORD` 登录，会创建唯一管理员  
 - 媒体与任务文件落在 Docker volume `boombuble_storage`  
 - API 启动时自动 `alembic upgrade head`  
 - Agent SSE 经 Nginx 反代到 `api:8000`，超时已放宽  
+- 管理端 Nginx 同源代理 `/api/`，生产环境无需额外配置前端 API 地址
+
+配置管理端域名后，需要将该域名加入 `compose.env` 的 `CORS_ORIGINS`，并在
+Cloudflare Turnstile 中允许该域名；随后重建 `admin` 和 `api` 服务：
+
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env up -d --build admin api
+```
 
 常用运维：
 
 ```bash
 # 日志
-docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env logs -f api worker web
+docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env logs -f api worker web admin
 
 # 只重建前端
 docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env up -d --build web

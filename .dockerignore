@@ -20,6 +20,8 @@ apps/dashboard/node_modules
 apps/dashboard/dist
 apps/dashboard/test-results
 apps/dashboard/playwright-report
+apps/admin/node_modules
+apps/admin/dist
 docs
 tests
 **/.DS_Store
