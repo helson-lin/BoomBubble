@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   ChevronDown,
   Check,
@@ -99,6 +99,7 @@ export function CanvasP0Controls({
   const [runOpen, setRunOpen] = useState(false)
   const [activityOpen, setActivityOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const controlsRef = useRef<HTMLDivElement>(null)
   const [compareIds, setCompareIds] = useState<string[]>([])
   const activeCount = tasks.filter((item) =>
     ["pending", "running"].includes(item.status),
@@ -115,8 +116,30 @@ export function CanvasP0Controls({
     [compared],
   )
 
+  useEffect(() => {
+    if (!runOpen && !activityOpen && !historyOpen) return
+    const closeFromOutside = (event: PointerEvent) => {
+      if (controlsRef.current?.contains(event.target as Node)) return
+      setRunOpen(false)
+      setActivityOpen(false)
+      setHistoryOpen(false)
+    }
+    const closeFromKeyboard = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      setRunOpen(false)
+      setActivityOpen(false)
+      setHistoryOpen(false)
+    }
+    document.addEventListener("pointerdown", closeFromOutside, true)
+    document.addEventListener("keydown", closeFromKeyboard)
+    return () => {
+      document.removeEventListener("pointerdown", closeFromOutside, true)
+      document.removeEventListener("keydown", closeFromKeyboard)
+    }
+  }, [activityOpen, historyOpen, runOpen])
+
   return (
-    <div className={CANVAS_P0_CONTROLS_CLASSNAME}>
+    <div ref={controlsRef} className={CANVAS_P0_CONTROLS_CLASSNAME}>
       {/*
         Save status is a compact indicator only. Conflict resolution lives in the
         top-center CanvasConflictBanner — not in this toolbar or the bottom dock.

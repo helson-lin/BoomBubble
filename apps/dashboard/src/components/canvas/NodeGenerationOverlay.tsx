@@ -105,11 +105,19 @@ export function NodeGenerationOverlay({
 
   useEffect(() => {
     if (!errorDetailsOpen) return
+    const closeFromOutside = (event: PointerEvent) => {
+      if (rootRef.current?.contains(event.target as Node)) return
+      setErrorDetailsOpen(false)
+    }
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setErrorDetailsOpen(false)
     }
+    document.addEventListener("pointerdown", closeFromOutside, true)
     document.addEventListener("keydown", closeOnEscape)
-    return () => document.removeEventListener("keydown", closeOnEscape)
+    return () => {
+      document.removeEventListener("pointerdown", closeFromOutside, true)
+      document.removeEventListener("keydown", closeOnEscape)
+    }
   }, [errorDetailsOpen])
 
   if (!mediaNode || !activeState) return null

@@ -512,10 +512,10 @@ export function FreeNodeInspector({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setUgcOpen(false);
     };
-    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [ugcOpen]);
@@ -530,10 +530,10 @@ export function FreeNodeInspector({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setSpecOpen(false);
     };
-    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [specOpen]);
@@ -548,10 +548,10 @@ export function FreeNodeInspector({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setCameraOpen(false);
     };
-    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [cameraOpen]);
@@ -566,10 +566,10 @@ export function FreeNodeInspector({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setTtsSettingsOpen(false);
     };
-    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [ttsSettingsOpen]);

@@ -464,6 +464,28 @@ export function ComposerBar({
   } | null>(null);
 
   useEffect(() => {
+    if (!sessionMenuOpen && !skillMenuOpen && !moreMenuOpen) return;
+    const closeFromOutside = (event: PointerEvent) => {
+      if (composerRef.current?.contains(event.target as Node)) return;
+      setSessionMenuOpen(false);
+      setSkillMenuOpen(false);
+      setMoreMenuOpen(false);
+    };
+    const closeFromKeyboard = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setSessionMenuOpen(false);
+      setSkillMenuOpen(false);
+      setMoreMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeFromOutside, true);
+    document.addEventListener("keydown", closeFromKeyboard);
+    return () => {
+      document.removeEventListener("pointerdown", closeFromOutside, true);
+      document.removeEventListener("keydown", closeFromKeyboard);
+    };
+  }, [moreMenuOpen, sessionMenuOpen, skillMenuOpen]);
+
+  useEffect(() => {
     const replayed = buildAgentHistoryMessages(historyMessages, historyRuns);
     setMessages((current) => {
       const streamingIndex = current.findIndex(
