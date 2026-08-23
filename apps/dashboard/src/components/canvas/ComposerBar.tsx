@@ -280,6 +280,7 @@ function failureStageLabel(stage: string | null | undefined) {
 
 export function ComposerBar({
   form,
+  readOnly = false,
   onChange,
   onSend,
   onStop,
@@ -328,6 +329,7 @@ export function ComposerBar({
   onClearSkill,
 }: {
   form: ComposerForm;
+  readOnly?: boolean;
   onChange: <K extends keyof ComposerForm>(
     key: K,
     value: ComposerForm[K],
@@ -685,13 +687,13 @@ export function ComposerBar({
     return lines.join("\n");
   }, [agentUsage]);
   const showReleaseAction = Boolean(
-    !busy && agentSlotActive && onReleaseStuckAgent,
+    !readOnly && !busy && agentSlotActive && onReleaseStuckAgent,
   );
   // Agent occupies the run slot either via the local stream (busy) or a
   // background/durable run. In both cases sending is blocked and the primary
   // button becomes "stop" so the user can terminate and re-run.
   const agentExecuting = busy || agentSlotActive;
-  const canStop = agentExecuting && Boolean(onStop);
+  const canStop = !readOnly && agentExecuting && Boolean(onStop);
   const lifecycle = agentLifecyclePresentation(
     agentRunStatus,
     agentSlotActive || busy,
@@ -721,14 +723,14 @@ export function ComposerBar({
 
   function submitMessage() {
     const message = draft.trim();
-    if (!message || agentExecuting) return;
+    if (readOnly || !message || agentExecuting) return;
     setMessages((prev) => [...prev, { role: "user", text: message }]);
     setDraft("");
     onSend(message, { executionMode });
   }
 
   function submitApproval(decision: AgentApprovalResponse["decision"]) {
-    if (!pendingApproval || busy) return;
+    if (readOnly || !pendingApproval || busy) return;
     const message = decision === "approve" ? "批准执行" : "拒绝执行";
     setMessages((prev) => [...prev, { role: "user", text: message }]);
     onSend(message, {
@@ -1016,7 +1018,7 @@ export function ComposerBar({
                   setSessionMenuOpen(false);
                   onNewSession?.();
                 }}
-                disabled={busy || sessionsLoading}
+                disabled={readOnly || busy || sessionsLoading}
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-40"
                 title="新建 Agent 会话"
                 aria-label="新建 Agent 会话"
@@ -1120,7 +1122,7 @@ export function ComposerBar({
               <button
                 type="button"
                 onClick={onContinueExecution}
-                disabled={busy}
+                disabled={readOnly || busy}
                 className="mt-2 rounded-md bg-warning/15 px-2.5 py-1.5 text-[10px] font-semibold text-warning transition hover:bg-warning/25 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 切换为执行并继续
@@ -1393,7 +1395,7 @@ export function ComposerBar({
                 <button
                   type="button"
                   onClick={() => submitApproval("approve")}
-                  disabled={busy}
+                  disabled={readOnly || busy}
                   className="rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-left text-[11px] text-foreground transition hover:bg-primary/18 disabled:opacity-40"
                 >
                   {agentQuestionOptions[0] || "确认并继续"}
@@ -1401,7 +1403,7 @@ export function ComposerBar({
                 <button
                   type="button"
                   onClick={() => submitApproval("reject")}
-                  disabled={busy}
+                  disabled={readOnly || busy}
                   className="rounded-md border border-border bg-muted px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition hover:border-destructive/35 hover:text-foreground disabled:opacity-40"
                 >
                   {agentQuestionOptions[1] || "取消操作"}
@@ -1421,10 +1423,12 @@ export function ComposerBar({
                       key={starter.id}
                       type="button"
                       onClick={() => {
+                        if (readOnly) return;
                         setDraft(starter.draft);
                         answerRef.current?.focus();
                       }}
-                      className="flex h-8 shrink-0 items-center gap-2 rounded-[10px] border border-border/70 bg-background/80 px-3 text-[12px] font-medium text-foreground/85 transition hover:border-primary/35 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      disabled={readOnly}
+                      className="flex h-8 shrink-0 items-center gap-2 rounded-[10px] border border-border/70 bg-background/80 px-3 text-[12px] font-medium text-foreground/85 transition hover:border-primary/35 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       {starter.id === "polish" ? (
                         <WandSparkles className="size-3.5" aria-hidden />
@@ -1456,18 +1460,29 @@ export function ComposerBar({
                 type="file"
                 accept="image/jpeg,image/png,image/webp,application/pdf,text/html,text/markdown,text/plain,application/json,text/csv,.pdf,.html,.htm,.md,.markdown,.txt,.json,.csv"
                 multiple
+                disabled={readOnly}
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files?.length) onUpload(e.target.files);
                   e.target.value = "";
                 }}
               />
+              {readOnly && (
+                <p
+                  data-testid="agent-read-only"
+                  className="px-3.5 pt-3 text-[11px] font-medium text-muted-foreground"
+                >
+                  查看者只能浏览 Agent 记录，无法发送消息或操作节点
+                </p>
+              )}
               <AutoTextarea
                 ref={answerRef}
                 placeholder={
-                  agentQuestions.length > 0
-                    ? "回答 Agent 的追问，或继续补充你的目标…"
-                    : "描述你想完成的任务，Agent 会与画布一起协作…"
+                  readOnly
+                    ? "当前项目为只读模式"
+                    : agentQuestions.length > 0
+                      ? "回答 Agent 的追问，或继续补充你的目标…"
+                      : "描述你想完成的任务，Agent 会与画布一起协作…"
                 }
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
@@ -1479,7 +1494,7 @@ export function ComposerBar({
                     ? "min-h-0 px-4 pb-3 pt-3"
                     : "min-h-0",
                 )}
-                disabled={busy}
+                disabled={readOnly || busy}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -1553,7 +1568,7 @@ export function ComposerBar({
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
-                  disabled={uploading || busy}
+                  disabled={readOnly || uploading || busy}
                   className={cn(
                     "flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-40",
                     (imageList.length > 0 || documentAttachments.length > 0) &&
@@ -1581,7 +1596,9 @@ export function ComposerBar({
                       setSkillMenuOpen(next);
                       if (next) onPrepareSkillMenu?.();
                     }}
-                    disabled={busy || skillBusy || !skillProjectReady}
+                    disabled={
+                      readOnly || busy || skillBusy || !skillProjectReady
+                    }
                     className={cn(
                       "flex size-9 items-center justify-center rounded-xl transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
                       skillBinding?.name
@@ -1725,7 +1742,7 @@ export function ComposerBar({
                       setSkillMenuOpen(false);
                       setMoreMenuOpen((open) => !open);
                     }}
-                    disabled={busy}
+                    disabled={readOnly || busy}
                     className="flex size-9 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40"
                     title={`Agent 设置，当前权限：${currentExecutionMode.label}`}
                     aria-label={`打开 Agent 设置，当前权限：${currentExecutionMode.label}`}
@@ -1876,7 +1893,10 @@ export function ComposerBar({
                 <button
                   type="button"
                   onClick={canStop ? onStop : submitMessage}
-                  disabled={canStop ? !onStop : !draft.trim() || agentExecuting}
+                  disabled={
+                    readOnly ||
+                    (canStop ? !onStop : !draft.trim() || agentExecuting)
+                  }
                   className="group flex size-10 shrink-0 items-center justify-center rounded-xl text-primary-foreground transition hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:translate-y-0"
                   aria-label={
                     canStop

@@ -1623,6 +1623,12 @@ function DashboardShell() {
       ) {
         return;
       }
+      const isMutationShortcut =
+        ((event.metaKey || event.ctrlKey) &&
+          event.key.toLowerCase() === "z") ||
+        event.key === "Backspace" ||
+        event.key === "Delete";
+      if (isMutationShortcut && !projectCanWriteRef.current) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         if (event.shiftKey) redoCanvasEdit();
@@ -2010,6 +2016,10 @@ function DashboardShell() {
 
   /** Add a free node from the bottom palette, centered under the viewport. */
   function addFreeNode(kind: FreeNodeKind, at?: { x: number; y: number }) {
+    if (!projectCanWriteRef.current) {
+      message.warning("查看者只能浏览项目，无法添加节点");
+      return;
+    }
     rememberCanvasEdit("add-node");
     userEditedCanvasRef.current = true;
     const agentPanelWidth =
@@ -4434,6 +4444,10 @@ function DashboardShell() {
       executionMode: agentExecutionMode,
     },
   ) {
+    if (jobId && !projectCanWriteRef.current) {
+      message.warning("查看者只能浏览 Agent 记录，无法发送消息或操作节点");
+      return;
+    }
     const userMessage =
       agentMessage.trim() ||
       "请根据当前项目上下文继续处理；缺少关键信息时只问一个问题。";
@@ -5122,12 +5136,14 @@ function DashboardShell() {
           !showCanvas && "pointer-events-none invisible",
         )}
         onDragEnter={(event) => {
+          if (!projectCanWriteRef.current) return;
           if (!Array.from(event.dataTransfer.types).includes("Files")) return;
           event.preventDefault();
           canvasFileDragDepth.current += 1;
           setCanvasFileDragActive(true);
         }}
         onDragOver={(event) => {
+          if (!projectCanWriteRef.current) return;
           if (!Array.from(event.dataTransfer.types).includes("Files")) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
@@ -5140,8 +5156,15 @@ function DashboardShell() {
           );
           if (canvasFileDragDepth.current === 0) setCanvasFileDragActive(false);
         }}
-        onDrop={(event) => void importDroppedMedia(event)}
+        onDrop={(event) => {
+          if (!projectCanWriteRef.current) {
+            event.preventDefault();
+            return;
+          }
+          void importDroppedMedia(event);
+        }}
         onContextMenu={(event) => {
+          if (!projectCanWriteRef.current) return;
           const target = event.target as HTMLElement;
           if (
             target.closest(
@@ -6044,7 +6067,7 @@ function DashboardShell() {
           ).length;
           const total = freeCount + agentCount;
           // Avoid stacking a 1-node bar over the palette; card delete is enough.
-          if (total < 2 && agentCount === 0) return null;
+          if (!projectCanWrite || (total < 2 && agentCount === 0)) return null;
           return (
             <div className="absolute bottom-20 left-1/2 z-30 -translate-x-1/2">
               <div className="glass-deep flex items-center gap-2 rounded-lg border border-border px-3.5 py-2 shadow-lg shadow-black/30">
@@ -6085,6 +6108,7 @@ function DashboardShell() {
 
         {/* First-run canvas — real creation actions, not a separate tutorial */}
         {showCanvas &&
+          projectCanWrite &&
           shouldShowCanvasEmptyState(
             freeNodes.length,
             visibleCanvasNodes.length,
@@ -6144,8 +6168,10 @@ function DashboardShell() {
           type="file"
           accept="image/*,video/*,.mov"
           multiple
+          disabled={!projectCanWrite}
           className="sr-only"
           onChange={(event) => {
+            if (!projectCanWrite) return;
             const files = Array.from(event.target.files ?? []);
             event.target.value = "";
             void importCanvasFiles(files);
@@ -6154,6 +6180,7 @@ function DashboardShell() {
 
         {/* Node palette — full controls appear after the first creation */}
         {showCanvas &&
+          projectCanWrite &&
           !shouldShowCanvasEmptyState(
             freeNodes.length,
             visibleCanvasNodes.length,
@@ -6366,6 +6393,7 @@ function DashboardShell() {
             <ComposerBar
               open={agentPanelOpen}
               form={form}
+              readOnly={Boolean(jobId) && !projectCanWrite}
               onChange={updateField}
               onSend={(message, options) => void onSend(message, options)}
               onStop={stopAgent}
@@ -6423,7 +6451,7 @@ function DashboardShell() {
         </LazyChunkBoundary>
       )}
 
-      {canvasContextMenu && (
+      {canvasContextMenu && projectCanWrite && (
         <div
           className="canvas-context-menu animate-spawn-pop fixed z-[120] w-52 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-2xl shadow-black/50 backdrop-blur-xl"
           style={{ left: canvasContextMenu.sx, top: canvasContextMenu.sy }}
