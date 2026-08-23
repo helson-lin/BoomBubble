@@ -32,7 +32,7 @@ export function LoginPage() {
   const passwordRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    getCurrentUser()
+    getCurrentUser({ notifyOnUnauthorized: false })
       .then(() => navigate("/projects", { replace: true }))
       .catch(() => undefined)
   }, [navigate])
@@ -53,9 +53,7 @@ export function LoginPage() {
       navigate(next?.startsWith("/") ? next : "/projects", { replace: true })
     } catch (cause) {
       const apiDetail = cause instanceof Error ? cause.message : ""
-      const detail = apiDetail.startsWith("安全验证")
-        ? apiDetail
-        : "账号或密码错误，请重试"
+      const detail = apiDetail || "登录失败，请重试"
       setError(detail)
       setTurnstileToken("")
       setTurnstileResetSignal((value) => value + 1)

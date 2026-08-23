@@ -726,8 +726,8 @@ export interface ProviderConfigPatch {
   config?: Record<string, unknown>
 }
 
-export function getCurrentUser() {
-  return request<AuthResponse>("/api/v1/auth/me")
+export function getCurrentUser(options?: { notifyOnUnauthorized?: boolean }) {
+  return request<AuthResponse>("/api/v1/auth/me", undefined, options)
 }
 
 export function login(
@@ -735,14 +735,18 @@ export function login(
   password: string,
   turnstileToken?: string,
 ) {
-  return request<AuthResponse>("/api/v1/auth/login", {
-    method: "POST",
-    body: JSON.stringify({
-      username,
-      password,
-      ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
-    }),
-  })
+  return request<AuthResponse>(
+    "/api/v1/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        username,
+        password,
+        ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+      }),
+    },
+    { notifyOnUnauthorized: false },
+  )
 }
 
 export async function logout() {
@@ -861,7 +865,11 @@ async function responseErrorMessage(res: Response): Promise<string> {
   return apiErrorMessageFromText(await res.text(), fallback)
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  options: { notifyOnUnauthorized?: boolean } = {},
+): Promise<T> {
   const res = await fetch(path, {
     ...init,
     credentials: "include",
@@ -870,7 +878,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   })
-  if (res.status === 401) {
+  if (res.status === 401 && options.notifyOnUnauthorized !== false) {
     window.dispatchEvent(new Event("boombuble:auth-required"))
   }
   if (!res.ok) {
