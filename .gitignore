@@ -25,6 +25,9 @@ apps/dashboard/playwright-report/
 apps/dashboard/test-results/
 apps/admin/node_modules/
 apps/admin/dist/
+apps/admin/*.tsbuildinfo
+apps/admin/vite.config.js
+apps/admin/vite.config.d.ts
 
 # Runtime data
 artifacts/
