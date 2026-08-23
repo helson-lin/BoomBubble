@@ -480,10 +480,20 @@ export function ProviderSettingsPanel({
                           </span>
                         </button>
 
-                        {expanded && (
+                        <div
+                          className={cn(
+                            "grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none",
+                            expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                          )}
+                        >
                           <div
                             id={`provider-config-${item.capability}-${item.provider}`}
-                            className="border-t border-border bg-muted/50 px-4 pb-4 sm:px-5 sm:pb-5"
+                            aria-hidden={!expanded}
+                            inert={!expanded}
+                            className={cn(
+                              "min-h-0 overflow-hidden border-t border-border bg-muted/50 px-4 pb-4 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none sm:px-5 sm:pb-5",
+                              expanded ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0",
+                            )}
                           >
                             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/70 px-3 py-2.5">
                               <div>
@@ -711,7 +721,7 @@ export function ProviderSettingsPanel({
                               </div>
                             </div>
                           </div>
-                        )}
+                        </div>
                       </section>
                     )
                   })}
