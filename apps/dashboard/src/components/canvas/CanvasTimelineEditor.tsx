@@ -3245,7 +3245,7 @@ export function CanvasTimelineEditor({
                   aria-valuemax={outputDuration}
                   aria-valuenow={playhead}
                   aria-valuetext={timeLabel(playhead, true)}
-                  className="absolute -bottom-1 top-[-22px] z-40 w-5 -translate-x-1/2 touch-none cursor-ew-resize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className="absolute -bottom-1 top-[-22px] z-40 w-5 -translate-x-1/2 touch-none cursor-ew-resize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70"
                   style={{ left: outputTimeToPixels(playhead) }}
                   onPointerDown={(event) => {
                     event.preventDefault();
@@ -3280,8 +3280,8 @@ export function CanvasTimelineEditor({
                     );
                   }}
                 >
-                  <span className="pointer-events-none absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-white shadow-[0_0_12px_oklch(1_0_0/0.55)]" />
-                  <span className="pointer-events-none absolute left-1/2 top-0 h-3.5 w-2.5 -translate-x-1/2 rounded-b-md bg-white shadow-sm" />
+                  <span className="pointer-events-none absolute left-1/2 top-0 h-full w-0.5 -translate-x-1/2 bg-primary shadow-[0_0_10px_var(--primary)]" />
+                  <span className="pointer-events-none absolute left-1/2 top-0 h-3.5 w-3 -translate-x-1/2 rounded-b-md bg-primary shadow-[0_1px_4px_oklch(0_0_0/0.28)]" />
                 </button>
               </div>
             </div>
