@@ -377,6 +377,7 @@ export function ProviderSettingsPanel({
                     const credentialFieldLabel = item.provider === "tencent" && item.capability === "tts"
                       ? "Secret Key"
                       : credentialLabel(item)
+                    const draftCredential = isSecret ? draft.secret_key : draft.api_key
                     const secretVisible = visibleSecrets[key]
                     const expanded = expandedKey === key
                     const providerIcon = PROVIDER_ICONS[item.provider]
@@ -588,8 +589,9 @@ export function ProviderSettingsPanel({
                                 </span>
                                 <div className="relative">
                                   <Input
-                                    type={secretVisible ? "text" : "password"}
-                                    value={isSecret ? draft.secret_key : draft.api_key}
+                                    type={secretVisible && draftCredential ? "text" : "password"}
+                                    value={draftCredential}
+                                    autoComplete="new-password"
                                     onChange={(event) =>
                                       updateDraft(item, isSecret ? { secret_key: event.target.value } : { api_key: event.target.value })
                                     }
@@ -598,14 +600,16 @@ export function ProviderSettingsPanel({
                                   />
                                   <button
                                     type="button"
+                                    disabled={!draftCredential}
                                     onClick={() =>
                                       setVisibleSecrets((current) => ({
                                         ...current,
                                         [key]: !current[key],
                                       }))
                                     }
-                                    className="absolute right-1 top-1 inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                                    aria-label={secretVisible ? "隐藏凭据" : "显示凭据"}
+                                    className="absolute right-1 top-1 inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-35"
+                                    aria-label={secretVisible ? "隐藏本次输入凭据" : "显示本次输入凭据"}
+                                    title={draftCredential ? (secretVisible ? "隐藏本次输入凭据" : "显示本次输入凭据") : "已保存凭据不会在前端回显"}
                                   >
                                     {secretVisible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                                   </button>
