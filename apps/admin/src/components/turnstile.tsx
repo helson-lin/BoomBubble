@@ -6,7 +6,7 @@ declare global { interface Window { turnstile?: TurnstileApi } }
 
 const siteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim()
 
-export function Turnstile({ onToken }: { onToken: (token: string) => void }) {
+export function Turnstile({ onToken, resetSignal = 0 }: { onToken: (token: string) => void; resetSignal?: number }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetRef = useRef<WidgetId | null>(null)
   useEffect(() => {
@@ -22,5 +22,10 @@ export function Turnstile({ onToken }: { onToken: (token: string) => void }) {
     else { const script = document.createElement("script"); script.id = "cloudflare-turnstile-script"; script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js"; script.async = true; script.defer = true; script.addEventListener("load", render); document.head.appendChild(script) }
     return () => { disposed = true; existing?.removeEventListener("load", render); if (widgetRef.current !== null && window.turnstile) window.turnstile.remove(widgetRef.current) }
   }, [])
+  useEffect(() => {
+    if (resetSignal > 0 && widgetRef.current !== null && window.turnstile) {
+      window.turnstile.reset(widgetRef.current)
+    }
+  }, [resetSignal])
   return siteKey ? <div ref={containerRef} className="login-turnstile" aria-label="安全验证" /> : null
 }
