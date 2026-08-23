@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
-import { Outlet, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom"
+import { Outlet, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom"
 import { useLogout } from "@refinedev/core"
-import { Layout, Menu, Button, Avatar, Dropdown, Typography } from "antd"
+import { Layout, Menu, Button, Avatar, Dropdown, Typography, Flex } from "antd"
 import { AppstoreOutlined, FolderOpenOutlined, LogoutOutlined, TeamOutlined, SafetyOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from "@ant-design/icons"
 import { LoginPage } from "./pages/login"
 import { UsersPage } from "./pages/users"
@@ -35,7 +35,10 @@ function Shell() {
   return (
     <Layout className="admin-shell">
       <Sider collapsible collapsed={collapsed} trigger={null} className="admin-sider">
-        <div className="brand-mark"><div className="brand-symbol">B</div>{!collapsed && <span>BoomBuble</span>}</div>
+        <Flex align="center" gap={10} style={{ height: 64, padding: "0 20px", color: "#f5e8c9", fontSize: 16, fontWeight: 700 }}>
+          <Avatar shape="square" size={30} style={{ background: "#d8bc83", color: "#182521", fontWeight: 800 }}>B</Avatar>
+          {!collapsed && <span>BoomBuble</span>}
+        </Flex>
         <Menu theme="dark" mode="inline" selectedKeys={[selected]} onClick={({ key }) => navigate(`/${key}`)} items={[
           { key: "users", icon: <TeamOutlined />, label: "用户管理" },
           { key: "roles", icon: <SafetyOutlined />, label: "角色管理" },
@@ -48,7 +51,7 @@ function Shell() {
           <Button type="text" icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setCollapsed(!collapsed)} />
           <Typography.Text className="header-title">管理控制台</Typography.Text>
           <Dropdown menu={{ items: [{ key: "logout", icon: <LogoutOutlined />, label: "退出登录", onClick: () => logout() }] }} placement="bottomRight">
-            <Button type="text" className="identity-button"><Avatar size="small">A</Avatar> 管理员</Button>
+            <Button type="text" className="identity-button"><Avatar size="small" style={{ background: "#e9dfca", color: "#5b4526" }}>A</Avatar> 管理员</Button>
           </Dropdown>
         </Header>
         <Content className="admin-content"><Outlet /></Content>
