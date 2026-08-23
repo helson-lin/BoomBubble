@@ -67,6 +67,12 @@ export type TimelineAudioSegment = {
 }
 
 export type FreeNodeOperationConfig = {
+  /** TTS provider parameters, persisted with the node and sent at execution. */
+  tts_speed?: number
+  tts_volume?: number
+  tts_pitch?: number
+  tts_emotion?: string
+  tts_emotion_intensity?: number
   bgm_volume?: number
   video_muted?: boolean
   burn_subtitles?: boolean

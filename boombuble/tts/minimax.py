@@ -68,6 +68,9 @@ class MiniMaxTTSProvider(TTSProvider):
         voice_id: str | None = None,
         speed: float | None = None,
         volume: float | None = None,
+        pitch: float | None = None,
+        emotion: str | None = None,
+        emotion_intensity: int | None = None,
     ) -> TTSResult:
         parts = _split_text(text, max_chars=_MAX_CHARS)
         if not parts:
@@ -81,6 +84,8 @@ class MiniMaxTTSProvider(TTSProvider):
                 voice_id=voice,
                 speed=speed,
                 volume=volume,
+                pitch=pitch,
+                emotion=emotion,
             )
             chunks.append(result.audio_bytes)
             last = result.meta
@@ -119,6 +124,8 @@ class MiniMaxTTSProvider(TTSProvider):
         voice_id: str,
         speed: float | None,
         volume: float | None,
+        pitch: float | None,
+        emotion: str | None,
     ) -> TTSResult:
         body: dict[str, Any] = {
             "model": self.model,
@@ -129,7 +136,7 @@ class MiniMaxTTSProvider(TTSProvider):
                 "voice_id": voice_id,
                 "speed": 1.0 if speed is None else float(speed),
                 "vol": 1.0 if volume is None else float(volume),
-                "pitch": 0,
+                "pitch": 0 if pitch is None else float(pitch),
             },
             "audio_setting": {
                 "sample_rate": 32000,
@@ -138,6 +145,8 @@ class MiniMaxTTSProvider(TTSProvider):
                 "channel": 1,
             },
         }
+        if emotion:
+            body["voice_setting"]["emotion"] = emotion
         timeout = httpx.Timeout(
             connect=15.0,
             read=float(self.timeout_sec),

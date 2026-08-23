@@ -285,6 +285,7 @@ async def execute_node(request: NodeExecutionRequest) -> NodeExecutionResult:
             prompt=request.prompt,
             provider=request.provider,
             voice=request.voice,
+            operation_config=request.operation_config,
             provider_config_snapshot=request.provider_config_snapshot,
         )
     else:

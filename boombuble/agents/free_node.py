@@ -833,6 +833,7 @@ async def run_gen_tts(
     prompt: str,
     provider: str | None = None,
     voice: str | None = None,
+    operation_config: dict[str, Any] | None = None,
     provider_config_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Synthesize speech for a TTS free node → audio artifact."""
@@ -847,7 +848,44 @@ async def run_gen_tts(
         provider,
         _provider_snapshot_json(provider_config_snapshot),
     )
-    result = await provider_obj.synthesize(text, voice_id=voice or None)
+    config = operation_config if isinstance(operation_config, dict) else {}
+    provider_name = str(getattr(provider_obj, "name", provider or "")).strip().lower()
+    raw_speed = config.get("tts_speed")
+    raw_volume = config.get("tts_volume")
+    raw_pitch = config.get("tts_pitch")
+    raw_intensity = config.get("tts_emotion_intensity")
+    try:
+        speed = float(raw_speed) if raw_speed is not None else None
+    except (TypeError, ValueError):
+        speed = None
+    try:
+        volume = float(raw_volume) if raw_volume is not None else None
+    except (TypeError, ValueError):
+        volume = None
+    try:
+        pitch = float(raw_pitch) if raw_pitch is not None else None
+    except (TypeError, ValueError):
+        pitch = None
+    try:
+        emotion_intensity = int(raw_intensity) if raw_intensity is not None else None
+    except (TypeError, ValueError):
+        emotion_intensity = None
+    if provider_name == "tencent":
+        speed = max(-2.0, min(6.0, speed)) if speed is not None else None
+        volume = max(-10.0, min(10.0, volume)) if volume is not None else None
+    elif provider_name == "minimax":
+        speed = max(0.5, min(2.0, speed)) if speed is not None else None
+        volume = max(0.0, min(10.0, volume)) if volume is not None else None
+        pitch = max(-12.0, min(12.0, pitch)) if pitch is not None else None
+    result = await provider_obj.synthesize(
+        text,
+        voice_id=voice or None,
+        speed=speed,
+        volume=volume,
+        pitch=pitch,
+        emotion=str(config.get("tts_emotion") or "").strip() or None,
+        emotion_intensity=emotion_intensity,
+    )
     storage = get_storage()
     run_token = _uuid.uuid4().hex[:12]
     rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.{result.extension}"
