@@ -59,12 +59,7 @@ import {
   timelinePixelsToTime,
   timelineTimeToPixels,
 } from "@/lib/timelineEditorModel";
-import {
-  downloadMediaFile,
-  MediaPlayer,
-  mediaDownloadFilename,
-  type MediaPlayerHandle,
-} from "@/components/ui/media-player";
+import { MediaPlayer, type MediaPlayerHandle } from "@/components/ui/media-player";
 import { resolveCachedMediaUrl } from "@/lib/mediaCache";
 import { cn } from "@/lib/utils";
 
@@ -1048,8 +1043,6 @@ export function CanvasTimelineEditor({
     future: TimelineSegment[][];
   }>({ past: [], future: [] });
   const [historyInfo, setHistoryInfo] = useState({ undo: false, redo: false });
-  const [downloadingExport, setDownloadingExport] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
   /** 1 = auto-fit scale; user can zoom in/out for finer cuts. */
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
@@ -2347,20 +2340,6 @@ export function CanvasTimelineEditor({
     setPlaying(false);
   }
 
-  async function handleExportDownload() {
-    const url = exportState?.outputUrl;
-    if (!url || downloadingExport) return;
-    setDownloadingExport(true);
-    try {
-      await downloadMediaFile(url, mediaDownloadFilename("video", { url }));
-      setDownloadError(null);
-    } catch {
-      setDownloadError("下载失败，请重试");
-    } finally {
-      setDownloadingExport(false);
-    }
-  }
-
   const previewRow = visualRowAt(playhead) || selectedSegment;
   const previewUrl = previewRow?.source.url || null;
   const selectedAudio =
@@ -2853,28 +2832,6 @@ export function CanvasTimelineEditor({
                     ? ` ${Math.round(exportProgress)}%`
                     : "…"}
                 </span>
-              ) : null}
-              {downloadError ? (
-                <span className="rounded-md bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive">
-                  {downloadError}
-                </span>
-              ) : null}
-              {exportState?.status === "success" && exportState.outputUrl ? (
-                <button
-                  type="button"
-                  aria-label="下载成片"
-                  title="下载合成后的 MP4 视频"
-                  disabled={downloadingExport}
-                  onClick={() => void handleExportDownload()}
-                  className="flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60"
-                >
-                  {downloadingExport ? (
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                  ) : (
-                    <Download className="size-3.5" aria-hidden />
-                  )}
-                  {downloadingExport ? "下载中…" : "下载成片"}
-                </button>
               ) : null}
               {!hideExportAction && <button
                 type="button"
