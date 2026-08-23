@@ -274,6 +274,14 @@ async def create_user(
     session.add(user)
     try:
         await session.flush()
+        # A newly-persistent User does not have its select-in relationships loaded yet.
+        # Load them explicitly before Pydantic reads the computed auth_providers
+        # property; implicit async relationship IO during serialization raises
+        # MissingGreenlet and turns an otherwise valid create into a 500 response.
+        await session.refresh(
+            user,
+            attribute_names=["password_credential", "identities"],
+        )
     except IntegrityError as exc:
         await session.rollback()
         raise HTTPException(status_code=409, detail="用户名或邮箱已存在") from exc

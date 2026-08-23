@@ -22,6 +22,7 @@ from boombuble.api.routes_admin import (
     UserCreateRequest,
     UserUpdateRequest,
     add_project_member,
+    create_user,
     list_project_members,
     list_roles,
     remove_project_member,
@@ -135,6 +136,54 @@ def test_models_constrain_global_and_project_roles():
     assert {"ck_project_members_role", "ck_project_members_status"}.issubset(
         member_constraints
     )
+
+
+class _CreateAccountSession:
+    def __init__(self) -> None:
+        self.added: list[Any] = []
+        self.committed = False
+        self.refreshed_attributes: list[str] | None = None
+
+    def add(self, row: Any) -> None:
+        self.added.append(row)
+
+    async def flush(self) -> None:
+        user = next(row for row in self.added if isinstance(row, User))
+        now = datetime.now(UTC)
+        user.id = uuid.uuid4()
+        user.created_at = now
+        user.updated_at = now
+
+    async def refresh(self, user: User, *, attribute_names: list[str]) -> None:
+        self.refreshed_attributes = attribute_names
+        # Simulate the relationship state produced by an async SQLAlchemy refresh.
+        user.password_credential = user.password_credential
+        user.identities = list(user.identities)
+
+    async def rollback(self) -> None:
+        raise AssertionError("valid user creation must not roll back")
+
+    async def commit(self) -> None:
+        self.committed = True
+
+
+async def test_create_user_loads_auth_relationships_before_serialization():
+    session = _CreateAccountSession()
+    response = await create_user(
+        UserCreateRequest(
+            username="created-user",
+            email="created@example.com",
+            password="a-secure-password",
+        ),
+        _request(),
+        session,
+        UserOut(id=str(uuid.uuid4()), username="admin", role="admin"),
+    )
+
+    assert response.username == "created-user"
+    assert response.auth_providers == ["password"]
+    assert session.refreshed_attributes == ["password_credential", "identities"]
+    assert session.committed is True
 
 
 class _AccountSession:
