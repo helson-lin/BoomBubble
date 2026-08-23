@@ -1616,6 +1616,41 @@ html .select-menu::-webkit-scrollbar {
   transition: opacity 160ms ease, background-color 160ms ease;
 }
 
+.tts-setting-range {
+  display: block;
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  cursor: pointer;
+  border-radius: 999px;
+  background: var(--muted);
+  accent-color: var(--primary);
+}
+
+.tts-setting-range::-webkit-slider-thumb {
+  width: 13px;
+  height: 13px;
+  appearance: none;
+  border: 2px solid var(--card);
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 55%, transparent);
+}
+
+.tts-setting-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--card);
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 55%, transparent);
+}
+
+.tts-setting-range:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
 @keyframes voice-bar {
   0%,
   100% {

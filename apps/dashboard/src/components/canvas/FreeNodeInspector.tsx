@@ -4,6 +4,7 @@ import {
   Camera,
   Film,
   Image,
+  Settings2,
   Sparkles,
   X,
 } from "lucide-react";
@@ -383,42 +384,6 @@ const TTS_VOICES_BY_PROVIDER: Record<string, SelectOption[]> = {
     { value: "lovely_girl", label: "萌萌女童" },
   ],
 };
-const TTS_SPEED_OPTIONS: Record<string, SelectOption[]> = {
-  tencent: [
-    { value: "-2", label: "0.6×" },
-    { value: "-1", label: "0.8×" },
-    { value: "0", label: "1.0×" },
-    { value: "1", label: "1.2×" },
-    { value: "2", label: "1.5×" },
-    { value: "4", label: "2.0×" },
-    { value: "6", label: "2.5×" },
-  ],
-  minimax: [
-    { value: "0.5", label: "0.5×" },
-    { value: "0.75", label: "0.75×" },
-    { value: "1", label: "1.0×" },
-    { value: "1.25", label: "1.25×" },
-    { value: "1.5", label: "1.5×" },
-    { value: "2", label: "2.0×" },
-  ],
-};
-const TTS_VOLUME_OPTIONS: Record<string, SelectOption[]> = {
-  tencent: [
-    { value: "-6", label: "音量 -6" },
-    { value: "-3", label: "音量 -3" },
-    { value: "0", label: "音量 0" },
-    { value: "3", label: "音量 +3" },
-    { value: "6", label: "音量 +6" },
-  ],
-  minimax: [
-    { value: "0.6", label: "音量 0.6" },
-    { value: "0.8", label: "音量 0.8" },
-    { value: "1", label: "音量 1.0" },
-    { value: "1.2", label: "音量 1.2" },
-    { value: "1.5", label: "音量 1.5" },
-    { value: "2", label: "音量 2.0" },
-  ],
-};
 const TTS_TENCENT_EMOTIONS: SelectOption[] = [
   { value: "", label: "默认语气" },
   { value: "neutral", label: "中性" },
@@ -443,13 +408,6 @@ const TTS_MINIMAX_EMOTIONS: SelectOption[] = [
   { value: "fearful", label: "恐惧" },
   { value: "disgusted", label: "厌恶" },
   { value: "surprised", label: "惊讶" },
-];
-const TTS_PITCH_OPTIONS: SelectOption[] = [
-  { value: "-6", label: "音调 -6" },
-  { value: "-3", label: "音调 -3" },
-  { value: "0", label: "音调 0" },
-  { value: "3", label: "音调 +3" },
-  { value: "6", label: "音调 +6" },
 ];
 const PROCESSING_KINDS = new Set([
   "remove_background",
@@ -534,6 +492,7 @@ export function FreeNodeInspector({
   const [referenceUploading, setReferenceUploading] = useState(false);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [specOpen, setSpecOpen] = useState(false);
+  const [ttsSettingsOpen, setTtsSettingsOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [ugcOpen, setUgcOpen] = useState(false);
   const [ugcPresetId, setUgcPresetId] = useState("");
@@ -596,6 +555,24 @@ export function FreeNodeInspector({
       document.removeEventListener("keydown", onKey);
     };
   }, [cameraOpen]);
+
+  useEffect(() => {
+    if (!ttsSettingsOpen) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-tts-settings]")) return;
+      setTtsSettingsOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTtsSettingsOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [ttsSettingsOpen]);
 
   const ugcPresets = ugcTemplates.filter((t) =>
     Boolean(t.master_prompt_en?.trim()),
@@ -1214,6 +1191,22 @@ export function FreeNodeInspector({
         ...patch,
       },
     });
+  const ttsSpeed = Number(ttsConfig.tts_speed ?? (ttsProvider === "tencent" ? 0 : 1));
+  const ttsVolume = Number(ttsConfig.tts_volume ?? (ttsProvider === "tencent" ? 0 : 1));
+  const ttsPitch = Number(ttsConfig.tts_pitch ?? 0);
+  const ttsEmotionIntensity = Number(ttsConfig.tts_emotion_intensity ?? 100);
+  const ttsSpeedLabel =
+    ttsProvider === "tencent"
+      ? `${({ "-2": 0.6, "-1": 0.8, "0": 1, "1": 1.2, "2": 1.5, "4": 2, "6": 2.5 } as Record<string, number>)[String(ttsSpeed)] ?? ttsSpeed.toFixed(2)}×`
+      : `${ttsSpeed.toFixed(2)}×`;
+  const resetTtsConfig = () =>
+    updateTtsConfig({
+      tts_speed: ttsProvider === "tencent" ? 0 : 1,
+      tts_volume: ttsProvider === "tencent" ? 0 : 1,
+      tts_pitch: 0,
+      tts_emotion: "",
+      tts_emotion_intensity: 100,
+    });
 
   return (
     <NodeInspectorShell
@@ -1588,63 +1581,133 @@ export function FreeNodeInspector({
                   ariaLabel="音色"
                   variant="toolbar"
                 />
-                <Select
-                  value={String(ttsConfig.tts_speed ?? (ttsProvider === "tencent" ? 0 : 1))}
-                  onChange={(value) => updateTtsConfig({ tts_speed: Number(value) })}
-                  options={TTS_SPEED_OPTIONS[ttsProvider] || TTS_SPEED_OPTIONS.tencent}
-                  className="w-20 shrink-0"
-                  ariaLabel="语速"
-                  title="语速"
-                  variant="toolbar"
-                />
-                <Select
-                  value={String(ttsConfig.tts_volume ?? (ttsProvider === "tencent" ? 0 : 1))}
-                  onChange={(value) => updateTtsConfig({ tts_volume: Number(value) })}
-                  options={TTS_VOLUME_OPTIONS[ttsProvider] || TTS_VOLUME_OPTIONS.tencent}
-                  className="w-20 shrink-0"
-                  ariaLabel="音量"
-                  title="音量"
-                  variant="toolbar"
-                />
-                <Select
-                  value={String(ttsConfig.tts_emotion ?? "")}
-                  onChange={(value) => updateTtsConfig({ tts_emotion: value })}
-                  options={
-                    ttsProvider === "minimax"
-                      ? TTS_MINIMAX_EMOTIONS
-                      : TTS_TENCENT_EMOTIONS
-                  }
-                  className="w-24 shrink-0"
-                  ariaLabel="语气情感"
-                  title="语气情感"
-                  variant="toolbar"
-                />
-                {ttsProvider === "tencent" ? (
-                  <Select
-                    value={String(ttsConfig.tts_emotion_intensity ?? 100)}
-                    onChange={(value) =>
-                      updateTtsConfig({ tts_emotion_intensity: Number(value) })
-                    }
-                    options={[50, 75, 100, 125, 150, 175, 200].map((value) => ({
-                      value: String(value),
-                      label: `情感 ${value}`,
-                    }))}
-                    className="w-20 shrink-0"
-                    ariaLabel="情感强度"
-                    title="情感强度"
-                    variant="toolbar"
-                  />
-                ) : (
-                  <Select
-                    value={String(ttsConfig.tts_pitch ?? 0)}
-                    onChange={(value) => updateTtsConfig({ tts_pitch: Number(value) })}
-                    options={TTS_PITCH_OPTIONS}
-                    className="w-20 shrink-0"
-                    ariaLabel="音调"
-                    title="音调"
-                    variant="toolbar"
-                  />
-                )}
+                <div className="relative shrink-0" data-tts-settings>
+                  <button
+                    type="button"
+                    className={cn(
+                      "flex h-8 items-center gap-1.5 rounded-lg border border-border px-2 text-[11px] text-muted-foreground transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      ttsSettingsOpen && "border-primary/40 bg-accent text-accent-foreground",
+                    )}
+                    onClick={() => setTtsSettingsOpen((open) => !open)}
+                    aria-expanded={ttsSettingsOpen}
+                    aria-haspopup="dialog"
+                    title="参数设置"
+                  >
+                    <Settings2 className="size-3.5" />
+                    <span>参数设置</span>
+                  </button>
+                  {ttsSettingsOpen && (
+                    <div
+                      className="canvas-popover-enter absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border bg-card p-3 text-card-foreground shadow-2xl shadow-black/35"
+                      role="dialog"
+                      aria-label="TTS 参数设置"
+                    >
+                      <div className="mb-3 flex items-center justify-between">
+                        <div>
+                          <p className="text-[11px] font-medium text-foreground">参数设置</p>
+                          <p className="mt-0.5 text-[9px] text-muted-foreground">
+                            {ttsProvider === "tencent" ? "腾讯云 TTS" : "MiniMax T2A"}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          className="text-[10px] text-muted-foreground transition hover:text-foreground"
+                          onClick={resetTtsConfig}
+                        >
+                          重置
+                        </button>
+                      </div>
+                      <div className="space-y-3">
+                        <label className="block">
+                          <span className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+                            <span>语速</span>
+                            <span className="tabular-nums text-foreground/80">{ttsSpeedLabel}</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={ttsProvider === "tencent" ? -2 : 0.5}
+                            max={ttsProvider === "tencent" ? 6 : 2}
+                            step={ttsProvider === "tencent" ? 0.1 : 0.05}
+                            value={ttsSpeed}
+                            onChange={(event) => updateTtsConfig({ tts_speed: Number(event.target.value) })}
+                            className="tts-setting-range"
+                            aria-label="语速"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+                            <span>音量</span>
+                            <span className="tabular-nums text-foreground/80">{ttsVolume}</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={ttsProvider === "tencent" ? -10 : 0}
+                            max={ttsProvider === "tencent" ? 10 : 2}
+                            step={ttsProvider === "tencent" ? 0.5 : 0.05}
+                            value={ttsVolume}
+                            onChange={(event) => updateTtsConfig({ tts_volume: Number(event.target.value) })}
+                            className="tts-setting-range"
+                            aria-label="音量"
+                          />
+                        </label>
+                        {ttsProvider === "minimax" ? (
+                          <label className="block">
+                            <span className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+                              <span>音调</span>
+                              <span className="tabular-nums text-foreground/80">{ttsPitch}</span>
+                            </span>
+                            <input
+                              type="range"
+                              min={-12}
+                              max={12}
+                              step={1}
+                              value={ttsPitch}
+                              onChange={(event) => updateTtsConfig({ tts_pitch: Number(event.target.value) })}
+                              className="tts-setting-range"
+                              aria-label="音调"
+                            />
+                          </label>
+                        ) : (
+                          <label className="block">
+                            <span className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+                              <span>情感强度</span>
+                              <span className="tabular-nums text-foreground/80">{ttsEmotionIntensity}</span>
+                            </span>
+                            <input
+                              type="range"
+                              min={50}
+                              max={200}
+                              step={1}
+                              value={ttsEmotionIntensity}
+                              onChange={(event) => updateTtsConfig({ tts_emotion_intensity: Number(event.target.value) })}
+                              className="tts-setting-range"
+                              aria-label="情感强度"
+                            />
+                          </label>
+                        )}
+                      </div>
+                      <div className="mt-4">
+                        <p className="mb-2 text-[10px] text-muted-foreground">情绪</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(ttsProvider === "minimax" ? TTS_MINIMAX_EMOTIONS : TTS_TENCENT_EMOTIONS).map((emotion) => (
+                            <button
+                              key={emotion.value || "default"}
+                              type="button"
+                              className={cn(
+                                "rounded-full border border-border px-2.5 py-1 text-[10px] text-muted-foreground transition hover:border-primary/50 hover:text-foreground",
+                                (ttsConfig.tts_emotion ?? "") === emotion.value &&
+                                  "border-primary bg-primary text-primary-foreground",
+                              )}
+                              onClick={() => updateTtsConfig({ tts_emotion: emotion.value })}
+                            >
+                              {emotion.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
