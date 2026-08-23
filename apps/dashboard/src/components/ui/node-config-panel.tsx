@@ -61,7 +61,7 @@ export function NodeInspectorShell({
       onWheel={(event) => event.stopPropagation()}
       style={{ left: x, top: y, width }}
       className={cn(
-        "glass-deep absolute z-40 rounded-lg border border-border shadow-2xl shadow-black/40",
+        "inspector-enter glass-deep absolute z-40 rounded-lg border border-border shadow-2xl shadow-black/40",
         className,
       )}
     >
@@ -243,7 +243,8 @@ export function InspectorFooter({
         <Button
           type="button"
           size="icon"
-          className="size-9 shrink-0 rounded-lg"
+          className="inspector-run-button size-9 shrink-0 rounded-lg"
+          data-busy={actionBusy ? "true" : "false"}
           disabled={actionDisabled}
           onClick={onAction}
           aria-label={actionBusy ? "运行中" : actionLabel}
