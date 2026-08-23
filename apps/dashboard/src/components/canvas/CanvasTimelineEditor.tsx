@@ -976,6 +976,7 @@ export function CanvasTimelineEditor({
   workspace = false,
   openCut = false,
   exportState = null,
+  hideExportAction = false,
 }: {
   clips: TimelineEditorClip[];
   audioClips?: TimelineEditorClip[];
@@ -987,6 +988,7 @@ export function CanvasTimelineEditor({
   openCut?: boolean;
   /** Latest server render status for the composed timeline (export flow). */
   exportState?: TimelineExportState | null;
+  hideExportAction?: boolean;
 }) {
   const clipsRef = useRef(clips);
   const rootRef = useRef<HTMLElement>(null);
@@ -2863,7 +2865,7 @@ export function CanvasTimelineEditor({
                   {downloadingExport ? "下载中…" : "下载成片"}
                 </button>
               ) : null}
-              <button
+              {!hideExportAction && <button
                 type="button"
                 aria-label="导出视频"
                 title={
@@ -2885,7 +2887,7 @@ export function CanvasTimelineEditor({
                   <Download className="size-3.5" aria-hidden />
                 )}
                 {exportBusy ? "导出中…" : exportSuccess ? "重新导出" : "导出视频"}
-              </button>
+              </button>}
             </div>
           </div>
         )}

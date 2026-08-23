@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { DragEvent } from "react";
 import {
   ArrowLeft,
+  Check,
   Clapperboard,
+  Download,
   Film,
   Library,
   Loader2,
@@ -10,7 +12,9 @@ import {
   Trash2,
   Upload,
   Music2,
+  Settings2,
   Video,
+  X,
 } from "lucide-react";
 
 import {
@@ -19,6 +23,7 @@ import {
   type TimelineExportState,
 } from "@/components/canvas/CanvasTimelineEditor";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import type { FreeNode, FreeNodeOperationConfig } from "@/lib/freeCanvas";
 
 const UPLOAD_ACCEPT = "video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg,.mp4,.webm,.mov,.m4v,.mp3,.wav,.m4a,.ogg,.aac";
@@ -113,6 +118,95 @@ function AssetItem({
   );
 }
 
+type ExportDraft = {
+  exportToCanvas: boolean;
+  includeAudio: boolean;
+  burnSubtitles: boolean;
+};
+
+function ExportDialog({
+  projectTitle,
+  initialConfig,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  projectTitle: string;
+  initialConfig: FreeNodeOperationConfig;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: (draft: ExportDraft) => void;
+}) {
+  const [draft, setDraft] = useState<ExportDraft>(() => ({
+    exportToCanvas: initialConfig.target === "project_download",
+    includeAudio: !initialConfig.video_muted,
+    burnSubtitles: initialConfig.burn_subtitles ?? true,
+  }));
+  const toggle = (key: keyof ExportDraft) =>
+    setDraft((current) => ({ ...current, [key]: !current[key] }));
+
+  return (
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="导出设置"
+        className="animate-spawn-pop flex max-h-[min(760px,calc(100vh-2rem))] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-2xl shadow-black/45"
+      >
+        <header className="flex shrink-0 items-center justify-between border-b border-border px-6 py-5">
+          <div>
+            <h2 className="text-lg font-semibold text-foreground">导出 · {projectTitle}</h2>
+            <p className="mt-1 text-[11px] text-muted-foreground">确认输出方式后开始合成当前时间线</p>
+          </div>
+          <button type="button" aria-label="关闭导出设置" onClick={onClose} className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground">
+            <X className="size-4" />
+          </button>
+        </header>
+        <div className="min-h-0 overflow-y-auto px-6 py-5">
+          <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(220px,0.72fr)]">
+            <div className="space-y-5">
+              <section>
+                <div className="mb-2 flex items-center justify-between">
+                  <div><h3 className="text-xs font-semibold">视频导出</h3><p className="mt-1 text-[10px] text-muted-foreground">输出当前时间线的 MP4 成片</p></div>
+                  <span className="flex size-7 items-center justify-center rounded-md bg-primary/15 text-primary"><Check className="size-4" /></span>
+                </div>
+                <div className="divide-y divide-border rounded-lg border border-border bg-muted/30">
+                  <div className="flex items-center justify-between gap-4 px-3 py-3">
+                    <div><p className="text-[11px] font-medium">分辨率</p><p className="mt-0.5 text-[10px] text-muted-foreground">跟随项目与素材设置</p></div>
+                    <Select value="project" onChange={() => undefined} options={[{ value: "project", label: "按原素材输出" }]} disabled variant="form" className="w-36" ariaLabel="导出分辨率" />
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-3 py-3">
+                    <div><p className="text-[11px] font-medium">格式</p><p className="mt-0.5 text-[10px] text-muted-foreground">兼容剪辑与发布平台</p></div>
+                    <Select value="mp4" onChange={() => undefined} options={[{ value: "mp4", label: "MP4 · H.264" }]} disabled variant="form" className="w-36" ariaLabel="导出格式" />
+                  </div>
+                </div>
+              </section>
+              <section>
+                <h3 className="mb-2 text-xs font-semibold">音频与字幕</h3>
+                <div className="divide-y divide-border rounded-lg border border-border bg-muted/30">
+                  <label className="flex cursor-pointer items-center justify-between gap-4 px-3 py-3"><span><span className="block text-[11px] font-medium">导出音频</span><span className="mt-0.5 block text-[10px] text-muted-foreground">保留视频原声与时间线音频轨</span></span><input type="checkbox" checked={draft.includeAudio} onChange={() => toggle("includeAudio")} className="size-4 accent-primary" /></label>
+                  <label className="flex cursor-pointer items-center justify-between gap-4 px-3 py-3"><span><span className="block text-[11px] font-medium">烧录字幕</span><span className="mt-0.5 block text-[10px] text-muted-foreground">将字幕固定渲染到视频画面</span></span><input type="checkbox" checked={draft.burnSubtitles} onChange={() => toggle("burnSubtitles")} className="size-4 accent-primary" /></label>
+                </div>
+              </section>
+            </div>
+            <aside className="rounded-lg border border-border bg-muted/30 p-4">
+              <div className="flex items-center gap-2 text-primary"><Settings2 className="size-4" /><h3 className="text-xs font-semibold text-foreground">导出摘要</h3></div>
+              <dl className="mt-4 space-y-3 text-[11px]"><div className="flex justify-between"><dt className="text-muted-foreground">输出</dt><dd>MP4 / H.264</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">音频</dt><dd>{draft.includeAudio ? "包含" : "静音"}</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">字幕</dt><dd>{draft.burnSubtitles ? "烧录" : "不烧录"}</dd></div></dl>
+              <label className="mt-6 flex cursor-pointer items-start gap-2 rounded-md border border-border bg-background/50 p-3"><input type="checkbox" checked={draft.exportToCanvas} onChange={() => toggle("exportToCanvas")} className="mt-0.5 size-4 accent-primary" /><span><span className="block text-[11px] font-medium">保存到项目资产</span><span className="mt-1 block text-[10px] leading-relaxed text-muted-foreground">关闭后仍会执行合成，但只返回本次结果。</span></span></label>
+            </aside>
+          </div>
+        </div>
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-6 py-4"><p className="text-[10px] text-muted-foreground">导出会按当前时间线片段、音频轨和字幕设置合成</p><div className="flex items-center gap-2"><Button type="button" variant="ghost" onClick={onClose}>取消</Button><Button type="button" disabled={busy} onClick={() => onConfirm(draft)}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}{busy ? "导出中…" : "开始导出"}</Button></div></footer>
+      </section>
+    </div>
+  );
+}
+
 export function TimelineEditorPage({
   projectTitle,
   node,
@@ -143,6 +237,7 @@ export function TimelineEditorPage({
   onRemoveClip?: (clip: TimelineEditorClip) => void;
 }) {
   const [dragOverAssets, setDragOverAssets] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   function handleAssetDropFiles(event: DragEvent<HTMLElement>) {
     if (!onUploadFiles) return;
@@ -181,6 +276,16 @@ export function TimelineEditorPage({
           <span>{clips.length} 个素材</span>
           <span className="hidden h-4 w-px bg-border sm:block" />
           <span className="hidden sm:inline">自动保存</span>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!node || exportState?.status === "pending" || exportState?.status === "running"}
+            onClick={() => setExportOpen(true)}
+            className="ml-1 h-8 gap-1.5 px-3"
+          >
+            {exportState?.status === "pending" || exportState?.status === "running" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+            导出
+          </Button>
         </div>
       </header>
 
@@ -294,6 +399,7 @@ export function TimelineEditorPage({
             onApplyAndRun={onApplyAndRun}
             exportState={exportState}
             openCut
+            hideExportAction
           />
         </div>
       ) : (
@@ -305,6 +411,22 @@ export function TimelineEditorPage({
           </p>
         </div>
       )}
+      {exportOpen && node ? (
+        <ExportDialog
+          projectTitle={projectTitle}
+          initialConfig={node.operationConfig || {}}
+          busy={exportState?.status === "pending" || exportState?.status === "running"}
+          onClose={() => setExportOpen(false)}
+          onConfirm={(draft) => {
+            const config = { ...(node.operationConfig || {}) };
+            config.video_muted = !draft.includeAudio;
+            config.burn_subtitles = draft.burnSubtitles;
+            if (draft.exportToCanvas) config.target = "project_download";
+            else delete config.target;
+            onApplyAndRun(config);
+          }}
+        />
+      ) : null}
     </main>
   );
 }
