@@ -10,7 +10,7 @@ export function RolesPage() {
   const [items, setItems] = useState<Role[]>([])
   const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(20)
+  const [pageSize, setPageSize] = useState(10)
   const { toast } = useToast()
   useEffect(() => { setLoading(true); void adminApi.roles().then(setItems).catch((error) => toast((error as Error).message, "destructive")).finally(() => setLoading(false)) }, [])
   const visibleItems = useMemo(() => items.slice((page - 1) * pageSize, page * pageSize), [items, page, pageSize])
