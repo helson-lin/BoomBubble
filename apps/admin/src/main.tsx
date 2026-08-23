@@ -4,7 +4,7 @@ import { BrowserRouter } from "react-router-dom"
 import { Refine } from "@refinedev/core"
 import routerProvider from "@refinedev/react-router"
 import { App as AntdApp, ConfigProvider } from "antd"
-import { dataProvider, authProvider } from "./providers"
+import { dataProvider } from "./providers"
 import { AdminApp } from "./app"
 import "antd/dist/reset.css"
 import "./styles.css"
@@ -14,7 +14,7 @@ createRoot(document.getElementById("root")!).render(
     <BrowserRouter>
       <ConfigProvider theme={{ token: { colorPrimary: "#a9874d", borderRadius: 8 } }}>
         <AntdApp>
-          <Refine dataProvider={dataProvider} authProvider={authProvider} routerProvider={routerProvider} resources={[]}>
+          <Refine dataProvider={dataProvider} routerProvider={routerProvider} resources={[]}>
             <AdminApp />
           </Refine>
         </AntdApp>
