@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Check,
   Download,
-  ExternalLink,
   Film,
   FolderOpen,
   ImageOff,
@@ -364,15 +363,6 @@ export function AssetsPanel({
         <AssetLightbox
           asset={preview}
           onClose={() => setPreview(null)}
-          onRequestDelete={
-            preview.id
-              ? () => {
-                  setPreview(null)
-                  setDeleteError(null)
-                  setDeleteTargets([preview])
-                }
-              : undefined
-          }
           onOpenProject={
             preview.job_id
               ? () => {
@@ -753,12 +743,10 @@ function AssetLightbox({
   asset,
   onClose,
   onOpenProject,
-  onRequestDelete,
 }: {
   asset: AssetItem
   onClose: () => void
   onOpenProject?: () => void
-  onRequestDelete?: () => void
 }) {
   const isVideo = asset.kind === "video"
   const [mediaFailed, setMediaFailed] = useState(false)
@@ -962,17 +950,6 @@ function AssetLightbox({
               项目
             </button>
           )}
-          {onRequestDelete && (
-            <button
-              type="button"
-              title="删除资产"
-              aria-label="删除资产"
-              onClick={onRequestDelete}
-              className="inline-flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-destructive/80"
-            >
-              <Trash2 className="size-3.5" />
-            </button>
-          )}
           <button
             type="button"
             title={isVideo ? "下载视频" : "下载图片"}
@@ -998,15 +975,6 @@ function AssetLightbox({
             )}
             下载
           </button>
-          <a
-            href={asset.url}
-            target="_blank"
-            rel="noreferrer"
-            title="新窗口打开"
-            className="inline-flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/15"
-          >
-            <ExternalLink className="size-3.5" />
-          </a>
           <button
             type="button"
             title="关闭"
