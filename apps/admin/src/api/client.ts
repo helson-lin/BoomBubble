@@ -9,6 +9,11 @@ export type AdminUser = {
   id: string
   username: string
   email: string | null
+  display_name: string | null
+  avatar_url: string | null
+  email_verified_at: string | null
+  last_login_at: string | null
+  auth_providers: string[]
   role: "admin" | "user" | string
   is_active: boolean
   created_at: string
@@ -117,7 +122,7 @@ export async function api<T>(
 
 export const authApi = {
   login: (username: string, password: string, turnstileToken?: string) =>
-    api<{ user: { id: string; username: string; role: string } }>(
+    api<{ user: { id: string; username: string; email?: string | null; display_name?: string | null; avatar_url?: string | null; email_verified?: boolean; auth_providers?: string[]; role: string } }>(
       "/auth/login",
       {
         method: "POST",
@@ -125,7 +130,7 @@ export const authApi = {
       },
       { redirectOnUnauthorized: false },
     ),
-  me: () => api<{ user: { id: string; username: string; role: string } }>("/auth/me"),
+  me: () => api<{ user: { id: string; username: string; email?: string | null; display_name?: string | null; avatar_url?: string | null; email_verified?: boolean; auth_providers?: string[]; role: string } }>("/auth/me"),
   logout: () => api<void>("/auth/logout", { method: "POST" }),
 }
 

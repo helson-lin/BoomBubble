@@ -51,8 +51,8 @@ def test_release_workflow_exposes_every_required_gate():
 def test_alembic_revisions_are_one_complete_linear_chain():
     head, count = validate_migration_chain()
 
-    assert head == "019"
-    assert count == 19
+    assert head == "020"
+    assert count == 20
 
 
 def test_dashboard_loads_repository_level_public_turnstile_key():

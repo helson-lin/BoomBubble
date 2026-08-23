@@ -683,6 +683,11 @@ export interface MediaChannelItem {
 export interface AuthUser {
   id: string
   username: string
+  email?: string | null
+  display_name?: string | null
+  avatar_url?: string | null
+  email_verified?: boolean
+  auth_providers?: string[]
   role: string
 }
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -47,7 +47,12 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     username: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     email: Mapped[str | None] = mapped_column(Text, nullable=True)
-    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     role: Mapped[str] = mapped_column(Text, nullable=False, default="admin")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -69,12 +74,107 @@ class User(Base):
     sessions: Mapped[list[UserSession]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    password_credential: Mapped[UserPasswordCredential | None] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        single_parent=True,
+        uselist=False,
+    )
+    identities: Mapped[list[UserIdentity]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
     provider_configs: Mapped[list[ProviderConfig]] = relationship(
         back_populates="updated_by_user", foreign_keys="ProviderConfig.updated_by_user_id"
     )
     created_provider_configs: Mapped[list[ProviderConfig]] = relationship(
         back_populates="created_by_user", foreign_keys="ProviderConfig.created_by_user_id"
     )
+
+    @property
+    def password_hash(self) -> str | None:
+        """Compatibility accessor while password credentials live in their own table."""
+
+        return self.password_credential.password_hash if self.password_credential else None
+
+    @password_hash.setter
+    def password_hash(self, value: str) -> None:
+        if self.password_credential is None:
+            self.password_credential = UserPasswordCredential(password_hash=value)
+            return
+        self.password_credential.password_hash = value
+        self.password_credential.password_updated_at = datetime.now(UTC)
+
+    @property
+    def auth_providers(self) -> list[str]:
+        providers = {identity.provider for identity in self.identities}
+        return (["password"] if self.password_credential else []) + sorted(providers)
+
+
+class UserPasswordCredential(Base):
+    """Password authentication material, separated from user profile data."""
+
+    __tablename__ = "user_password_credentials"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    password_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    user: Mapped[User] = relationship(back_populates="password_credential")
+
+
+class UserIdentity(Base):
+    """Stable identity asserted by an external OAuth/OIDC provider."""
+
+    __tablename__ = "user_identities"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "provider_subject", name="uq_user_identities_provider_subject"
+        ),
+        CheckConstraint(
+            "provider = lower(provider)", name="ck_user_identities_provider_normalized"
+        ),
+        CheckConstraint(
+            "length(provider_subject) > 0",
+            name="ck_user_identities_subject_not_empty",
+        ),
+        CheckConstraint(
+            "provider_email IS NULL OR provider_email = lower(provider_email)",
+            name="ck_user_identities_email_normalized",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    provider_subject: Mapped[str] = mapped_column(Text, nullable=False)
+    provider_username: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provider_email: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    profile_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    user: Mapped[User] = relationship(back_populates="identities")
 
 
 class ProviderConfig(Base):

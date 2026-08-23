@@ -51,6 +51,11 @@ class UserItem(BaseModel):
     id: uuid.UUID
     username: str
     email: str | None
+    display_name: str | None
+    avatar_url: str | None
+    email_verified_at: datetime | None
+    last_login_at: datetime | None
+    auth_providers: list[str]
     role: str
     is_active: bool
     created_at: datetime
@@ -65,6 +70,8 @@ class UserPage(BaseModel):
 class UserCreateRequest(BaseModel):
     username: str = Field(min_length=1, max_length=120, pattern=r"^[^\s]+$")
     email: str
+    display_name: str | None = Field(default=None, max_length=200)
+    avatar_url: str | None = Field(default=None, max_length=2048)
     password: str = Field(min_length=12, max_length=500)
     role: Literal["admin", "user"] = "user"
     is_active: bool = True
@@ -77,6 +84,8 @@ class UserCreateRequest(BaseModel):
 
 class UserUpdateRequest(BaseModel):
     email: str | None = None
+    display_name: str | None = Field(default=None, max_length=200)
+    avatar_url: str | None = Field(default=None, max_length=2048)
     password: str | None = Field(default=None, min_length=12, max_length=500)
     role: Literal["admin", "user"] | None = None
     is_active: bool | None = None
@@ -256,6 +265,8 @@ async def create_user(
     user = User(
         username=body.username,
         email=body.email,
+        display_name=body.display_name,
+        avatar_url=body.avatar_url,
         password_hash=hash_password(body.password),
         role=body.role,
         is_active=body.is_active,
@@ -313,7 +324,13 @@ async def update_user(
     if body.password is not None:
         user.password_hash = hash_password(body.password)
     if "email" in body.model_fields_set:
+        if body.email != user.email:
+            user.email_verified_at = None
         user.email = body.email
+    if "display_name" in body.model_fields_set:
+        user.display_name = body.display_name
+    if "avatar_url" in body.model_fields_set:
+        user.avatar_url = body.avatar_url
     if body.role is not None:
         user.role = body.role
     if body.is_active is not None:
@@ -348,6 +365,8 @@ async def update_user(
             "role": body.role,
             "is_active": body.is_active,
             "email_changed": "email" in body.model_fields_set,
+            "display_name_changed": "display_name" in body.model_fields_set,
+            "avatar_changed": "avatar_url" in body.model_fields_set,
             "password_changed": body.password is not None,
             "sessions_revoked": sessions_revoked,
         },

@@ -35,7 +35,9 @@ def _secure_cookie(request: Request | None = None) -> bool:
     if settings.auth_cookie_secure is not None:
         return settings.auth_cookie_secure
     if request is not None:
-        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+        forwarded_proto = (
+            request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+        )
         if forwarded_proto:
             return forwarded_proto == "https"
         return request.url.scheme == "https"
@@ -52,12 +54,29 @@ class UserOut(BaseModel):
     id: str
     username: str
     email: str | None = None
+    display_name: str | None = None
+    avatar_url: str | None = None
+    email_verified: bool = False
+    auth_providers: list[str] = Field(default_factory=list)
     role: str = "admin"
 
 
 class AuthResponse(BaseModel):
     authenticated: bool = True
     user: UserOut
+
+
+def _user_out(user: User) -> UserOut:
+    return UserOut(
+        id=str(user.id),
+        username=user.username,
+        email=user.email,
+        display_name=user.display_name,
+        avatar_url=user.avatar_url,
+        email_verified=user.email_verified_at is not None,
+        auth_providers=user.auth_providers,
+        role=user.role,
+    )
 
 
 def _session_hash(token: str) -> str:
@@ -194,7 +213,7 @@ async def current_user(
             detail="账号不存在或已停用",
             headers={"WWW-Authenticate": "Cookie"},
         )
-    return UserOut(id=str(user.id), username=user.username, email=user.email, role=user.role)
+    return _user_out(user)
 
 
 def require_admin(user: Annotated[UserOut, Depends(current_user)]) -> UserOut:
@@ -209,7 +228,7 @@ def require_admin(user: Annotated[UserOut, Depends(current_user)]) -> UserOut:
     "/login",
     response_model=AuthResponse,
     summary="登录",
-    description="从 users 表校验账号密码，并通过 HttpOnly Cookie 建立 dashboard 会话。",
+    description="从独立密码凭证校验账号，并通过 HttpOnly Cookie 建立 dashboard 会话。",
     responses={401: {"description": "账号或密码错误"}},
 )
 async def login(
@@ -247,7 +266,13 @@ async def login(
             detail="认证服务暂不可用，请先完成数据库迁移",
         ) from exc
 
-    if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
+    password_hash = user.password_hash if user is not None else None
+    if (
+        user is None
+        or not user.is_active
+        or not password_hash
+        or not verify_password(body.password, password_hash)
+    ):
         await audit(
             db,
             action=LOGIN_FAILURE_ACTION,
@@ -257,6 +282,10 @@ async def login(
         )
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="账号或密码错误")
+    now = datetime.now(UTC)
+    user.last_login_at = now
+    if user.password_credential is not None:
+        user.password_credential.last_used_at = now
     token = _create_session_token()
     ttl = get_settings().auth_session_ttl_sec
     db.add(
@@ -266,15 +295,13 @@ async def login(
             device_name=request.headers.get("user-agent", "")[:200] or None,
             ip_address=request.client.host if request.client else None,
             user_agent=request.headers.get("user-agent"),
-            expires_at=datetime.now(UTC) + timedelta(seconds=ttl),
+            expires_at=now + timedelta(seconds=ttl),
         )
     )
     await audit(
         db,
         action="auth.login.success",
-        user=UserOut(
-            id=str(user.id), username=user.username, email=user.email, role=user.role
-        ),
+        user=_user_out(user),
         resource_type="user",
         resource_id=user.id,
         ip_address=request.client.host if request.client else None,
@@ -283,9 +310,7 @@ async def login(
     # The default session factory expires ORM attributes on commit. Snapshot
     # the response fields before committing so this endpoint never performs an
     # implicit async refresh while serializing the response.
-    user_out = UserOut(
-        id=str(user.id), username=user.username, email=user.email, role=user.role
-    )
+    user_out = _user_out(user)
     await db.commit()
     response.set_cookie(
         AUTH_COOKIE,
