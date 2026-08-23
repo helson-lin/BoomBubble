@@ -10,6 +10,9 @@ const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || "http://127.0.0.1:80
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Load the repository-level public Turnstile key, matching the API's root
+  // environment file. Vite only exposes variables prefixed with VITE_.
+  envDir: path.resolve(rootDir, "../.."),
   build: {
     rolldownOptions: {
       output: {

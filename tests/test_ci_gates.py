@@ -5,6 +5,7 @@ from scripts.check_migration_chain import validate_migration_chain
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "release-gates.yml"
 E2E_WORKFLOW = ROOT / ".github" / "workflows" / "dashboard-e2e.yml"
+DASHBOARD_VITE_CONFIG = ROOT / "apps" / "dashboard" / "vite.config.ts"
 
 
 def test_release_workflow_exposes_every_required_gate():
@@ -52,3 +53,9 @@ def test_alembic_revisions_are_one_complete_linear_chain():
 
     assert head == "019"
     assert count == 19
+
+
+def test_dashboard_loads_repository_level_public_turnstile_key():
+    config = DASHBOARD_VITE_CONFIG.read_text(encoding="utf-8")
+
+    assert 'envDir: path.resolve(rootDir, "../..")' in config
