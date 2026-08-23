@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { adminApi, type ProviderCapability, type ProviderConfig, type ProviderConfigPatch } from "../api/client"
+import { ConfirmActionDialog } from "../components/confirm-action-dialog"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
 import { Card, CardContent } from "../components/ui/card"
@@ -267,9 +268,16 @@ export function ProvidersPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(restoreTarget)} onOpenChange={(open) => { if (!open) setRestoreTarget(null) }}>
-        <DialogContent><DialogHeader><DialogTitle>恢复环境变量配置？</DialogTitle><DialogDescription>将删除 {restoreTarget?.label} 的数据库配置，运行时重新使用服务器环境变量。此操作不会删除环境变量。</DialogDescription></DialogHeader><DialogFooter><Button type="button" variant="outline" onClick={() => setRestoreTarget(null)}>取消</Button><Button type="button" variant="destructive" onClick={() => void restore()}>确认恢复</Button></DialogFooter></DialogContent>
-      </Dialog>
+      <ConfirmActionDialog
+        open={Boolean(restoreTarget)}
+        title="恢复环境变量配置？"
+        description={<>将删除“{restoreTarget?.label}”的管理端数据库配置，运行时重新使用服务器环境变量。此操作不会删除环境变量。</>}
+        confirmLabel="确认恢复"
+        pendingLabel="恢复中…"
+        pending={Boolean(restoreTarget && busyKey === itemKey(restoreTarget))}
+        onOpenChange={(open) => { if (!open) setRestoreTarget(null) }}
+        onConfirm={() => void restore()}
+      />
     </section>
   )
 }

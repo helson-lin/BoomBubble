@@ -2,10 +2,11 @@ import { useEffect, useState, type FormEvent } from "react"
 import { Search, ShieldCheck, Trash2, UserRoundCog } from "lucide-react"
 import { toast } from "sonner"
 import { adminApi, type AdminUser, type Project, type ProjectMember } from "../api/client"
+import { ConfirmActionDialog } from "../components/confirm-action-dialog"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
 import { Card, CardContent } from "../components/ui/card"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog"
 import { Input } from "../components/ui/input"
 import { Label } from "../components/ui/label"
 import { Pagination } from "../components/ui/pagination"
@@ -16,6 +17,14 @@ const PROJECT_STATUS_LABELS: Record<string, string> = {
   active: "启用",
   archived: "归档",
   suspended: "暂停",
+}
+
+const PROJECT_ROLE_LABELS: Record<string, string> = {
+  owner: "所有者",
+  admin: "项目管理员",
+  editor: "编辑者",
+  operator: "操作员",
+  viewer: "查看者",
 }
 
 export function ProjectsPage() {
@@ -33,6 +42,9 @@ export function ProjectsPage() {
   const [saving, setSaving] = useState(false)
   const [transferTarget, setTransferTarget] = useState<ProjectMember | null>(null)
   const [removeTarget, setRemoveTarget] = useState<ProjectMember | null>(null)
+  const [statusTarget, setStatusTarget] = useState<{ project: Project; status: string } | null>(null)
+  const [roleTarget, setRoleTarget] = useState<{ member: ProjectMember; role: string } | null>(null)
+  const [statusPending, setStatusPending] = useState(false)
   const [candidateQuery, setCandidateQuery] = useState("")
   const [candidates, setCandidates] = useState<AdminUser[]>([])
   const [candidateTotal, setCandidateTotal] = useState(0)
@@ -82,12 +94,16 @@ export function ProjectsPage() {
   }, [selectedProject?.id])
 
   const updateStatus = async (row: Project, status: string) => {
+    setStatusPending(true)
     try {
       await adminApi.updateProject(row.id, { status })
       toast.success("项目状态已更新")
+      setStatusTarget(null)
       await load(page, pageSize)
     } catch (error) {
       toast.error((error as Error).message)
+    } finally {
+      setStatusPending(false)
     }
   }
 
@@ -132,12 +148,16 @@ export function ProjectsPage() {
 
   const updateMemberRole = async (member: ProjectMember, role: string) => {
     if (!selectedProject) return
+    setSaving(true)
     try {
       await adminApi.updateProjectMember(selectedProject.id, member.user_id, { role })
       toast.success("成员角色已更新")
+      setRoleTarget(null)
       await loadMembers()
     } catch (error) {
       toast.error((error as Error).message)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -185,7 +205,7 @@ export function ProjectsPage() {
             <TableCell>{row.member_count}</TableCell>
             <TableCell><Badge variant={row.status === "active" ? "success" : row.status === "suspended" ? "destructive" : "secondary"}>{PROJECT_STATUS_LABELS[row.status] || "未知"}</Badge></TableCell>
             <TableCell><div className="table-actions">
-              <Select value={row.status} onValueChange={(status) => void updateStatus(row, status)}><SelectTrigger className="status-select" aria-label={`更新 ${row.name} 状态`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="active">启用</SelectItem><SelectItem value="archived">归档</SelectItem><SelectItem value="suspended">暂停</SelectItem></SelectContent></Select>
+              <Select value={row.status} disabled={statusPending} onValueChange={(status) => { if (status === "active") void updateStatus(row, status); else setStatusTarget({ project: row, status }) }}><SelectTrigger className="status-select" aria-label={`更新 ${row.name} 状态`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="active">启用</SelectItem><SelectItem value="archived">归档</SelectItem><SelectItem value="suspended">暂停</SelectItem></SelectContent></Select>
               <Button variant="outline" size="sm" onClick={() => { setMemberPage(1); setSelectedProject(row) }}><UserRoundCog size={15} />成员权限</Button>
             </div></TableCell>
           </TableRow>) : <TableRow><TableCell colSpan={5} className="table-state">暂无项目</TableCell></TableRow>}</TableBody>
@@ -213,7 +233,7 @@ export function ProjectsPage() {
         <div className="member-table"><Table><TableHeader><TableRow><TableHead>账号</TableHead><TableHead>项目角色</TableHead><TableHead>加入时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
           <TableBody>{membersLoading ? <TableRow><TableCell colSpan={4} className="table-state">加载成员…</TableCell></TableRow> : members.length ? members.map((member) => <TableRow key={member.user_id}>
             <TableCell><div className="member-identity"><strong>{member.username}</strong><span>{member.email || "未设置邮箱"}</span></div></TableCell>
-            <TableCell>{member.role === "owner" ? <Badge variant="warning">所有者</Badge> : <Select value={member.role} onValueChange={(role) => void updateMemberRole(member, role)}><SelectTrigger className="member-role-select" aria-label={`更新 ${member.username} 的项目角色`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="viewer">查看者</SelectItem><SelectItem value="operator">操作员</SelectItem><SelectItem value="editor">编辑者</SelectItem><SelectItem value="admin">项目管理员</SelectItem></SelectContent></Select>}</TableCell>
+            <TableCell>{member.role === "owner" ? <Badge variant="warning">所有者</Badge> : <Select value={member.role} disabled={saving} onValueChange={(role) => setRoleTarget({ member, role })}><SelectTrigger className="member-role-select" aria-label={`更新 ${member.username} 的项目角色`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="viewer">查看者</SelectItem><SelectItem value="operator">操作员</SelectItem><SelectItem value="editor">编辑者</SelectItem><SelectItem value="admin">项目管理员</SelectItem></SelectContent></Select>}</TableCell>
             <TableCell>{member.joined_at ? new Date(member.joined_at).toLocaleString("zh-CN") : "—"}</TableCell>
             <TableCell>{member.role === "owner" ? <span className="muted-text">受保护</span> : <div className="table-actions"><Button variant="link" onClick={() => setTransferTarget(member)}><ShieldCheck size={14} />转为所有者</Button><Button variant="ghost" size="icon" className="danger-link" aria-label={`移除 ${member.username}`} onClick={() => setRemoveTarget(member)}><Trash2 size={15} /></Button></div>}</TableCell>
           </TableRow>) : <TableRow><TableCell colSpan={4} className="table-state">暂无项目成员</TableCell></TableRow>}</TableBody>
@@ -221,8 +241,46 @@ export function ProjectsPage() {
         <Pagination page={memberPage} pageSize={memberPageSize} total={memberTotal} disabled={membersLoading} onPageChange={setMemberPage} onPageSizeChange={(size) => { setMemberPageSize(size); setMemberPage(1) }} />
       </DialogContent></Dialog>
 
-      <Dialog open={Boolean(transferTarget)} onOpenChange={(open) => { if (!open) setTransferTarget(null) }}><DialogContent><DialogHeader><DialogTitle>确认转移所有权</DialogTitle><DialogDescription>转移给 {transferTarget?.username} 后，原所有者将立即失去该项目访问权限。此操作不会删除项目内容。</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setTransferTarget(null)}>取消</Button><Button variant="destructive" disabled={saving} onClick={() => void transferOwnership()}>{saving ? "转移中…" : "确认转移"}</Button></DialogFooter></DialogContent></Dialog>
-      <Dialog open={Boolean(removeTarget)} onOpenChange={(open) => { if (!open) setRemoveTarget(null) }}><DialogContent><DialogHeader><DialogTitle>确认移除成员</DialogTitle><DialogDescription>移除 {removeTarget?.username} 后，该账号将立即失去通过项目成员身份获得的访问权限。</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setRemoveTarget(null)}>取消</Button><Button variant="destructive" disabled={saving} onClick={() => void removeMember()}>{saving ? "移除中…" : "确认移除"}</Button></DialogFooter></DialogContent></Dialog>
+      <ConfirmActionDialog
+        open={Boolean(statusTarget)}
+        title={statusTarget?.status === "archived" ? "归档项目？" : "暂停项目？"}
+        description={<>将“{statusTarget?.project.name}”设为{PROJECT_STATUS_LABELS[statusTarget?.status || ""]}后，项目状态会立即更新，可能影响成员访问和任务执行。项目内容不会被删除。</>}
+        confirmLabel={statusTarget?.status === "archived" ? "确认归档" : "确认暂停"}
+        pendingLabel="更新中…"
+        pending={statusPending}
+        onOpenChange={(open) => { if (!open) setStatusTarget(null) }}
+        onConfirm={() => { if (statusTarget) void updateStatus(statusTarget.project, statusTarget.status) }}
+      />
+      <ConfirmActionDialog
+        open={Boolean(roleTarget)}
+        title="变更成员角色？"
+        description={<>将“{roleTarget?.member.username}”的项目角色从{PROJECT_ROLE_LABELS[roleTarget?.member.role || ""]}调整为{PROJECT_ROLE_LABELS[roleTarget?.role || ""]}，权限变更会立即生效。</>}
+        confirmLabel="确认变更"
+        pendingLabel="变更中…"
+        pending={saving}
+        onOpenChange={(open) => { if (!open) setRoleTarget(null) }}
+        onConfirm={() => { if (roleTarget) void updateMemberRole(roleTarget.member, roleTarget.role) }}
+      />
+      <ConfirmActionDialog
+        open={Boolean(transferTarget)}
+        title="确认转移所有权"
+        description={<>转移给“{transferTarget?.username}”后，原所有者将立即失去该项目访问权限。此操作不会删除项目内容。</>}
+        confirmLabel="确认转移"
+        pendingLabel="转移中…"
+        pending={saving}
+        onOpenChange={(open) => { if (!open) setTransferTarget(null) }}
+        onConfirm={() => void transferOwnership()}
+      />
+      <ConfirmActionDialog
+        open={Boolean(removeTarget)}
+        title="确认移除成员"
+        description={<>移除“{removeTarget?.username}”后，该账号将立即失去通过项目成员身份获得的访问权限。</>}
+        confirmLabel="确认移除"
+        pendingLabel="移除中…"
+        pending={saving}
+        onOpenChange={(open) => { if (!open) setRemoveTarget(null) }}
+        onConfirm={() => void removeMember()}
+      />
     </section>
   )
 }

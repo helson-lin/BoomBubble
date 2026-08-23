@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react"
 import { Pencil, Plus, Search } from "lucide-react"
 import { toast } from "sonner"
 import { adminApi, type AdminUser } from "../api/client"
+import { ConfirmActionDialog } from "../components/confirm-action-dialog"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
 import { Card, CardContent } from "../components/ui/card"
@@ -18,7 +19,9 @@ export function UsersPage() {
   const [loading, setLoading] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [editing, setEditing] = useState<AdminUser | null>(null)
+  const [deactivateTarget, setDeactivateTarget] = useState<AdminUser | null>(null)
   const [saving, setSaving] = useState(false)
+  const [statusPending, setStatusPending] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [total, setTotal] = useState(0)
@@ -81,12 +84,16 @@ export function UsersPage() {
   }
 
   const toggle = async (row: AdminUser) => {
+    setStatusPending(true)
     try {
       await adminApi.updateUser(row.id, { is_active: !row.is_active })
       toast.success(row.is_active ? "用户已停用，旧会话已撤销" : "用户已启用")
+      setDeactivateTarget(null)
       await load(page, pageSize)
     } catch (error) {
       toast.error((error as Error).message)
+    } finally {
+      setStatusPending(false)
     }
   }
 
@@ -112,7 +119,7 @@ export function UsersPage() {
             <TableCell className="font-medium">{row.username}</TableCell>
             <TableCell className="asset-name-cell">{row.email || "未设置"}</TableCell>
             <TableCell><Badge variant={row.role === "admin" ? "warning" : "secondary"}>{row.role === "admin" ? "管理员" : "普通用户"}</Badge></TableCell>
-            <TableCell><Switch checked={row.is_active} onCheckedChange={() => void toggle(row)} aria-label={`${row.is_active ? "停用" : "启用"} ${row.username}`} /><span className="switch-label">{row.is_active ? "已启用" : "已停用"}</span></TableCell>
+            <TableCell><Switch checked={row.is_active} disabled={statusPending} onCheckedChange={() => { if (row.is_active) setDeactivateTarget(row); else void toggle(row) }} aria-label={`${row.is_active ? "停用" : "启用"} ${row.username}`} /><span className="switch-label">{row.is_active ? "已启用" : "已停用"}</span></TableCell>
             <TableCell>{new Date(row.created_at).toLocaleString("zh-CN")}</TableCell>
             <TableCell><Button variant="ghost" size="icon" aria-label={`编辑 ${row.username}`} onClick={() => setEditing(row)}><Pencil size={15} /></Button></TableCell>
           </TableRow>) : <TableRow><TableCell colSpan={6} className="table-state">当前条件下暂无用户</TableCell></TableRow>}</TableBody>
@@ -139,6 +146,17 @@ export function UsersPage() {
         </form>}
         <DialogFooter><Button type="button" variant="outline" onClick={() => setEditing(null)}>取消</Button><Button type="submit" form="edit-user-form" disabled={saving}>{saving ? "保存中…" : "保存修改"}</Button></DialogFooter>
       </DialogContent></Dialog>
+
+      <ConfirmActionDialog
+        open={Boolean(deactivateTarget)}
+        title="停用用户？"
+        description={<>停用“{deactivateTarget?.username}”后，该用户将立即无法登录，全部旧会话也会被撤销。</>}
+        confirmLabel="确认停用"
+        pendingLabel="停用中…"
+        pending={statusPending}
+        onOpenChange={(open) => { if (!open) setDeactivateTarget(null) }}
+        onConfirm={() => { if (deactivateTarget) void toggle(deactivateTarget) }}
+      />
     </section>
   )
 }
