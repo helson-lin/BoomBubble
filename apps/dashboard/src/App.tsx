@@ -1586,6 +1586,24 @@ function DashboardShell() {
   ]);
 
   useEffect(() => {
+    if (!nodePaletteMenu) return;
+    const closeFromOutside = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-node-palette-menu]")) return;
+      setNodePaletteMenu(null);
+    };
+    const closeFromKeyboard = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNodePaletteMenu(null);
+    };
+    document.addEventListener("pointerdown", closeFromOutside, true);
+    document.addEventListener("keydown", closeFromKeyboard);
+    return () => {
+      document.removeEventListener("pointerdown", closeFromOutside, true);
+      document.removeEventListener("keydown", closeFromKeyboard);
+    };
+  }, [nodePaletteMenu]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -6125,6 +6143,7 @@ function DashboardShell() {
               </button>
               <div
                 className="relative"
+                data-node-palette-menu
                 onPointerDown={(event) => event.stopPropagation()}
               >
                 <button
@@ -6142,7 +6161,7 @@ function DashboardShell() {
                   <span className="hidden sm:inline">素材处理</span>
                 </button>
                 {nodePaletteMenu === "processing" && (
-                  <div className="glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-xl border border-border p-1 shadow-xl">
+                  <div className="animate-spawn-pop glass-deep absolute bottom-full left-1/2 mb-2 w-48 -translate-x-1/2 rounded-xl border border-border p-1 shadow-xl">
                     {(
                       [
                         ["remove_background", "抠图", "本地处理"],
@@ -6173,6 +6192,7 @@ function DashboardShell() {
               </div>
               <div
                 className="relative"
+                data-node-palette-menu
                 onPointerDown={(event) => event.stopPropagation()}
               >
                 <button
@@ -6190,7 +6210,7 @@ function DashboardShell() {
                   <span className="hidden sm:inline">专业制作</span>
                 </button>
                 {nodePaletteMenu === "professional" && (
-                  <div className="glass-deep absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-border p-1 shadow-xl">
+                  <div className="animate-spawn-pop glass-deep absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-border p-1 shadow-xl">
                     {(
                       [
                         ["media_qa", "媒体质检", "实测时长 / 画幅 / 音轨"],
