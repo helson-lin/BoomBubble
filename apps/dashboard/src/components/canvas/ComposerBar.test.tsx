@@ -68,4 +68,26 @@ describe("ComposerBar read-only mode", () => {
     expect(textarea).toBeDefined()
     expect(textarea).not.toContain('disabled=""')
   })
+
+  it("does not announce read-only mode before project access resolves", () => {
+    const html = renderToStaticMarkup(
+      <ComposerBar
+        open
+        readOnly
+        accessPending
+        form={form}
+        onChange={vi.fn()}
+        onSend={vi.fn()}
+        onUpload={vi.fn()}
+        busy={false}
+        uploading={false}
+        error={null}
+      />,
+    )
+
+    expect(html).not.toContain('data-testid="agent-read-only"')
+    expect(html).not.toContain("查看者只能浏览 Agent 记录")
+    expect(html).toContain("正在校验项目权限…")
+    expect(html).toMatch(/<textarea[^>]*disabled=""/)
+  })
 })

@@ -281,6 +281,7 @@ function failureStageLabel(stage: string | null | undefined) {
 export function ComposerBar({
   form,
   readOnly = false,
+  accessPending = false,
   onChange,
   onSend,
   onStop,
@@ -330,6 +331,7 @@ export function ComposerBar({
 }: {
   form: ComposerForm;
   readOnly?: boolean;
+  accessPending?: boolean;
   onChange: <K extends keyof ComposerForm>(
     key: K,
     value: ComposerForm[K],
@@ -1467,7 +1469,7 @@ export function ComposerBar({
                   e.target.value = "";
                 }}
               />
-              {readOnly && (
+              {readOnly && !accessPending && (
                 <p
                   data-testid="agent-read-only"
                   className="px-3.5 pt-3 text-[11px] font-medium text-muted-foreground"
@@ -1478,7 +1480,9 @@ export function ComposerBar({
               <AutoTextarea
                 ref={answerRef}
                 placeholder={
-                  readOnly
+                  accessPending
+                    ? "正在校验项目权限…"
+                    : readOnly
                     ? "当前项目为只读模式"
                     : agentQuestions.length > 0
                       ? "回答 Agent 的追问，或继续补充你的目标…"

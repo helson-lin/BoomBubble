@@ -569,6 +569,9 @@ function DashboardShell() {
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const projectCanWriteRef = useRef(!routeJobId);
   const [projectCanWrite, setProjectCanWrite] = useState(!routeJobId);
+  const [projectAccessResolved, setProjectAccessResolved] = useState(
+    !routeJobId,
+  );
   const [projectAccessRole, setProjectAccessRole] = useState<string | null>(
     null,
   );
@@ -1455,6 +1458,7 @@ function DashboardShell() {
     const writableBeforeAuthorization = !routeJobId;
     projectCanWriteRef.current = writableBeforeAuthorization;
     setProjectCanWrite(writableBeforeAuthorization);
+    setProjectAccessResolved(writableBeforeAuthorization);
     setProjectAccessRole(null);
     canvasPersistence.setWritable(writableBeforeAuthorization);
     // Invalidate every persistence effect before binding the incoming graph.
@@ -3208,6 +3212,7 @@ function DashboardShell() {
       if (typeof reportedCanWrite === "boolean") {
         projectCanWriteRef.current = reportedCanWrite;
         setProjectCanWrite(reportedCanWrite);
+        setProjectAccessResolved(true);
         setProjectAccessRole(
           typeof (raw as { access_role?: unknown }).access_role === "string"
             ? String((raw as { access_role: string }).access_role)
@@ -5173,7 +5178,7 @@ function DashboardShell() {
             onLoadServer={loadServerCanvas}
           />
         )}
-        {!projectCanWrite && jobId && (
+        {projectAccessResolved && !projectCanWrite && jobId && (
           <div
             role="status"
             aria-label="当前项目为查看者只读模式"
@@ -6320,6 +6325,7 @@ function DashboardShell() {
               open={agentPanelOpen}
               form={form}
               readOnly={Boolean(jobId) && !projectCanWrite}
+              accessPending={Boolean(jobId) && !projectAccessResolved}
               onChange={updateField}
               onSend={(message, options) => void onSend(message, options)}
               onStop={stopAgent}
