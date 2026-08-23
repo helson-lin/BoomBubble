@@ -320,6 +320,10 @@ async def update_user(
         user.is_active = body.is_active
     try:
         await session.flush()
+        # ``updated_at`` is populated by the database on UPDATE. SQLAlchemy
+        # expires that attribute after flush, so refresh it asynchronously
+        # before Pydantic serializes the ORM row.
+        await session.refresh(user)
     except IntegrityError as exc:
         await session.rollback()
         raise HTTPException(status_code=409, detail="邮箱已被其他用户使用") from exc

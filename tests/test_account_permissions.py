@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException, Request
+from sqlalchemy.exc import IntegrityError
 
 from boombuble.api import routes_uploads
 from boombuble.api.auth import UserOut
@@ -140,6 +141,8 @@ class _AccountSession:
         self.added: list[Any] = []
         self.executed: list[Any] = []
         self.committed = False
+        self.refreshed = False
+        self.rolled_back = False
 
     async def get(self, model, key):
         if model is User and key == self.user.id:
@@ -147,10 +150,14 @@ class _AccountSession:
         return None
 
     async def flush(self) -> None:
-        return None
+        self.user.__dict__.pop("updated_at", None)
+
+    async def refresh(self, user: User) -> None:
+        user.updated_at = datetime.now(UTC)
+        self.refreshed = True
 
     async def rollback(self) -> None:
-        return None
+        self.rolled_back = True
 
     async def execute(self, statement):
         self.executed.append(statement)
@@ -181,7 +188,30 @@ async def test_password_reset_revokes_existing_sessions():
     assert any("UPDATE user_sessions" in str(statement) for statement in session.executed)
     audit_log = next(row for row in session.added if isinstance(row, AuditLog))
     assert audit_log.detail["sessions_revoked"] is True
+    assert session.refreshed is True
     assert session.committed is True
+
+
+async def test_duplicate_email_returns_conflict_without_serializing_expired_user():
+    target = _user()
+
+    class _DuplicateEmailSession(_AccountSession):
+        async def flush(self) -> None:
+            raise IntegrityError("duplicate email", {}, Exception("unique violation"))
+
+    session = _DuplicateEmailSession(target)
+    with pytest.raises(HTTPException) as caught:
+        await update_user(
+            target.id,
+            UserUpdateRequest(email="taken@example.com"),
+            _request(),
+            session,
+            UserOut(id=str(uuid.uuid4()), username="admin", role="admin"),
+        )
+
+    assert caught.value.status_code == 409
+    assert session.rolled_back is True
+    assert session.refreshed is False
 
 
 class _MemberSession:
