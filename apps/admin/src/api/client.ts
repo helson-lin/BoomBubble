@@ -28,6 +28,8 @@ export type Asset = {
   mime_type: string | null
   size_bytes: number
   storage_backend: string
+  preview_url: string
+  poster_url: string | null
   deleted_at: string | null
   created_at: string
 }

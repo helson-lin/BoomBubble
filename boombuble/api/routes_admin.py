@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -82,6 +83,8 @@ class AssetItem(BaseModel):
     mime_type: str | None
     size_bytes: int
     storage_backend: str
+    preview_url: str
+    poster_url: str | None
     deleted_at: datetime | None
     created_at: datetime
 
@@ -94,6 +97,16 @@ class AssetPage(BaseModel):
 class AssetUpdateRequest(BaseModel):
     deleted: bool | None = None
     project_id: uuid.UUID | None = None
+
+
+def _asset_preview_url(uri: str) -> str:
+    return f"/api/v1/media?uri={quote(uri, safe='')}"
+
+
+def _asset_poster_url(asset: Asset) -> str | None:
+    if asset.kind != "video" and not (asset.mime_type or "").startswith("video/"):
+        return None
+    return f"/api/v1/media/poster?uri={quote(asset.uri, safe='')}"
 
 
 class ProjectItem(BaseModel):
@@ -336,6 +349,8 @@ async def list_assets(
                 mime_type=asset.mime_type,
                 size_bytes=asset.size_bytes,
                 storage_backend=asset.storage_backend,
+                preview_url=_asset_preview_url(asset.uri),
+                poster_url=_asset_poster_url(asset),
                 deleted_at=asset.deleted_at,
                 created_at=asset.created_at,
             )
@@ -391,6 +406,8 @@ async def update_asset(
         mime_type=asset.mime_type,
         size_bytes=asset.size_bytes,
         storage_backend=asset.storage_backend,
+        preview_url=_asset_preview_url(asset.uri),
+        poster_url=_asset_poster_url(asset),
         deleted_at=asset.deleted_at,
         created_at=asset.created_at,
     )
