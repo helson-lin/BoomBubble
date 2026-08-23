@@ -23,6 +23,8 @@ htmlcov/
 .DS_Store
 apps/dashboard/playwright-report/
 apps/dashboard/test-results/
+apps/admin/node_modules/
+apps/admin/dist/
 
 # Runtime data
 artifacts/
