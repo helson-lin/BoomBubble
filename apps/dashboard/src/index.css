@@ -1090,7 +1090,6 @@ body {
    making each row flash independently. The transform stays compositor-safe. */
 .select-menu {
   isolation: isolate;
-  position: relative;
   /* Keep wheel, trackpad and keyboard scrolling, but let option backgrounds
      use the full menu width instead of reserving a classic scrollbar column. */
   -ms-overflow-style: none;

@@ -106,52 +106,54 @@ export function Select({
               : "top-full mt-1",
           )}
         >
-          {hoveredOption && (
-            <span
-              aria-hidden="true"
-              className="select-hover-indicator"
-              style={{
-                height: hoveredOption.height,
-                transform: `translateY(${hoveredOption.top}px)`,
-              }}
-            />
-          )}
-          {options.map((o) => (
-            <button
-              key={o.value}
-              type="button"
-              role="option"
-              aria-selected={o.value === value}
-              disabled={o.disabled}
-              onClick={(e) => {
-                e.stopPropagation()
-                if (o.disabled) return
-                onChange(o.value)
-                setOpen(false)
-              }}
-              onPointerEnter={(e) => {
-                if (o.disabled) return
-                setHoveredOption({
-                  value: o.value,
-                  top: e.currentTarget.offsetTop,
-                  height: e.currentTarget.offsetHeight,
-                })
-              }}
-              className={cn(
-                "select-option relative z-10 flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[10px] transition",
-                o.disabled
-                  ? "cursor-not-allowed text-muted-foreground/40"
-                  : o.value === hoveredOption?.value
-                    ? "text-accent-foreground"
-                    : o.value === value
-                    ? "bg-primary/15 text-foreground"
-                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-              )}
-            >
-              <span className="truncate">{o.label ?? o.value}</span>
-              {o.value === value && <Check className="size-3 shrink-0 text-primary" />}
-            </button>
-          ))}
+          <div className="select-menu-content relative">
+            {hoveredOption && (
+              <span
+                aria-hidden="true"
+                className="select-hover-indicator"
+                style={{
+                  height: hoveredOption.height,
+                  transform: `translateY(${hoveredOption.top}px)`,
+                }}
+              />
+            )}
+            {options.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                role="option"
+                aria-selected={o.value === value}
+                disabled={o.disabled}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (o.disabled) return
+                  onChange(o.value)
+                  setOpen(false)
+                }}
+                onPointerEnter={(e) => {
+                  if (o.disabled) return
+                  setHoveredOption({
+                    value: o.value,
+                    top: e.currentTarget.offsetTop,
+                    height: e.currentTarget.offsetHeight,
+                  })
+                }}
+                className={cn(
+                  "select-option relative z-10 flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[10px] transition",
+                  o.disabled
+                    ? "cursor-not-allowed text-muted-foreground/40"
+                    : o.value === hoveredOption?.value
+                      ? "text-accent-foreground"
+                      : o.value === value
+                        ? "bg-primary/15 text-foreground"
+                        : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                )}
+              >
+                <span className="truncate">{o.label ?? o.value}</span>
+                {o.value === value && <Check className="size-3 shrink-0 text-primary" />}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>
