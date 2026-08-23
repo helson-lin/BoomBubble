@@ -2623,7 +2623,7 @@ export function CanvasTimelineEditor({
           onError={() => fallbackFromCachedUrl(previewUrl)}
         />
         {previewUrl ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-black/90 via-black/55 to-transparent" />
         ) : null}
         {previewUrl ? (
         <div className="absolute inset-x-0 bottom-0 px-3 pb-3 pt-12">
@@ -2638,7 +2638,7 @@ export function CanvasTimelineEditor({
               setPlaying(false);
               setPlayhead(clamp(Number(event.target.value), 0, outputDuration));
             }}
-            className="mb-2 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/25 accent-primary"
+            className="mb-2 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/35 accent-primary"
           />
           <div className="flex items-center justify-between gap-3">
             <span className="min-w-24 text-[11px] tabular-nums text-white/90">
@@ -2746,7 +2746,7 @@ export function CanvasTimelineEditor({
                   "flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                   tool === "select"
                     ? "bg-accent text-foreground ring-1 ring-border"
-                    : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                    : "text-foreground/75 hover:bg-accent/70 hover:text-foreground",
                 )}
               >
                 <MousePointer2 className="size-3.5" aria-hidden />
@@ -2762,7 +2762,7 @@ export function CanvasTimelineEditor({
                   "flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                   tool === "blade"
                     ? "bg-accent text-foreground ring-1 ring-border"
-                    : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                    : "text-foreground/75 hover:bg-accent/70 hover:text-foreground",
                 )}
               >
                 <Scissors className="size-3.5" aria-hidden />
@@ -2774,7 +2774,7 @@ export function CanvasTimelineEditor({
                 title="在播放头处切片 (S)"
                 disabled={!splitReady}
                 onClick={() => splitAtPlayhead()}
-                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
+                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-foreground/75 transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
               >
                 <Scissors className="size-3.5" aria-hidden />
                 播放头切片
@@ -2786,7 +2786,7 @@ export function CanvasTimelineEditor({
                 title="撤销 (Cmd/Ctrl+Z)"
                 disabled={!historyInfo.undo}
                 onClick={() => undoTimeline()}
-                className="flex h-8 size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
+                className="flex h-8 size-8 items-center justify-center rounded-md text-foreground/75 transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
               >
                 <Undo2 className="size-3.5" aria-hidden />
               </button>
@@ -2796,7 +2796,7 @@ export function CanvasTimelineEditor({
                 title="重做 (Cmd/Ctrl+Shift+Z)"
                 disabled={!historyInfo.redo}
                 onClick={() => redoTimeline()}
-                className="flex h-8 size-8 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
+                className="flex h-8 size-8 items-center justify-center rounded-md text-foreground/75 transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-30"
               >
                 <Redo2 className="size-3.5" aria-hidden />
               </button>
@@ -2809,7 +2809,7 @@ export function CanvasTimelineEditor({
                   focusEditor();
                   duplicateSelected();
                 }}
-                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-foreground/75 transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <Copy className="size-3.5" aria-hidden />
                 复制
@@ -2820,7 +2820,7 @@ export function CanvasTimelineEditor({
                 aria-label="保存剪辑"
                 title={dirty ? "保存剪辑" : "已自动同步"}
                 onClick={() => commitConfig()}
-                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-foreground/75 transition hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <Save className="size-3.5" aria-hidden />
                 保存
@@ -3056,13 +3056,13 @@ export function CanvasTimelineEditor({
                 seekFromClientX(event.clientX);
               }}
             >
-              <div className="relative h-5 text-[10px] tabular-nums text-muted-foreground">
+              <div className="relative h-5 text-[10px] tabular-nums text-foreground/70">
                 {rulerTicks.map(({ second, label }) => (
                   <span
                     key={second}
                     className={cn(
                       "absolute bottom-0 border-l border-border pl-1",
-                      label ? "h-5 text-muted-foreground" : "h-2",
+                      label ? "h-5 text-foreground/75" : "h-2",
                     )}
                     style={{ left: outputTimeToPixels(second) }}
                   >
