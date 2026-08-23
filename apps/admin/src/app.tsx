@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { Outlet, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom"
 import { LayoutDashboard, FolderOpen, LogOut, PanelLeftClose, PanelLeftOpen, ShieldCheck, Users } from "lucide-react"
 import { Button } from "./components/ui/button"
-import { Avatar } from "./components/ui/avatar"
+import { Avatar, AvatarFallback } from "./components/ui/avatar"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu"
 import { LoginPage } from "./pages/login"
 import { UsersPage } from "./pages/users"
@@ -33,16 +33,16 @@ function Shell() {
   return (
     <div className="admin-shell">
       <aside className={collapsed ? "admin-sider admin-sider-collapsed" : "admin-sider"}>
-        <div className="brand-mark"><Avatar className="brand-avatar">B</Avatar>{!collapsed && <span>BoomBuble</span>}</div>
+        <div className="brand-mark"><Avatar className="brand-avatar"><AvatarFallback>B</AvatarFallback></Avatar>{!collapsed && <span>BoomBuble</span>}</div>
         <nav className="admin-nav" aria-label="管理导航">
-          {[["users", "用户管理", Users], ["roles", "角色管理", ShieldCheck], ["assets", "素材管理", LayoutDashboard], ["projects", "项目管理", FolderOpen]].map(([key, label, Icon]) => <button key={key as string} type="button" className={selected === key ? "admin-nav-item admin-nav-item-active" : "admin-nav-item"} onClick={() => navigate(`/${key}`)}><Icon size={17} />{!collapsed && <span>{label as string}</span>}</button>)}
+          {[["users", "用户管理", Users], ["roles", "角色管理", ShieldCheck], ["assets", "素材管理", LayoutDashboard], ["projects", "项目管理", FolderOpen]].map(([key, label, Icon]) => <Button key={key as string} type="button" variant="ghost" className={selected === key ? "admin-nav-item admin-nav-item-active" : "admin-nav-item"} onClick={() => navigate(`/${key}`)}><Icon size={17} />{!collapsed && <span>{label as string}</span>}</Button>)}
         </nav>
       </aside>
       <div className="admin-main">
         <header className="admin-header">
           <Button variant="ghost" size="icon" aria-label="折叠侧栏" onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</Button>
           <strong className="header-title">管理控制台</strong>
-          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="identity-button"><Avatar className="identity-avatar">A</Avatar> 管理员</Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => void authApi.logout().then(() => navigate("/login", { replace: true }))}><LogOut size={15} />退出登录</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
+          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="identity-button"><Avatar className="identity-avatar"><AvatarFallback>A</AvatarFallback></Avatar> 管理员</Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => void authApi.logout().then(() => navigate("/login", { replace: true }))}><LogOut size={15} />退出登录</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
         </header>
         <main className="admin-content"><Outlet /></main>
       </div>
