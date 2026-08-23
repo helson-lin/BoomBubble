@@ -410,8 +410,8 @@ export function ProviderSettingsPanel({
                       <section
                         key={key}
                         className={cn(
-                          "min-w-0 overflow-hidden rounded-lg border bg-card transition-colors",
-                          expanded ? "border-border" : "border-border hover:border-primary/30",
+                          "group min-w-0 overflow-hidden rounded-xl border bg-card transition-[border-color,background-color] duration-200",
+                          expanded ? "border-primary/40" : "border-border hover:border-primary/25 hover:bg-accent/10",
                         )}
                       >
                         <button
@@ -424,13 +424,15 @@ export function ProviderSettingsPanel({
                               void loadModels(item)
                             }
                           }}
-                          className="flex min-h-16 w-full items-center justify-between gap-4 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
+                          className="group/header flex min-h-16 w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
                         >
                           <span className="flex min-w-0 items-center gap-3">
                             <span
                               className={cn(
-                                "flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted",
-                                expanded ? "text-primary" : "text-muted-foreground",
+                                "flex size-9 shrink-0 items-center justify-center rounded-lg border transition-colors duration-200",
+                                expanded
+                                  ? "border-primary/25 bg-primary/10 text-primary"
+                                  : "border-border/80 bg-muted/70 text-muted-foreground group-hover/header:border-primary/25 group-hover/header:text-primary",
                               )}
                             >
                               {item.provider === "apimart" ? (
@@ -477,7 +479,10 @@ export function ProviderSettingsPanel({
                               </Badge>
                             )}
                             <ChevronDown
-                              className={cn("size-4 text-muted-foreground transition-transform duration-200", expanded && "rotate-180")}
+                              className={cn(
+                                "size-4 text-muted-foreground transition-[transform,color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/header:text-foreground",
+                                expanded && "rotate-180 text-primary",
+                              )}
                             />
                           </span>
                         </button>
