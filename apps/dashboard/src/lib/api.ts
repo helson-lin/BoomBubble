@@ -691,41 +691,6 @@ export interface AuthResponse {
   user: AuthUser
 }
 
-export interface ProviderConfigItem {
-  provider: string
-  label: string
-  capability: "llm" | "image" | "video" | "tts" | "processing"
-  version: number
-  enabled: boolean
-  is_default: boolean
-  configured: boolean
-  available: boolean
-  source: "database" | "environment"
-  base_url: string
-  default_model: string
-  models: string[]
-  api_key_masked: string
-  secret_id_masked: string
-  secret_key_masked: string
-  config: Record<string, unknown>
-  last_test_status?: "success" | "failed" | null
-  last_test_message?: string | null
-  last_test_at?: string | null
-  updated_at?: string | null
-}
-
-export interface ProviderConfigPatch {
-  enabled: boolean
-  is_default: boolean
-  base_url: string
-  default_model: string
-  models: string[]
-  api_key?: string
-  secret_id?: string
-  secret_key?: string
-  config?: Record<string, unknown>
-}
-
 export function getCurrentUser(options?: { notifyOnUnauthorized?: boolean }) {
   return request<AuthResponse>("/api/v1/auth/me", undefined, options)
 }
@@ -755,47 +720,6 @@ export async function logout() {
 
 export function listMediaModels() {
   return request<MediaModelsResponse>("/api/v1/media-models")
-}
-
-export function listProviderConfigs() {
-  return request<{ configs: ProviderConfigItem[] }>(
-    "/api/v1/admin/provider-configs",
-  )
-}
-
-export function updateProviderConfig(
-  capability: ProviderConfigItem["capability"],
-  provider: string,
-  body: ProviderConfigPatch,
-) {
-  return request<ProviderConfigItem>(
-    `/api/v1/admin/provider-configs/${provider}/${capability}`,
-    { method: "PUT", body: JSON.stringify(body) },
-  )
-}
-
-export function testProviderConfig(
-  capability: ProviderConfigItem["capability"],
-  provider: string,
-) {
-  return request<{
-    status: "success" | "failed"
-    message: string
-    config: ProviderConfigItem
-  }>(`/api/v1/admin/provider-configs/${provider}/${capability}/test`, {
-    method: "POST",
-    body: JSON.stringify({}),
-  })
-}
-
-export function deleteProviderConfig(
-  capability: ProviderConfigItem["capability"],
-  provider: string,
-) {
-  return request<void>(
-    `/api/v1/admin/provider-configs/${provider}/${capability}`,
-    { method: "DELETE" },
-  )
 }
 
 function humanizeApiDetail(detail: string): string {

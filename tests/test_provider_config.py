@@ -1,7 +1,11 @@
+from pathlib import Path
+
 import pytest
 from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
 from boombuble import provider_config
+from boombuble.api.auth import require_admin
 from boombuble.api.routes_provider_configs import (
     ProviderConfigPatch,
     _candidate_config,
@@ -9,6 +13,7 @@ from boombuble.api.routes_provider_configs import (
     _test_apimart,
     _validate_public_config,
     list_provider_models,
+    router,
 )
 from boombuble.media.apimart_catalog import apimart_documented_models
 from boombuble.media.minimax_catalog import minimax_documented_models
@@ -23,6 +28,29 @@ from boombuble.provider_config import (
     provider_available,
     provider_runtime_snapshot,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_every_provider_configuration_route_requires_admin():
+    routes = [route for route in router.routes if isinstance(route, APIRoute)]
+    assert routes
+    for route in routes:
+        assert require_admin in {dependency.call for dependency in route.dependant.dependencies}
+
+
+def test_provider_configuration_client_exists_only_in_admin_app():
+    dashboard_source = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in (ROOT / "apps" / "dashboard" / "src").rglob("*")
+        if path.suffix in {".ts", ".tsx"}
+    )
+    admin_client = (ROOT / "apps" / "admin" / "src" / "api" / "client.ts").read_text(
+        encoding="utf-8"
+    )
+
+    assert "/api/v1/admin/provider-configs" not in dashboard_source
+    assert "/admin/provider-configs" in admin_client
 
 
 def test_provider_secret_round_trip_is_not_plaintext():

@@ -59,6 +59,42 @@ export type Project = {
   updated_at: string
 }
 
+export type ProviderCapability = "llm" | "image" | "video" | "tts" | "processing"
+export type ProviderConfig = {
+  provider: string
+  label: string
+  capability: ProviderCapability
+  version: number
+  enabled: boolean
+  is_default: boolean
+  configured: boolean
+  available: boolean
+  source: "database" | "environment"
+  base_url: string
+  default_model: string
+  models: string[]
+  api_key_masked: string
+  secret_id_masked: string
+  secret_key_masked: string
+  config: Record<string, unknown>
+  last_test_status?: "success" | "failed" | null
+  last_test_message?: string | null
+  last_test_at?: string | null
+  updated_at?: string | null
+}
+
+export type ProviderConfigPatch = {
+  enabled: boolean
+  is_default: boolean
+  base_url: string
+  default_model: string
+  models: string[]
+  api_key?: string
+  secret_id?: string
+  secret_key?: string
+  config?: Record<string, unknown>
+}
+
 export async function api<T>(
   path: string,
   init: RequestInit = {},
@@ -107,4 +143,9 @@ export const adminApi = {
   addProjectMember: (id: string, body: unknown) => api<ProjectMember>(`/admin/projects/${id}/members`, { method: "POST", body: JSON.stringify(body) }),
   updateProjectMember: (projectId: string, userId: string, body: unknown) => api<ProjectMember>(`/admin/projects/${projectId}/members/${userId}`, { method: "PATCH", body: JSON.stringify(body) }),
   removeProjectMember: (projectId: string, userId: string) => api<void>(`/admin/projects/${projectId}/members/${userId}`, { method: "DELETE" }),
+  providerConfigs: () => api<{ configs: ProviderConfig[] }>("/admin/provider-configs"),
+  updateProviderConfig: (provider: string, capability: ProviderCapability, body: ProviderConfigPatch) => api<ProviderConfig>(`/admin/provider-configs/${provider}/${capability}`, { method: "PUT", body: JSON.stringify(body) }),
+  testProviderConfig: (provider: string, capability: ProviderCapability) => api<{ status: "success" | "failed"; message: string; config: ProviderConfig }>(`/admin/provider-configs/${provider}/${capability}/test`, { method: "POST", body: "{}" }),
+  providerModels: (provider: string, capability: ProviderCapability, body: ProviderConfigPatch) => api<{ models: string[]; source: string }>(`/admin/provider-configs/${provider}/${capability}/models`, { method: "POST", body: JSON.stringify(body) }),
+  deleteProviderConfig: (provider: string, capability: ProviderCapability) => api<void>(`/admin/provider-configs/${provider}/${capability}`, { method: "DELETE" }),
 }

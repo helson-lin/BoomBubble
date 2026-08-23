@@ -5,13 +5,12 @@ import { ThemeProvider } from "@/components/theme/ThemeProvider"
 
 import { AppSidebar } from "./AppSidebar"
 
-function renderSidebar(showSettings = true) {
+function renderSidebar() {
   return renderToStaticMarkup(
     <ThemeProvider>
       <AppSidebar
         active="projects"
         onLogout={vi.fn()}
-        showSettings={showSettings}
         onSelect={vi.fn()}
       />
     </ThemeProvider>,
@@ -47,7 +46,7 @@ describe("AppSidebar", () => {
   it("keeps labels in the navigation for hover, focus and assistive access", () => {
     const html = renderSidebar()
 
-    for (const label of ["项目", "资产", "Skill", "设置"]) {
+    for (const label of ["项目", "资产", "Skill"]) {
       expect(html).toContain(`aria-label="${label}"`)
       expect(html).toContain(`data-sidebar-label="${label}"`)
     }
@@ -59,9 +58,10 @@ describe("AppSidebar", () => {
     expect(html).toContain('aria-label="退出"')
   })
 
-  it("omits admin settings when they are unavailable", () => {
-    const html = renderSidebar(false)
+  it("keeps model channel administration out of the client navigation", () => {
+    const html = renderSidebar()
 
     expect(html).not.toContain('data-sidebar-label="设置"')
+    expect(html).not.toContain("模型渠道")
   })
 })

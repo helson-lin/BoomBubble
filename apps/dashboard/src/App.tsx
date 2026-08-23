@@ -135,7 +135,6 @@ import {
   getAgentSession,
   getFreeGraph,
   getVideoJob,
-  getCurrentUser,
   logout,
   isPreviewableMedia,
   listAssets,
@@ -145,7 +144,6 @@ import {
   listProjects,
   listMediaModels,
   listFreeGraphVersions,
-  listProviderConfigs,
   listTemplates,
   mediaUriUrl,
   renameVideoJob,
@@ -175,7 +173,6 @@ import {
   type MediaModelItem,
   type MediaChannelItem,
   type LlmChannelItem,
-  type ProviderConfigItem,
   type ProjectSummary,
   type TaskSummary,
   type TemplateItem,
@@ -252,10 +249,6 @@ const AssetsPanel = lazy(async () => {
 const SkillsPanel = lazy(async () => {
   const module = await import("@/components/shell/SkillsPanel");
   return { default: module.SkillsPanel };
-});
-const ProviderSettingsPanel = lazy(async () => {
-  const module = await import("@/components/shell/ProviderSettingsPanel");
-  return { default: module.ProviderSettingsPanel };
 });
 const ComposerBar = lazy(async () => {
   const module = await import("@/components/canvas/ComposerBar");
@@ -475,7 +468,6 @@ function resolveNodeStatus(
 function navFromPath(pathname: string): NavKey {
   if (pathname.startsWith("/assets")) return "assets";
   if (pathname.startsWith("/skills")) return "skills";
-  if (pathname.startsWith("/settings")) return "settings";
   if (/^\/projects\/[^/]+\/edit$/.test(pathname)) return "canvas";
   // /projects/:id or /projects/new → smart canvas
   if (/^\/projects\/[^/]+/.test(pathname)) return "canvas";
@@ -535,14 +527,6 @@ export default function App() {
           </AuthGate>
         }
       />
-      <Route
-        path="/settings/providers"
-        element={
-          <AuthGate>
-            <DashboardShell />
-          </AuthGate>
-        }
-      />
       <Route path="*" element={<Navigate to="/projects" replace />} />
     </Routes>
   );
@@ -591,7 +575,6 @@ function DashboardShell() {
   const [canvasTitle, setCanvasTitle] = useState("未命名项目");
   const [artifacts, setArtifacts] = useState<ArtifactOut[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [agentQuestions, setAgentQuestions] = useState<string[]>([]);
   const [agentQuestionOptions, setAgentQuestionOptions] = useState<string[]>(
@@ -766,10 +749,6 @@ function DashboardShell() {
   const [processingChannelOptions, setProcessingChannelOptions] = useState<
     MediaChannelItem[]
   >([]);
-  const [providerConfigs, setProviderConfigs] = useState<ProviderConfigItem[]>(
-    [],
-  );
-  const [providerConfigsLoading, setProviderConfigsLoading] = useState(false);
   /** Path B: UGC master prompts for free-canvas gen_video presets */
   const [ugcTemplates, setUgcTemplates] = useState<TemplateItem[]>([]);
   const [selectedFreeNode, setSelectedFreeNode] = useState<string | null>(null);
@@ -4036,48 +4015,6 @@ function DashboardShell() {
     }
   }, []);
 
-  const refreshProviderConfigs = useCallback(async () => {
-    setProviderConfigsLoading(true);
-    try {
-      const res = await listProviderConfigs();
-      setProviderConfigs(res.configs || []);
-      const mediaModels = await listMediaModels();
-      applyAgentLlmCatalog(mediaModels.llm);
-      setImageModelOptions(mediaModels.image_models || []);
-      setVideoModelOptions(mediaModels.video_models || []);
-      setImageChannelOptions(mediaModels.image_channels || []);
-      setVideoChannelOptions(mediaModels.video_channels || []);
-      setProcessingChannelOptions(mediaModels.processing_channels || []);
-      setForm((prev) => ({
-        ...prev,
-        image_model:
-          prev.image_model ||
-          mediaModels.defaults?.image_model ||
-          prev.image_model,
-        video_model:
-          prev.video_model ||
-          mediaModels.defaults?.video_model ||
-          prev.video_model,
-      }));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setProviderConfigsLoading(false);
-    }
-  }, [applyAgentLlmCatalog]);
-
-  useEffect(() => {
-    getCurrentUser()
-      .then((response) => setCurrentUserRole(response.user.role))
-      .catch(() => setCurrentUserRole(null));
-  }, []);
-
-  useEffect(() => {
-    if (nav === "settings" && currentUserRole && currentUserRole !== "admin") {
-      navigate("/projects", { replace: true });
-    }
-  }, [currentUserRole, navigate, nav]);
-
   useEffect(() => {
     void listTemplates()
       .then((res) => {
@@ -4123,15 +4060,10 @@ function DashboardShell() {
     if (nav === "assets") void refreshAssets();
     if (nav === "skills") void refreshAssets();
     if (nav === "canvas") void refreshSkillOptions();
-    if (nav === "settings" && currentUserRole === "admin") {
-      void refreshProviderConfigs();
-    }
   }, [
-    currentUserRole,
     nav,
     refreshProjects,
     refreshAssets,
-    refreshProviderConfigs,
   ]);
 
   // Sync job from URL — survives refresh
@@ -5000,7 +4932,6 @@ function DashboardShell() {
           active={nav}
           loggingOut={loggingOut}
           onLogout={() => void handleLogout()}
-          showSettings={currentUserRole === "admin"}
           onSelect={(key) => {
             if (key === "projects") {
               navigate("/projects");
@@ -5008,8 +4939,6 @@ function DashboardShell() {
               navigate("/assets");
             } else if (key === "skills") {
               navigate("/skills");
-            } else if (key === "settings") {
-              navigate("/settings/providers");
             }
           }}
         />
@@ -5061,21 +4990,6 @@ function DashboardShell() {
                 <SkillsPanel
                   assets={assets}
                   onAssetsChanged={() => void refreshAssets()}
-                />
-              </Suspense>
-            </LazyChunkBoundary>
-          </div>
-        </div>
-      )}
-      {nav === "settings" && (
-        <div className="absolute bottom-0 left-16 right-0 top-0 z-20 p-3">
-          <div className="glass h-full overflow-hidden rounded-lg">
-            <LazyChunkBoundary label="Provider 设置">
-              <Suspense fallback={<PanelLoadingFallback />}>
-                <ProviderSettingsPanel
-                  items={providerConfigs}
-                  loading={providerConfigsLoading}
-                  onReload={refreshProviderConfigs}
                 />
               </Suspense>
             </LazyChunkBoundary>

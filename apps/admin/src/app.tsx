@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Outlet, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom"
-import { LayoutDashboard, FolderOpen, LogOut, PanelLeftClose, PanelLeftOpen, ShieldCheck, Users } from "lucide-react"
+import { Cpu, LayoutDashboard, FolderOpen, LogOut, PanelLeftClose, PanelLeftOpen, ShieldCheck, Users } from "lucide-react"
 import { Button } from "./components/ui/button"
 import { Avatar, AvatarFallback } from "./components/ui/avatar"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu"
@@ -9,6 +9,7 @@ import { UsersPage } from "./pages/users"
 import { RolesPage } from "./pages/roles"
 import { AssetsPage } from "./pages/assets"
 import { ProjectsPage } from "./pages/projects"
+import { ProvidersPage } from "./pages/providers"
 import { authApi } from "./api/client"
 
 function RequireAuth() {
@@ -29,13 +30,13 @@ function Shell() {
   const [collapsed, setCollapsed] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
-  const selected = location.pathname.startsWith("/assets") ? "assets" : location.pathname.startsWith("/projects") ? "projects" : location.pathname.startsWith("/roles") ? "roles" : "users"
+  const selected = location.pathname.startsWith("/providers") ? "providers" : location.pathname.startsWith("/assets") ? "assets" : location.pathname.startsWith("/projects") ? "projects" : location.pathname.startsWith("/roles") ? "roles" : "users"
   return (
     <div className="admin-shell">
       <aside className={collapsed ? "admin-sider admin-sider-collapsed" : "admin-sider"}>
         <div className="brand-mark"><Avatar className="brand-avatar"><AvatarFallback>B</AvatarFallback></Avatar>{!collapsed && <span>BoomBuble</span>}</div>
         <nav className="admin-nav" aria-label="管理导航">
-          {[["users", "用户管理", Users], ["roles", "角色管理", ShieldCheck], ["assets", "素材管理", LayoutDashboard], ["projects", "项目管理", FolderOpen]].map(([key, label, Icon]) => <Button key={key as string} type="button" variant="ghost" className={selected === key ? "admin-nav-item admin-nav-item-active" : "admin-nav-item"} onClick={() => navigate(`/${key}`)}><Icon size={17} />{!collapsed && <span>{label as string}</span>}</Button>)}
+          {[["users", "用户管理", Users], ["roles", "角色管理", ShieldCheck], ["assets", "素材管理", LayoutDashboard], ["projects", "项目管理", FolderOpen], ["providers", "模型渠道", Cpu]].map(([key, label, Icon]) => <Button key={key as string} type="button" variant="ghost" className={selected === key ? "admin-nav-item admin-nav-item-active" : "admin-nav-item"} onClick={() => navigate(`/${key}`)}><Icon size={17} />{!collapsed && <span>{label as string}</span>}</Button>)}
         </nav>
       </aside>
       <div className="admin-main">
@@ -51,5 +52,5 @@ function Shell() {
 }
 
 export function AdminApp() {
-  return <Routes><Route path="/login" element={<LoginPage />} /><Route element={<RequireAuth />}><Route element={<Shell />}><Route index element={<Navigate to="/users" replace />} /><Route path="users" element={<UsersPage />} /><Route path="roles" element={<RolesPage />} /><Route path="assets" element={<AssetsPage />} /><Route path="projects" element={<ProjectsPage />} /></Route></Route><Route path="*" element={<Navigate to="/users" replace />} /></Routes>
+  return <Routes><Route path="/login" element={<LoginPage />} /><Route element={<RequireAuth />}><Route element={<Shell />}><Route index element={<Navigate to="/users" replace />} /><Route path="users" element={<UsersPage />} /><Route path="roles" element={<RolesPage />} /><Route path="assets" element={<AssetsPage />} /><Route path="projects" element={<ProjectsPage />} /><Route path="providers" element={<ProvidersPage />} /></Route></Route><Route path="*" element={<Navigate to="/users" replace />} /></Routes>
 }

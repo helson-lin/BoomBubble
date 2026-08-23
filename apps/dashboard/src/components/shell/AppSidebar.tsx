@@ -4,14 +4,13 @@ import {
   Images,
   Loader2,
   LogOut,
-  Settings2,
 } from "lucide-react";
 
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { SkillIcon } from "@/components/ui/skill-icon";
 import { cn } from "@/lib/utils";
 
-export type NavKey = "projects" | "assets" | "skills" | "settings" | "canvas";
+export type NavKey = "projects" | "assets" | "skills" | "canvas";
 
 type NavIcon = ComponentType<{
   className?: string;
@@ -42,12 +41,6 @@ const ITEMS: {
     icon: SkillIcon,
     description: "私有创作方法",
   },
-  {
-    key: "settings",
-    label: "设置",
-    icon: Settings2,
-    description: "模型渠道与系统配置",
-  },
 ];
 
 /** Persistent icon rail inspired by Laper: labels reveal on hover/focus. */
@@ -56,13 +49,11 @@ export function AppSidebar({
   onSelect,
   onLogout,
   loggingOut = false,
-  showSettings = false,
 }: {
   active: NavKey;
   onSelect: (key: NavKey) => void;
   onLogout?: () => void;
   loggingOut?: boolean;
-  showSettings?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const labelClassName = cn(
@@ -120,11 +111,10 @@ export function AppSidebar({
           data-sidebar-placement="top"
           className="flex min-h-0 flex-1 flex-col justify-start gap-1 px-3 pb-4 pt-2"
         >
-          {ITEMS.filter((item) => item.key !== "settings" || showSettings).map(
-            (item) => {
-              const Icon = item.icon;
-              const on = active === item.key;
-              return (
+          {ITEMS.map((item) => {
+            const Icon = item.icon;
+            const on = active === item.key;
+            return (
                 <button
                   key={item.key}
                   type="button"
@@ -161,9 +151,8 @@ export function AppSidebar({
                     {item.label}
                   </span>
                 </button>
-              );
-            },
-          )}
+            );
+          })}
         </nav>
 
         <div
