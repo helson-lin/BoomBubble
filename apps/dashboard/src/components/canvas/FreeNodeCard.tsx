@@ -609,7 +609,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
             return (
               <span
                 key={index}
-                className={`tts-wave-bar min-w-0 flex-1 rounded-full ${past ? "bg-foreground" : "bg-muted-foreground/35"}`}
+                className={`tts-wave-bar min-w-0 flex-1 rounded-full ${past ? "bg-primary/85" : "bg-foreground/15"}`}
                 style={{
                   height: `${Math.round(scale * 92)}%`,
                   opacity: past ? 0.92 : 0.72,
