@@ -498,8 +498,10 @@ export function ProviderSettingsPanel({
                             aria-hidden={!expanded}
                             inert={!expanded}
                             className={cn(
-                              "min-h-0 overflow-hidden border-t border-border bg-muted/50 px-4 pb-4 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none sm:px-5 sm:pb-5",
-                              expanded ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0",
+                              "min-h-0 overflow-hidden bg-muted/50 transition-[border-color,padding,opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+                              expanded
+                                ? "translate-y-0 border-t border-border px-4 pb-4 opacity-100 sm:px-5 sm:pb-5"
+                                : "-translate-y-1 border-t border-transparent px-0 pb-0 opacity-0",
                             )}
                           >
                             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/70 px-3 py-2.5">
