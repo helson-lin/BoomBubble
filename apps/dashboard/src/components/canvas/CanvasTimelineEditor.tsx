@@ -10,6 +10,7 @@ import {
   GripVertical,
   Layers,
   Loader2,
+  Maximize2,
   MousePointer2,
   Pause,
   Play,
@@ -2625,7 +2626,62 @@ export function CanvasTimelineEditor({
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 to-transparent" />
         ) : null}
         {previewUrl ? (
-        <div className="absolute inset-x-0 bottom-2 flex flex-wrap items-center justify-center gap-1.5 px-2">
+        <div className="absolute inset-x-0 bottom-0 px-3 pb-3 pt-12">
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0.1, outputDuration)}
+            step={0.01}
+            value={Math.min(outputDuration, playhead)}
+            aria-label="预览进度"
+            onChange={(event) => {
+              setPlaying(false);
+              setPlayhead(clamp(Number(event.target.value), 0, outputDuration));
+            }}
+            className="mb-2 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/25 accent-primary"
+          />
+          <div className="flex items-center justify-between gap-3">
+            <span className="min-w-24 text-[11px] tabular-nums text-white/90">
+              {timeLabel(playhead, true)} / {timeLabel(outputDuration, true)}
+            </span>
+            <button
+              type="button"
+              aria-label={playing ? "暂停预览" : "播放预览"}
+              disabled={!previewUrl}
+              onClick={() => togglePlay("timeline")}
+              className="pointer-events-auto flex size-9 items-center justify-center rounded-full border border-white/20 bg-white text-black shadow-lg transition hover:scale-105 hover:bg-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:opacity-40"
+            >
+              {playing ? <Pause className="size-4 fill-current" /> : <Play className="ml-0.5 size-4 fill-current" />}
+            </button>
+            <div className="flex min-w-24 items-center justify-end gap-1">
+              <button
+                type="button"
+                aria-label={muted ? "打开预览声音" : "静音预览"}
+                title={muted ? "打开音频" : "静音"}
+                onClick={() => {
+                  setMuted((value) => {
+                    const next = !value;
+                    const video = previewRef.current?.video;
+                    if (video) video.muted = next || videoMuted;
+                    return next;
+                  });
+                }}
+                className="pointer-events-auto flex size-8 items-center justify-center rounded-md text-white/80 transition hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+              >
+                {muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+              </button>
+              <button
+                type="button"
+                aria-label="全屏预览"
+                title="全屏预览"
+                onClick={() => void previewRef.current?.video?.requestFullscreen?.()}
+                className="pointer-events-auto flex size-8 items-center justify-center rounded-md text-white/80 transition hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+              >
+                <Maximize2 className="size-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="mt-2 flex justify-center gap-1.5">
           <button
             type="button"
             aria-label={playing && playScope === "segment" ? "暂停本段" : "播放本段"}
@@ -2664,52 +2720,7 @@ export function CanvasTimelineEditor({
             )}
             <span>全片</span>
           </button>
-          <span className="pointer-events-none rounded-full border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11px] tabular-nums text-white/90 backdrop-blur-md">
-            {timeLabel(playhead)}
-            {" / "}
-            {playScope === "segment" && selectedSegment
-              ? timeLabel(selectedSegment.outputEnd - selectedSegment.outputStart)
-              : timeLabel(outputDuration)}
-          </span>
-          <button
-            type="button"
-            aria-label={muted ? "打开预览声音" : "静音预览"}
-            aria-pressed={!muted}
-            title={muted ? "打开音频" : "静音"}
-            disabled={!previewUrl}
-            onClick={() => {
-              setMuted((value) => {
-                const next = !value;
-                const video = previewRef.current?.video;
-                if (video) video.muted = next || videoMuted;
-                return next;
-              });
-            }}
-            className="pointer-events-auto flex size-8 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/90 shadow-lg backdrop-blur-md transition hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-40"
-          >
-            {muted ? (
-              <VolumeX className="size-3.5" aria-hidden />
-            ) : (
-              <Volume2 className="size-3.5" aria-hidden />
-            )}
-          </button>
-          <button
-            type="button"
-            aria-label={videoMuted ? "打开视频原声" : "静音视频原声"}
-            aria-pressed={!videoMuted}
-            title={videoMuted ? "打开视频原声" : "静音视频原声"}
-            onClick={() => {
-              setVideoMuted((value) => {
-                const next = !value;
-                onApply({ ...config(), video_muted: next });
-                return next;
-              });
-            }}
-            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            {videoMuted ? <VolumeX className="size-3.5" aria-hidden /> : <Volume2 className="size-3.5" aria-hidden />}
-            {videoMuted ? "视频已静音" : "视频原声"}
-          </button>
+          </div>
         </div>
         ) : null}
       </div>
