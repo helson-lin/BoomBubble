@@ -33,6 +33,7 @@ from boombuble.agents.skill_runtime import effective_cost_limits, parse_skill_ma
 from boombuble.agents.usage_persistence import AgentUsageAccumulator
 from boombuble.api.auth import UserOut, current_user
 from boombuble.api.authorization import (
+    READ_ROLES,
     audit,
     authorized_assets_by_id,
     ensure_uris_access,
@@ -1014,7 +1015,8 @@ async def list_video_jobs(
             ProjectMember,
             (ProjectMember.project_id == Project.id)
             & (ProjectMember.user_id == owner_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         )
         .where(
             or_(
@@ -1035,7 +1037,8 @@ async def list_video_jobs(
             ProjectMember,
             (ProjectMember.project_id == Project.id)
             & (ProjectMember.user_id == owner_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         ).where(
             or_(
                 Project.owner_user_id == owner_id,

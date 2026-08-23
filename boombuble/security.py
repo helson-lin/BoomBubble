@@ -5,11 +5,22 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 
 _ALGORITHM = "pbkdf2_sha256"
 _ITERATIONS = 600_000
 _SALT_BYTES = 16
+_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalize_email(value: str) -> str:
+    """Normalize an account email and reject values unsafe for identity lookup."""
+
+    normalized = value.strip().lower()
+    if len(normalized) > 320 or not _EMAIL_PATTERN.fullmatch(normalized):
+        raise ValueError("邮箱格式不正确")
+    return normalized
 
 
 def _b64encode(value: bytes) -> str:

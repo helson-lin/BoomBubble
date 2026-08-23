@@ -98,7 +98,7 @@ export function LoginPage() {
 
           <form onSubmit={submit} className="login-form" noValidate>
             <div className="login-field">
-              <label htmlFor="login-username">账号</label>
+              <label htmlFor="login-username">用户名或邮箱</label>
               <input
                 id="login-username"
                 name="username"
@@ -110,7 +110,7 @@ export function LoginPage() {
                   if (error) setError(null)
                 }}
                 autoComplete="username"
-                placeholder="输入账号"
+                placeholder="输入用户名或邮箱"
                 aria-required="true"
                 aria-describedby={error ? "login-error" : undefined}
                 disabled={busy}

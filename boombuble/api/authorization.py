@@ -46,7 +46,8 @@ async def get_authorized_job(
             ProjectMember,
             (ProjectMember.project_id == VideoJob.project_id)
             & (ProjectMember.user_id == user_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         )
         .where(
             VideoJob.id == job_id,
@@ -101,7 +102,8 @@ async def ensure_project_access(
             ProjectMember,
             (ProjectMember.project_id == Project.id)
             & (ProjectMember.user_id == user_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         )
         .where(
             Project.id == project_id,
@@ -142,7 +144,8 @@ async def ensure_uri_access(
             ProjectMember,
             (ProjectMember.project_id == Asset.project_id)
             & (ProjectMember.user_id == user_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         )
         .where(
             Asset.uri == uri,
@@ -165,7 +168,8 @@ async def ensure_uri_access(
             ProjectMember,
             (ProjectMember.project_id == VideoJob.project_id)
             & (ProjectMember.user_id == user_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         )
         .where(
             Artifact.uri == uri,
@@ -213,7 +217,8 @@ async def ensure_uris_access(
             ProjectMember,
             (ProjectMember.project_id == Asset.project_id)
             & (ProjectMember.user_id == user_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         )
         .where(
             Asset.uri.in_(candidates),
@@ -238,7 +243,8 @@ async def ensure_uris_access(
             ProjectMember,
             (ProjectMember.project_id == VideoJob.project_id)
             & (ProjectMember.user_id == user_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         )
         .where(
             Artifact.uri.in_(missing),
@@ -278,7 +284,8 @@ async def authorized_assets_by_id(
             ProjectMember,
             (ProjectMember.project_id == Asset.project_id)
             & (ProjectMember.user_id == user_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         )
         .where(
             Asset.id.in_(requested),

@@ -41,7 +41,15 @@ class InMemoryAuthSession:
             (value for key, value in params.items() if "username" in key),
             getattr(getattr(where, "right", None), "value", None),
         )
-        return next((user for user in self.users if user.username == username), None)
+        email = next((value for key, value in params.items() if "email" in key), None)
+        return next(
+            (
+                user
+                for user in self.users
+                if user.username == username or (email is not None and user.email == email)
+            ),
+            None,
+        )
 
     async def get(self, model: type[User], user_id: UUID):
         if model is User:
@@ -89,8 +97,9 @@ def test_first_configured_login_bootstraps_empty_database(auth_session):
 
 
 @pytest.fixture
-def auth_session():
-    settings = get_settings()
+def auth_session(monkeypatch):
+    settings = get_settings().model_copy(update={"turnstile_secret_key": ""})
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
     session = InMemoryAuthSession(
         [
             User(
@@ -145,6 +154,21 @@ def test_login_reads_database_hash_and_me_resolves_user(auth_session):
         assert logout.status_code == 204
         assert client.get("/api/v1/auth/me").status_code == 401
         assert auth_session.sessions[0].revoked_at is not None
+
+
+def test_login_accepts_normalized_email_identifier(auth_session):
+    auth_session.users[0].email = "admin@example.com"
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": "ADMIN@EXAMPLE.COM",
+                "password": "database-only-password",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json()["user"]["email"] == "admin@example.com"
 
 
 def test_production_environment_sets_secure_session_cookie(auth_session, monkeypatch):

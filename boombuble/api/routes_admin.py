@@ -8,16 +8,16 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from boombuble.api.auth import UserOut, require_admin
 from boombuble.api.authorization import audit
 from boombuble.api.deps import session_dep
-from boombuble.db.models import Asset, Project, ProjectMember, User
-from boombuble.security import hash_password
+from boombuble.db.models import Asset, Project, ProjectMember, User, UserSession
+from boombuble.security import hash_password, normalize_email
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -28,6 +28,17 @@ USER_ROLES = {
     "admin": "管理员，可管理系统配置与全部资源",
     "user": "普通用户，可使用创作功能与本人/被授权项目",
 }
+PROJECT_ROLES = {
+    "owner": "项目所有者，拥有项目全部读写权限",
+    "admin": "项目管理员，拥有项目读写权限",
+    "editor": "编辑者，可编辑画布并运行任务",
+    "operator": "操作员，可执行项目写操作",
+    "viewer": "查看者，仅可读取项目和素材",
+}
+ProjectRole = Literal["owner", "admin", "editor", "operator", "viewer"]
+AssignableProjectRole = Literal["admin", "editor", "operator", "viewer"]
+
+
 class PageInfo(BaseModel):
     page: int
     page_size: int
@@ -39,6 +50,7 @@ class UserItem(BaseModel):
 
     id: uuid.UUID
     username: str
+    email: str | None
     role: str
     is_active: bool
     created_at: datetime
@@ -52,22 +64,58 @@ class UserPage(BaseModel):
 
 class UserCreateRequest(BaseModel):
     username: str = Field(min_length=1, max_length=120, pattern=r"^[^\s]+$")
+    email: str
     password: str = Field(min_length=12, max_length=500)
     role: Literal["admin", "user"] = "user"
     is_active: bool = True
 
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return normalize_email(value)
+
 
 class UserUpdateRequest(BaseModel):
+    email: str | None = None
     password: str | None = Field(default=None, min_length=12, max_length=500)
     role: Literal["admin", "user"] | None = None
     is_active: bool | None = None
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str | None) -> str | None:
+        return normalize_email(value) if value is not None else None
 
 
 class RoleItem(BaseModel):
     name: str
     label: str
+    scope: Literal["system", "project"]
     description: str
+    permissions: list[str]
     user_count: int
+
+
+class ProjectMemberItem(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    email: str | None
+    role: ProjectRole
+    joined_at: datetime | None
+
+
+class ProjectMemberPage(BaseModel):
+    items: list[ProjectMemberItem]
+    pagination: PageInfo
+
+
+class ProjectMemberCreateRequest(BaseModel):
+    identifier: str = Field(min_length=1, max_length=320)
+    role: AssignableProjectRole = "viewer"
+
+
+class ProjectMemberUpdateRequest(BaseModel):
+    role: AssignableProjectRole
 
 
 class AssetItem(BaseModel):
@@ -173,7 +221,8 @@ async def list_users(
 ) -> UserPage:
     filters = []
     if q:
-        filters.append(User.username.ilike(f"%{q.strip()}%"))
+        term = f"%{q.strip()}%"
+        filters.append(or_(User.username.ilike(term), User.email.ilike(term)))
     if role:
         filters.append(User.role == role)
     if is_active is not None:
@@ -206,6 +255,7 @@ async def create_user(
 ) -> UserItem:
     user = User(
         username=body.username,
+        email=body.email,
         password_hash=hash_password(body.password),
         role=body.role,
         is_active=body.is_active,
@@ -215,7 +265,7 @@ async def create_user(
         await session.flush()
     except IntegrityError as exc:
         await session.rollback()
-        raise HTTPException(status_code=409, detail="用户名已存在") from exc
+        raise HTTPException(status_code=409, detail="用户名或邮箱已存在") from exc
     await _audit_request(
         session,
         request,
@@ -223,7 +273,12 @@ async def create_user(
         user=admin,
         resource_type="user",
         resource_id=user.id,
-        detail={"username": user.username, "role": user.role, "is_active": user.is_active},
+        detail={
+            "username": user.username,
+            "email": user.email,
+            "role": user.role,
+            "is_active": user.is_active,
+        },
     )
     response = UserItem.model_validate(user)
     await session.commit()
@@ -257,10 +312,27 @@ async def update_user(
             raise HTTPException(status_code=400, detail="系统至少需要保留一个启用中的管理员")
     if body.password is not None:
         user.password_hash = hash_password(body.password)
+    if "email" in body.model_fields_set:
+        user.email = body.email
     if body.role is not None:
         user.role = body.role
     if body.is_active is not None:
         user.is_active = body.is_active
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail="邮箱已被其他用户使用") from exc
+    sessions_revoked = body.password is not None or body.is_active is False
+    if sessions_revoked:
+        await session.execute(
+            update(UserSession)
+            .where(
+                UserSession.user_id == user.id,
+                UserSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=datetime.now(UTC))
+        )
     await _audit_request(
         session,
         request,
@@ -271,7 +343,9 @@ async def update_user(
         detail={
             "role": body.role,
             "is_active": body.is_active,
+            "email_changed": "email" in body.model_fields_set,
             "password_changed": body.password is not None,
+            "sessions_revoked": sessions_revoked,
         },
     )
     response = UserItem.model_validate(user)
@@ -281,20 +355,55 @@ async def update_user(
 
 @router.get("/roles", response_model=list[RoleItem], summary="查询角色目录")
 async def list_roles(session: AdminSession, _: AdminUser) -> list[RoleItem]:
-    counts = dict(
+    user_counts = dict(
         (
             await session.execute(select(User.role, func.count(User.id)).group_by(User.role))
         ).all()
     )
-    return [
+    project_counts = dict(
+        (
+            await session.execute(
+                select(ProjectMember.role, func.count(ProjectMember.user_id))
+                .where(ProjectMember.status == "active")
+                .group_by(ProjectMember.role)
+            )
+        ).all()
+    )
+    system_roles = [
         RoleItem(
             name=name,
             label="管理员" if name == "admin" else "普通用户",
+            scope="system",
             description=description,
-            user_count=int(counts.get(name, 0)),
+            permissions=(
+                ["系统管理", "全部项目读写", "渠道配置"]
+                if name == "admin"
+                else ["创作功能", "本人及授权项目"]
+            ),
+            user_count=int(user_counts.get(name, 0)),
         )
         for name, description in USER_ROLES.items()
     ]
+    project_roles = [
+        RoleItem(
+            name=name,
+            label={
+                "owner": "项目所有者",
+                "admin": "项目管理员",
+                "editor": "编辑者",
+                "operator": "操作员",
+                "viewer": "查看者",
+            }[name],
+            scope="project",
+            description=description,
+            permissions=(
+                ["项目读取"] if name == "viewer" else ["项目读取", "项目写入", "任务执行"]
+            ),
+            user_count=int(project_counts.get(name, 0)),
+        )
+        for name, description in PROJECT_ROLES.items()
+    ]
+    return [*system_roles, *project_roles]
 
 
 @router.get("/assets", response_model=AssetPage, summary="分页查询素材")
@@ -437,7 +546,10 @@ async def list_projects(
     total = await _count(session, select(func.count(Project.id)).where(*filters))
     member_count = (
         select(func.count(ProjectMember.user_id))
-        .where(ProjectMember.project_id == Project.id)
+        .where(
+            ProjectMember.project_id == Project.id,
+            ProjectMember.status == "active",
+        )
         .correlate(Project)
         .scalar_subquery()
     )
@@ -481,13 +593,43 @@ async def update_project(
     project = await session.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="项目不存在")
-    if body.owner_user_id is not None and await session.get(User, body.owner_user_id) is None:
-        raise HTTPException(status_code=400, detail="目标用户不存在")
+    new_owner = None
+    if body.owner_user_id is not None:
+        new_owner = await session.get(User, body.owner_user_id)
+        if new_owner is None or not new_owner.is_active:
+            raise HTTPException(status_code=400, detail="目标用户不存在或已停用")
     if body.name is not None:
         project.name = body.name.strip()
     if body.status is not None:
         project.status = body.status
-    if body.owner_user_id is not None:
+    if body.owner_user_id is not None and body.owner_user_id != project.owner_user_id:
+        previous_owner_id = project.owner_user_id
+        if previous_owner_id is not None:
+            previous_membership = await session.get(
+                ProjectMember, (project.id, previous_owner_id)
+            )
+            if previous_membership is not None:
+                previous_membership.role = "viewer"
+                previous_membership.status = "revoked"
+        next_membership = await session.get(
+            ProjectMember, (project.id, body.owner_user_id)
+        )
+        if next_membership is None:
+            session.add(
+                ProjectMember(
+                    project_id=project.id,
+                    user_id=body.owner_user_id,
+                    role="owner",
+                    status="active",
+                    invited_by=uuid.UUID(admin.id),
+                    joined_at=datetime.now(UTC),
+                )
+            )
+        else:
+            next_membership.role = "owner"
+            next_membership.status = "active"
+            next_membership.invited_by = uuid.UUID(admin.id)
+            next_membership.joined_at = next_membership.joined_at or datetime.now(UTC)
         project.owner_user_id = body.owner_user_id
     await _audit_request(
         session,
@@ -506,7 +648,10 @@ async def update_project(
     )
     member_count = await _count(
         session,
-        select(func.count(ProjectMember.user_id)).where(ProjectMember.project_id == project.id),
+        select(func.count(ProjectMember.user_id)).where(
+            ProjectMember.project_id == project.id,
+            ProjectMember.status == "active",
+        ),
     )
     response = ProjectItem(
         id=project.id,
@@ -520,3 +665,201 @@ async def update_project(
     )
     await session.commit()
     return response
+
+
+@router.get(
+    "/projects/{project_id}/members",
+    response_model=ProjectMemberPage,
+    summary="分页查询项目成员",
+)
+async def list_project_members(
+    project_id: uuid.UUID,
+    session: AdminSession,
+    _: AdminUser,
+    q: str | None = Query(default=None, max_length=320),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
+) -> ProjectMemberPage:
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    filters = [
+        ProjectMember.project_id == project_id,
+        ProjectMember.status == "active",
+    ]
+    if q:
+        term = f"%{q.strip()}%"
+        filters.append(or_(User.username.ilike(term), User.email.ilike(term)))
+    total = await _count(
+        session,
+        select(func.count(ProjectMember.user_id)).join(User).where(*filters),
+    )
+    offset, limit = _page(page, page_size)
+    rows = (
+        await session.execute(
+            select(ProjectMember, User)
+            .join(User, User.id == ProjectMember.user_id)
+            .where(*filters)
+            .order_by(ProjectMember.created_at.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    return ProjectMemberPage(
+        items=[
+            ProjectMemberItem(
+                user_id=user.id,
+                username=user.username,
+                email=user.email,
+                role="owner" if user.id == project.owner_user_id else membership.role,
+                joined_at=membership.joined_at,
+            )
+            for membership, user in rows
+        ],
+        pagination=PageInfo(page=page, page_size=page_size, total=total),
+    )
+
+
+async def _find_active_user_by_identifier(
+    session: AsyncSession, identifier: str
+) -> User | None:
+    value = identifier.strip()
+    user = await session.scalar(select(User).where(User.username == value))
+    if user is None and "@" in value:
+        try:
+            email = normalize_email(value)
+        except ValueError:
+            return None
+        user = await session.scalar(select(User).where(User.email == email))
+    return user if user is not None and user.is_active else None
+
+
+@router.post(
+    "/projects/{project_id}/members",
+    response_model=ProjectMemberItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="添加项目成员",
+)
+async def add_project_member(
+    project_id: uuid.UUID,
+    body: ProjectMemberCreateRequest,
+    request: Request,
+    session: AdminSession,
+    admin: AdminUser,
+) -> ProjectMemberItem:
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    user = await _find_active_user_by_identifier(session, body.identifier)
+    if user is None:
+        raise HTTPException(status_code=404, detail="用户不存在或已停用")
+    if user.id == project.owner_user_id:
+        raise HTTPException(status_code=409, detail="该用户已经是项目所有者")
+    membership = await session.get(ProjectMember, (project_id, user.id))
+    created = membership is None
+    if membership is None:
+        membership = ProjectMember(
+            project_id=project_id,
+            user_id=user.id,
+            role=body.role,
+            status="active",
+            invited_by=uuid.UUID(admin.id),
+            joined_at=datetime.now(UTC),
+        )
+        session.add(membership)
+    else:
+        membership.role = body.role
+        membership.status = "active"
+        membership.invited_by = uuid.UUID(admin.id)
+        membership.joined_at = membership.joined_at or datetime.now(UTC)
+    await _audit_request(
+        session,
+        request,
+        action="admin.project_member.add" if created else "admin.project_member.restore",
+        user=admin,
+        resource_type="project_member",
+        resource_id=user.id,
+        detail={"project_id": str(project_id), "role": body.role},
+    )
+    response = ProjectMemberItem(
+        user_id=user.id,
+        username=user.username,
+        email=user.email,
+        role=body.role,
+        joined_at=membership.joined_at,
+    )
+    await session.commit()
+    return response
+
+
+@router.patch(
+    "/projects/{project_id}/members/{user_id}",
+    response_model=ProjectMemberItem,
+    summary="更新项目成员角色",
+)
+async def update_project_member(
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    body: ProjectMemberUpdateRequest,
+    request: Request,
+    session: AdminSession,
+    admin: AdminUser,
+) -> ProjectMemberItem:
+    project = await session.get(Project, project_id)
+    membership = await session.get(ProjectMember, (project_id, user_id))
+    user = await session.get(User, user_id)
+    if project is None or membership is None or membership.status != "active" or user is None:
+        raise HTTPException(status_code=404, detail="项目成员不存在")
+    if user_id == project.owner_user_id:
+        raise HTTPException(status_code=400, detail="项目所有者角色只能通过转移所有权修改")
+    membership.role = body.role
+    await _audit_request(
+        session,
+        request,
+        action="admin.project_member.update",
+        user=admin,
+        resource_type="project_member",
+        resource_id=user.id,
+        detail={"project_id": str(project_id), "role": body.role},
+    )
+    response = ProjectMemberItem(
+        user_id=user.id,
+        username=user.username,
+        email=user.email,
+        role=body.role,
+        joined_at=membership.joined_at,
+    )
+    await session.commit()
+    return response
+
+
+@router.delete(
+    "/projects/{project_id}/members/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="移除项目成员",
+)
+async def remove_project_member(
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    request: Request,
+    session: AdminSession,
+    admin: AdminUser,
+) -> None:
+    project = await session.get(Project, project_id)
+    membership = await session.get(ProjectMember, (project_id, user_id))
+    if project is None or membership is None or membership.status != "active":
+        raise HTTPException(status_code=404, detail="项目成员不存在")
+    if user_id == project.owner_user_id:
+        raise HTTPException(status_code=400, detail="不能移除项目所有者")
+    membership.role = "viewer"
+    membership.status = "revoked"
+    await _audit_request(
+        session,
+        request,
+        action="admin.project_member.remove",
+        user=admin,
+        resource_type="project_member",
+        resource_id=user_id,
+        detail={"project_id": str(project_id)},
+    )
+    await session.commit()

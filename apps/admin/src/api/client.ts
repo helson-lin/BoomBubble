@@ -8,13 +8,28 @@ export type Page<T> = {
 export type AdminUser = {
   id: string
   username: string
+  email: string | null
   role: "admin" | "user" | string
   is_active: boolean
   created_at: string
   updated_at: string
 }
 
-export type Role = { name: string; label: string; description: string; user_count: number }
+export type Role = {
+  name: string
+  label: string
+  scope: "system" | "project"
+  description: string
+  permissions: string[]
+  user_count: number
+}
+export type ProjectMember = {
+  user_id: string
+  username: string
+  email: string | null
+  role: "owner" | "admin" | "editor" | "operator" | "viewer"
+  joined_at: string | null
+}
 export type Asset = {
   id: string
   owner_user_id: string | null
@@ -87,4 +102,8 @@ export const adminApi = {
   updateAsset: (id: string, body: unknown) => api<Asset>(`/admin/assets/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   projects: (params = "") => api<Page<Project>>(`/admin/projects${params}`),
   updateProject: (id: string, body: unknown) => api<Project>(`/admin/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  projectMembers: (id: string, params = "") => api<Page<ProjectMember>>(`/admin/projects/${id}/members${params}`),
+  addProjectMember: (id: string, body: unknown) => api<ProjectMember>(`/admin/projects/${id}/members`, { method: "POST", body: JSON.stringify(body) }),
+  updateProjectMember: (projectId: string, userId: string, body: unknown) => api<ProjectMember>(`/admin/projects/${projectId}/members/${userId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  removeProjectMember: (projectId: string, userId: string) => api<void>(`/admin/projects/${projectId}/members/${userId}`, { method: "DELETE" }),
 }

@@ -29,7 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from boombuble.api.auth import UserOut, current_user
-from boombuble.api.authorization import audit, ensure_project_access, ensure_uri_access
+from boombuble.api.authorization import (
+    READ_ROLES,
+    audit,
+    ensure_project_access,
+    ensure_uri_access,
+)
 from boombuble.api.deps import session_dep
 from boombuble.assets import asset_kind, checksum_bytes, register_asset
 from boombuble.config import get_settings
@@ -224,7 +229,8 @@ async def list_assets(
             ProjectMember,
             (ProjectMember.project_id == Asset.project_id)
             & (ProjectMember.user_id == user_id)
-            & (ProjectMember.status == "active"),
+            & (ProjectMember.status == "active")
+            & (ProjectMember.role.in_(READ_ROLES)),
         ).where(
             Asset.deleted_at.is_(None),
             or_(Asset.owner_user_id == user_id, ProjectMember.user_id.is_not(None)),
@@ -322,10 +328,11 @@ async def delete_asset(
         raise HTTPException(status_code=404, detail="asset not found")
 
     user_id = uuid.UUID(user.id)
-    if user.role != "admin" and asset.owner_user_id != user_id:
-        if asset.project_id is None:
+    if user.role != "admin":
+        if asset.project_id is not None:
+            await ensure_project_access(session, asset.project_id, user, write=True)
+        elif asset.owner_user_id != user_id:
             raise HTTPException(status_code=404, detail="asset not found")
-        await ensure_project_access(session, asset.project_id, user, write=True)
 
     asset.deleted_at = datetime.now(UTC)
     await audit(

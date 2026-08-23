@@ -21,7 +21,7 @@ from boombuble.api.csrf import require_csrf_origin
 from boombuble.api.deps import session_dep
 from boombuble.config import get_settings
 from boombuble.db.models import AuditLog, Project, User, UserSession
-from boombuble.security import hash_password, verify_password
+from boombuble.security import hash_password, normalize_email, verify_password
 
 AUTH_COOKIE = "boombuble_session"
 LOGIN_FAILURE_ACTION = "auth.login.failure"
@@ -51,6 +51,7 @@ class LoginRequest(BaseModel):
 class UserOut(BaseModel):
     id: str
     username: str
+    email: str | None = None
     role: str = "admin"
 
 
@@ -108,8 +109,15 @@ async def _find_session(db: AsyncSession, token: str | None) -> UserSession | No
     )
 
 
-async def _find_user(session: AsyncSession, username: str) -> User | None:
-    return await session.scalar(select(User).where(User.username == username))
+async def _find_user(session: AsyncSession, identifier: str) -> User | None:
+    username_match = await session.scalar(select(User).where(User.username == identifier))
+    if username_match is not None or "@" not in identifier:
+        return username_match
+    try:
+        email = normalize_email(identifier)
+    except ValueError:
+        return None
+    return await session.scalar(select(User).where(User.email == email))
 
 
 async def _bootstrap_initial_admin(session: AsyncSession, body: LoginRequest) -> bool:
@@ -186,7 +194,7 @@ async def current_user(
             detail="账号不存在或已停用",
             headers={"WWW-Authenticate": "Cookie"},
         )
-    return UserOut(id=str(user.id), username=user.username, role=user.role)
+    return UserOut(id=str(user.id), username=user.username, email=user.email, role=user.role)
 
 
 def require_admin(user: Annotated[UserOut, Depends(current_user)]) -> UserOut:
@@ -264,7 +272,9 @@ async def login(
     await audit(
         db,
         action="auth.login.success",
-        user=UserOut(id=str(user.id), username=user.username, role=user.role),
+        user=UserOut(
+            id=str(user.id), username=user.username, email=user.email, role=user.role
+        ),
         resource_type="user",
         resource_id=user.id,
         ip_address=request.client.host if request.client else None,
@@ -273,7 +283,9 @@ async def login(
     # The default session factory expires ORM attributes on commit. Snapshot
     # the response fields before committing so this endpoint never performs an
     # implicit async refresh while serializing the response.
-    user_out = UserOut(id=str(user.id), username=user.username, role=user.role)
+    user_out = UserOut(
+        id=str(user.id), username=user.username, email=user.email, role=user.role
+    )
     await db.commit()
     response.set_cookie(
         AUTH_COOKIE,
