@@ -729,7 +729,7 @@ function OverlayTimelineLane({
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
-      <div className="absolute inset-y-0 left-0 z-10 flex w-14 items-center justify-center border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
+      <div className="sticky left-0 z-30 -ml-14 flex h-full w-14 shrink-0 items-center justify-center border-r border-border/70 bg-background px-2 text-muted-foreground shadow-[4px_0_10px_oklch(0_0_0/0.06)]">
         <span title="叠加视频轨道">
           <Layers className="size-3.5" aria-hidden />
         </span>
@@ -855,10 +855,10 @@ function AudioTimelineLane({
 
   return (
     <div
-      className="relative flex min-h-12 items-center border-b border-border/70 bg-muted/20 pb-1"
+      className="relative flex min-h-12 items-center border-b border-border/70 bg-muted/20 pb-1 pl-14"
       data-testid="audio-timeline-track"
     >
-      <div className="absolute inset-y-0 left-0 z-10 flex w-14 items-center justify-center border-r border-border/70 bg-background/80 px-2 text-muted-foreground">
+      <div className="sticky left-0 z-30 -ml-14 flex h-full w-14 shrink-0 items-center justify-center border-r border-border/70 bg-background px-2 text-muted-foreground shadow-[4px_0_10px_oklch(0_0_0/0.06)]">
         <span title="音频轨道">
           <Volume2 className="size-3.5" aria-hidden />
         </span>
@@ -3080,7 +3080,7 @@ export function CanvasTimelineEditor({
                   </>
                 )}
                 <div className="relative flex min-h-[104px] items-center gap-0.5 border-y border-border/70 bg-muted/20 pb-1 pl-16">
-                  <div className="absolute inset-y-0 left-0 z-10 flex w-14 flex-col items-center justify-center gap-3 border-r border-border/70 bg-background/80 py-2 text-muted-foreground">
+                  <div className="sticky left-0 z-30 -ml-14 flex h-full w-14 shrink-0 flex-col items-center justify-center gap-3 border-r border-border/70 bg-background py-2 text-muted-foreground shadow-[4px_0_10px_oklch(0_0_0/0.06)]">
                     <span title="视频轨道">
                       <Film className="size-3.5" aria-hidden />
                     </span>
