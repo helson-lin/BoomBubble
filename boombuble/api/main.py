@@ -10,6 +10,7 @@ from boombuble.api.auth import current_user
 from boombuble.api.auth import router as auth_router
 from boombuble.api.csrf import require_csrf_origin
 from boombuble.api.openapi import configure_openapi_routes
+from boombuble.api.routes_admin import router as admin_router
 from boombuble.api.routes_jobs import router as jobs_router
 from boombuble.api.routes_media import router as media_router
 from boombuble.api.routes_provider_configs import router as provider_configs_router
@@ -84,7 +85,7 @@ BoomBuble 是一个通用 AI 图片与视频创作平台。
         },
         {
             "name": "admin",
-            "description": "管理员专用的系统渠道配置和连接测试。",
+            "description": "管理员专用的用户、角色、素材、项目和系统渠道管理。",
         },
     ],
     lifespan=lifespan,
@@ -106,6 +107,10 @@ app.include_router(templates_router, dependencies=auth_dependency)
 app.include_router(skills_router, dependencies=auth_dependency)
 app.include_router(
     provider_configs_router,
+    dependencies=[Depends(current_user), Depends(require_csrf_origin)],
+)
+app.include_router(
+    admin_router,
     dependencies=[Depends(current_user), Depends(require_csrf_origin)],
 )
 app.include_router(auth_router)
