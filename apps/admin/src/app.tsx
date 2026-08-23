@@ -1,6 +1,6 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Outlet, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom"
-import { useIsAuthenticated, useLogout } from "@refinedev/core"
+import { useLogout } from "@refinedev/core"
 import { Layout, Menu, Button, Avatar, Dropdown, Typography } from "antd"
 import { AppstoreOutlined, FolderOpenOutlined, LogoutOutlined, TeamOutlined, SafetyOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from "@ant-design/icons"
 import { LoginPage } from "./pages/login"
@@ -8,13 +8,22 @@ import { UsersPage } from "./pages/users"
 import { RolesPage } from "./pages/roles"
 import { AssetsPage } from "./pages/assets"
 import { ProjectsPage } from "./pages/projects"
+import { authApi } from "./api/client"
 
 const { Header, Sider, Content } = Layout
 
 function RequireAuth() {
-  const { data, isLoading } = useIsAuthenticated()
+  const [state, setState] = useState<"checking" | "authenticated" | "unauthenticated">("checking")
+  useEffect(() => {
+    let active = true
+    void authApi.me().then(({ user }) => {
+      if (active) setState(user.role === "admin" ? "authenticated" : "unauthenticated")
+    }).catch(() => { if (active) setState("unauthenticated") })
+    return () => { active = false }
+  }, [])
+  const isLoading = state === "checking"
   if (isLoading) return <div className="loading-screen">正在验证管理员身份…</div>
-  return data?.authenticated ? <Outlet /> : <Navigate to="/login" replace />
+  return state === "authenticated" ? <Outlet /> : <Navigate to="/login" replace />
 }
 
 function Shell() {
