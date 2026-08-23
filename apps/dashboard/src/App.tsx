@@ -1123,6 +1123,10 @@ function DashboardShell() {
     sx: number;
     sy: number;
   } | null>(null);
+  const [canvasContextMenuHover, setCanvasContextMenuHover] = useState<{
+    top: number;
+    height: number;
+  } | null>(null);
   const [nodePaletteMenu, setNodePaletteMenu] = useState<
     "processing" | "professional" | null
   >(null);
@@ -5094,6 +5098,7 @@ function DashboardShell() {
           const point = toCanvasPoint(event.clientX, event.clientY);
           setSpawnMenu(null);
           setNodePaletteMenu(null);
+          setCanvasContextMenuHover(null);
           setCanvasContextMenu({
             x: Math.max(16, point.x - FREE_NODE_W / 2),
             y: Math.max(16, point.y - FREE_NODE_H / 2),
@@ -6341,55 +6346,83 @@ function DashboardShell() {
           <p className="px-2.5 py-1.5 text-[10px] text-muted-foreground">
             在此处添加节点
           </p>
-          {(
-            [
-              ["gen_image", "生图", "从提示词生成图片"],
-              ["gen_video", "生视频", "生成或连接视频"],
-              ["tts", "TTS 配音", "生成语音"],
-              ["text", "文本", "内容 / 提示词片段"],
-              ["timeline", "时间线", "剪辑为最终视频"],
-              ["remove_background", "抠图", "移除平面背景"],
-              ["outpaint", "扩图", "扩展画布边缘"],
-              ["upscale", "超分", "2× / 4× 放大"],
-              ["inpaint", "局部重绘", "原图与遮罩输入"],
-            ] as [FreeNodeKind, string, string][]
-          ).map(([kind, label, hint]) => (
-            <button
-              key={kind}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                addFreeNode(kind, {
-                  x: canvasContextMenu.x,
-                  y: canvasContextMenu.y,
-                });
-                setCanvasContextMenu(null);
-              }}
-              className="group flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] text-foreground transition hover:bg-accent hover:text-accent-foreground"
-            >
-              <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary transition group-hover:bg-primary/25">
-                {kind === "gen_image" ? (
-                  <ImageIcon className="size-3" />
-                ) : kind === "gen_video" ? (
-                  <Film className="size-3" />
-                ) : kind === "tts" ? (
-                  <AudioLines className="size-3" />
-                ) : kind === "text" ? (
-                  <FileText className="size-3" />
-                ) : kind === "timeline" ? (
-                  <Scissors className="size-3" />
-                ) : (
-                  <Layers3 className="size-3" />
-                )}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block leading-tight">{label}</span>
-                <span className="block text-[9px] leading-tight text-muted-foreground/60">
-                  {hint}
+          <div
+            className="select-menu-content relative"
+            onPointerLeave={() => setCanvasContextMenuHover(null)}
+          >
+            {canvasContextMenuHover && (
+              <span
+                aria-hidden="true"
+                className="select-hover-indicator"
+                style={{
+                  height: canvasContextMenuHover.height,
+                  transform: `translateY(${canvasContextMenuHover.top}px)`,
+                }}
+              />
+            )}
+            {(
+              [
+                ["gen_image", "生图", "从提示词生成图片"],
+                ["gen_video", "生视频", "生成或连接视频"],
+                ["tts", "TTS 配音", "生成语音"],
+                ["text", "文本", "内容 / 提示词片段"],
+                ["timeline", "时间线", "剪辑为最终视频"],
+                ["remove_background", "抠图", "移除平面背景"],
+                ["outpaint", "扩图", "扩展画布边缘"],
+                ["upscale", "超分", "2× / 4× 放大"],
+                ["inpaint", "局部重绘", "原图与遮罩输入"],
+              ] as [FreeNodeKind, string, string][]
+            ).map(([kind, label, hint]) => (
+              <button
+                key={kind}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  addFreeNode(kind, {
+                    x: canvasContextMenu.x,
+                    y: canvasContextMenu.y,
+                  });
+                  setCanvasContextMenu(null);
+                  setCanvasContextMenuHover(null);
+                }}
+                onPointerEnter={(event) =>
+                  setCanvasContextMenuHover({
+                    top: event.currentTarget.offsetTop,
+                    height: event.currentTarget.offsetHeight,
+                  })
+                }
+                onFocus={(event) =>
+                  setCanvasContextMenuHover({
+                    top: event.currentTarget.offsetTop,
+                    height: event.currentTarget.offsetHeight,
+                  })
+                }
+                className="group relative z-10 flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] text-foreground transition-colors duration-150 hover:text-accent-foreground focus-visible:text-accent-foreground focus-visible:outline-none"
+              >
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors duration-150 group-hover:bg-primary/25 group-focus-visible:bg-primary/25">
+                  {kind === "gen_image" ? (
+                    <ImageIcon className="size-3" />
+                  ) : kind === "gen_video" ? (
+                    <Film className="size-3" />
+                  ) : kind === "tts" ? (
+                    <AudioLines className="size-3" />
+                  ) : kind === "text" ? (
+                    <FileText className="size-3" />
+                  ) : kind === "timeline" ? (
+                    <Scissors className="size-3" />
+                  ) : (
+                    <Layers3 className="size-3" />
+                  )}
                 </span>
-              </span>
-            </button>
-          ))}
+                <span className="min-w-0 flex-1">
+                  <span className="block leading-tight">{label}</span>
+                  <span className="block text-[9px] leading-tight text-muted-foreground/60">
+                    {hint}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
