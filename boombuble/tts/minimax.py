@@ -134,9 +134,11 @@ class MiniMaxTTSProvider(TTSProvider):
             "output_format": "hex",
             "voice_setting": {
                 "voice_id": voice_id,
-                "speed": 1.0 if speed is None else float(speed),
-                "vol": 1.0 if volume is None else float(volume),
-                "pitch": 0 if pitch is None else float(pitch),
+                # MiniMax currently validates these fields as int64 even
+                # though the public examples describe them as numbers.
+                "speed": 1 if speed is None else int(round(speed)),
+                "vol": 1 if volume is None else int(round(volume)),
+                "pitch": 0 if pitch is None else int(round(pitch)),
             },
             "audio_setting": {
                 "sample_rate": 32000,

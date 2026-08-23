@@ -1625,9 +1625,9 @@ export function FreeNodeInspector({
                           </span>
                           <input
                             type="range"
-                            min={ttsProvider === "tencent" ? -2 : 0.5}
+                            min={ttsProvider === "tencent" ? -2 : 1}
                             max={ttsProvider === "tencent" ? 6 : 2}
-                            step={ttsProvider === "tencent" ? 0.1 : 0.05}
+                            step={ttsProvider === "tencent" ? 0.1 : 1}
                             value={ttsSpeed}
                             onChange={(event) => updateTtsConfig({ tts_speed: Number(event.target.value) })}
                             className="tts-setting-range"
@@ -1643,7 +1643,7 @@ export function FreeNodeInspector({
                             type="range"
                             min={ttsProvider === "tencent" ? -10 : 0}
                             max={ttsProvider === "tencent" ? 10 : 2}
-                            step={ttsProvider === "tencent" ? 0.5 : 0.05}
+                            step={ttsProvider === "tencent" ? 0.5 : 1}
                             value={ttsVolume}
                             onChange={(event) => updateTtsConfig({ tts_volume: Number(event.target.value) })}
                             className="tts-setting-range"

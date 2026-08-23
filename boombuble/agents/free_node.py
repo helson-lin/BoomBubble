@@ -874,9 +874,9 @@ async def run_gen_tts(
         speed = max(-2.0, min(6.0, speed)) if speed is not None else None
         volume = max(-10.0, min(10.0, volume)) if volume is not None else None
     elif provider_name == "minimax":
-        speed = max(0.5, min(2.0, speed)) if speed is not None else None
-        volume = max(0.0, min(10.0, volume)) if volume is not None else None
-        pitch = max(-12.0, min(12.0, pitch)) if pitch is not None else None
+        speed = max(1.0, min(2.0, round(speed))) if speed is not None else None
+        volume = max(0.0, min(10.0, round(volume))) if volume is not None else None
+        pitch = max(-12.0, min(12.0, round(pitch))) if pitch is not None else None
     result = await provider_obj.synthesize(
         text,
         voice_id=voice or None,
