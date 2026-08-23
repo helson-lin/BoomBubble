@@ -19,7 +19,6 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
-import apimartIcon from "@/assets/providers/apimart.svg"
 import deepseekIcon from "@/assets/providers/deepseek-color.svg"
 import hunyuanIcon from "@/assets/providers/hunyuan-color.svg"
 import minimaxIcon from "@/assets/providers/minimax-color.svg"
@@ -77,12 +76,27 @@ const RUNNINGHUB_WORKFLOWS = [
 ] as const
 
 const PROVIDER_ICONS: Record<string, string> = {
-  apimart: apimartIcon,
   deepseek: deepseekIcon,
   minimax: minimaxIcon,
   newapi: newapiIcon,
   tencent: hunyuanIcon,
   volcengine: volcengineIcon,
+}
+
+function ApimartIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={className}
+      fill="currentColor"
+      viewBox="480 470 1100 1100"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path d="M 508 528 L 509 1514 L 586 1514 L 588 1512 L 587 610 L 589 607 L 670 607 L 1022 1009 L 1027 1007 L 1388 607 L 1467 607 L 1469 609 L 1470 738 L 1469 1513 L 1551 1513 L 1551 528 L 1350 528 L 1026 901 L 841 687 L 707 528 Z" />
+      <path d="M 627 646 L 626 1513 L 699 1513 L 700 785 L 1008 1131 L 1025 1147 L 1359 781 L 1360 1513 L 1434 1514 L 1435 646 L 1394 647 L 1240 821 L 1024 1059 L 1009 1045 L 789 795 L 661 646 Z" />
+      <path d="M 732 872 L 732 1513 L 802 1514 L 805 1512 L 805 1052 L 808 1053 L 888 1145 L 1024 1293 L 1250 1047 L 1250 1513 L 1322 1514 L 1324 1512 L 1323 872 L 1304 890 L 1026 1196 L 1021 1195 Z" />
+    </svg>
+  )
 }
 
 const PROVIDER_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -381,7 +395,6 @@ export function ProviderSettingsPanel({
                     const secretVisible = visibleSecrets[key]
                     const expanded = expandedKey === key
                     const providerIcon = PROVIDER_ICONS[item.provider]
-                    const providerIconIsMask = item.provider === "apimart"
                     const usesDocumentationCatalog = ["apimart", "minimax"].includes(item.provider)
                     const supportsRemoteCatalog = !usesDocumentationCatalog && !(
                       item.capability === "processing" ||
@@ -418,21 +431,8 @@ export function ProviderSettingsPanel({
                                 expanded ? "text-primary" : "text-muted-foreground",
                               )}
                             >
-                              {providerIcon && providerIconIsMask ? (
-                                <span
-                                  aria-hidden="true"
-                                  className="size-5 bg-current"
-                                  style={{
-                                    WebkitMaskImage: `url(${providerIcon})`,
-                                    WebkitMaskPosition: "center",
-                                    WebkitMaskRepeat: "no-repeat",
-                                    WebkitMaskSize: "contain",
-                                    maskImage: `url(${providerIcon})`,
-                                    maskPosition: "center",
-                                    maskRepeat: "no-repeat",
-                                    maskSize: "contain",
-                                  }}
-                                />
+                              {item.provider === "apimart" ? (
+                                <ApimartIcon className="size-5" />
                               ) : providerIcon ? (
                                 <img src={providerIcon} alt="" className="size-5 object-contain" aria-hidden="true" />
                               ) : (
