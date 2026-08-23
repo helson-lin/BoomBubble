@@ -1117,6 +1117,12 @@ function DashboardShell() {
     sy: number;
     from: string;
   } | null>(null);
+  const [canvasContextMenu, setCanvasContextMenu] = useState<{
+    x: number;
+    y: number;
+    sx: number;
+    sy: number;
+  } | null>(null);
   const [nodePaletteMenu, setNodePaletteMenu] = useState<
     "processing" | "professional" | null
   >(null);
@@ -1544,6 +1550,10 @@ function DashboardShell() {
         setSpawnMenu(null);
         return;
       }
+      if (canvasContextMenu) {
+        setCanvasContextMenu(null);
+        return;
+      }
       if (deleteTarget) {
         setDeleteTarget(null);
         return;
@@ -1563,6 +1573,7 @@ function DashboardShell() {
   }, [
     mediaPreview,
     spawnMenu,
+    canvasContextMenu,
     deleteTarget,
     selectedEdge,
     marqueeIds,
@@ -1965,7 +1976,7 @@ function DashboardShell() {
   }
 
   /** Add a free node from the bottom palette, centered under the viewport. */
-  function addFreeNode(kind: FreeNodeKind) {
+  function addFreeNode(kind: FreeNodeKind, at?: { x: number; y: number }) {
     rememberCanvasEdit("add-node");
     userEditedCanvasRef.current = true;
     const agentPanelWidth =
@@ -1978,7 +1989,7 @@ function DashboardShell() {
     );
     const n = createFreeNode(
       kind,
-      {
+      at || {
         x: Math.max(16, (usableWidth / 2 - pan.x) / zoom - FREE_NODE_W / 2),
         y: Math.max(
           16,
@@ -5070,6 +5081,26 @@ function DashboardShell() {
           if (canvasFileDragDepth.current === 0) setCanvasFileDragActive(false);
         }}
         onDrop={(event) => void importDroppedMedia(event)}
+        onContextMenu={(event) => {
+          const target = event.target as HTMLElement;
+          if (
+            target.closest(
+              "[data-pipeline-node], [data-free-node], [data-free-inspector], [data-node-inspector], a, input, textarea, video, audio, button, select",
+            )
+          ) {
+            return;
+          }
+          event.preventDefault();
+          const point = toCanvasPoint(event.clientX, event.clientY);
+          setSpawnMenu(null);
+          setNodePaletteMenu(null);
+          setCanvasContextMenu({
+            x: Math.max(16, point.x - FREE_NODE_W / 2),
+            y: Math.max(16, point.y - FREE_NODE_H / 2),
+            sx: Math.max(8, Math.min(event.clientX, window.innerWidth - 232)),
+            sy: Math.max(8, Math.min(event.clientY, window.innerHeight - 360)),
+          });
+        }}
         onPointerDown={(e) => {
           if (nodeDrag.current) return;
           if (
@@ -5083,6 +5114,7 @@ function DashboardShell() {
           if (selectedFreeNode) setSelectedFreeNode(null);
           if (selectedEdge) setSelectedEdge(null);
           if (spawnMenu) setSpawnMenu(null);
+          if (canvasContextMenu) setCanvasContextMenu(null);
           setMarqueeIds([]);
           // Shift + drag = marquee multi-select (no canvas text selection)
           if (e.shiftKey) {
@@ -6295,6 +6327,70 @@ function DashboardShell() {
             />
           </Suspense>
         </LazyChunkBoundary>
+      )}
+
+      {canvasContextMenu && (
+        <div
+          className="canvas-context-menu animate-spawn-pop fixed z-[120] w-52 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-2xl shadow-black/50 backdrop-blur-xl"
+          style={{ left: canvasContextMenu.sx, top: canvasContextMenu.sy }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+          role="menu"
+          aria-label="添加节点"
+        >
+          <p className="px-2.5 py-1.5 text-[10px] text-muted-foreground">
+            在此处添加节点
+          </p>
+          {(
+            [
+              ["gen_image", "生图", "从提示词生成图片"],
+              ["gen_video", "生视频", "生成或连接视频"],
+              ["tts", "TTS 配音", "生成语音"],
+              ["text", "文本", "内容 / 提示词片段"],
+              ["timeline", "时间线", "剪辑为最终视频"],
+              ["remove_background", "抠图", "移除平面背景"],
+              ["outpaint", "扩图", "扩展画布边缘"],
+              ["upscale", "超分", "2× / 4× 放大"],
+              ["inpaint", "局部重绘", "原图与遮罩输入"],
+            ] as [FreeNodeKind, string, string][]
+          ).map(([kind, label, hint]) => (
+            <button
+              key={kind}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                addFreeNode(kind, {
+                  x: canvasContextMenu.x,
+                  y: canvasContextMenu.y,
+                });
+                setCanvasContextMenu(null);
+              }}
+              className="group flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] text-foreground transition hover:bg-accent hover:text-accent-foreground"
+            >
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary transition group-hover:bg-primary/25">
+                {kind === "gen_image" ? (
+                  <ImageIcon className="size-3" />
+                ) : kind === "gen_video" ? (
+                  <Film className="size-3" />
+                ) : kind === "tts" ? (
+                  <AudioLines className="size-3" />
+                ) : kind === "text" ? (
+                  <FileText className="size-3" />
+                ) : kind === "timeline" ? (
+                  <Scissors className="size-3" />
+                ) : (
+                  <Layers3 className="size-3" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block leading-tight">{label}</span>
+                <span className="block text-[9px] leading-tight text-muted-foreground/60">
+                  {hint}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
       )}
 
       {spawnMenu &&
