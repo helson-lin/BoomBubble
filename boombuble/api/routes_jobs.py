@@ -38,6 +38,7 @@ from boombuble.api.authorization import (
     authorized_assets_by_id,
     ensure_uris_access,
     get_authorized_job,
+    get_project_access_role,
 )
 from boombuble.api.deps import session_dep
 from boombuble.assets import register_artifact_asset
@@ -3318,10 +3319,17 @@ async def get_free_graph(
     user: Annotated[UserOut, Depends(current_user)],
 ) -> FreeGraphResponse:
     """Read the current canvas (nodes + edges)."""
-    await get_authorized_job(session, _parse_job_id(job_id), user, with_details=False)
+    job = await get_authorized_job(
+        session, _parse_job_id(job_id), user, with_details=False
+    )
+    access_role = await get_project_access_role(session, job.project, user)
     canvas = CanvasService(session)
     try:
-        return FreeGraphResponse(**await canvas.get_graph(_parse_job_id(job_id)))
+        return FreeGraphResponse(
+            **await canvas.get_graph(_parse_job_id(job_id)),
+            access_role=access_role,
+            can_write=access_role in {"owner", "admin", "editor", "operator"},
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

@@ -19,9 +19,38 @@ class _Canvas:
         self.restore_version = AsyncMock(
             return_value={"nodes": [{"id": "n"}], "edges": [], "revision": 4}
         )
+        self.get_graph = AsyncMock(
+            return_value={
+                "job_id": str(uuid.uuid4()),
+                "nodes": [],
+                "edges": [],
+                "revision": 2,
+            }
+        )
+
 
 def _user(role="owner"):
     return SimpleNamespace(id=str(uuid.uuid4()), role=role)
+
+
+async def test_viewer_graph_response_declares_read_only_access(monkeypatch):
+    canvas = _Canvas()
+    project = SimpleNamespace(id=uuid.uuid4(), owner_user_id=uuid.uuid4())
+    job = SimpleNamespace(project=project)
+    monkeypatch.setattr(routes_jobs, "CanvasService", lambda _session: canvas)
+    monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))
+    monkeypatch.setattr(
+        routes_jobs,
+        "get_project_access_role",
+        AsyncMock(return_value="viewer"),
+    )
+
+    result = await routes_jobs.get_free_graph(
+        str(uuid.uuid4()), object(), _user("viewer")
+    )
+
+    assert result.access_role == "viewer"
+    assert result.can_write is False
 
 
 async def test_save_requires_base_revision_after_bootstrap(monkeypatch):

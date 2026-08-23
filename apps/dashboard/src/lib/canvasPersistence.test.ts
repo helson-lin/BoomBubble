@@ -43,6 +43,42 @@ afterEach(() => {
 })
 
 describe("CanvasPersistenceController", () => {
+  it("ignores recovered drafts and never saves while the project is read-only", async () => {
+    vi.useFakeTimers()
+    const storage = memoryStorage()
+    const local = server("local-owner-draft", 0).graph
+    storage.setItem(
+      "boombuble:canvas-draft:shared",
+      JSON.stringify({
+        projectId: "shared",
+        baseRevision: 4,
+        graphJson: JSON.stringify(local),
+        updatedAt: 1,
+      }),
+    )
+    const save = vi.fn()
+    const remote = server("authoritative", 4)
+    const controller = new CanvasPersistenceController({
+      adapter: { save },
+      storage,
+      debounceMs: 10,
+      writable: false,
+    })
+
+    controller.openProject("shared", remote)
+    controller.setGraph(local)
+    await vi.runAllTimersAsync()
+
+    expect(save).not.toHaveBeenCalled()
+    expect(controller.getSnapshot()).toMatchObject({
+      projectId: "shared",
+      status: "saved",
+      graph: remote.graph,
+      baseRevision: 4,
+    })
+    expect(storage.getItem("boombuble:canvas-draft:shared")).not.toBeNull()
+  })
+
   it("stores a project-isolated dirty snapshot immediately and debounces saving", async () => {
     vi.useFakeTimers()
     const storage = memoryStorage()

@@ -657,6 +657,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
  *  Timeline nodes are an exception: the filmstrip editor is the card body. */
 export function FreeNodeCard({
   node,
+  readOnly = false,
   selected,
   marqueeSelected,
   wireHighlight,
@@ -674,6 +675,7 @@ export function FreeNodeCard({
   onOpenTimelineEditor,
 }: {
   node: FreeNode;
+  readOnly?: boolean;
   selected: boolean;
   /** Captured by the canvas marquee (batch selection) — outer outline marker. */
   marqueeSelected?: boolean;
@@ -905,7 +907,7 @@ export function FreeNodeCard({
       }}
     >
       {/* Connection anchors stay quiet until the node is active. */}
-      {!isAsset && (
+      {!readOnly && !isAsset && (
         <div
           data-port="in"
           className="pointer-events-none absolute left-0 top-1/2 z-30 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
@@ -927,7 +929,7 @@ export function FreeNodeCard({
           </span>
         </div>
       )}
-      {(onWireStart || isTask) && (
+      {!readOnly && (onWireStart || isTask) && (
         <button
           type="button"
           data-port="out"
@@ -1017,7 +1019,11 @@ export function FreeNodeCard({
                 "block truncate text-[11px] font-medium tracking-tight",
               )}
             >
-              <InlineTitle value={node.title} onRename={onRename} />
+              {readOnly ? (
+                node.title
+              ) : (
+                <InlineTitle value={node.title} onRename={onRename} />
+              )}
             </span>
             {isTask && node.subtitle && (
               <span
@@ -1032,28 +1038,30 @@ export function FreeNodeCard({
               </span>
             )}
           </span>
-          <button
-            type="button"
-            data-no-drag
-            title="删除节点"
-            aria-label="删除节点"
-            className={cn(
-              "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
-              isTts
-                ? "text-muted-foreground hover:bg-foreground/10 hover:text-destructive"
-                : overlayChrome
-                ? "text-white/70 hover:bg-black/25 hover:text-white hover:opacity-100"
-                : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-destructive",
-              selected && "opacity-100",
-            )}
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete();
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <X className="size-3" />
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              data-no-drag
+              title="删除节点"
+              aria-label="删除节点"
+              className={cn(
+                "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
+                isTts
+                  ? "text-muted-foreground hover:bg-foreground/10 hover:text-destructive"
+                  : overlayChrome
+                    ? "text-white/70 hover:bg-black/25 hover:text-white hover:opacity-100"
+                    : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-destructive",
+                selected && "opacity-100",
+              )}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete();
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <X className="size-3" />
+            </button>
+          )}
         </div>
 
         {/* Body — media fills the plate; chrome stays thin */}
@@ -1070,7 +1078,7 @@ export function FreeNodeCard({
           onPointerDown={(e) => {
             if (isNodeControlTarget(e.target)) return;
             e.stopPropagation();
-            onDragStart(e);
+            if (!readOnly) onDragStart(e);
           }}
         >
           {isTimeline ? (
@@ -1267,13 +1275,13 @@ export function FreeNodeCard({
                   : "flex items-start justify-start rounded-lg p-2.5",
               )}
               onDoubleClick={(event) => {
-                if (!isText || !onContentChange) return;
+                if (readOnly || !isText || !onContentChange) return;
                 event.preventDefault();
                 event.stopPropagation();
                 setTextDraft(node.content ?? node.prompt ?? "");
                 setEditingText(true);
               }}
-              title={isText ? "双击编辑文本" : undefined}
+              title={isText && !readOnly ? "双击编辑文本" : undefined}
             >
               {editingText && isText ? (
                 <textarea

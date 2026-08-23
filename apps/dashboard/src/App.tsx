@@ -582,6 +582,11 @@ function DashboardShell() {
   const [form, setForm] = useState<ComposerForm>(DEFAULT_FORM);
   const [jobId, setJobId] = useState(routeJobId);
   const [job, setJob] = useState<JobStatusResponse | null>(null);
+  const projectCanWriteRef = useRef(!routeJobId);
+  const [projectCanWrite, setProjectCanWrite] = useState(!routeJobId);
+  const [projectAccessRole, setProjectAccessRole] = useState<string | null>(
+    null,
+  );
   const [canvasTitle, setCanvasTitle] = useState("未命名项目");
   const [artifacts, setArtifacts] = useState<ArtifactOut[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -907,6 +912,7 @@ function DashboardShell() {
       new CanvasPersistenceController<FreeGraph>({
         storage: window.localStorage,
         debounceMs: 600,
+        writable: projectCanWriteRef.current,
         adapter: {
           async save({ projectId, graph, baseRevision }) {
             try {
@@ -1466,6 +1472,11 @@ function DashboardShell() {
   useEffect(() => {
     const prev = layoutKeyRef.current;
     if (prev === layoutKey) return;
+    const writableBeforeAuthorization = !routeJobId;
+    projectCanWriteRef.current = writableBeforeAuthorization;
+    setProjectCanWrite(writableBeforeAuthorization);
+    setProjectAccessRole(null);
+    canvasPersistence.setWritable(writableBeforeAuthorization);
     // Invalidate every persistence effect before binding the incoming graph.
     // The old graph is still in React state during this effect's first pass.
     canvasHydrationKeyRef.current = null;
@@ -3203,6 +3214,33 @@ function DashboardShell() {
       // graph payload. Reading it here keeps autosave based on the new head
       // instead of repeatedly writing against revision 1 and receiving 409.
       const serverRevision = canvasGraphRevision(raw, revision);
+      const reportedCanWrite = (raw as { can_write?: unknown }).can_write;
+      if (typeof reportedCanWrite === "boolean") {
+        projectCanWriteRef.current = reportedCanWrite;
+        setProjectCanWrite(reportedCanWrite);
+        setProjectAccessRole(
+          typeof (raw as { access_role?: unknown }).access_role === "string"
+            ? String((raw as { access_role: string }).access_role)
+            : null,
+        );
+        canvasPersistence.setWritable(reportedCanWrite);
+      }
+      if (!projectCanWriteRef.current) {
+        canvasRecoveryRef.current = {
+          projectKey: targetJobId,
+          source: "none",
+          protected: false,
+          graph: null,
+        };
+        userEditedCanvasRef.current = false;
+        canvasPersistence.openProject(targetJobId, {
+          graph: serverGraph,
+          revision: serverRevision,
+        });
+        replaceFreeGraph(serverGraph);
+        setCanvasRevision(serverRevision);
+        return true;
+      }
       const persistenceBeforeOpen = canvasPersistence.getSnapshot();
       const renderedLocalGraph: FreeGraph = {
         nodes: freeNodesRef.current,
@@ -5197,6 +5235,15 @@ function DashboardShell() {
             onLoadServer={loadServerCanvas}
           />
         )}
+        {!projectCanWrite && jobId && (
+          <div
+            role="status"
+            className="pointer-events-none absolute left-1/2 top-16 z-[92] -translate-x-1/2 rounded-lg border border-border bg-popover/95 px-3 py-2 text-[11px] text-muted-foreground shadow-xl backdrop-blur-xl"
+          >
+            {projectAccessRole === "viewer" ? "查看者模式" : "只读模式"} ·
+            可浏览画布和预览素材，编辑与运行操作仅对可写角色开放
+          </div>
+        )}
         {showCanvas && agentCanvasView === "legacy_pipeline" && (
           <div
             role="status"
@@ -5205,37 +5252,46 @@ function DashboardShell() {
             旧版流水线兼容视图 · 计划节点仅供查看，不属于当前 ReAct 画布工具
           </div>
         )}
-        <CanvasP0Controls
-          canUndo={historyTick >= 0 && undoStackRef.current.length > 0}
-          canRedo={historyTick >= 0 && redoStackRef.current.length > 0}
-          selectedNode={freeNodes.find((node) => node.id === selectedFreeNode)}
-          selectedCount={selectedFreeNodeIds().length}
-          tasks={canvasTaskState.tasks}
-          taskTitles={Object.fromEntries(
-            freeNodes.map((node) => [node.id, node.title]),
+        <div
+          className={cn(
+            !projectCanWrite && "pointer-events-none opacity-55",
           )}
-          activityConnection={canvasTaskState.connection}
-          activityLoaded={canvasTaskState.loaded}
-          paused={queuePaused}
-          versions={canvasVersions}
-          saveStatus={canvasPersistenceState.status}
-          onUndo={undoCanvasEdit}
-          onRedo={redoCanvasEdit}
-          onRunAll={() => void prepareCanvasRun("all")}
-          onRunDownstream={() => void prepareCanvasRun("downstream")}
-          onRunSelected={() => void prepareCanvasRun("selected")}
-          onTogglePause={toggleCanvasQueuePause}
-          onCancelTask={(taskId) => void cancelCanvasRun(taskId)}
-          onRetryTask={(taskId) => void retryCanvasRun(taskId)}
-          onToggleLock={toggleSelectedNodeLock}
-          onRestoreRun={(record) => void restoreNodeRun(record)}
-          onRerunFromHistory={(record) => void rerunNodeFromHistory(record)}
-          onRestoreVersion={(version) => void restoreCanvasVersion(version)}
-          onRefreshVersions={() => void refreshCanvasVersions()}
-          onRetrySave={retryCanvasSave}
-          onKeepLocal={keepLocalCanvas}
-          onLoadServer={loadServerCanvas}
-        />
+          aria-disabled={!projectCanWrite}
+        >
+          <CanvasP0Controls
+            canUndo={historyTick >= 0 && undoStackRef.current.length > 0}
+            canRedo={historyTick >= 0 && redoStackRef.current.length > 0}
+            selectedNode={freeNodes.find(
+              (node) => node.id === selectedFreeNode,
+            )}
+            selectedCount={selectedFreeNodeIds().length}
+            tasks={canvasTaskState.tasks}
+            taskTitles={Object.fromEntries(
+              freeNodes.map((node) => [node.id, node.title]),
+            )}
+            activityConnection={canvasTaskState.connection}
+            activityLoaded={canvasTaskState.loaded}
+            paused={queuePaused}
+            versions={canvasVersions}
+            saveStatus={canvasPersistenceState.status}
+            onUndo={undoCanvasEdit}
+            onRedo={redoCanvasEdit}
+            onRunAll={() => void prepareCanvasRun("all")}
+            onRunDownstream={() => void prepareCanvasRun("downstream")}
+            onRunSelected={() => void prepareCanvasRun("selected")}
+            onTogglePause={toggleCanvasQueuePause}
+            onCancelTask={(taskId) => void cancelCanvasRun(taskId)}
+            onRetryTask={(taskId) => void retryCanvasRun(taskId)}
+            onToggleLock={toggleSelectedNodeLock}
+            onRestoreRun={(record) => void restoreNodeRun(record)}
+            onRerunFromHistory={(record) => void rerunNodeFromHistory(record)}
+            onRestoreVersion={(version) => void restoreCanvasVersion(version)}
+            onRefreshVersions={() => void refreshCanvasVersions()}
+            onRetrySave={retryCanvasSave}
+            onKeepLocal={keepLocalCanvas}
+            onLoadServer={loadServerCanvas}
+          />
+        </div>
         <div
           ref={canvasLayerRef}
           className="absolute origin-top-left will-change-transform"
@@ -5571,6 +5627,7 @@ function DashboardShell() {
             <FreeNodeCard
               key={node.id}
               node={node}
+              readOnly={!projectCanWrite}
               selected={
                 selectedFreeNode === node.id || marqueeIds.includes(node.id)
               }
@@ -5591,14 +5648,19 @@ function DashboardShell() {
                 setMarqueeIds([node.id]);
                 setSelectedFreeNode(node.id);
               }}
-              onDragStart={(e) => onFreeNodeDragStart(e, node.id)}
-              onDelete={() =>
+              onDragStart={(e) => {
+                if (projectCanWrite) onFreeNodeDragStart(e, node.id);
+              }}
+              onDelete={() => {
+                if (!projectCanWrite) return;
                 setDeleteTarget({
                   title: node.title,
                   onConfirm: () => deleteFreeNode(node.id),
-                })
+                });
+              }}
+              onWireStart={
+                projectCanWrite ? (e) => onWireStart(e, node.id) : undefined
               }
-              onWireStart={(e) => onWireStart(e, node.id)}
               wireHighlight={
                 wire?.hoverTarget === node.id
                   ? wire.hoverValid
@@ -5612,7 +5674,7 @@ function DashboardShell() {
                 )
               }
               onResize={
-                node.kind === "text"
+                projectCanWrite && node.kind === "text"
                   ? (size) => updateFreeNode(node.id, size)
                   : undefined
               }
@@ -5622,7 +5684,7 @@ function DashboardShell() {
                   : undefined
               }
               onOpenTimelineEditor={
-                node.kind === "timeline" && jobId
+                projectCanWrite && node.kind === "timeline" && jobId
                   ? () => navigate(`/projects/${jobId}/edit`)
                   : undefined
               }
@@ -5636,20 +5698,23 @@ function DashboardShell() {
                       })
                   : undefined
               }
-              onRename={(title) => updateFreeNode(node.id, { title })}
+              onRename={(title) => {
+                if (projectCanWrite) updateFreeNode(node.id, { title });
+              }}
               onContentChange={
-                node.kind === "text"
-                  ? (content) => updateFreeNode(node.id, { content, prompt: content })
+                projectCanWrite && node.kind === "text"
+                  ? (content) =>
+                      updateFreeNode(node.id, { content, prompt: content })
                   : undefined
               }
               onUploadAudio={
-                node.kind === "tts"
+                projectCanWrite && node.kind === "tts"
                   ? (file) => void uploadTtsAudio(node.id, file)
                   : undefined
               }
             />
           ))}
-          {selectedFreeNode &&
+          {projectCanWrite && selectedFreeNode &&
             (() => {
               const node = freeNodes.find(
                 (item) => item.id === selectedFreeNode,
@@ -5682,13 +5747,16 @@ function DashboardShell() {
                 setMarqueeIds([node.id]);
                 setSelectedFreeNode(node.id);
               }}
-              onDelete={() =>
+              onDelete={() => {
+                if (!projectCanWrite) return;
                 setDeleteTarget({
                   title: node.title,
                   onConfirm: () => deleteFreeNode(node.id),
-                })
-              }
-              onDragStart={(event) => onFreeNodeDragStart(event, node.id)}
+                });
+              }}
+              onDragStart={(event) => {
+                if (projectCanWrite) onFreeNodeDragStart(event, node.id);
+              }}
             />
           ))}
           {freeNodes.map((node) => (
@@ -5700,13 +5768,14 @@ function DashboardShell() {
               onOpenChange={(open) =>
                 setExpandedVariantNode(open ? node.id : null)
               }
-              onSelectVariant={(selectedVariantId) =>
+              onSelectVariant={(selectedVariantId) => {
+                if (!projectCanWrite) return;
                 updateFreeNode(
                   node.id,
                   { selectedVariantId },
                   { runtime: true },
-                )
-              }
+                );
+              }}
             />
           ))}
           {freeNodes
@@ -5727,7 +5796,7 @@ function DashboardShell() {
             ))}
           {/* Free-node config inspector — anchored under the selected card.
               Timeline nodes edit inline on the card; no floating panel. */}
-          {selectedFreeNode &&
+          {projectCanWrite && selectedFreeNode &&
             (() => {
               const node = freeNodes.find((n) => n.id === selectedFreeNode);
               if (!node) return null;

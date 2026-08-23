@@ -1383,6 +1383,8 @@ export function getFreeGraph(jobId: string) {
     styleLock?: string
     revision: number
     reason?: string
+    access_role: "owner" | "admin" | "editor" | "operator" | "viewer"
+    can_write: boolean
   }>(`/api/v1/video-jobs/${jobId}/free-graph`)
 }
 

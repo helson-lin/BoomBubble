@@ -172,6 +172,12 @@ async def test_real_project_and_uri_authorization():
             await login(viewer_client, f"security-viewer-{suffix}", "viewer-password")
             await login(outsider_client, f"security-outsider-{suffix}", "outsider-password")
             assert (await viewer_client.get(f"/api/v1/video-jobs/{job_id}")).status_code == 200
+            viewer_graph = await viewer_client.get(
+                f"/api/v1/video-jobs/{job_id}/free-graph"
+            )
+            assert viewer_graph.status_code == 200
+            assert viewer_graph.json()["access_role"] == "viewer"
+            assert viewer_graph.json()["can_write"] is False
             assert (
                 await viewer_client.put(
                     f"/api/v1/video-jobs/{job_id}/free-graph",

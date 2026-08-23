@@ -24,6 +24,31 @@ def _user_uuid(user: Any) -> uuid.UUID:
         raise HTTPException(status_code=401, detail="invalid authenticated user") from exc
 
 
+async def get_project_access_role(
+    session: AsyncSession,
+    project: Project,
+    user: Any,
+) -> str:
+    """Return the caller's effective role for an already-authorized project."""
+
+    user_id = _user_uuid(user)
+    if getattr(user, "role", None) == "admin":
+        return "admin"
+    if project.owner_user_id == user_id:
+        return "owner"
+    role = await session.scalar(
+        select(ProjectMember.role).where(
+            ProjectMember.project_id == project.id,
+            ProjectMember.user_id == user_id,
+            ProjectMember.status == "active",
+            ProjectMember.role.in_(READ_ROLES),
+        )
+    )
+    if role is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return str(role)
+
+
 async def get_authorized_job(
     session: AsyncSession,
     job_id: uuid.UUID,

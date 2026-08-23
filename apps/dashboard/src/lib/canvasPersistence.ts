@@ -59,6 +59,8 @@ export type CanvasPersistenceOptions<T> = {
   now?: () => number
   /** Identify an empty server graph so bootstrap responses cannot erase recovery data. */
   isEmptyGraph?: (graph: T) => boolean
+  /** False for read-only project members; server reads still reconcile normally. */
+  writable?: boolean
 }
 
 const DEFAULT_STORAGE_PREFIX = "boombuble:canvas-draft:"
@@ -99,6 +101,7 @@ export class CanvasPersistenceController<T> {
   private inFlight: Promise<void> | null = null
   private projectEpoch = 0
   private disposed = false
+  private writable: boolean
 
   constructor(options: CanvasPersistenceOptions<T>) {
     this.adapter = options.adapter
@@ -106,6 +109,7 @@ export class CanvasPersistenceController<T> {
     this.debounceMs = options.debounceMs ?? 500
     this.storagePrefix = options.storagePrefix ?? DEFAULT_STORAGE_PREFIX
     this.now = options.now ?? Date.now
+    this.writable = options.writable ?? true
     this.isEmptyGraph =
       options.isEmptyGraph ??
       ((graph: T) => {
@@ -129,10 +133,23 @@ export class CanvasPersistenceController<T> {
     return () => this.listeners.delete(listener)
   }
 
+  /** Change persistence capability without weakening the server permission boundary. */
+  setWritable(writable: boolean): void {
+    if (this.writable === writable) return
+    this.writable = writable
+    this.clearTimer()
+    this.projectEpoch += 1
+  }
+
   /** Open/reconcile a project after fetching its current authoritative head. */
   openProject(projectId: string, server: CanvasServerRevision<T>): void {
     this.clearTimer()
     this.projectEpoch += 1
+
+    if (!this.writable) {
+      this.replaceState(projectId, "saved", JSON.stringify(server.graph), server.revision)
+      return
+    }
 
     const draft = this.readDraft(projectId)
     const serverJson = JSON.stringify(server.graph)
@@ -186,6 +203,10 @@ export class CanvasPersistenceController<T> {
       isIncompleteServerGraph?: (local: T, server: T) => boolean
     } = {},
   ): void {
+    if (!this.writable) {
+      this.openProject(projectId, server)
+      return
+    }
     if (this.state.projectId !== projectId) {
       this.openProject(projectId, server)
       return
@@ -260,6 +281,7 @@ export class CanvasPersistenceController<T> {
    * head without entering the manual conflict flow.
    */
   rebaseLocal(projectId: string, graph: T, serverRevision: number): void {
+    if (!this.writable) return
     if (this.state.projectId !== projectId) {
       throw new Error("Open the project before rebasing its canvas")
     }
@@ -283,6 +305,7 @@ export class CanvasPersistenceController<T> {
 
   /** Store the dirty graph synchronously before scheduling network persistence. */
   setGraph(graph: T): void {
+    if (!this.writable) return
     const projectId = this.state.projectId
     const baseRevision = this.state.baseRevision
     if (!projectId || baseRevision === null) {
@@ -316,6 +339,7 @@ export class CanvasPersistenceController<T> {
 
   /** Retry immediately; concurrent intents are drained serially. */
   retry(): Promise<void> {
+    if (!this.writable) return Promise.resolve()
     if (this.state.status === "conflict") return Promise.resolve()
     this.clearTimer()
     return this.flush()
@@ -334,6 +358,7 @@ export class CanvasPersistenceController<T> {
 
   /** Resolve a conflict by rebasing the untouched local bytes onto the server head. */
   keepLocal(): Promise<void> {
+    if (!this.writable) return Promise.resolve()
     const { projectId, graphJson, serverRevision } = this.state
     if (this.state.status !== "conflict" || !projectId || !graphJson || serverRevision === null) {
       return Promise.resolve()
@@ -359,6 +384,7 @@ export class CanvasPersistenceController<T> {
   }
 
   private scheduleSave(): void {
+    if (!this.writable) return
     this.clearTimer()
     this.timer = setTimeout(() => {
       this.timer = null
@@ -367,6 +393,7 @@ export class CanvasPersistenceController<T> {
   }
 
   private flush(): Promise<void> {
+    if (!this.writable) return Promise.resolve()
     if (this.inFlight) return this.inFlight
     const epoch = this.projectEpoch
     const running = this.drain(epoch).finally(() => {
@@ -379,7 +406,12 @@ export class CanvasPersistenceController<T> {
   }
 
   private async drain(epoch: number): Promise<void> {
-    while (!this.disposed && epoch === this.projectEpoch && this.state.status !== "conflict") {
+    while (
+      !this.disposed &&
+      this.writable &&
+      epoch === this.projectEpoch &&
+      this.state.status !== "conflict"
+    ) {
       const { projectId, graphJson, baseRevision } = this.state
       if (!projectId || !graphJson || baseRevision === null || this.state.status === "saved") return
 

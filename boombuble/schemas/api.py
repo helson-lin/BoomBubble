@@ -399,6 +399,8 @@ class FreeGraphResponse(BaseModel):
     style_lock: str | None = Field(default=None, alias="styleLock")
     revision: int = 1
     reason: str = "edit"
+    access_role: str
+    can_write: bool
 
     model_config = {"populate_by_name": True}
 
