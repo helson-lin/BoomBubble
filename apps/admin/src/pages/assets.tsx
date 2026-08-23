@@ -22,8 +22,8 @@ function AssetPreview({ asset, onPreview }: { asset: Asset; onPreview: (asset: A
   const isAudio = asset.kind === "audio" || mime.startsWith("audio/")
   if (failed) return <div className="asset-preview-fallback">{isVideo ? <Film size={20} /> : isImage ? <ImageIcon size={20} /> : isAudio ? <Music2 size={20} /> : <FileText size={20} />}</div>
   if (isAudio) return <div className="asset-audio-preview"><Music2 size={16} aria-hidden /><audio controls preload="none" src={asset.preview_url} aria-label={`播放 ${asset.name}`} onError={() => setFailed(true)} /></div>
-  if (isVideo) return <Button type="button" variant="ghost" className="asset-preview" onClick={() => onPreview(asset)} aria-label={`全屏预览视频 ${asset.name}`}><img src={asset.poster_url || asset.preview_url} alt="" loading="lazy" onError={() => setFailed(true)} /><span className="asset-preview-play" aria-hidden><Play size={12} fill="currentColor" /></span></Button>
-  if (isImage) return <Button type="button" variant="ghost" className="asset-preview" onClick={() => onPreview(asset)} aria-label={`全屏预览图片 ${asset.name}`}><img src={asset.preview_url} alt={asset.name} loading="lazy" onError={() => setFailed(true)} /></Button>
+  if (isVideo) return <Button type="button" variant="ghost" className="asset-preview asset-preview-video" onClick={() => onPreview(asset)} aria-label={`全屏预览视频 ${asset.name}`}><img src={asset.poster_url || asset.preview_url} alt="" loading="lazy" onError={() => setFailed(true)} /><span className="asset-preview-play" aria-hidden><Play size={12} fill="currentColor" /></span></Button>
+  if (isImage) return <Button type="button" variant="ghost" className="asset-preview asset-preview-image" onClick={() => onPreview(asset)} aria-label={`全屏预览图片 ${asset.name}`}><img src={asset.preview_url} alt={asset.name} loading="lazy" onError={() => setFailed(true)} /></Button>
   return <div className="asset-preview-fallback"><FileText size={20} /></div>
 }
 
