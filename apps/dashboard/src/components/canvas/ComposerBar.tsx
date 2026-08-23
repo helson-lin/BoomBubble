@@ -987,7 +987,11 @@ export function ComposerBar({
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
-                onClick={() => setSessionMenuOpen((value) => !value)}
+                onClick={() => {
+                  setSkillMenuOpen(false);
+                  setMoreMenuOpen(false);
+                  setSessionMenuOpen((value) => !value);
+                }}
                 disabled={busy || sessionsLoading}
                 className="flex h-7 max-w-28 items-center gap-1 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-45"
                 title={activeSession?.title || "Agent 会话记录"}
@@ -1045,7 +1049,7 @@ export function ComposerBar({
           </div>
 
           {sessionMenuOpen && (
-            <div className="absolute left-3 right-3 top-10 z-50 overflow-hidden rounded-xl border border-border bg-[color:var(--popover)] shadow-xl shadow-black/35">
+            <div className="animate-spawn-pop absolute left-3 right-3 top-10 z-50 overflow-hidden rounded-xl border border-border bg-[color:var(--popover)] shadow-xl shadow-black/35">
               <div className="flex items-center justify-between border-b border-border px-3 py-2">
                 <span className="text-[11px] font-semibold text-foreground/85">
                   当前项目的会话
@@ -1571,6 +1575,7 @@ export function ComposerBar({
                     type="button"
                     onClick={() => {
                       if (busy || skillBusy) return;
+                      setSessionMenuOpen(false);
                       setMoreMenuOpen(false);
                       const next = !skillMenuOpen;
                       setSkillMenuOpen(next);
@@ -1603,7 +1608,7 @@ export function ComposerBar({
                     )}
                   </button>
                   {skillMenuOpen && (
-                    <div className="absolute bottom-full left-0 z-50 mb-1.5 w-72 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/50 backdrop-blur-xl">
+                    <div className="animate-spawn-pop absolute bottom-full left-0 z-50 mb-1.5 w-72 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl shadow-black/50 backdrop-blur-xl">
                       <div className="flex items-center justify-between border-b border-border px-2.5 py-1.5">
                         <span className="flex items-center gap-1.5 text-[11px] font-medium">
                           <SkillIcon
@@ -1716,6 +1721,7 @@ export function ComposerBar({
                   <button
                     type="button"
                     onClick={() => {
+                      setSessionMenuOpen(false);
                       setSkillMenuOpen(false);
                       setMoreMenuOpen((open) => !open);
                     }}

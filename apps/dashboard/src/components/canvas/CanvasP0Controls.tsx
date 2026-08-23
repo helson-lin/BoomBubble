@@ -217,7 +217,11 @@ export function CanvasP0Controls({
         <div className="relative">
           <button
             type="button"
-            onClick={() => setRunOpen((value) => !value)}
+            onClick={() => {
+              setActivityOpen(false)
+              setHistoryOpen(false)
+              setRunOpen((value) => !value)
+            }}
             className="flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-[10px] font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-card"
           >
             <Play className="size-3.5 fill-current" />
@@ -225,7 +229,7 @@ export function CanvasP0Controls({
             <ChevronDown className="size-3" />
           </button>
           {runOpen && (
-            <div className="glass-deep absolute right-0 top-10 w-44 rounded-xl border border-border/80 p-1.5 shadow-[var(--shadow-elevated)]">
+            <div className="animate-spawn-pop glass-deep absolute right-0 top-10 w-44 rounded-xl border border-border/80 p-1.5 shadow-[var(--shadow-elevated)]">
               <RunAction label="运行全部节点" onClick={() => { setRunOpen(false); onRunAll() }} />
               <RunAction label="运行当前及下游" disabled={!selectedNode} onClick={() => { setRunOpen(false); onRunDownstream() }} />
               <RunAction label={`运行已选节点${selectedCount ? `（${selectedCount}）` : ""}`} disabled={!selectedCount} onClick={() => { setRunOpen(false); onRunSelected() }} />
@@ -234,7 +238,11 @@ export function CanvasP0Controls({
         </div>
         <button
           type="button"
-          onClick={() => setActivityOpen((value) => !value)}
+          onClick={() => {
+            setRunOpen(false)
+            setHistoryOpen(false)
+            setActivityOpen((value) => !value)
+          }}
           title={
             activityConnection === "offline"
               ? "运行队列（离线）"
@@ -249,7 +257,12 @@ export function CanvasP0Controls({
         </button>
         <button
           type="button"
-          onClick={() => { setHistoryOpen((value) => !value); onRefreshVersions() }}
+          onClick={() => {
+            setRunOpen(false)
+            setActivityOpen(false)
+            setHistoryOpen((value) => !value)
+            onRefreshVersions()
+          }}
           title="版本与生成历史"
           className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
@@ -411,7 +424,7 @@ function RunAction({ label, disabled, onClick }: { label: string; disabled?: boo
 }
 
 function FloatingPanel({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return <div className="glass-deep absolute right-0 top-12 w-[calc(100vw-1rem)] max-w-80 rounded-xl border border-border/80 p-3 shadow-[var(--shadow-elevated)]"><div className="mb-2 flex items-center justify-between"><h3 className="text-[11px] font-semibold">{title}</h3><button type="button" aria-label={`关闭${title}`} title="关闭" onClick={onClose} className="flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="size-3.5" /></button></div>{children}</div>
+  return <div className="animate-spawn-pop glass-deep absolute right-0 top-12 w-[calc(100vw-1rem)] max-w-80 rounded-xl border border-border/80 p-3 shadow-[var(--shadow-elevated)]"><div className="mb-2 flex items-center justify-between"><h3 className="text-[11px] font-semibold">{title}</h3><button type="button" aria-label={`关闭${title}`} title="关闭" onClick={onClose} className="flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="size-3.5" /></button></div>{children}</div>
 }
 
 function HistoryCompareCard({ record }: { record: FreeNodeRunRecord }) {
