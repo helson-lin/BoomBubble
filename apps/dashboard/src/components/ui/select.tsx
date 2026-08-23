@@ -38,6 +38,11 @@ export function Select({
   menuPlacement?: "bottom" | "top"
 }) {
   const [open, setOpen] = useState(false)
+  const [hoveredOption, setHoveredOption] = useState<{
+    value: string
+    top: number
+    height: number
+  } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -93,13 +98,24 @@ export function Select({
       {open && (
         <div
           role="listbox"
+          onPointerLeave={() => setHoveredOption(null)}
           className={cn(
-            "animate-spawn-pop absolute left-0 right-0 z-50 max-h-44 overflow-y-auto rounded-md border border-border bg-popover py-0.5 text-popover-foreground shadow-lg backdrop-blur-xl",
+            "select-menu animate-spawn-pop absolute left-0 right-0 z-50 max-h-44 overflow-y-auto rounded-md border border-border bg-popover py-0.5 text-popover-foreground shadow-lg backdrop-blur-xl",
             menuPlacement === "top"
               ? "bottom-full mb-1"
               : "top-full mt-1",
           )}
         >
+          {hoveredOption && (
+            <span
+              aria-hidden="true"
+              className="select-hover-indicator"
+              style={{
+                height: hoveredOption.height,
+                transform: `translateY(${hoveredOption.top}px)`,
+              }}
+            />
+          )}
           {options.map((o) => (
             <button
               key={o.value}
@@ -113,11 +129,21 @@ export function Select({
                 onChange(o.value)
                 setOpen(false)
               }}
+              onPointerEnter={(e) => {
+                if (o.disabled) return
+                setHoveredOption({
+                  value: o.value,
+                  top: e.currentTarget.offsetTop,
+                  height: e.currentTarget.offsetHeight,
+                })
+              }}
               className={cn(
-                "flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[10px] transition",
+                "select-option relative z-10 flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[10px] transition",
                 o.disabled
                   ? "cursor-not-allowed text-muted-foreground/40"
-                  : o.value === value
+                  : o.value === hoveredOption?.value
+                    ? "text-accent-foreground"
+                    : o.value === value
                     ? "bg-primary/15 text-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
               )}

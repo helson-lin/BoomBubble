@@ -1086,9 +1086,47 @@ body {
   animation: spawn-pop 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Select option feedback: one soft surface follows the pointer instead of
+   making each row flash independently. The transform stays compositor-safe. */
+.select-menu {
+  isolation: isolate;
+  position: relative;
+}
+
+.select-hover-indicator {
+  position: absolute;
+  inset-inline: 0.125rem;
+  top: 0;
+  z-index: 0;
+  border-radius: 0.25rem;
+  background: var(--hover-fill);
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.045);
+  pointer-events: none;
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    height 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 120ms ease-out;
+}
+
+.select-option {
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.select-option:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-spawn-pop {
     animation: none;
+  }
+
+  .select-hover-indicator,
+  .select-option {
+    transition: none;
   }
 }
 
