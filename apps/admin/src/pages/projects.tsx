@@ -12,6 +12,12 @@ import { Pagination } from "../components/ui/pagination"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table"
 
+const PROJECT_STATUS_LABELS: Record<string, string> = {
+  active: "启用",
+  archived: "归档",
+  suspended: "暂停",
+}
+
 export function ProjectsPage() {
   const [items, setItems] = useState<Project[]>([])
   const [loading, setLoading] = useState(false)
@@ -144,7 +150,7 @@ export function ProjectsPage() {
             <TableCell className="font-medium asset-name-cell">{row.name}</TableCell>
             <TableCell>{row.owner_username || "未归属"}</TableCell>
             <TableCell>{row.member_count}</TableCell>
-            <TableCell><Badge variant={row.status === "active" ? "success" : row.status === "suspended" ? "destructive" : "secondary"}>{row.status}</Badge></TableCell>
+            <TableCell><Badge variant={row.status === "active" ? "success" : row.status === "suspended" ? "destructive" : "secondary"}>{PROJECT_STATUS_LABELS[row.status] || "未知"}</Badge></TableCell>
             <TableCell><div className="table-actions">
               <Select value={row.status} onValueChange={(status) => void updateStatus(row, status)}><SelectTrigger className="status-select" aria-label={`更新 ${row.name} 状态`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="active">启用</SelectItem><SelectItem value="archived">归档</SelectItem><SelectItem value="suspended">暂停</SelectItem></SelectContent></Select>
               <Button variant="outline" size="sm" onClick={() => { setMemberPage(1); setSelectedProject(row) }}><UserRoundCog size={15} />成员权限</Button>
