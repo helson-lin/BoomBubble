@@ -160,16 +160,40 @@ def test_production_environment_sets_secure_session_cookie(auth_session, monkeyp
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/auth/login",
+            headers={"x-forwarded-proto": "https"},
             json={
                 "username": get_settings().auth_username,
                 "password": "database-only-password",
             },
         )
-        logout_response = client.post("/api/v1/auth/logout")
+        logout_response = client.post("/api/v1/auth/logout", headers={"x-forwarded-proto": "https"})
 
     assert response.status_code == 200
     assert "Secure" in response.headers.get("set-cookie", "")
     assert "Secure" in logout_response.headers.get("set-cookie", "")
+
+
+def test_production_http_request_does_not_mark_session_cookie_secure(auth_session, monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        auth_password="a-strong-password",
+        auth_secret="a" * 32,
+        provider_config_secret="b" * 32,
+    )
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": get_settings().auth_username,
+                "password": "database-only-password",
+            },
+        )
+
+    assert response.status_code == 200
+    assert "Secure" not in response.headers.get("set-cookie", "")
 
 
 def test_explicit_cookie_security_setting_overrides_production_default(auth_session, monkeypatch):

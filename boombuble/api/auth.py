@@ -30,13 +30,16 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
-def _secure_cookie() -> bool:
+def _secure_cookie(request: Request | None = None) -> bool:
     settings = get_settings()
-    return (
-        settings.auth_cookie_secure
-        if settings.auth_cookie_secure is not None
-        else settings.production_mode
-    )
+    if settings.auth_cookie_secure is not None:
+        return settings.auth_cookie_secure
+    if request is not None:
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+        if forwarded_proto:
+            return forwarded_proto == "https"
+        return request.url.scheme == "https"
+    return settings.production_mode
 
 
 class LoginRequest(BaseModel):
@@ -278,7 +281,7 @@ async def login(
         max_age=ttl,
         httponly=True,
         samesite="lax",
-        secure=_secure_cookie(),
+        secure=_secure_cookie(request),
         path="/",
     )
     return AuthResponse(user=user_out)
@@ -291,6 +294,7 @@ async def login(
     description="清除当前 dashboard 会话 Cookie。",
 )
 async def logout(
+    request: Request,
     response: Response,
     db: Annotated[AsyncSession, Depends(session_dep)],
     session: Annotated[str | None, Cookie(alias=AUTH_COOKIE)] = None,
@@ -311,7 +315,7 @@ async def logout(
     response.delete_cookie(
         AUTH_COOKIE,
         path="/",
-        secure=_secure_cookie(),
+        secure=_secure_cookie(request),
         httponly=True,
         samesite="lax",
     )
