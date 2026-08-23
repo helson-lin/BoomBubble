@@ -678,15 +678,15 @@ function AudioSegmentProperties({
 function EmptySegmentProperties() {
   return (
     <aside
-      className="hidden min-h-0 min-w-0 flex-col items-center justify-center border-l border-white/[0.08] bg-[oklch(0.13_0.009_280)] px-6 text-center lg:flex"
+      className="hidden min-h-0 min-w-0 flex-col items-center justify-center border-l border-border/70 bg-card/30 px-6 text-center lg:flex"
       style={{ gridArea: "properties" }}
       aria-label="片段属性"
     >
-      <div className="flex size-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-white/35">
+      <div className="flex size-10 items-center justify-center rounded-xl border border-border bg-muted/50 text-muted-foreground">
         <SlidersHorizontal className="size-4" aria-hidden />
       </div>
-      <p className="mt-3 text-xs font-medium text-white/75">这里还是空的</p>
-      <p className="mt-1 max-w-44 text-[10px] leading-relaxed text-white/35">
+      <p className="mt-3 text-xs font-medium text-foreground/80">这里还是空的</p>
+      <p className="mt-1 max-w-44 text-[10px] leading-relaxed text-muted-foreground">
         点击时间轴中的片段以编辑裁剪、顺序或音频属性
       </p>
     </aside>

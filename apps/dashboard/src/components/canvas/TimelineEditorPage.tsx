@@ -155,8 +155,8 @@ export function TimelineEditorPage({
   }
 
   return (
-    <main className="absolute inset-0 z-20 flex min-h-0 flex-col bg-[oklch(0.115_0.008_280)] text-[oklch(0.94_0.005_95)]">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[oklch(0.13_0.009_280)] px-4 sm:px-6">
+    <main className="absolute inset-0 z-20 flex min-h-0 flex-col bg-background text-foreground">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/70 bg-card/70 px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
           <Button
             type="button"
@@ -169,17 +169,17 @@ export function TimelineEditorPage({
             <ArrowLeft className="size-4" />
           </Button>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-white/90">{projectTitle}</p>
-            <p className="flex items-center gap-1 text-[11px] text-white/45">
+            <p className="truncate text-sm font-semibold text-foreground">{projectTitle}</p>
+            <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
               <Clapperboard className="size-3" aria-hidden />
               剪辑工作区
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3 text-[11px] text-white/45">
+        <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
           <Film className="size-3.5" aria-hidden />
           <span>{clips.length} 个素材</span>
-          <span className="hidden h-4 w-px bg-white/10 sm:block" />
+          <span className="hidden h-4 w-px bg-border sm:block" />
           <span className="hidden sm:inline">自动保存</span>
         </div>
       </header>
@@ -195,7 +195,7 @@ export function TimelineEditorPage({
           }}
         >
           <aside
-            className="hidden min-h-0 overflow-y-auto border-r border-white/[0.08] bg-[oklch(0.135_0.009_280)] p-3 lg:block"
+            className="hidden min-h-0 overflow-y-auto border-r border-border/70 bg-card/30 p-3 lg:block"
             style={{ gridArea: "assets" }}
             onDragOver={(event) => {
               if (!onUploadFiles || uploadingFiles) return;
@@ -213,9 +213,9 @@ export function TimelineEditorPage({
             <div className="mb-3 flex items-center justify-between px-2">
               <div className="flex items-center gap-2">
                 <Library className="size-4 text-primary" aria-hidden />
-                <h2 className="text-xs font-semibold text-white/90">本地素材</h2>
+                <h2 className="text-xs font-semibold text-foreground">本地素材</h2>
               </div>
-              <span className="text-[10px] tabular-nums text-white/40">
+              <span className="text-[10px] tabular-nums text-muted-foreground">
                 {clips.length}
               </span>
             </div>
@@ -224,7 +224,7 @@ export function TimelineEditorPage({
                 className={`mb-3 flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-2 py-4 text-center transition ${
                   dragOverAssets
                     ? "border-primary bg-primary/10"
-                    : "border-white/10 hover:border-primary/60 hover:bg-white/[0.04]"
+                    : "border-border hover:border-primary/60 hover:bg-accent/40"
                 }`}
                 title="选择本地视频文件，上传后自动加入素材列表"
               >
@@ -245,10 +245,10 @@ export function TimelineEditorPage({
                 ) : (
                   <Upload className="size-4 text-primary" aria-hidden />
                 )}
-                <span className="text-[11px] font-medium text-white/85">
+                <span className="text-[11px] font-medium text-foreground/90">
                   {uploadingFiles ? "正在上传…" : "上传本地素材"}
                 </span>
-                <span className="text-[10px] leading-relaxed text-white/40">
+                <span className="text-[10px] leading-relaxed text-muted-foreground">
                   {uploadingFiles
                     ? "上传完成后自动加入剪辑"
                     : "点击选择或拖入视频或 MP3 / WAV / M4A"}
@@ -278,7 +278,7 @@ export function TimelineEditorPage({
               ))}
             </div>
             {!clips.length && !audioClips.length && (
-              <div className="px-2 py-8 text-center text-[11px] leading-relaxed text-white/40">
+              <div className="px-2 py-8 text-center text-[11px] leading-relaxed text-muted-foreground">
                 连接视频或音频节点后，素材会显示在这里。
               </div>
             )}
