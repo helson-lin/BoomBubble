@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react"
-import { ShieldCheck, Trash2, UserRoundCog } from "lucide-react"
+import { Search, ShieldCheck, Trash2, UserRoundCog } from "lucide-react"
 import { toast } from "sonner"
-import { adminApi, type Project, type ProjectMember } from "../api/client"
+import { adminApi, type AdminUser, type Project, type ProjectMember } from "../api/client"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
 import { Card, CardContent } from "../components/ui/card"
@@ -33,6 +33,12 @@ export function ProjectsPage() {
   const [saving, setSaving] = useState(false)
   const [transferTarget, setTransferTarget] = useState<ProjectMember | null>(null)
   const [removeTarget, setRemoveTarget] = useState<ProjectMember | null>(null)
+  const [candidateQuery, setCandidateQuery] = useState("")
+  const [candidates, setCandidates] = useState<AdminUser[]>([])
+  const [candidateTotal, setCandidateTotal] = useState(0)
+  const [candidateSearched, setCandidateSearched] = useState(false)
+  const [candidateLoading, setCandidateLoading] = useState(false)
+  const [selectedCandidate, setSelectedCandidate] = useState<AdminUser | null>(null)
 
   const load = async (targetPage = page, targetPageSize = pageSize) => {
     setLoading(true)
@@ -67,6 +73,13 @@ export function ProjectsPage() {
 
   useEffect(() => { void load(page, pageSize) }, [page, pageSize])
   useEffect(() => { void loadMembers(selectedProject, memberPage, memberPageSize) }, [selectedProject, memberPage, memberPageSize])
+  useEffect(() => {
+    setCandidateQuery("")
+    setCandidates([])
+    setCandidateTotal(0)
+    setCandidateSearched(false)
+    setSelectedCandidate(null)
+  }, [selectedProject?.id])
 
   const updateStatus = async (row: Project, status: string) => {
     try {
@@ -80,13 +93,15 @@ export function ProjectsPage() {
 
   const addMember = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!selectedProject) return
+    if (!selectedProject || !selectedCandidate) return
     const values = new FormData(event.currentTarget)
     setSaving(true)
     try {
-      await adminApi.addProjectMember(selectedProject.id, { identifier: values.get("identifier"), role: values.get("role") })
+      await adminApi.addProjectMember(selectedProject.id, { user_id: selectedCandidate.id, role: values.get("role") })
       toast.success("项目成员已添加")
-      event.currentTarget.reset()
+      setCandidates((current) => current.filter((candidate) => candidate.id !== selectedCandidate.id))
+      setCandidateTotal((current) => Math.max(0, current - 1))
+      setSelectedCandidate(null)
       setMemberPage(1)
       await loadMembers(selectedProject, 1, memberPageSize)
       await load(page, pageSize)
@@ -94,6 +109,24 @@ export function ProjectsPage() {
       toast.error((error as Error).message)
     } finally {
       setSaving(false)
+    }
+  }
+
+  const searchCandidates = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!selectedProject || !candidateQuery.trim()) return
+    setCandidateLoading(true)
+    setSelectedCandidate(null)
+    try {
+      const params = new URLSearchParams({ q: candidateQuery.trim(), page: "1", page_size: "10" })
+      const result = await adminApi.projectMemberCandidates(selectedProject.id, `?${params.toString()}`)
+      setCandidates(result.items)
+      setCandidateTotal(result.pagination.total)
+      setCandidateSearched(true)
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setCandidateLoading(false)
     }
   }
 
@@ -161,11 +194,22 @@ export function ProjectsPage() {
       </CardContent></Card>
 
       <Dialog open={Boolean(selectedProject)} onOpenChange={(open) => { if (!open) setSelectedProject(null) }}><DialogContent className="member-dialog"><DialogHeader><DialogTitle>{selectedProject?.name || "项目"} · 成员权限</DialogTitle><DialogDescription>所有者拥有完整权限；查看者只读，其他项目角色可编辑和执行任务。</DialogDescription></DialogHeader>
-        <form className="member-add-form" onSubmit={addMember}>
-          <div className="form-field"><Label htmlFor="member-identifier">用户名或邮箱</Label><Input id="member-identifier" name="identifier" maxLength={320} placeholder="输入精确用户名或邮箱" required /></div>
-          <div className="form-field"><Label htmlFor="member-role">项目角色</Label><Select name="role" defaultValue="viewer"><SelectTrigger id="member-role"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="viewer">查看者</SelectItem><SelectItem value="operator">操作员</SelectItem><SelectItem value="editor">编辑者</SelectItem><SelectItem value="admin">项目管理员</SelectItem></SelectContent></Select></div>
-          <Button type="submit" disabled={saving}>{saving ? "添加中…" : "添加成员"}</Button>
-        </form>
+        <div className="member-add-form">
+          <form className="member-search-form" onSubmit={searchCandidates}>
+            <div className="form-field"><Label htmlFor="member-search">搜索用户</Label><Input id="member-search" value={candidateQuery} onChange={(event) => setCandidateQuery(event.target.value)} maxLength={320} placeholder="输入用户名或邮箱" /></div>
+            <Button type="submit" variant="outline" disabled={candidateLoading || !candidateQuery.trim()}><Search size={15} />{candidateLoading ? "搜索中…" : "搜索"}</Button>
+          </form>
+          {candidateSearched && <div className="member-search-results" aria-live="polite">
+            <div className="member-search-summary">{candidateTotal ? `找到 ${candidateTotal} 个可添加用户` : "没有找到可添加的用户"}</div>
+            {candidates.map((candidate) => <Button key={candidate.id} type="button" variant="ghost" className={selectedCandidate?.id === candidate.id ? "member-candidate member-candidate-selected" : "member-candidate"} aria-pressed={selectedCandidate?.id === candidate.id} onClick={() => setSelectedCandidate(candidate)}><span><strong>{candidate.username}</strong><small>{candidate.email || "未设置邮箱"}</small></span><Badge variant={candidate.role === "admin" ? "warning" : "secondary"}>{candidate.role === "admin" ? "管理员" : "普通用户"}</Badge></Button>)}
+            {candidateTotal > candidates.length && <span className="member-search-hint">仅显示前 10 个结果，请输入更完整的用户名或邮箱。</span>}
+          </div>}
+          <form className="member-selection-form" onSubmit={addMember}>
+            <div className="form-field"><Label>已选择用户</Label><div className="member-selected-user">{selectedCandidate ? <><strong>{selectedCandidate.username}</strong><span>{selectedCandidate.email || "未设置邮箱"}</span></> : <span>请先从搜索结果中选择用户</span>}</div></div>
+            <div className="form-field"><Label htmlFor="member-role">项目角色</Label><Select name="role" defaultValue="viewer"><SelectTrigger id="member-role"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="viewer">查看者</SelectItem><SelectItem value="operator">操作员</SelectItem><SelectItem value="editor">编辑者</SelectItem><SelectItem value="admin">项目管理员</SelectItem></SelectContent></Select></div>
+            <Button type="submit" disabled={saving || !selectedCandidate}>{saving ? "添加中…" : "添加成员"}</Button>
+          </form>
+        </div>
         <div className="member-table"><Table><TableHeader><TableRow><TableHead>账号</TableHead><TableHead>项目角色</TableHead><TableHead>加入时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
           <TableBody>{membersLoading ? <TableRow><TableCell colSpan={4} className="table-state">加载成员…</TableCell></TableRow> : members.length ? members.map((member) => <TableRow key={member.user_id}>
             <TableCell><div className="member-identity"><strong>{member.username}</strong><span>{member.email || "未设置邮箱"}</span></div></TableCell>

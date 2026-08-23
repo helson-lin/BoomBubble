@@ -110,7 +110,7 @@ class ProjectMemberPage(BaseModel):
 
 
 class ProjectMemberCreateRequest(BaseModel):
-    identifier: str = Field(min_length=1, max_length=320)
+    user_id: uuid.UUID
     role: AssignableProjectRole = "viewer"
 
 
@@ -699,7 +699,9 @@ async def list_project_members(
         filters.append(or_(User.username.ilike(term), User.email.ilike(term)))
     total = await _count(
         session,
-        select(func.count(ProjectMember.user_id)).join(User).where(*filters),
+        select(func.count(ProjectMember.user_id))
+        .join(User, User.id == ProjectMember.user_id)
+        .where(*filters),
     )
     offset, limit = _page(page, page_size)
     rows = (
@@ -727,18 +729,51 @@ async def list_project_members(
     )
 
 
-async def _find_active_user_by_identifier(
-    session: AsyncSession, identifier: str
-) -> User | None:
-    value = identifier.strip()
-    user = await session.scalar(select(User).where(User.username == value))
-    if user is None and "@" in value:
-        try:
-            email = normalize_email(value)
-        except ValueError:
-            return None
-        user = await session.scalar(select(User).where(User.email == email))
-    return user if user is not None and user.is_active else None
+@router.get(
+    "/projects/{project_id}/member-candidates",
+    response_model=UserPage,
+    summary="搜索可添加的项目成员",
+)
+async def search_project_member_candidates(
+    project_id: uuid.UUID,
+    session: AdminSession,
+    _: AdminUser,
+    q: str = Query(min_length=1, max_length=320),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+) -> UserPage:
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    term = f"%{q.strip()}%"
+    active_member_ids = select(ProjectMember.user_id).where(
+        ProjectMember.project_id == project_id,
+        ProjectMember.status == "active",
+    )
+    filters = [
+        User.is_active.is_(True),
+        User.id.not_in(active_member_ids),
+        or_(User.username.ilike(term), User.email.ilike(term)),
+    ]
+    total = await _count(session, select(func.count(User.id)).where(*filters))
+    offset, limit = _page(page, page_size)
+    users = list(
+        (
+            await session.execute(
+                select(User)
+                .where(*filters)
+                .order_by(User.username.asc())
+                .offset(offset)
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return UserPage(
+        items=[UserItem.model_validate(user) for user in users],
+        pagination=PageInfo(page=page, page_size=page_size, total=total),
+    )
 
 
 @router.post(
@@ -757,8 +792,8 @@ async def add_project_member(
     project = await session.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="项目不存在")
-    user = await _find_active_user_by_identifier(session, body.identifier)
-    if user is None:
+    user = await session.get(User, body.user_id)
+    if user is None or not user.is_active:
         raise HTTPException(status_code=404, detail="用户不存在或已停用")
     if user.id == project.owner_user_id:
         raise HTTPException(status_code=409, detail="该用户已经是项目所有者")

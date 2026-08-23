@@ -103,6 +103,7 @@ export const adminApi = {
   projects: (params = "") => api<Page<Project>>(`/admin/projects${params}`),
   updateProject: (id: string, body: unknown) => api<Project>(`/admin/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   projectMembers: (id: string, params = "") => api<Page<ProjectMember>>(`/admin/projects/${id}/members${params}`),
+  projectMemberCandidates: (id: string, params = "") => api<Page<AdminUser>>(`/admin/projects/${id}/member-candidates${params}`),
   addProjectMember: (id: string, body: unknown) => api<ProjectMember>(`/admin/projects/${id}/members`, { method: "POST", body: JSON.stringify(body) }),
   updateProjectMember: (projectId: string, userId: string, body: unknown) => api<ProjectMember>(`/admin/projects/${projectId}/members/${userId}`, { method: "PATCH", body: JSON.stringify(body) }),
   removeProjectMember: (projectId: string, userId: string) => api<void>(`/admin/projects/${projectId}/members/${userId}`, { method: "DELETE" }),

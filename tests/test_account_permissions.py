@@ -22,6 +22,7 @@ from boombuble.api.routes_admin import (
     UserCreateRequest,
     UserUpdateRequest,
     add_project_member,
+    list_project_members,
     list_roles,
     remove_project_member,
     update_user,
@@ -260,7 +261,7 @@ async def test_admin_can_add_and_revoke_project_member():
 
     result = await add_project_member(
         project.id,
-        ProjectMemberCreateRequest(identifier=member.email or "", role="viewer"),
+        ProjectMemberCreateRequest(user_id=member.id, role="viewer"),
         _request(),
         session,
         admin,
@@ -276,6 +277,48 @@ async def test_admin_can_add_and_revoke_project_member():
         admin,
     )
     assert session.membership.status == "revoked"
+
+
+async def test_project_member_list_uses_unambiguous_user_join():
+    owner = _user(email="owner@example.com")
+    project = Project(
+        id=uuid.uuid4(),
+        owner_user_id=owner.id,
+        name="Member list project",
+        status="active",
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    class _EmptyRows:
+        def all(self):
+            return []
+
+    class _MemberListSession:
+        count_sql = ""
+
+        async def get(self, model, key):
+            return project if model is Project and key == project.id else None
+
+        async def scalar(self, statement):
+            self.count_sql = str(statement)
+            return 0
+
+        async def execute(self, _statement):
+            return _EmptyRows()
+
+    session = _MemberListSession()
+    result = await list_project_members(
+        project.id,
+        session,
+        UserOut(id=str(uuid.uuid4()), username="admin", role="admin"),
+        q=None,
+        page=1,
+        page_size=10,
+    )
+
+    assert result.pagination.total == 0
+    assert "JOIN users ON users.id = project_members.user_id" in session.count_sql
 
 
 async def test_project_owner_cannot_be_removed_as_member():
