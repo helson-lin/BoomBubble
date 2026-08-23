@@ -367,7 +367,10 @@ async def list_roles(session: AdminSession, _: AdminUser) -> list[RoleItem]:
     project_counts = dict(
         (
             await session.execute(
-                select(ProjectMember.role, func.count(ProjectMember.user_id))
+                select(
+                    ProjectMember.role,
+                    func.count(func.distinct(ProjectMember.user_id)),
+                )
                 .where(ProjectMember.status == "active")
                 .group_by(ProjectMember.role)
             )

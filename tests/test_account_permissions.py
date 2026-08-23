@@ -22,6 +22,7 @@ from boombuble.api.routes_admin import (
     UserCreateRequest,
     UserUpdateRequest,
     add_project_member,
+    list_roles,
     remove_project_member,
     update_user,
 )
@@ -330,3 +331,30 @@ async def test_project_asset_owner_still_requires_current_project_write_access(m
     assert caught.value.status_code == 404
     assert authorize.await_args.kwargs["write"] is True
     assert asset.deleted_at is None
+
+
+async def test_project_role_counts_distinct_users_instead_of_memberships():
+    class _Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def all(self):
+            return self.rows
+
+    class _RoleSession:
+        def __init__(self):
+            self.statements = []
+
+        async def execute(self, statement):
+            self.statements.append(statement)
+            return _Rows([("admin", 1), ("user", 1)] if len(self.statements) == 1 else [("owner", 2)])
+
+    session = _RoleSession()
+    roles = await list_roles(
+        session,
+        UserOut(id=str(uuid.uuid4()), username="admin", role="admin"),
+    )
+
+    owner = next(role for role in roles if role.scope == "project" and role.name == "owner")
+    assert owner.user_count == 2
+    assert "count(distinct(project_members.user_id))" in str(session.statements[1]).lower()
