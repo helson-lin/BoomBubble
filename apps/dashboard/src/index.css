@@ -1478,6 +1478,14 @@ html.light *::-webkit-scrollbar-thumb:hover {
   background: oklch(1 0 0 / 0.2);
 }
 
+/* Select menus intentionally reclaim the scrollbar gutter. This override
+   comes after the global scrollbar skin so WebKit cannot restore the track. */
+html .select-menu::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 /* TTS voice-wave player: bars breathe from their authored height while playing. */
 @keyframes voice-bar {
   0%,
