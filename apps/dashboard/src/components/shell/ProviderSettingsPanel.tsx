@@ -371,6 +371,12 @@ export function ProviderSettingsPanel({
                     const key = `${item.capability}:${item.provider}`
                     const draft = getDraft(item)
                     const isSecret = item.provider === "tencent" && ["video", "tts"].includes(item.capability)
+                    const savedCredential = isSecret
+                      ? item.secret_id_masked || item.secret_key_masked
+                      : item.api_key_masked || item.secret_id_masked || item.secret_key_masked
+                    const credentialFieldLabel = item.provider === "tencent" && item.capability === "tts"
+                      ? "Secret Key"
+                      : credentialLabel(item)
                     const secretVisible = visibleSecrets[key]
                     const expanded = expandedKey === key
                     const providerIcon = PROVIDER_ICONS[item.provider]
@@ -573,43 +579,38 @@ export function ProviderSettingsPanel({
                                   variant="form"
                                 />
                               </div>}
-                              <label className="grid gap-1.5">
-                                <span className="text-[11px] font-medium text-muted-foreground">已保存凭据</span>
-                                <div className="flex h-9 items-center rounded-md border border-input bg-muted px-3 text-xs text-muted-foreground">
-                                  {isSecret
-                                    ? item.secret_id_masked || item.secret_key_masked || "未配置"
-                                    : item.api_key_masked || item.secret_id_masked || item.secret_key_masked || "未配置"}
+                              <label className={cn("grid gap-1.5", !(item.capability === "tts" && item.provider === "tencent") && "sm:col-span-2")}>
+                                <span className="flex items-center justify-between gap-3 text-[11px] font-medium text-muted-foreground">
+                                  <span>{credentialFieldLabel}</span>
+                                  <span className="truncate text-[10px] text-foreground/60">
+                                    {savedCredential ? `已保存：${savedCredential}` : "未配置"}
+                                  </span>
+                                </span>
+                                <div className="relative">
+                                  <Input
+                                    type={secretVisible ? "text" : "password"}
+                                    value={isSecret ? draft.secret_key : draft.api_key}
+                                    onChange={(event) =>
+                                      updateDraft(item, isSecret ? { secret_key: event.target.value } : { api_key: event.target.value })
+                                    }
+                                    placeholder={savedCredential ? "输入新值以替换已保存凭据" : "请输入凭据"}
+                                    className="pr-10"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setVisibleSecrets((current) => ({
+                                        ...current,
+                                        [key]: !current[key],
+                                      }))
+                                    }
+                                    className="absolute right-1 top-1 inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                                    aria-label={secretVisible ? "隐藏凭据" : "显示凭据"}
+                                  >
+                                    {secretVisible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                                  </button>
                                 </div>
                               </label>
-                              {!(item.capability === "tts" && item.provider === "tencent") && (
-                                <label className="grid gap-1.5 sm:col-span-2">
-                                  <span className="text-[11px] font-medium text-muted-foreground">{credentialLabel(item)}</span>
-                                  <div className="relative">
-                                    <Input
-                                      type={secretVisible ? "text" : "password"}
-                                      value={isSecret ? draft.secret_key : draft.api_key}
-                                      onChange={(event) =>
-                                        updateDraft(item, isSecret ? { secret_key: event.target.value } : { api_key: event.target.value })
-                                      }
-                                      placeholder="留空则保持当前凭据"
-                                      className="pr-10"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setVisibleSecrets((current) => ({
-                                          ...current,
-                                          [key]: !current[key],
-                                        }))
-                                      }
-                                      className="absolute right-1 top-1 inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                                      aria-label={secretVisible ? "隐藏凭据" : "显示凭据"}
-                                    >
-                                      {secretVisible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                                    </button>
-                                  </div>
-                                </label>
-                              )}
                               {isSecret && (
                                 <label className="grid gap-1.5">
                                   <span className="text-[11px] font-medium text-muted-foreground">Secret ID</span>
@@ -654,21 +655,6 @@ export function ProviderSettingsPanel({
                                     ))}
                                   </div>
                                 </div>
-                              )}
-                              {item.capability === "tts" && item.provider === "tencent" && (
-                                <label className="grid gap-1.5">
-                                  <span className="text-[11px] font-medium text-muted-foreground">Secret Key</span>
-                                  <Input
-                                    type={secretVisible ? "text" : "password"}
-                                    value={draft.secret_key}
-                                    onChange={(event) =>
-                                      updateDraft(item, {
-                                        secret_key: event.target.value,
-                                      })
-                                    }
-                                    placeholder="留空则保持当前凭据"
-                                  />
-                                </label>
                               )}
                             </div>
 
