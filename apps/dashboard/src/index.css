@@ -1093,6 +1093,7 @@ body {
   position: relative;
   /* Keep wheel, trackpad and keyboard scrolling, but let option backgrounds
      use the full menu width instead of reserving a classic scrollbar column. */
+  -ms-overflow-style: none;
   scrollbar-width: none;
 }
 
@@ -1481,9 +1482,9 @@ html.light *::-webkit-scrollbar-thumb:hover {
 /* Select menus intentionally reclaim the scrollbar gutter. This override
    comes after the global scrollbar skin so WebKit cannot restore the track. */
 html .select-menu::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 /* TTS voice-wave player: bars breathe from their authored height while playing. */
