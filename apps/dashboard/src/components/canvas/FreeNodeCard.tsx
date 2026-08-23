@@ -337,7 +337,7 @@ function NodeImagePreview({ src }: { src: string }) {
   );
 }
 
-const TTS_WAVEFORM_BARS = 52;
+const TTS_WAVEFORM_BARS = 88;
 
 function ttsWaveformScale(seed: string, index: number) {
   const unit = seed.charCodeAt(index % Math.max(seed.length, 1)) || 17;
@@ -593,7 +593,7 @@ function VoiceWavePlayer({ src }: { src: string }) {
           aria-valuenow={currentTime}
           aria-valuetext={`${formatClock(currentTime)} / ${formatClock(duration)}`}
           data-no-drag
-          className="relative flex h-[76%] w-full cursor-pointer items-center gap-[1.5px]"
+          className="relative flex h-[72%] w-full cursor-pointer items-center gap-px"
           onPointerDown={(event) => {
             event.stopPropagation();
             seek(event);
@@ -609,8 +609,11 @@ function VoiceWavePlayer({ src }: { src: string }) {
             return (
               <span
                 key={index}
-                className={`min-w-0 flex-1 rounded-full ${past ? "bg-foreground" : "bg-muted-foreground/35"}`}
-                style={{ height: `${Math.round(scale * 100)}%` }}
+                className={`tts-wave-bar min-w-0 flex-1 rounded-full ${past ? "bg-foreground" : "bg-muted-foreground/35"}`}
+                style={{
+                  height: `${Math.round(scale * 92)}%`,
+                  opacity: past ? 0.92 : 0.72,
+                }}
               />
             );
           })}

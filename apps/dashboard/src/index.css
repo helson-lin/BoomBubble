@@ -1611,6 +1611,11 @@ html .select-menu::-webkit-scrollbar {
 }
 
 /* TTS voice-wave player: bars breathe from their authored height while playing. */
+.tts-wave-bar {
+  max-width: 3px;
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+
 @keyframes voice-bar {
   0%,
   100% {
