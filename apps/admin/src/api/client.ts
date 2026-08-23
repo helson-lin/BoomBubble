@@ -42,7 +42,11 @@ export type Project = {
   updated_at: string
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function api<T>(
+  path: string,
+  init: RequestInit = {},
+  options: { redirectOnUnauthorized?: boolean } = {},
+): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     credentials: "include",
     headers: { "Content-Type": "application/json", ...(init.headers || {}) },
@@ -50,7 +54,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   })
   const payload = (await response.json().catch(() => null)) as { detail?: string } | T | null
   if (!response.ok) {
-    if (response.status === 401) window.location.href = "/login"
+    if (response.status === 401 && options.redirectOnUnauthorized !== false) {
+      window.location.href = "/login"
+    }
     throw new Error(typeof payload === "object" && payload && "detail" in payload ? payload.detail : `请求失败（${response.status}）`)
   }
   return payload as T
@@ -58,10 +64,14 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const authApi = {
   login: (username: string, password: string, turnstileToken?: string) =>
-    api<{ user: { id: string; username: string; role: string } }>("/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ username, password, ...(turnstileToken ? { turnstile_token: turnstileToken } : {}) }),
-    }),
+    api<{ user: { id: string; username: string; role: string } }>(
+      "/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ username, password, ...(turnstileToken ? { turnstile_token: turnstileToken } : {}) }),
+      },
+      { redirectOnUnauthorized: false },
+    ),
   me: () => api<{ user: { id: string; username: string; role: string } }>("/auth/me"),
   logout: () => api<void>("/auth/logout", { method: "POST" }),
 }
