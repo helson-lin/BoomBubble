@@ -23,6 +23,7 @@ import deepseekIcon from "@/assets/providers/deepseek-color.svg"
 import hunyuanIcon from "@/assets/providers/hunyuan-color.svg"
 import minimaxIcon from "@/assets/providers/minimax-color.svg"
 import newapiIcon from "@/assets/providers/newapi-color.svg"
+import runninghubIcon from "@/assets/providers/runninghub.svg"
 import volcengineIcon from "@/assets/providers/volcengine-color.svg"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -79,6 +80,7 @@ const PROVIDER_ICONS: Record<string, string> = {
   deepseek: deepseekIcon,
   minimax: minimaxIcon,
   newapi: newapiIcon,
+  runninghub: runninghubIcon,
   tencent: hunyuanIcon,
   volcengine: volcengineIcon,
 }
