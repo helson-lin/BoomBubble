@@ -85,6 +85,24 @@ def test_goal_spec_overrides_keyword_guess_with_per_character_sheets():
     assert "重跑视频" in merged.out_of_scope
 
 
+def test_goal_spec_cannot_collapse_character_sheet_into_a_poster():
+    base = compile_turn_contract(
+        execution_mode="execute",
+        conversation=[{"role": "user", "content": "帮我生成 9:16 角色设定卡"}],
+    )
+    spec = GoalSpec(
+        summary="生成一张 9:16 竖版宣传图，营造名画失窃案氛围",
+        request_kind="image",
+        units="single",
+    )
+    merged = apply_goal_spec(base, spec)
+    assert merged.request_kind == "character_sheet"
+    assert merged.units == "per_character"
+    assert "不要做成宣传图" in merged.goal or "角色设定图" in merged.goal
+    assert "竖版宣传图" not in merged.goal
+    assert "海报" in merged.out_of_scope
+
+
 def test_script_breakdown_guidance_is_injected_only_when_relevant():
     assert "多个独立的 text 节点" in SCRIPT_BREAKDOWN_GUIDANCE
     contract = compile_turn_contract(

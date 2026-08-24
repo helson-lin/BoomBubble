@@ -282,10 +282,11 @@ async def test_missing_image_ratio_waits_before_coordinator(monkeypatch):
 
     chat.assert_not_awaited()
     assert events[-1]["status"] == "waiting"
-    assert any(
-        event.get("type") == "question" and "比例" in str(event.get("message") or "")
-        for event in events
+    question = next(
+        event for event in events if event.get("type") == "question"
     )
+    assert "角色设定图" in str(question.get("message") or "")
+    assert "宣传海报" in str(question.get("message") or "")
 
 
 @pytest.mark.asyncio
@@ -486,6 +487,62 @@ def test_agent_explicit_turn_ratio_controls_related_character_images():
 
     assert node is not None
     assert node["aspectRatio"] == node["aspect_ratio"] == "16:9"
+
+
+@pytest.mark.asyncio
+async def test_character_sheet_executor_rejects_promotional_poster(monkeypatch):
+    job = _canvas_job([])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-reject-poster",
+        product_brief={},
+        conversation=[{"role": "user", "content": "帮我生成 9:16 角色设定卡"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        execution_mode="execute",
+    )
+    assert runtime.turn_contract.request_kind == "character_sheet"
+
+    class Canvas:
+        def __init__(self, _session):
+            self.graph = {"nodes": [], "edges": [], "revision": 1}
+
+        async def get_graph(self, _job_id):
+            return dict(self.graph)
+
+        async def upsert_node(self, _job_id, node, **_kwargs):
+            payload = dict(node)
+            payload.setdefault("id", f"n_{len(self.graph['nodes'])}")
+            self.graph["nodes"].append(payload)
+            self.graph["revision"] += 1
+            return dict(self.graph)
+
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", Canvas)
+    output, _ = await runtime._execute(
+        "canvas_add_node",
+        {
+            "kind": "gen_image",
+            "title": "9:16 竖版宣传图",
+            "prompt": "昏暗美术馆，聚光灯下的空画框和侦探背影",
+        },
+    )
+    assert output["ok"] is False
+    assert output["error"] == "character_sheet_required"
+    assert output.get("nodes") in (None, []) or "宣传图" not in str(
+        [item.get("title") for item in output.get("nodes") or []]
+    )
+
+    ok, _ = await runtime._execute(
+        "canvas_add_node",
+        {
+            "kind": "gen_image",
+            "title": "角色设定图 · 侦探",
+            "prompt": "30岁男侦探，深色风衣，侧光半身人设",
+        },
+    )
+    assert ok.get("ok") is not False
+    assert ok["node"]["referenceRole"] == "character"
 
 
 def test_agent_accepts_user_selected_orientation_as_ratio():

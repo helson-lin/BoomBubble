@@ -138,14 +138,18 @@ class GoalSpec(BaseModel):
     options: list[str] = Field(default_factory=list, max_length=4)
 
 
-INTERPRET_SYSTEM = """你只理解本轮用户要什么，不编排、不调用工具、不修改画布。
-以最新用户原话为准。画布失败节点只是背景，除非用户明确要求修复或继续。
-角色设定卡/角色设定图/人设 = character_sheet 且 units=per_character，不是一张宣传图或海报。
-单张产品图/海报/主视觉 = image 且 units=single。
-只分析、不要修改 = analysis。
-不要发明用户没要求的步骤。拿不准时 needs_clarification=true，只问一个问题并给 2–4 个选项。
-只输出 JSON。
-"""
+INTERPRET_SYSTEM = (
+    "你只理解本轮用户要什么，不编排、不调用工具、不修改画布。"
+    "以最新用户原话为准。画布失败节点只是背景，除非用户明确要求修复或继续。"
+    "角色设定卡/图/人设 = character_sheet 且 units=per_character，"
+    "不是宣传图、海报、封面或案件氛围图。"
+    "用户确认 9:16/竖图/横图 只是构图比例，不能把人设任务改写成竖版宣传图。"
+    "单张产品图/海报/主视觉 = image 且 units=single，且仅当用户明确要海报或宣传图。"
+    "只分析、不要修改 = analysis。"
+    "不要发明用户没要求的步骤。拿不准时 needs_clarification=true，"
+    "只问一个问题并给 2–4 个选项。只输出 JSON。"
+)
+_POSTER_MARKERS = ("宣传图", "海报", "主视觉", "封面")
 
 _IMAGE_KINDS = frozenset({"character_sheet", "image", "mixed"})
 
@@ -318,15 +322,37 @@ def apply_goal_spec(base: TurnContract, spec: GoalSpec) -> TurnContract:
 
     kind = spec.request_kind if spec.request_kind != "other" else base.request_kind
     units = spec.units
+    goal = (spec.summary or "").strip() or base.goal
+    user_asked_sheet = (
+        base.request_kind == "character_sheet" or is_character_sheet_request(base.goal)
+    )
+    if user_asked_sheet:
+        kind = "character_sheet"
+        units = "per_character"
+        posterish = any(marker in goal for marker in _POSTER_MARKERS)
+        keeps_sheet = any(
+            marker in goal for marker in ("各生成", "每个角色", "分别", "人设", "角色设定")
+        )
+        if posterish and not keeps_sheet:
+            goal = (
+                "为剧本中的每个具名角色各生成一张角色设定图，"
+                "不要做成宣传图、海报或主视觉。"
+            )
     if kind == "character_sheet" and units == "unspecified":
         units = "per_character"
-    goal = (spec.summary or "").strip() or base.goal
     missing = list(base.missing)
     needs_image = base.mode == "execute" and kind in _IMAGE_KINDS
     if needs_image and base.aspect_ratio is None and "aspect_ratio" not in missing:
         missing.append("aspect_ratio")
     if not needs_image:
         missing = [item for item in missing if item != "aspect_ratio"]
+    out_of_scope = [
+        str(item)[:120] for item in spec.out_of_scope if str(item)
+    ]
+    if kind == "character_sheet":
+        for marker in ("宣传图", "海报", "主视觉", "群像海报"):
+            if marker not in out_of_scope:
+                out_of_scope.append(marker)
     return replace(
         base,
         goal=goal[:_GOAL_CHAR_LIMIT],
@@ -336,6 +362,6 @@ def apply_goal_spec(base: TurnContract, spec: GoalSpec) -> TurnContract:
         instruction=_instruction_for(
             mode=base.mode, request_kind=kind, message=goal
         ),
-        out_of_scope=tuple(str(item)[:120] for item in spec.out_of_scope if str(item))[:8],
+        out_of_scope=tuple(out_of_scope)[:8],
         interpreted=True,
     )

@@ -1255,12 +1255,53 @@ class ReactAgentRuntime:
         return None
 
     def _ratio_question_event(self) -> dict[str, Any]:
+        if self.turn_contract.request_kind == "character_sheet":
+            message = (
+                "角色设定图（每个角色一张）用什么比例？"
+                "比例只影响构图，不会把任务变成宣传海报。"
+            )
+        else:
+            message = "这组图片希望使用什么比例？"
         return {
             "type": "question",
             "question_kind": "clarification",
-            "message": "这组图片希望使用什么比例？",
+            "message": message,
             "options": ["1:1 方图", "9:16 竖图", "16:9 横图"],
         }
+
+    def _stamp_character_sheet_node(self, node: dict[str, Any]) -> dict[str, Any]:
+        if self.turn_contract.request_kind != "character_sheet":
+            return node
+        if str(node.get("kind") or "") != "gen_image":
+            return node
+        stamped = dict(node)
+        stamped["reference_role"] = "character"
+        stamped["referenceRole"] = "character"
+        return stamped
+
+    def _character_sheet_rejection(
+        self, graph: dict[str, Any], node: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        if self.turn_contract.request_kind != "character_sheet":
+            return None
+        if str(node.get("kind") or "") != "gen_image":
+            return None
+        blob = " ".join(
+            str(node.get(key) or "")
+            for key in ("title", "prompt", "content")
+        )
+        if any(marker in blob for marker in ("宣传图", "海报", "主视觉", "封面")):
+            return {
+                "ok": False,
+                "error": "character_sheet_required",
+                "message": (
+                    "本轮是角色设定卡：不能创建宣传图、海报或主视觉。"
+                    "请为每个具名角色各建一个 gen_image，title 用「角色设定图 · 角色名」，"
+                    "reference_role=character，prompt 只写该角色外形。"
+                ),
+                **graph,
+            }
+        return None
 
     def _unauthorized_generation_events(self) -> list[dict[str, Any]]:
         if self.execution_mode == "execute":
@@ -2512,6 +2553,10 @@ class ReactAgentRuntime:
                 prepared = self._apply_requested_image_ratio(prepared)
                 if prepared is None:
                     return self._image_ratio_required(graph), []
+                prepared = self._stamp_character_sheet_node(prepared)
+                sheet_error = self._character_sheet_rejection(graph, prepared)
+                if sheet_error is not None:
+                    return sheet_error, []
                 constraint = self._video_node_constraint(prepared) or self._image_node_constraint(
                     prepared, graph=graph
                 )
@@ -2596,6 +2641,10 @@ class ReactAgentRuntime:
             args = self._apply_requested_image_ratio(prepared)
             if args is None:
                 return self._image_ratio_required(graph), []
+            args = self._stamp_character_sheet_node(args)
+            sheet_error = self._character_sheet_rejection(graph, args)
+            if sheet_error is not None:
+                return sheet_error, []
             constraint = self._video_node_constraint(args) or self._image_node_constraint(
                 args, graph=graph
             )
