@@ -1,7 +1,9 @@
 from boombuble.agents.turn_contract import (
     SCRIPT_BREAKDOWN_GUIDANCE,
     compile_turn_contract,
+    infer_request_kind,
     parse_explicit_aspect_ratio,
+    wants_image_generation,
     wants_new_image,
 )
 
@@ -37,6 +39,26 @@ def test_compile_turn_contract_requires_ratio_only_for_new_images():
         conversation=[{"role": "user", "content": "分析这张图"}],
     )
     assert analyze.missing == ()
+
+
+def test_character_sheet_request_is_image_not_video_or_script_cards():
+    message = "帮我生成角色设定图卡片"
+    assert wants_image_generation(message) is True
+    assert infer_request_kind(message) == "image"
+    contract = compile_turn_contract(
+        execution_mode="analyze",
+        conversation=[
+            {"role": "assistant", "content": "视频生成未成功：gen_video 缺少参考图"},
+            {"role": "user", "content": message},
+        ],
+    )
+    assert contract.goal == message
+    assert contract.request_kind == "image"
+    assert contract.domain_notes == ()
+    assert "修视频" in contract.instruction
+    assert "切换到执行" in contract.instruction
+    mixed = infer_request_kind("制作一段 16:9 产品广告：先生成首帧，再生成 5 秒视频")
+    assert mixed == "mixed"
 
 
 def test_script_breakdown_guidance_is_injected_only_when_relevant():

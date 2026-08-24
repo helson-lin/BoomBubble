@@ -288,6 +288,67 @@ async def test_missing_image_ratio_waits_before_coordinator(monkeypatch):
     )
 
 
+@pytest.mark.asyncio
+async def test_analyze_character_sheet_request_does_not_follow_failed_video(
+    monkeypatch,
+):
+    chat = AsyncMock()
+    monkeypatch.setattr(react_agent, "chat_structured", chat)
+    job = _canvas_job(
+        [
+            {
+                "id": "script",
+                "kind": "text",
+                "title": "剧本",
+                "status": "success",
+                "content": "名画大劫案" * 20,
+            },
+            {
+                "id": "clip",
+                "kind": "gen_video",
+                "title": "短片",
+                "status": "failed",
+                "message": "缺少已生成的参考图",
+            },
+        ]
+    )
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-character-not-video",
+        product_brief={},
+        conversation=[
+            {
+                "role": "assistant",
+                "content": "视频生成未成功：gen_video 缺少已生成的参考图",
+            },
+            {"role": "user", "content": "帮我生成角色设定图卡片"},
+        ],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        execution_mode="analyze",
+    )
+
+    events = [event async for event in runtime.run()]
+
+    chat.assert_not_awaited()
+    assert runtime.turn_contract.request_kind == "image"
+    assert runtime.turn_contract.goal == "帮我生成角色设定图卡片"
+    assert events[-1]["status"] == "complete"
+    assert any(
+        event.get("type") == "tool.result"
+        and event.get("output", {}).get("error") == "agent_execution_mode_forbidden"
+        for event in events
+    )
+    reply = next(
+        str(event.get("message") or "")
+        for event in events
+        if event.get("type") == "message.done"
+    )
+    assert "角色设定图" in reply
+    assert "不是继续生成或修复视频" in reply
+
+
 def test_agent_explicit_turn_ratio_controls_related_character_images():
     job = _canvas_job([])
     runtime = ReactAgentRuntime(
@@ -529,6 +590,9 @@ async def test_explicit_attachment_creation_goal_reaches_agent(monkeypatch):
     assert "canvas_query" not in payloads[0]["allowed_commands"]
     assert "canvas_patch" in payloads[0]["allowed_commands"]
     assert payloads[0]["contract"]["constraints"]["aspect_ratio"] == "9:16"
+    assert payloads[0]["contract"]["goal"]
+    assert payloads[0]["contract"]["request_kind"] == "image"
+    assert "video_model_capabilities" not in payloads[0]
 
 
 async def test_script_image_request_confirms_relevant_visual_scope(monkeypatch):

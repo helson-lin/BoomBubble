@@ -47,11 +47,24 @@ _ORIENTATION_RATIOS = (
     ("16:9", ("横图", "横屏", "横版", "landscape")),
 )
 _SCRIPT_NOTE_MARKERS = ("剧本", "角色卡", "道具卡", "场景卡", "分镜")
+_VIDEO_CREATE_MARKERS = ("生成视频", "生视频", "做视频", "出视频", "图生视频")
+_GOAL_CHAR_LIMIT = 400
+_IMAGE_REQUEST_INSTRUCTION = (
+    "本轮唯一任务是用户要求的生图/角色设定图。"
+    "画布上失败或未完成的视频节点只是背景，除非用户明确要求修复、重跑或继续视频，"
+    "不得把修视频、补参考帧或重跑 gen_video 当成当前任务。"
+)
+_ANALYZE_IMAGE_INSTRUCTION = (
+    "当前不是 execute 模式，不能创建或运行生图节点。"
+    "回复必须针对本轮生图请求，并说明需要切换到执行；不要改写成分析或修复视频。"
+)
 
 
 @dataclass(frozen=True)
 class TurnContract:
     mode: str
+    goal: str
+    request_kind: str
     deliverable: str
     canvas_side_effect: str
     aspect_ratio: str | None
@@ -62,6 +75,8 @@ class TurnContract:
     def as_dict(self) -> dict[str, Any]:
         return {
             "mode": self.mode,
+            "goal": self.goal,
+            "request_kind": self.request_kind,
             "deliverable": self.deliverable,
             "canvas_side_effect": self.canvas_side_effect,
             "constraints": {
@@ -125,12 +140,43 @@ def latest_user_text(conversation: list[dict[str, Any]] | None) -> str:
     )
 
 
-def wants_new_image(*, mode: str, message: str) -> bool:
-    if mode != "execute":
-        return False
+def wants_image_generation(message: str) -> bool:
     if any(marker in message for marker in ("不要修改", "不要放到画布", "不要生成")):
         return False
-    return any(marker in message for marker in _CREATE_IMAGE_MARKERS)
+    generate_verbs = ("生成", "生图", "出图", "画一张", "画几张")
+    has_object = any(marker in message for marker in _CREATE_IMAGE_MARKERS) or (
+        "图" in message and any(verb in message for verb in generate_verbs)
+    )
+    has_generate = any(
+        verb in message for verb in ("生成", "生图", "出图", "画一张", "画几张")
+    )
+    return has_object and has_generate
+
+
+def wants_video_generation(message: str) -> bool:
+    if any(marker in message for marker in ("不要生成", "不要做视频")):
+        return False
+    if any(marker in message for marker in _VIDEO_CREATE_MARKERS):
+        return True
+    return "视频" in message and any(
+        verb in message for verb in ("生成", "做", "出", "制作")
+    )
+
+
+def infer_request_kind(message: str) -> str:
+    image = wants_image_generation(message)
+    video = wants_video_generation(message)
+    if image and video:
+        return "mixed"
+    if image:
+        return "image"
+    if video:
+        return "video"
+    return "other"
+
+
+def wants_new_image(*, mode: str, message: str) -> bool:
+    return mode == "execute" and wants_image_generation(message)
 
 
 def compile_turn_contract(
@@ -143,6 +189,8 @@ def compile_turn_contract(
     mode_contract = execution_mode_contract(execution_mode)
     mode = str(mode_contract["mode"])
     message = latest_user_text(conversation)
+    goal = message[:_GOAL_CHAR_LIMIT]
+    request_kind = infer_request_kind(message)
     ratio = requested_aspect_ratio or parse_explicit_aspect_ratio(message) or skill_aspect_ratio(
         skill_manifest
     )
@@ -151,15 +199,26 @@ def compile_turn_contract(
         missing.append("aspect_ratio")
 
     domain_notes: list[str] = []
-    if any(marker in message for marker in _SCRIPT_NOTE_MARKERS):
+    # Character *images* are not script-breakdown text cards.
+    if request_kind != "image" and any(
+        marker in message for marker in _SCRIPT_NOTE_MARKERS
+    ):
         domain_notes.append(SCRIPT_BREAKDOWN_GUIDANCE)
+
+    instruction = str(mode_contract["instruction"])
+    if request_kind in {"image", "mixed"}:
+        instruction = f"{instruction} {_IMAGE_REQUEST_INSTRUCTION}"
+        if mode != "execute":
+            instruction = f"{instruction} {_ANALYZE_IMAGE_INSTRUCTION}"
 
     return TurnContract(
         mode=mode,
+        goal=goal,
+        request_kind=request_kind,
         deliverable=str(mode_contract["deliverable"]),
         canvas_side_effect=str(mode_contract["canvas_side_effect"]),
         aspect_ratio=ratio,
         missing=tuple(missing),
         domain_notes=tuple(domain_notes),
-        instruction=str(mode_contract["instruction"]),
+        instruction=instruction,
     )

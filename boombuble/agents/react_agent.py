@@ -58,6 +58,7 @@ from boombuble.agents.turn_contract import (
     normalized_aspect_ratio,
     parse_explicit_aspect_ratio,
     skill_aspect_ratio,
+    wants_image_generation,
 )
 from boombuble.agents.world_state import project_world_state, world_diff
 from boombuble.db.models import AgentRun, Project, ProviderConfig, VideoJob
@@ -404,6 +405,8 @@ REACT_SYSTEM = """你是 BoomBuble 可选创作助手。系统用 Turn Contract�
 - respond：解释、草稿或报告已由系统确认的结果。
 
 遵守 user payload 中的 contract：
+- contract.goal 是本轮唯一任务。world 里的失败/pending 节点只是背景，除非用户明确要求修复或继续，不得把它们当成当前要做的事。
+- 用户要角色设定图或生图时，交付是图片节点，不要改写成修视频、补视频参考帧或重跑 gen_video。
 - analyze 只解释或建议，不落画布，不运行节点。
 - draft 可交付完整文本草稿，但不落画布、不运行节点。
 - execute 才能在目标和审批范围内修改或运行画布。不得自行把 analyze/draft 提升为 execute。
@@ -1148,11 +1151,7 @@ class ReactAgentRuntime:
         }
         if self.turn_contract.domain_notes:
             payload["domain_notes"] = list(self.turn_contract.domain_notes)
-        if any(
-            str(item.get("kind") or "") == "gen_video"
-            for item in (self.job_meta.get("free_graph") or {}).get("nodes") or []
-            if isinstance(item, dict)
-        ) or "视频" in latest_user_text(self.conversation):
+        if self.turn_contract.request_kind in {"video", "mixed"}:
             payload["video_model_capabilities"] = self._video_model_capabilities()
         return payload
 
@@ -1196,6 +1195,46 @@ class ReactAgentRuntime:
         if "aspect_ratio" in self.turn_contract.missing:
             yield self._ratio_question_event()
             yield self._done_event("waiting", wait_reason="user_input")
+            return
+        if (
+            self.execution_mode != "execute"
+            and self.turn_contract.request_kind == "image"
+            and wants_image_generation(self.turn_contract.goal)
+        ):
+            goal = self.turn_contract.goal or "生成图片"
+            message = (
+                f"你本轮要的是「{goal}」，不是继续生成或修复视频。"
+                "当前模式不能创建或运行生图节点。请切换到执行后再继续；"
+                "如果还没选定比例，执行时会先让你确认。"
+            )
+            call_id = f"call_{uuid.uuid4().hex[:10]}"
+            yield {
+                "type": "tool.call",
+                "id": call_id,
+                "name": "canvas_add_node",
+                "label": TOOL_LABELS.get("canvas_add_node", "添加节点"),
+                "status": "running",
+                "summary": "当前模式未授权创建角色设定图或生图节点",
+                "arguments": {"kind": "gen_image", "title": goal[:80]},
+            }
+            yield {
+                "type": "tool.result",
+                "id": call_id,
+                "name": "canvas_add_node",
+                "label": TOOL_LABELS.get("canvas_add_node", "添加节点"),
+                "status": "failed",
+                "summary": "本轮执行模式未授权修改或运行画布",
+                "output": {
+                    "ok": False,
+                    "error": "agent_execution_mode_forbidden",
+                    "message": "本轮执行模式未授权修改或运行画布",
+                },
+            }
+            yield {"type": "message.start", "message": ""}
+            for chunk in _chunks(message):
+                yield {"type": "message.delta", "delta": chunk}
+            yield {"type": "message.done", "message": message}
+            yield self._done_event("complete")
             return
         for step in range(1, self.max_steps + 1):
             include_visuals = step == 1 or bool(self.inspection_node_id)
