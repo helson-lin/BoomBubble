@@ -242,7 +242,7 @@ type NodeImagePreviewLoad = {
   phase: "loading" | "ready" | "error";
 };
 
-/** Canvas images stay visually literal: no gradient loader over the artwork. */
+/** Canvas images stay visually literal and fully visible inside the node. */
 function NodeImagePreview({ src }: { src: string }) {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const retryTimerRef = useRef<number | null>(null);
@@ -325,7 +325,7 @@ function NodeImagePreview({ src }: { src: string }) {
       draggable={false}
       data-canvas-node-image="true"
       data-ready={activeLoad.phase === "ready" ? "true" : "false"}
-      className="block size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+      className="block size-full object-contain"
       onLoad={() => {
         clearRetryTimer();
         setLoad((previous) =>
@@ -851,6 +851,9 @@ export function FreeNodeCard({
   const hasMediaPreview =
     Boolean(previewUrl) && !isTimeline && (previewKind !== "audio" || hasAudioPreview);
   const overlayChrome = hasMediaPreview || ttsDarkPlate;
+  const imagePreviewHasDedicatedHeader =
+    Boolean(previewUrl) && previewKind === "image";
+  const headerOverMedia = overlayChrome && !imagePreviewHasDedicatedHeader;
   const runState =
     node.status === "running" ||
     node.status === "success" ||
@@ -985,13 +988,13 @@ export function FreeNodeCard({
             "border-destructive/70 ring-2 ring-destructive/40",
         )}
       >
-        {/* Header — overlay on media frames; solid bar for text/timeline/task */}
+        {/* Images keep chrome outside the artwork; video/TTS use an overlay. */}
         <div
           className={cn(
             "flex shrink-0 cursor-grab items-center gap-1.5 active:cursor-grabbing",
             ttsDarkPlate
               ? "absolute inset-x-0 top-0 z-20 px-2.5 py-2 text-foreground"
-              : overlayChrome
+              : headerOverMedia
               ? "media-title-chrome absolute inset-x-0 top-0 z-20 px-2.5 py-2"
               : "px-2.5 pb-1.5 pt-2",
           )}
@@ -1006,7 +1009,7 @@ export function FreeNodeCard({
               "flex size-4 shrink-0 items-center justify-center",
               ttsDarkPlate
                 ? "text-primary"
-                : overlayChrome
+                : headerOverMedia
                   ? "opacity-95"
                   : "text-primary/85",
             )}
@@ -1029,7 +1032,7 @@ export function FreeNodeCard({
               <span
                 className={cn(
                   "block truncate text-[10px]",
-                  overlayChrome
+                  headerOverMedia
                     ? "text-[color:var(--chrome-on-media-muted)]"
                     : "text-[color:var(--node-muted-foreground)]",
                 )}
@@ -1048,7 +1051,7 @@ export function FreeNodeCard({
                 "flex size-5 shrink-0 items-center justify-center rounded-md opacity-0 transition focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group-hover/node:opacity-100",
                 isTts
                   ? "text-muted-foreground hover:bg-foreground/10 hover:text-destructive"
-                  : overlayChrome
+                  : headerOverMedia
                     ? "text-white/70 hover:bg-black/25 hover:text-white hover:opacity-100"
                     : "text-muted-foreground hover:bg-[var(--hover-fill)] hover:text-destructive",
                 selected && "opacity-100",

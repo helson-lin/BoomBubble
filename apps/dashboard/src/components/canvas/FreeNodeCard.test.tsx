@@ -297,6 +297,21 @@ describe("FreeNodeCard empty states", () => {
     expect(html).not.toContain("chrome-fade-bottom")
   })
 
+  it("shows the complete image below dedicated node chrome", () => {
+    const html = renderNode("gen_image", {
+      title: "角色设定图 · 馆长",
+      previewUrl: "/api/v1/media/portrait.png",
+      previewKind: "image",
+      status: "success",
+    })
+
+    expect(html).toContain("block size-full object-contain")
+    expect(html).not.toContain("object-cover")
+    expect(html).not.toContain("group-hover:scale-[1.03]")
+    expect(html).not.toContain("media-title-chrome")
+    expect(html).toContain("px-2.5 pb-1.5 pt-2")
+  })
+
   it("opens image preview only from the centered control", () => {
     const node: FreeNode = {
       id: "image-1",
