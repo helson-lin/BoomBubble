@@ -19,9 +19,6 @@ import {
   Loader2,
   Lock,
   Map as MapIcon,
-  Minus,
-  Plus,
-  RotateCcw,
   Scissors,
   Trash2,
   Upload,
@@ -47,11 +44,12 @@ import type {
   AgentToolCall,
   ComposerForm,
 } from "@/components/canvas/ComposerBar";
-import {
-  CanvasMinimap,
-  type MinimapEdge,
-  type MinimapNode,
+import type {
+  MinimapEdge,
+  MinimapNode,
 } from "@/components/canvas/CanvasMinimap";
+import { CanvasViewportControls } from "@/components/canvas/CanvasViewportControls";
+import { useCanvasViewport } from "@/components/canvas/hooks/useCanvasViewport";
 import {
   INSPECTOR_GAP,
   INSPECTOR_W,
@@ -114,7 +112,6 @@ import {
   isCanvasHydrationComplete,
   mergeProfessionalDocumentResults,
   normalizeFreeGraph,
-  selectFreeGraphRecovery,
   selectDisplayedFreeGraph,
   selectFreeGraphForRefresh,
   upsertFreeGraphNode,
@@ -219,7 +216,6 @@ import {
   createEditableSnapshot,
   executionOrder,
   mergeServerRuntimeGraph,
-  readLocalSnapshot,
   restoreEditableSnapshot,
   unknownEstimate,
   writeLocalSnapshot,
@@ -229,10 +225,17 @@ import {
   type FreeNodeRunRecord,
 } from "@/lib/canvasP0";
 import {
+  loadCanvasLayout,
+  loadCanvasNodeTitles,
+  loadHiddenCanvasNodes,
+  loadRecoveredCanvasGraph,
+  saveCanvasLayout,
+  saveCanvasViewState,
+  saveLegacyCanvasGraph,
+} from "@/lib/canvasWorkspaceStorage";
+import {
   CANVAS_NODES,
   type CanvasNodeDef,
-  ZOOM_MAX,
-  ZOOM_MIN,
   ZOOM_STEP,
   canvasSize,
   defaultNodeLayout,
@@ -312,102 +315,6 @@ function startedAsPromptDesign(metadata: Record<string, unknown>): boolean {
 
 // defaultNodeLayout used for drag + reset
 import { cn } from "@/lib/utils";
-
-const LAYOUT_KEY = (id: string) => `boombuble.canvas.layout.${id || "draft"}`;
-const HIDDEN_KEY = (id: string) => `boombuble.canvas.hidden.${id || "draft"}`;
-const FREE_KEY = (id: string) => `boombuble.canvas.free.${id || "draft"}`;
-const TITLES_KEY = (id: string) => `boombuble.canvas.titles.${id || "draft"}`;
-const ZOOM_KEY = "boombuble.canvas.zoom";
-
-function loadLayout(projectKey: string): Record<string, NodePos> {
-  const base = defaultNodeLayout();
-  try {
-    const raw = localStorage.getItem(LAYOUT_KEY(projectKey));
-    if (!raw) return base;
-    const parsed = JSON.parse(raw) as Record<string, NodePos>;
-    return { ...base, ...parsed };
-  } catch {
-    return base;
-  }
-}
-
-function saveLayout(projectKey: string, layout: Record<string, NodePos>) {
-  try {
-    localStorage.setItem(LAYOUT_KEY(projectKey), JSON.stringify(layout));
-  } catch {
-    /* ignore */
-  }
-}
-
-function loadFreeGraph(projectKey: string): {
-  nodes: FreeNode[];
-  edges: FreeEdge[];
-} {
-  try {
-    const raw = localStorage.getItem(FREE_KEY(projectKey));
-    if (raw) {
-      return normalizeFreeGraph(JSON.parse(raw), projectKey);
-    }
-  } catch {
-    /* ignore */
-  }
-  return { nodes: [], edges: [] };
-}
-
-function loadRecoveredFreeGraph(projectKey: string): {
-  graph: FreeGraph;
-  revision: number;
-  dirty: boolean;
-  source: "snapshot" | "legacy" | "none";
-} {
-  const recovery = readLocalSnapshot(projectKey);
-  const snapshotGraph = recovery
-    ? normalizeFreeGraph(recovery.graph, projectKey)
-    : null;
-  const legacyGraph = loadFreeGraph(projectKey);
-  return selectFreeGraphRecovery({
-    snapshotGraph,
-    snapshotRevision: recovery?.revision,
-    snapshotDirty: recovery?.dirty,
-    legacyGraph,
-  });
-}
-
-function loadHiddenNodes(projectKey: string): string[] {
-  try {
-    const v = localStorage.getItem(HIDDEN_KEY(projectKey));
-    if (v) {
-      const arr = JSON.parse(v) as unknown;
-      if (Array.isArray(arr)) return arr.map(String);
-    }
-  } catch {
-    /* ignore */
-  }
-  return [];
-}
-
-function loadNodeTitles(projectKey: string): Record<string, string> {
-  try {
-    const v = localStorage.getItem(TITLES_KEY(projectKey));
-    if (v) {
-      const obj = JSON.parse(v) as unknown;
-      if (obj && typeof obj === "object") return obj as Record<string, string>;
-    }
-  } catch {
-    /* ignore */
-  }
-  return {};
-}
-
-function loadZoom(): number {
-  try {
-    const z = Number(localStorage.getItem(ZOOM_KEY));
-    if (Number.isFinite(z) && z >= ZOOM_MIN && z <= ZOOM_MAX) return z;
-  } catch {
-    /* ignore */
-  }
-  return 1;
-}
 
 const DEFAULT_FORM: ComposerForm = {
   product_id: "",
@@ -766,7 +673,6 @@ function DashboardShell() {
     hoverValid?: boolean | null;
   } | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
-  const [minimapCollapsed, setMinimapCollapsed] = useState(true);
   const freeDrag = useRef<{
     id: string;
     ox: number;
@@ -785,11 +691,22 @@ function DashboardShell() {
   );
 
   // pan / zoom / free node layout
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const canvasLayerRef = useRef<HTMLDivElement>(null);
   const canvasImportInputRef = useRef<HTMLInputElement>(null);
-  const [pan, setPan] = useState({ x: 24, y: 16 });
-  const [zoom, setZoom] = useState(loadZoom);
+  const {
+    viewportRef,
+    canvasLayerRef,
+    pan,
+    zoom,
+    getZoom,
+    startPan,
+    movePan,
+    finishPan,
+    onWheel: onCanvasWheel,
+    toCanvasPoint,
+    navigateTo: navigateCanvasTo,
+    zoomBy,
+    resetViewport,
+  } = useCanvasViewport();
   const layoutKey = routeJobId || jobId || draftKey;
   useEffect(() => {
     setCanvasTitle(
@@ -798,7 +715,7 @@ function DashboardShell() {
         : "未命名项目",
     );
   }, [layoutKey, job?.project_name]);
-  const [initialFreeCanvas] = useState(() => loadRecoveredFreeGraph(layoutKey));
+  const [initialFreeCanvas] = useState(() => loadRecoveredCanvasGraph(layoutKey));
   // A new-project draft has no route id, but its locally generated draft key
   // is already hydrated by the lazy initial snapshot on the first render.
   if (
@@ -831,16 +748,16 @@ function DashboardShell() {
   // key while they still hold the outgoing project's graph.
   const layoutKeyRef = useRef(layoutKey);
   const [layout, setLayout] = useState<Record<string, NodePos>>(() =>
-    loadLayout(layoutKey),
+    loadCanvasLayout(layoutKey),
   );
   // Nodes hidden by the user (removed from canvas, persisted per project).
   const [hiddenNodes, setHiddenNodes] = useState<string[]>(() =>
-    loadHiddenNodes(layoutKey),
+    loadHiddenCanvasNodes(layoutKey),
   );
   // Custom titles for agent-planned nodes (e.g. role / card name), persisted
   // per project alongside hidden nodes.
   const [nodeTitles, setNodeTitles] = useState<Record<string, string>>(() =>
-    loadNodeTitles(layoutKey),
+    loadCanvasNodeTitles(layoutKey),
   );
   // Free canvas nodes + wiring, restored after layoutKey (persisted per project).
   const [freeNodes, setFreeNodes] = useState<CanvasP0Node[]>(
@@ -1124,14 +1041,6 @@ function DashboardShell() {
     title: string;
     onConfirm: () => void;
   } | null>(null);
-  const panDrag = useRef<{
-    x: number;
-    y: number;
-    px: number;
-    py: number;
-  } | null>(null);
-  const livePanRef = useRef(pan);
-  const panFrameRef = useRef<number | null>(null);
   // Marquee multi-select (Shift + drag on blank canvas)
   const [marquee, setMarquee] = useState<{
     x0: number;
@@ -1149,9 +1058,6 @@ function DashboardShell() {
     oy: number;
     moved: boolean;
   } | null>(null);
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
-  livePanRef.current = pan;
   const suppressNodeClick = useRef(false);
 
   const terminal = useMemo(() => {
@@ -1398,7 +1304,7 @@ function DashboardShell() {
 
   // Reload layout when project changes
   useEffect(() => {
-    setLayout(loadLayout(layoutKey));
+    setLayout(loadCanvasLayout(layoutKey));
   }, [layoutKey]);
 
   useEffect(() => {
@@ -1415,40 +1321,23 @@ function DashboardShell() {
     });
   }, [plannedCanvasNodes]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(ZOOM_KEY, String(zoom));
-    } catch {
-      /* ignore */
-    }
-  }, [zoom]);
-
   // Persist the current project's canvas (layout / hidden / free graph) to
   // its own key whenever it changes. layoutKeyRef tracks the active project
   // so a project switch never writes the outgoing canvas under the new key.
   useEffect(() => {
-    try {
-      const k = layoutKeyRef.current;
-      if (
-        k !== layoutKey ||
-        !isCanvasHydrationComplete(layoutKey, canvasHydrationKeyRef.current)
-      ) {
-        return;
-      }
-      localStorage.setItem(
-        FREE_KEY(k),
-        JSON.stringify({
-          nodes: freeNodes,
-          edges: freeEdges,
-          styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
-        }),
-      );
-      localStorage.setItem(LAYOUT_KEY(k), JSON.stringify(layout));
-      localStorage.setItem(HIDDEN_KEY(k), JSON.stringify(hiddenNodes));
-      localStorage.setItem(TITLES_KEY(k), JSON.stringify(nodeTitles));
-    } catch {
-      /* ignore */
+    const projectKey = layoutKeyRef.current;
+    if (
+      projectKey !== layoutKey ||
+      !isCanvasHydrationComplete(layoutKey, canvasHydrationKeyRef.current)
+    ) {
+      return;
     }
+    saveLegacyCanvasGraph(projectKey, {
+      nodes: freeNodes,
+      edges: freeEdges,
+      styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
+    });
+    saveCanvasViewState(projectKey, { layout, hiddenNodes, nodeTitles });
   }, [freeNodes, freeEdges, layout, hiddenNodes, nodeTitles]);
 
   // Project switch: save the outgoing canvas, then load the incoming one.
@@ -1466,33 +1355,15 @@ function DashboardShell() {
     canvasHydrationKeyRef.current = null;
     canvasProjectEpochRef.current += 1;
     canvasRefreshSequenceRef.current += 1;
-    try {
-      localStorage.setItem(
-        FREE_KEY(prev),
-        JSON.stringify({
-          nodes: freeNodes,
-          edges: freeEdges,
-          styleLock: freeNodes.find((n) => n.styleLock)?.styleLock,
-        }),
-      );
-      localStorage.setItem(LAYOUT_KEY(prev), JSON.stringify(layout));
-      localStorage.setItem(HIDDEN_KEY(prev), JSON.stringify(hiddenNodes));
-      localStorage.setItem(TITLES_KEY(prev), JSON.stringify(nodeTitles));
-    } catch {
-      /* ignore */
-    }
+    saveLegacyCanvasGraph(prev, {
+      nodes: freeNodes,
+      edges: freeEdges,
+      styleLock: freeNodes.find((node) => node.styleLock)?.styleLock,
+    });
+    saveCanvasViewState(prev, { layout, hiddenNodes, nodeTitles });
     const materialized = materializedDraftRef.current;
     if (materialized?.from === prev && materialized.to === layoutKey) {
-      try {
-        localStorage.setItem(LAYOUT_KEY(layoutKey), JSON.stringify(layout));
-        localStorage.setItem(
-          HIDDEN_KEY(layoutKey),
-          JSON.stringify(hiddenNodes),
-        );
-        localStorage.setItem(TITLES_KEY(layoutKey), JSON.stringify(nodeTitles));
-      } catch {
-        /* ignore */
-      }
+      saveCanvasViewState(layoutKey, { layout, hiddenNodes, nodeTitles });
       materializedDraftRef.current = null;
       canvasRecoveryRef.current = {
         projectKey: layoutKey,
@@ -1504,7 +1375,7 @@ function DashboardShell() {
       canvasHydrationKeyRef.current = layoutKey;
       return;
     }
-    const recovery = loadRecoveredFreeGraph(layoutKey);
+    const recovery = loadRecoveredCanvasGraph(layoutKey);
     canvasRecoveryRef.current = {
       projectKey: layoutKey,
       source: recovery.source,
@@ -1526,9 +1397,9 @@ function DashboardShell() {
     undoStackRef.current = [];
     redoStackRef.current = [];
     setHistoryTick((value) => value + 1);
-    setHiddenNodes(loadHiddenNodes(layoutKey));
-    setNodeTitles(loadNodeTitles(layoutKey));
-    setLayout(loadLayout(layoutKey));
+    setHiddenNodes(loadHiddenCanvasNodes(layoutKey));
+    setNodeTitles(loadCanvasNodeTitles(layoutKey));
+    setLayout(loadCanvasLayout(layoutKey));
     setSelectedFreeNode(null);
     setSelectedNode(null);
     setSelectedEdge(null);
@@ -1748,25 +1619,6 @@ function DashboardShell() {
     setHistoryTick((value) => value + 1);
   }
 
-  function clampZoom(z: number) {
-    return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
-  }
-
-  function applyCanvasLayerTransform(nextPan: { x: number; y: number }) {
-    const layer = canvasLayerRef.current;
-    if (!layer) return;
-    layer.style.transform = `translate(${nextPan.x}px, ${nextPan.y + 52}px) scale(${zoomRef.current})`;
-  }
-
-  function queueCanvasLayerTransform(nextPan: { x: number; y: number }) {
-    livePanRef.current = nextPan;
-    if (panFrameRef.current !== null) return;
-    panFrameRef.current = window.requestAnimationFrame(() => {
-      panFrameRef.current = null;
-      applyCanvasLayerTransform(livePanRef.current);
-    });
-  }
-
   function onNodeDragStart(e: React.PointerEvent, id: string) {
     const pos = positionForNode(id);
     nodeDrag.current = {
@@ -1779,7 +1631,7 @@ function DashboardShell() {
     };
     const onMove = (ev: PointerEvent) => {
       if (!nodeDrag.current) return;
-      const z = zoomRef.current || 1;
+      const z = getZoom();
       const dx = (ev.clientX - nodeDrag.current.startX) / z;
       const dy = (ev.clientY - nodeDrag.current.startY) / z;
       if (Math.abs(dx) + Math.abs(dy) > 3) nodeDrag.current.moved = true;
@@ -1796,7 +1648,7 @@ function DashboardShell() {
       if (nodeDrag.current.moved) suppressNodeClick.current = true;
       nodeDrag.current = null;
       setLayout((prev) => {
-        saveLayout(layoutKey, prev);
+        saveCanvasLayout(layoutKey, prev);
         return prev;
       });
     };
@@ -1818,12 +1670,7 @@ function DashboardShell() {
       });
       return;
     }
-    if (panDrag.current) {
-      queueCanvasLayerTransform({
-        x: panDrag.current.px + (e.clientX - panDrag.current.x),
-        y: panDrag.current.py + (e.clientY - panDrag.current.y),
-      });
-    }
+    movePan(e.clientX, e.clientY);
   }
 
   function onCanvasPointerUp() {
@@ -1844,79 +1691,14 @@ function DashboardShell() {
       setMarquee(null);
       return;
     }
-    if (panDrag.current) {
-      if (panFrameRef.current !== null) {
-        window.cancelAnimationFrame(panFrameRef.current);
-        panFrameRef.current = null;
-      }
-      applyCanvasLayerTransform(livePanRef.current);
-      setPan(livePanRef.current);
-      panDrag.current = null;
-    }
-  }
-
-  function onCanvasWheel(e: React.WheelEvent) {
-    e.preventDefault();
-    const viewport = viewportRef.current;
-
-    // Ctrl/⌘ + wheel and trackpad pinch zoom around the pointer position.
-    if (e.ctrlKey || e.metaKey) {
-      const currentZoom = zoomRef.current || 1;
-      const direction = e.deltaY > 0 ? -1 : 1;
-      const nextZoom = clampZoom(currentZoom + direction * ZOOM_STEP);
-      if (nextZoom === currentZoom) return;
-
-      const rect = viewport?.getBoundingClientRect();
-      const cursorX = e.clientX - (rect?.left ?? 0);
-      const cursorY = e.clientY - (rect?.top ?? 0);
-      setPan((currentPan) => {
-        const worldX = (cursorX - currentPan.x) / currentZoom;
-        const worldY = (cursorY - 52 - currentPan.y) / currentZoom;
-        return {
-          x: cursorX - worldX * nextZoom,
-          y: cursorY - 52 - worldY * nextZoom,
-        };
-      });
-      setZoom(nextZoom);
-      return;
-    }
-
-    // Normal wheel / two-finger scrolling pans the canvas. Normalize line and
-    // page deltas so mouse wheels and trackpads feel consistent.
-    const deltaScale =
-      e.deltaMode === WheelEvent.DOM_DELTA_LINE
-        ? 16
-        : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
-          ? viewport?.clientHeight || window.innerHeight
-          : 1;
-    const deltaX = e.deltaX * deltaScale;
-    const deltaY = e.deltaY * deltaScale;
-    setPan((currentPan) =>
-      e.shiftKey && Math.abs(deltaX) < Math.abs(deltaY)
-        ? { x: currentPan.x - deltaY, y: currentPan.y }
-        : {
-            x: currentPan.x - deltaX,
-            y: currentPan.y - deltaY,
-          },
-    );
-  }
-
-  function navigateCanvasTo(worldX: number, worldY: number) {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    const currentZoom = zoomRef.current || 1;
-    setPan({
-      x: viewport.clientWidth / 2 - worldX * currentZoom,
-      y: viewport.clientHeight / 2 - 52 - worldY * currentZoom,
-    });
+    finishPan();
   }
 
   function resetLayout() {
     const base = defaultNodeLayout();
     setLayout(base);
-    saveLayout(layoutKey, base);
-    setZoom(1);
-    setPan({ x: 24, y: 16 });
+    saveCanvasLayout(layoutKey, base);
+    resetViewport();
     setHiddenNodes([]);
   }
 
@@ -2609,14 +2391,6 @@ function DashboardShell() {
     setSpawnMenu(null);
   }
 
-  /** Convert screen coords to canvas world coords (transform container space). */
-  function toCanvasPoint(clientX: number, clientY: number) {
-    return {
-      x: (clientX - pan.x) / zoom,
-      y: (clientY - pan.y - 52) / zoom,
-    };
-  }
-
   /** Drag from an output port; release over a node to wire it (LiveArt-style). */
   function onWireStart(e: React.PointerEvent, fromId: string) {
     e.stopPropagation();
@@ -2739,14 +2513,7 @@ function DashboardShell() {
       if (editedDuringMaterialization) {
         canvasPersistence.setGraph(latestGraph);
       }
-      try {
-        localStorage.setItem(
-          FREE_KEY(targetJobId),
-          JSON.stringify(latestGraph),
-        );
-      } catch {
-        /* ignore storage quota / private-mode errors */
-      }
+      saveLegacyCanvasGraph(targetJobId, latestGraph);
       materializedDraftRef.current = {
         from: sourceDraftKey,
         to: targetJobId,
@@ -3128,7 +2895,7 @@ function DashboardShell() {
         if (!d.moved) rememberCanvasEdit(`drag-node:${d.id}`);
         d.moved = true;
       }
-      const z = zoomRef.current || 1;
+      const z = getZoom();
       updateFreeNode(
         d.id,
         {
@@ -3257,7 +3024,7 @@ function DashboardShell() {
           : null;
       const persistedRecovery =
         recovery.projectKey === targetJobId && recovery.protected && !protectedGraph
-          ? loadRecoveredFreeGraph(targetJobId)
+          ? loadRecoveredCanvasGraph(targetJobId)
           : null;
       const recoveredGraph = protectedGraph || persistedRecovery?.graph || null;
       const renderedIsUsable =
@@ -3479,14 +3246,7 @@ function DashboardShell() {
         localRecoveryNoticeRef.current = targetJobId;
         message.info("检测到本地画布草稿，已保留并等待保存或冲突处理");
       }
-      try {
-        localStorage.setItem(
-          FREE_KEY(targetJobId),
-          JSON.stringify(displayGraph),
-        );
-      } catch {
-        /* ignore */
-      }
+      saveLegacyCanvasGraph(targetJobId, displayGraph);
       return !hasLocalEdit;
     },
     [canvasPersistence, replaceFreeGraph],
@@ -3560,7 +3320,7 @@ function DashboardShell() {
     const currentNodes = freeNodesRef.current;
     const recovered =
       recovery.projectKey === layoutKey && recovery.protected
-        ? loadRecoveredFreeGraph(layoutKey).graph
+        ? loadRecoveredCanvasGraph(layoutKey).graph
         : null;
     const persistenceGraph = canvasPersistence.getSnapshot().graph;
     const persistedNodes =
@@ -4352,11 +4112,7 @@ function DashboardShell() {
     if (canvasPersistence.getSnapshot().projectId === targetJobId) {
       canvasPersistence.setGraph(nextGraph);
     }
-    try {
-      localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(nextGraph));
-    } catch {
-      /* ignore */
-    }
+    saveLegacyCanvasGraph(targetJobId, nextGraph);
   }
 
   async function releaseStuckAgent() {
@@ -4490,11 +4246,7 @@ function DashboardShell() {
         userEditedCanvasRef.current = false;
         activateProjectTarget(targetJobId);
         selectAgentProject(targetJobId);
-        try {
-          localStorage.setItem(FREE_KEY(targetJobId), JSON.stringify(graph));
-        } catch {
-          /* ignore */
-        }
+        saveLegacyCanvasGraph(targetJobId, graph);
         setJobId(targetJobId);
         navigate(`/projects/${targetJobId}`, { replace: true });
       }
@@ -5129,12 +4881,7 @@ function DashboardShell() {
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
             return;
           }
-          panDrag.current = {
-            x: e.clientX,
-            y: e.clientY,
-            px: pan.x,
-            py: pan.y,
-          };
+          startPan(e);
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
         }}
         onPointerMove={onCanvasPointerMove}
@@ -5928,66 +5675,17 @@ function DashboardShell() {
         </div>
 
         {showCanvas && (
-          <div className="absolute bottom-4 left-18 z-20 hidden flex-col items-start gap-2 sm:flex">
-            <CanvasMinimap
-              nodes={minimapNodes}
-              edges={minimapEdges}
-              pan={pan}
-              zoom={zoom}
-              viewportRef={viewportRef}
-              onNavigate={navigateCanvasTo}
-              collapsed={minimapCollapsed}
-            />
-            <div className="flex w-[220px] items-center gap-2">
-              <div className="glass-soft flex min-w-0 flex-1 flex-row items-center justify-between gap-0.5 rounded-xl border border-border p-1 shadow-[0_12px_36px_oklch(0_0_0/0.42)]">
-                <button
-                  type="button"
-                  title="缩小"
-                  onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
-                  className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-accent hover:text-accent-foreground"
-                >
-                  <Minus className="size-4" />
-                </button>
-                <span className="min-w-[2.5rem] text-center text-[10px] font-medium tabular-nums text-muted-foreground">
-                  {Math.round(zoom * 100)}%
-                </span>
-                <button
-                  type="button"
-                  title="放大"
-                  onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
-                  className="flex size-9 items-center justify-center rounded-md text-foreground transition hover:bg-accent hover:text-accent-foreground"
-                >
-                  <Plus className="size-4" />
-                </button>
-                <span className="mx-0.5 h-4 w-px bg-border" />
-                <button
-                  type="button"
-                  title="重置布局与缩放"
-                  onClick={resetLayout}
-                  className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
-                >
-                  <RotateCcw className="size-3.5" />
-                </button>
-              </div>
-              <button
-                type="button"
-                title={minimapCollapsed ? "展开画布小地图" : "收起画布小地图"}
-                aria-label={
-                  minimapCollapsed ? "展开画布小地图" : "收起画布小地图"
-                }
-                aria-expanded={!minimapCollapsed}
-                onClick={() => setMinimapCollapsed((value) => !value)}
-                className={cn(
-                  "flex size-10 items-center justify-center rounded-full border shadow-[0_12px_36px_oklch(0_0_0/0.42)] backdrop-blur-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
-                  minimapCollapsed
-                    ? "border-border bg-muted text-muted-foreground hover:border-primary/45 hover:text-primary"
-                    : "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15",
-                )}
-              >
-                <MapIcon className="size-4" />
-              </button>
-            </div>
-          </div>
+          <CanvasViewportControls
+            nodes={minimapNodes}
+            edges={minimapEdges}
+            pan={pan}
+            zoom={zoom}
+            viewportRef={viewportRef}
+            onNavigate={navigateCanvasTo}
+            onZoomOut={() => zoomBy(-ZOOM_STEP)}
+            onZoomIn={() => zoomBy(ZOOM_STEP)}
+            onReset={resetLayout}
+          />
         )}
 
         {/* Selection toolbar — multi-select always; single-select when marquee/agent mix */}
