@@ -1,5 +1,7 @@
 from boombuble.agents.turn_contract import (
     SCRIPT_BREAKDOWN_GUIDANCE,
+    GoalSpec,
+    apply_goal_spec,
     compile_turn_contract,
     infer_request_kind,
     parse_explicit_aspect_ratio,
@@ -62,6 +64,25 @@ def test_character_sheet_request_is_image_not_video_or_script_cards():
     assert "每个角色一个独立节点" in contract.instruction
     mixed = infer_request_kind("制作一段 16:9 产品广告：先生成首帧，再生成 5 秒视频")
     assert mixed == "mixed"
+
+
+def test_goal_spec_overrides_keyword_guess_with_per_character_sheets():
+    base = compile_turn_contract(
+        execution_mode="execute",
+        conversation=[{"role": "user", "content": "帮我生成角色设定卡"}],
+    )
+    spec = GoalSpec(
+        summary="为剧本中的林默、陈舟各生成一张角色设定图",
+        request_kind="character_sheet",
+        units="per_character",
+        out_of_scope=["重跑视频", "剧本宣传图"],
+    )
+    merged = apply_goal_spec(base, spec)
+    assert merged.interpreted is True
+    assert merged.goal.startswith("为剧本中的林默")
+    assert merged.units == "per_character"
+    assert "宣传图" in merged.instruction
+    assert "重跑视频" in merged.out_of_scope
 
 
 def test_script_breakdown_guidance_is_injected_only_when_relevant():

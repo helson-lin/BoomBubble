@@ -9,7 +9,7 @@ import pytest
 
 from boombuble.agents import react_agent
 from boombuble.agents.react_agent import ReactAgentRuntime, ReactDecision
-from boombuble.agents.turn_contract import SCRIPT_BREAKDOWN_GUIDANCE
+from boombuble.agents.turn_contract import SCRIPT_BREAKDOWN_GUIDANCE, GoalSpec
 from boombuble.orchestrator.canvas import CanvasService
 
 
@@ -399,6 +399,68 @@ async def test_execute_character_sheet_payload_includes_script_and_forbids_poste
     assert "每个角色一个独立节点" in payload["contract"]["instruction"]
     assert "宣传图" in payload["contract"]["instruction"]
     assert "video_model_capabilities" not in payload
+
+
+@pytest.mark.asyncio
+async def test_interpret_summarizes_character_sheets_before_orchestration(monkeypatch):
+    payloads: list[dict] = []
+    specs = iter(
+        [
+            GoalSpec(
+                summary="为林默、陈舟各生成一张角色设定图，不做宣传海报",
+                request_kind="character_sheet",
+                units="per_character",
+                out_of_scope=["剧本宣传图", "重跑视频"],
+            ),
+            ReactDecision(
+                action="respond",
+                summary="按人设拆分",
+                message="将为林默和陈舟分别出设定图。",
+            ),
+        ]
+    )
+
+    async def fake_chat(**kwargs):
+        payloads.append(json.loads(kwargs["user"]))
+        return next(specs), {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    job = _canvas_job(
+        [
+            {
+                "id": "script",
+                "kind": "text",
+                "title": "剧本",
+                "status": "success",
+                "content": "林默是调查记者。陈舟是古董商。",
+            }
+        ]
+    )
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-interpret-sheet",
+        product_brief={},
+        conversation=[{"role": "user", "content": "帮我生成 1:1 角色设定卡"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        execution_mode="execute",
+        interpret_goal=True,
+    )
+
+    events = [event async for event in runtime.run()]
+    assert events[-1]["status"] == "complete"
+    interpret = next(event for event in events if event.get("stage") == "interpret")
+    assert interpret["output"]["request_kind"] == "character_sheet"
+    assert interpret["output"]["units"] == "per_character"
+    assert runtime.turn_contract.goal.startswith("为林默")
+    summaries = [
+        str(event.get("message") or "")
+        for event in events
+        if event.get("type") == "message.done"
+    ]
+    assert any("角色设定图" in item for item in summaries)
+    assert payloads[1]["contract"]["interpreted"] is True
 
 
 def test_agent_explicit_turn_ratio_controls_related_character_images():

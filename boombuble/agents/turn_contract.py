@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from boombuble.agents.capabilities import execution_mode_contract
 
@@ -86,26 +88,66 @@ class TurnContract:
     mode: str
     goal: str
     request_kind: str
+    units: str
     deliverable: str
     canvas_side_effect: str
     aspect_ratio: str | None
     missing: tuple[str, ...]
     domain_notes: tuple[str, ...]
     instruction: str
+    out_of_scope: tuple[str, ...] = ()
+    interpreted: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "mode": self.mode,
             "goal": self.goal,
             "request_kind": self.request_kind,
+            "units": self.units,
             "deliverable": self.deliverable,
             "canvas_side_effect": self.canvas_side_effect,
             "constraints": {
                 "aspect_ratio": self.aspect_ratio,
             },
             "missing": list(self.missing),
+            "out_of_scope": list(self.out_of_scope),
+            "interpreted": self.interpreted,
             "instruction": self.instruction,
         }
+
+
+class GoalSpec(BaseModel):
+    """Structured understanding of the latest user request. Not a plan."""
+
+    model_config = ConfigDict(extra="forbid")
+    summary: str = Field(default="", max_length=400)
+    request_kind: Literal[
+        "character_sheet",
+        "image",
+        "video",
+        "text",
+        "repair",
+        "analysis",
+        "mixed",
+        "other",
+    ] = "other"
+    units: Literal["per_character", "per_scene", "single", "unspecified"] = "unspecified"
+    out_of_scope: list[str] = Field(default_factory=list, max_length=8)
+    needs_clarification: bool = False
+    question: str = Field(default="", max_length=400)
+    options: list[str] = Field(default_factory=list, max_length=4)
+
+
+INTERPRET_SYSTEM = """你只理解本轮用户要什么，不编排、不调用工具、不修改画布。
+以最新用户原话为准。画布失败节点只是背景，除非用户明确要求修复或继续。
+角色设定卡/角色设定图/人设 = character_sheet 且 units=per_character，不是一张宣传图或海报。
+单张产品图/海报/主视觉 = image 且 units=single。
+只分析、不要修改 = analysis。
+不要发明用户没要求的步骤。拿不准时 needs_clarification=true，只问一个问题并给 2–4 个选项。
+只输出 JSON。
+"""
+
+_IMAGE_KINDS = frozenset({"character_sheet", "image", "mixed"})
 
 
 def normalized_aspect_ratio(value: Any) -> str | None:
@@ -237,6 +279,26 @@ def compile_turn_contract(
     ):
         domain_notes.append(SCRIPT_BREAKDOWN_GUIDANCE)
 
+    instruction = _instruction_for(
+        mode=mode, request_kind=request_kind, message=message
+    )
+
+    return TurnContract(
+        mode=mode,
+        goal=goal,
+        request_kind=request_kind,
+        units="per_character" if request_kind == "character_sheet" else "unspecified",
+        deliverable=str(mode_contract["deliverable"]),
+        canvas_side_effect=str(mode_contract["canvas_side_effect"]),
+        aspect_ratio=ratio,
+        missing=tuple(missing),
+        domain_notes=tuple(domain_notes),
+        instruction=instruction,
+    )
+
+
+def _instruction_for(*, mode: str, request_kind: str, message: str) -> str:
+    mode_contract = execution_mode_contract(mode)
     instruction = str(mode_contract["instruction"])
     if request_kind == "character_sheet":
         instruction = f"{instruction} {_IMAGE_REQUEST_INSTRUCTION} {_CHARACTER_SHEET_INSTRUCTION}"
@@ -248,15 +310,32 @@ def compile_turn_contract(
             instruction = f"{instruction} {_CHARACTER_SHEET_INSTRUCTION}"
         if mode != "execute":
             instruction = f"{instruction} {_ANALYZE_IMAGE_INSTRUCTION}"
+    return instruction
 
-    return TurnContract(
-        mode=mode,
-        goal=goal,
-        request_kind=request_kind,
-        deliverable=str(mode_contract["deliverable"]),
-        canvas_side_effect=str(mode_contract["canvas_side_effect"]),
-        aspect_ratio=ratio,
+
+def apply_goal_spec(base: TurnContract, spec: GoalSpec) -> TurnContract:
+    """Replace keyword guess with a validated model interpretation."""
+
+    kind = spec.request_kind if spec.request_kind != "other" else base.request_kind
+    units = spec.units
+    if kind == "character_sheet" and units == "unspecified":
+        units = "per_character"
+    goal = (spec.summary or "").strip() or base.goal
+    missing = list(base.missing)
+    needs_image = base.mode == "execute" and kind in _IMAGE_KINDS
+    if needs_image and base.aspect_ratio is None and "aspect_ratio" not in missing:
+        missing.append("aspect_ratio")
+    if not needs_image:
+        missing = [item for item in missing if item != "aspect_ratio"]
+    return replace(
+        base,
+        goal=goal[:_GOAL_CHAR_LIMIT],
+        request_kind=kind,
+        units=units,
         missing=tuple(missing),
-        domain_notes=tuple(domain_notes),
-        instruction=instruction,
+        instruction=_instruction_for(
+            mode=base.mode, request_kind=kind, message=goal
+        ),
+        out_of_scope=tuple(str(item)[:120] for item in spec.out_of_scope if str(item))[:8],
+        interpreted=True,
     )

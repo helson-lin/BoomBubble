@@ -2385,6 +2385,7 @@ async def stream_agent_message(
                 job_id=jid,
                 version=version,
                 trace_id=trace_id,
+                interpret_goal=True,
                 product_brief=product_brief,
                 conversation=history[-20:],
                 # Conversation-scoped state must not leak through project meta.

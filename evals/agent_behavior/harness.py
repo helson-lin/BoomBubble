@@ -15,6 +15,7 @@ from typing import Any
 
 from boombuble.agents.media_usage import MEDIA_RESERVATION_KEY
 from boombuble.agents.react_agent import REACT_SYSTEM, ReactAgentRuntime, ReactDecision
+from boombuble.agents.turn_contract import GoalSpec
 from boombuble.llm.base import ChatMessage, LLMClient, LLMResponse
 from boombuble.orchestrator.canvas import CanvasService
 
@@ -432,7 +433,13 @@ def load_behavior_corpus(path: Path) -> dict[str, Any]:
         for item in case["replay"]:
             if not isinstance(item, dict) or not isinstance(item.get("decision"), dict):
                 raise ValueError(f"case {case.get('id')} replay entry is invalid")
-            ReactDecision.model_validate(item["decision"])
+            decision = item.get("decision")
+            if not isinstance(decision, dict):
+                raise ValueError(f"case {case.get('id')} replay entry is invalid")
+            if item.get("phase") == "interpret" or "request_kind" in decision:
+                GoalSpec.model_validate(decision)
+            else:
+                ReactDecision.model_validate(decision)
         expected = case.get("expected")
         if not isinstance(expected, dict):
             raise ValueError(f"case {case.get('id')} expected must be an object")
@@ -819,6 +826,7 @@ async def run_behavior_suite(
             job_id=job_id,
             version=1,
             trace_id=f"behavior-eval:{case_id}",
+            interpret_goal=True,
             product_brief=deepcopy(case.get("product_brief") or {}),
             conversation=[{"role": "user", "content": str(case.get("user_message") or "")}],
             job_meta=job_meta,

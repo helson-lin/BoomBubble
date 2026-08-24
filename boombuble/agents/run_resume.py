@@ -241,6 +241,7 @@ async def resume_agent_run_from_checkpoint(
                 job_id=job_id,
                 version=prior_job_version,
                 trace_id=prior_trace_id,
+                interpret_goal=True,
                 product_brief=prior_product_brief,
                 conversation=history,
                 job_meta={

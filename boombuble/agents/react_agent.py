@@ -53,6 +53,9 @@ from boombuble.agents.skill_runtime import (
     stamp_node_source,
 )
 from boombuble.agents.turn_contract import (
+    INTERPRET_SYSTEM,
+    GoalSpec,
+    apply_goal_spec,
     compile_turn_contract,
     latest_user_text,
     normalized_aspect_ratio,
@@ -409,9 +412,9 @@ REACT_SYSTEM = """你是 BoomBuble 可选创作助手。系统用 Turn Contract�
 - respond：解释、草稿或报告已由系统确认的结果。
 
 遵守 user payload 中的 contract：
-- contract.goal 是本轮唯一任务。world 里的失败/pending 节点只是背景，除非用户明确要求修复或继续，不得把它们当成当前要做的事。
-- 用户要角色设定图或生图时，交付是图片节点，不要改写成修视频、补视频参考帧或重跑 gen_video。
-- 角色设定卡/角色设定图必须按角色拆开：每个具名角色一个 gen_image，reference_role=character；禁止只做一张剧本宣传图或群像海报。
+- contract.goal 已是本轮需求总结，按它编排，不要重新猜测用户要海报、宣传图或修视频。
+- contract.request_kind=character_sheet 且 units=per_character 时，必须按角色拆开生图，禁止合成一张剧本宣传图。
+- world 里的失败/pending 节点只是背景，除非用户明确要求修复或继续，不得把它们当成当前任务。
 - analyze 只解释或建议，不落画布，不运行节点。
 - draft 可交付完整文本草稿，但不落画布、不运行节点。
 - execute 才能在目标和审批范围内修改或运行画布。不得自行把 analyze/draft 提升为 execute。
@@ -634,6 +637,7 @@ class ReactAgentRuntime:
         canvas_task_service: Any = None,
         media_provider_configs: dict[tuple[str, str], dict[str, Any]] | None = None,
         media_auto_approve: bool = False,
+        interpret_goal: bool = False,
     ) -> None:
         self.job_id = job_id
         self.version = version
@@ -729,6 +733,8 @@ class ReactAgentRuntime:
         self.cost_unlimited = self.cost_mode == "unlimited"
         self.cost_confirmation_cny = max(0.0, float(effective_confirm))
         self.media_auto_approve = bool(media_auto_approve)
+        self.interpret_goal = bool(interpret_goal)
+        self._prefetched_decision: tuple[Any, dict[str, Any]] | None = None
         self.actor_user_id = actor_user_id
         self.agent_run_id = agent_run_id
         self.expected_resume_generation = expected_resume_generation
@@ -1165,6 +1171,89 @@ class ReactAgentRuntime:
             payload["video_model_capabilities"] = self._video_model_capabilities()
         return payload
 
+    async def _llm_cost_gate_events(self, *, context_chars: int) -> list[dict[str, Any]]:
+        next_llm_estimate = estimate_next_llm_step(
+            context_chars=context_chars,
+            rate=self._current_llm_rate(),
+            max_output_tokens=self.next_llm_output_token_estimate,
+        )
+        llm_projection = self._joint_budget_payload(next_llm=next_llm_estimate)
+        known_only_projection = {
+            **llm_projection,
+            "has_unknown_cost": False,
+            "unknown_cost_sources": [],
+        }
+        if self.cost_unlimited or not requires_cost_confirmation(
+            known_only_projection,
+            confirmation_cny=self.cost_confirmation_cny,
+            treat_unknown_as_confirmation=False,
+        ):
+            return []
+        graph = self.job_meta.get("free_graph") or {}
+        if not isinstance(graph, dict):
+            graph = {}
+        approval_id = await self._consume_approval(
+            graph,
+            operation="joint_cost",
+            target="llm_decide",
+            max_cost_cny=float(known_only_projection.get("total_known_cost_cny") or 0.0),
+        )
+        if approval_id:
+            return []
+        prompt = (
+            f"预计累计费用约 ¥{float(known_only_projection['total_known_cost_cny']):.2f}"
+            f"（含已发生 LLM/媒体与下一步 LLM 估算），超过确认阈值 "
+            f"¥{self.cost_confirmation_cny:g}。请确认费用后再继续。"
+        )
+        rejection = self._approval_required(
+            graph,
+            error="cost_approval_required",
+            message="下一步 LLM 决策前需要用户确认累计费用",
+            prompt=prompt,
+            operation="joint_cost",
+            target="llm_decide",
+            max_cost_cny=float(known_only_projection.get("total_known_cost_cny") or 0.0),
+        )
+        return [
+            {
+                "type": "question",
+                "question_kind": "approval",
+                "message": prompt,
+                "options": rejection.get("confirmation_options")
+                or ["确认并继续生成", "调整方案"],
+                "approval": rejection.get("approval"),
+                "estimate": llm_projection,
+            },
+            self._done_event("waiting", wait_reason="approval"),
+        ]
+
+    async def _interpret_turn_contract(self) -> GoalSpec | None:
+        graph = self.job_meta.get("free_graph") or {}
+        if not isinstance(graph, dict):
+            graph = {}
+        world = await self._world_snapshot(phase="interpret")
+        payload = {
+            "user_message": latest_user_text(self.conversation),
+            "mode": self.execution_mode,
+            "world": world,
+            "source_texts": project_source_texts(graph),
+        }
+        spec, meta = await chat_structured(
+            system=INTERPRET_SYSTEM,
+            user=json.dumps(payload, ensure_ascii=False),
+            schema=GoalSpec,
+            client=self.llm_client,
+            model=self.llm_model,
+            max_retries=1,
+        )
+        self._record_usage(meta if isinstance(meta, dict) else {})
+        if isinstance(spec, GoalSpec):
+            return spec
+        # Test doubles may return a coordinator decision from the same mock.
+        if spec is not None:
+            self._prefetched_decision = (spec, meta if isinstance(meta, dict) else {})
+        return None
+
     def _ratio_question_event(self) -> dict[str, Any]:
         return {
             "type": "question",
@@ -1172,6 +1261,55 @@ class ReactAgentRuntime:
             "message": "这组图片希望使用什么比例？",
             "options": ["1:1 方图", "9:16 竖图", "16:9 横图"],
         }
+
+    def _unauthorized_generation_events(self) -> list[dict[str, Any]]:
+        if self.execution_mode == "execute":
+            return []
+        if self.turn_contract.request_kind not in {"image", "character_sheet"}:
+            return []
+        if not (
+            wants_image_generation(self.turn_contract.goal)
+            or self.turn_contract.request_kind == "character_sheet"
+        ):
+            return []
+        goal = self.turn_contract.goal or "生成图片"
+        message = (
+            f"你本轮要的是「{goal}」，不是继续生成或修复视频。"
+            "当前模式不能创建或运行生图节点。请切换到执行后再继续；"
+            "如果还没选定比例，执行时会先让你确认。"
+        )
+        call_id = f"call_{uuid.uuid4().hex[:10]}"
+        return [
+            {
+                "type": "tool.call",
+                "id": call_id,
+                "name": "canvas_add_node",
+                "label": TOOL_LABELS.get("canvas_add_node", "添加节点"),
+                "status": "running",
+                "summary": "当前模式未授权创建角色设定图或生图节点",
+                "arguments": {"kind": "gen_image", "title": goal[:80]},
+            },
+            {
+                "type": "tool.result",
+                "id": call_id,
+                "name": "canvas_add_node",
+                "label": TOOL_LABELS.get("canvas_add_node", "添加节点"),
+                "status": "failed",
+                "summary": "本轮执行模式未授权修改或运行画布",
+                "output": {
+                    "ok": False,
+                    "error": "agent_execution_mode_forbidden",
+                    "message": "本轮执行模式未授权修改或运行画布",
+                },
+            },
+            {"type": "message.start", "message": ""},
+            *[
+                {"type": "message.delta", "delta": chunk}
+                for chunk in _chunks(message)
+            ],
+            {"type": "message.done", "message": message},
+            self._done_event("complete"),
+        ]
 
     async def run(self) -> AsyncIterator[dict[str, Any]]:
         yield {
@@ -1206,48 +1344,78 @@ class ReactAgentRuntime:
             yield self._ratio_question_event()
             yield self._done_event("waiting", wait_reason="user_input")
             return
-        if (
-            self.execution_mode != "execute"
-            and self.turn_contract.request_kind in {"image", "character_sheet"}
-            and (
-                wants_image_generation(self.turn_contract.goal)
-                or self.turn_contract.request_kind == "character_sheet"
-            )
-        ):
-            goal = self.turn_contract.goal or "生成图片"
-            message = (
-                f"你本轮要的是「{goal}」，不是继续生成或修复视频。"
-                "当前模式不能创建或运行生图节点。请切换到执行后再继续；"
-                "如果还没选定比例，执行时会先让你确认。"
-            )
-            call_id = f"call_{uuid.uuid4().hex[:10]}"
-            yield {
-                "type": "tool.call",
-                "id": call_id,
-                "name": "canvas_add_node",
-                "label": TOOL_LABELS.get("canvas_add_node", "添加节点"),
-                "status": "running",
-                "summary": "当前模式未授权创建角色设定图或生图节点",
-                "arguments": {"kind": "gen_image", "title": goal[:80]},
-            }
-            yield {
-                "type": "tool.result",
-                "id": call_id,
-                "name": "canvas_add_node",
-                "label": TOOL_LABELS.get("canvas_add_node", "添加节点"),
-                "status": "failed",
-                "summary": "本轮执行模式未授权修改或运行画布",
-                "output": {
-                    "ok": False,
-                    "error": "agent_execution_mode_forbidden",
-                    "message": "本轮执行模式未授权修改或运行画布",
+        blocked = self._unauthorized_generation_events()
+        if blocked:
+            for event in blocked:
+                yield event
+            return
+        pending_op = (
+            str(self.pending_approval.get("operation") or "")
+            if isinstance(self.pending_approval, dict)
+            else ""
+        )
+        if self.interpret_goal and pending_op != "joint_cost":
+            interpret_user = json.dumps(
+                {
+                    "user_message": latest_user_text(self.conversation),
+                    "mode": self.execution_mode,
                 },
-            }
-            yield {"type": "message.start", "message": ""}
-            for chunk in _chunks(message):
-                yield {"type": "message.delta", "delta": chunk}
-            yield {"type": "message.done", "message": message}
-            yield self._done_event("complete")
+                ensure_ascii=False,
+            )
+            cost_events = await self._llm_cost_gate_events(
+                context_chars=len(INTERPRET_SYSTEM) + len(interpret_user)
+            )
+            if cost_events:
+                for event in cost_events:
+                    yield event
+                return
+            try:
+                spec = await self._interpret_turn_contract()
+            except Exception:  # noqa: BLE001
+                spec = None
+            if spec is not None:
+                self.turn_contract = apply_goal_spec(self.turn_contract, spec)
+                if (
+                    self.turn_contract.aspect_ratio
+                    and not self._requested_image_aspect_ratio
+                ):
+                    self._requested_image_aspect_ratio = self.turn_contract.aspect_ratio
+                yield {
+                    "type": "trace",
+                    "stage": "interpret",
+                    "status": "success",
+                    "summary": self.turn_contract.goal,
+                    "output": {
+                        "request_kind": self.turn_contract.request_kind,
+                        "units": self.turn_contract.units,
+                        "out_of_scope": list(self.turn_contract.out_of_scope),
+                    },
+                }
+                if spec.needs_clarification and spec.question.strip():
+                    options = [str(item) for item in spec.options if str(item).strip()][:4]
+                    if len(options) < 2:
+                        options = ["按你的理解继续", "我补充一下"]
+                    yield {
+                        "type": "question",
+                        "question_kind": "clarification",
+                        "message": spec.question.strip(),
+                        "options": options,
+                    }
+                    yield self._done_event("waiting", wait_reason="user_input")
+                    return
+                yield {"type": "message.start", "message": ""}
+                summary = self.turn_contract.goal
+                for chunk in _chunks(summary):
+                    yield {"type": "message.delta", "delta": chunk}
+                yield {"type": "message.done", "message": summary}
+        if "aspect_ratio" in self.turn_contract.missing:
+            yield self._ratio_question_event()
+            yield self._done_event("waiting", wait_reason="user_input")
+            return
+        blocked = self._unauthorized_generation_events()
+        if blocked:
+            for event in blocked:
+                yield event
             return
         for step in range(1, self.max_steps + 1):
             include_visuals = step == 1 or bool(self.inspection_node_id)
@@ -1285,63 +1453,18 @@ class ReactAgentRuntime:
                 step=step,
             )
             decide_user_text = json.dumps(decide_user_payload, ensure_ascii=False)
-            next_llm_estimate = estimate_next_llm_step(
-                context_chars=len(REACT_SYSTEM) + len(decide_user_text),
-                rate=self._current_llm_rate(),
-                max_output_tokens=self.next_llm_output_token_estimate,
+            cost_events = await self._llm_cost_gate_events(
+                context_chars=len(REACT_SYSTEM) + len(decide_user_text)
             )
-            # Joint confirmation before the next LLM decide step when known
-            # cumulative cost already exceeds the tightened threshold.
-            llm_projection = self._joint_budget_payload(next_llm=next_llm_estimate)
-            known_only_projection = {
-                **llm_projection,
-                "has_unknown_cost": False,
-                "unknown_cost_sources": [],
-            }
-            if not self.cost_unlimited and requires_cost_confirmation(
-                known_only_projection,
-                confirmation_cny=self.cost_confirmation_cny,
-                treat_unknown_as_confirmation=False,
-            ):
-                graph = self.job_meta.get("free_graph") or {}
-                approval_id = await self._consume_approval(
-                    graph if isinstance(graph, dict) else {},
-                    operation="joint_cost",
-                    target="llm_decide",
-                    max_cost_cny=float(known_only_projection.get("total_known_cost_cny") or 0.0),
-                )
-                if not approval_id:
-                    prompt = (
-                        f"预计累计费用约 ¥{float(known_only_projection['total_known_cost_cny']):.2f}"
-                        f"（含已发生 LLM/媒体与下一步 LLM 估算），超过确认阈值 "
-                        f"¥{self.cost_confirmation_cny:g}。请确认费用后再继续。"
-                    )
-                    rejection = self._approval_required(
-                        graph if isinstance(graph, dict) else {},
-                        error="cost_approval_required",
-                        message="下一步 LLM 决策前需要用户确认累计费用",
-                        prompt=prompt,
-                        operation="joint_cost",
-                        target="llm_decide",
-                        max_cost_cny=float(
-                            known_only_projection.get("total_known_cost_cny") or 0.0
-                        ),
-                    )
-                    yield {
-                        "type": "question",
-                        "question_kind": "approval",
-                        "message": prompt,
-                        "options": rejection.get("confirmation_options")
-                        or ["确认并继续生成", "调整方案"],
-                        "approval": rejection.get("approval"),
-                        "estimate": llm_projection,
-                    }
-                    yield self._done_event(
-                        "waiting",
-                        wait_reason="approval",
-                    )
-                    return
+            if cost_events:
+                for event in cost_events:
+                    yield event
+                return
             async def decide():
+                if self._prefetched_decision is not None:
+                    result = self._prefetched_decision
+                    self._prefetched_decision = None
+                    return result
                 return await chat_structured(
                     system=REACT_SYSTEM,
                     user=decide_user_text,

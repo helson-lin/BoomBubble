@@ -20,9 +20,11 @@ Agent 是持续行动的通用创作主体，核心循环是：
 ```text
 用户请求
                 ↓
-Turn Contract（目标、权限、比例等硬约束、验收）
+Turn Contract（权限与硬约束）
                 ↓
-Coordinator 只决策一个命令或回复
+Goal Interpreter（一次结构化总结：要做什么、按什么粒度、什么不做）
+                ↓
+Coordinator 只按已总结的目标决策一个命令或回复
                 ↓
 Action Policy → Executor 执行一个原子动作
                 ↓
