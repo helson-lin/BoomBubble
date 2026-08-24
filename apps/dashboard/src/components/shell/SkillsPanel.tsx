@@ -49,6 +49,7 @@ const CAPABILITY_OPTIONS: { id: CreativeSkillCapabilityId; label: string }[] = [
   { id: "canvas.node.create", label: "添加节点" },
   { id: "canvas.node.update", label: "更新节点" },
   { id: "canvas.edge.connect", label: "连线" },
+  { id: "canvas.graph.patch", label: "批量编辑画布" },
   { id: "canvas.node.delete", label: "删除节点" },
   { id: "canvas.edge.disconnect", label: "断开连线" },
   { id: "canvas.node.execute", label: "执行节点" },

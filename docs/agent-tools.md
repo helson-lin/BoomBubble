@@ -24,18 +24,19 @@
 
 核心实现：`boombuble/orchestrator/canvas.py` 的 `CanvasService`（节点/连线 CRUD，路由端点与 Agent 工具共用）。生产权威存储是项目级 immutable `CanvasGraph` revision 及其 normalized nodes/edges；`job.meta.free_graph` 仅是 legacy bootstrap 与兼容镜像，漂移不会影响执行。
 
-## Agent 工具（10 个画布编排工具）
+## Agent 工具（画布编排命令）
 
-`boombuble/agents/react_agent.py` — ReAct 循环，每轮三选一（tool / ask / respond）：
+`boombuble/agents/react_agent.py` — Coordinator 每轮三选一（tool / ask / respond）。World State 由确定性 Observer 投影，Coordinator 不得用 `canvas_query` 轮询进度。
 
 | 工具 | 对应端点 | 参数 | 边界 |
 |---|---|---|---|
 | `canvas_init` | `PUT /free-graph` | `nodes`、`edges`（数组） | 全量重置画布 |
+| `canvas_patch` | 一次 canvas revision | `create_nodes`、`update_nodes`、`create_edges` | 把多个创建/更新/连线提交为一次图编辑；不含 run |
 | `canvas_add_node` | `POST /free-graph/nodes` | `kind`、`prompt`、`content`、`title`、`model`、比例/分辨率/时长、`provider`、`voice`、`reference_uris`、`operation_config` | 支持运行时 `CanvasNodeKind` 注册的生成、时间线、图像处理和专业视频节点；text/脚本正文写入 `content`，不传 id 时自动生成 |
 | `canvas_update_node` | `PUT /free-graph/nodes/{id}` | `node_id` + 同上字段 | 合并更新，不覆盖未涉及字段 |
 | `canvas_connect` | `POST /free-graph/edges` | `from`、`to`（节点 id）、可选 `from_port` / `to_port` | 复用手动画布 typed-port 校验，拒绝不兼容端口、自环、重复或未知节点 |
 | `canvas_run_node` | `CanvasTaskService.enqueue_explicit`（与 `POST /canvas-tasks` 共用执行边界） | `node_id`、可选 `force` | 创建 durable CanvasTask，由 outbox/Worker 调用真实 Provider；只使用显式上游连线或节点 `reference_uris`。已成功节点默认跳过，明确重跑时才用 `force=true` |
-| `canvas_query` | `GET /free-graph`、`GET /{job_id}` | 可选 `node_id` | 返回画布/节点状态 |
+| `canvas_query` | `GET /free-graph`、`GET /{job_id}` | 可选 `node_id` | 只读兼容能力；重复且无变化时结束本轮，有未完成任务时进入 waiting_task，不再作为进度轮询 |
 | `canvas_delete_node` | `DELETE /free-graph/nodes/{node_id}` | `node_id` | 需要与节点、画布版本绑定的一次性确认 |
 | `canvas_disconnect` | `DELETE /free-graph/edges/{edge_id}` | `edge_id` 或 `from`+`to` | 需要与连线、画布版本绑定的一次性确认 |
 | `canvas_restore_version` | 画布版本恢复 | `version` | 恢复为新的头版本，需要一次性确认 |

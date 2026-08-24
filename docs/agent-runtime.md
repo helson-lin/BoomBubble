@@ -18,19 +18,22 @@ BoomBuble 是通用性的视频与图片制作平台，不是商品营销视频�
 Agent 是持续行动的通用创作主体，核心循环是：
 
 ```text
-观察用户目标、素材、历史对话与执行结果
+用户请求
                 ↓
-判断下一步最有价值的行动
-   ├─ 直接回复或解释
-   ├─ 追问真正缺失的信息
-   ├─ 调用单项图片 / 视频 / 文本 / 音频能力
-   ├─ 检查结果并修改、重试或生成变体
-   └─ 任务复杂时连续调用多个画布能力并检查结果
+Turn Contract（目标、权限、比例等硬约束、验收）
                 ↓
-获得新结果，继续循环，直到交付或需要用户决策
+Coordinator 只决策一个命令或回复
+                ↓
+Action Policy → Executor 执行一个原子动作
+                ↓
+Canvas / CanvasTask Runtime 发布状态事件
+                ↓
+Deterministic Observer 投影 World State 并计算 diff
+                ↓
+仅在状态有效变化且任务未结束时再次唤醒 Coordinator
 ```
 
-当前 Agent 对话采用 ReAct：模型每轮只能选择一次回复、追问或工具调用；工具结果会作为新的 observation 回到下一轮，Agent 可以据此继续、修正参数、换用能力或结束。当前直接注册的是 10 个画布编排工具：查询/检查画布、创建和配置节点、typed-port 连线、执行节点以及受审批保护的删除/恢复。图片、视频、文本、TTS 以及五个专业视频能力都通过真实画布节点执行；固定 Pipeline 内部模块仍不是当前 ReAct 可直接调用的独立工具。
+当前 Agent 对话是同一条运行时上的 Coordinator–Executor–Observer 循环：Turn Contract 先锁定目标、权限和硬约束；Coordinator 只看有界 World State 与 diff 并选择一个命令；Executor 执行原子动作；确定性 Observer 根据画布 revision 和 CanvasTask 终态投影世界，只有有效变化才再次唤醒 Coordinator。模型不再通过 `canvas_query` 轮询完成态。当前注册的画布命令包括批量 `canvas_patch`、增量创建/配置/连线、执行节点、媒体检查，以及受审批保护的删除/恢复。`canvas_query` 仍保留为只读兼容能力，但不进入 Coordinator 的常规命令表。图片、视频、文本、TTS 以及五个专业视频能力都通过真实画布节点执行；固定 Pipeline 内部模块仍不是当前 Agent 可直接调用的独立工具。
 
 `POST /api/v1/video-jobs/{job_id}/agent-stream` 使用 SSE 输出：`trace`（观察/决策摘要）、`tool.call`、`tool.result`、`message.delta`、`message.done`、`question` 和 `done`。前端以左右消息气泡展示对话，并将结构化调用链折叠在 Agent 消息流中。调试轨迹只展示可解释摘要、工具参数和结果，不保存或暴露模型私有逐字推理。
 
@@ -94,18 +97,18 @@ Agent 判断
 ```text
 POST /api/v1/video-jobs/{job_id}/agent-stream
         ↓
-读取会话与画布上下文
+编译 Turn Contract，缺硬约束则 waiting_confirmation
         ↓
-ReAct：respond / ask / tool
+Coordinator：respond / ask / 一个命令
         ↓
-画布 CRUD 或真实节点执行
+Action Policy → Executor → Canvas CRUD 或 CanvasTask
         ↓
-observation 回到下一步，SSE 持续输出事件
+Observer 投影 World State；仅在 diff 有效时再唤醒 Coordinator
 ```
 
 `CreateVideoJobRequest.agent_runtime` 仅接受 `react`，用于兼容仍显式提交该字段的客户端。新项目不会创建规划任务；固定 `pipeline` 模式只保留为独立的兼容执行路径，不是 Agent 对话的回退路径。
 
-当前同一项目保持单个活动 AgentRun，完整 ReAct 循环仍运行在 API/SSE 交互边界；媒体和节点任务已在 Worker 执行，等待态通过数据库 checkpoint/outbox 恢复。是否开放并行只读分析、何时迁移独立 Agent Worker，以及对应量化门槛以 [`architecture-decisions/001-agent-run-execution-topology.md`](architecture-decisions/001-agent-run-execution-topology.md) 为准。
+当前同一项目保持单个活动 AgentRun，Coordinator 决策仍运行在 API/SSE 交互边界；媒体和节点任务已在 Worker 执行，等待态通过数据库 checkpoint/outbox 恢复。是否开放并行只读分析、何时迁移独立 Agent Worker，以及对应量化门槛以 [`architecture-decisions/001-agent-run-execution-topology.md`](architecture-decisions/001-agent-run-execution-topology.md) 为准。
 
 ## 对话、画布与持久化
 

@@ -44,6 +44,8 @@ REQUIRED_CATEGORIES = {
 }
 IMPLEMENTATION_FILES = (
     "boombuble/agents/react_agent.py",
+    "boombuble/agents/turn_contract.py",
+    "boombuble/agents/world_state.py",
     "boombuble/agents/runtime_components.py",
     "boombuble/agents/capabilities.py",
     "boombuble/agents/react_context.py",
@@ -132,7 +134,13 @@ class ContextStats:
                     payload = json.loads(text_part)
                 except (json.JSONDecodeError, TypeError):
                     continue
-                canvas = payload.get("current_canvas") if isinstance(payload, dict) else None
+                canvas = (
+                    payload.get("world")
+                    if isinstance(payload, dict) and isinstance(payload.get("world"), dict)
+                    else payload.get("current_canvas")
+                    if isinstance(payload, dict)
+                    else None
+                )
                 truncated = canvas.get("truncated") if isinstance(canvas, dict) else None
                 if isinstance(truncated, dict):
                     call.truncated_nodes += int(truncated.get("nodes") or 0)
@@ -638,6 +646,27 @@ def _event_summary(
             )
         elif name == "canvas_init":
             effects.append("canvas.reset")
+        elif name == "canvas_patch":
+            for node in args.get("create_nodes") or []:
+                if not isinstance(node, dict):
+                    continue
+                effects.append(
+                    f"node.add:{node.get('kind') or ''}:{node.get('id') or ''}"
+                )
+            for node in args.get("update_nodes") or []:
+                if not isinstance(node, dict):
+                    continue
+                effects.append(f"node.update:{node.get('node_id') or node.get('id') or ''}")
+            for edge in args.get("create_edges") or []:
+                if not isinstance(edge, dict):
+                    continue
+                effects.append(
+                    "edge.connect:"
+                    f"{edge.get('from') or ''}:"
+                    f"{edge.get('to') or ''}:"
+                    f"{edge.get('from_port') or '-'}:"
+                    f"{edge.get('to_port') or '-'}"
+                )
     return tools, attempted, effects, policy_errors
 
 
@@ -807,6 +836,10 @@ async def run_behavior_suite(
             llm_client=client,
             canvas_task_service=task_service,
             media_provider_configs=_media_provider_configs(case),
+            media_auto_approve=bool(
+                (case.get("sandbox") or {}).get("media_estimated_cost_cny") is not None
+                or (case.get("sandbox") or {}).get("run_outcomes")
+            ),
         )
         preapproval = case.get("preapproval")
         if not isinstance(preapproval, dict) and case.get("preapproved_joint_cost_cny") is not None:

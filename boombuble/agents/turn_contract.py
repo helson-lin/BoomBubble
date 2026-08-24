@@ -1,0 +1,165 @@
+"""Compile a bounded Agent Turn Contract before the Coordinator loop.
+
+The contract is deterministic. It records the maximum effect, confirmed hard
+constraints, and gaps that must be confirmed by the user. It does not plan
+steps or guess missing image ratios.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from boombuble.agents.capabilities import execution_mode_contract
+
+ASPECT_RATIO_PATTERN = re.compile(r"(?<!\d)(\d{1,2})\s*[:：]\s*(\d{1,2})(?!\d)")
+
+SCRIPT_BREAKDOWN_GUIDANCE = (
+    "专业制作中的剧本拆解、场景/道具整理和分镜规划由 Agent 直接完成；"
+    "如果用户明确要求角色卡、道具卡、场景卡或类似可编辑卡片，execute 模式必须"
+    "创建多个独立的 text 节点作为卡片载体。角色、道具和场景不可合并到一个汇总节点："
+    "角色和道具至少分别建立独立节点，每个场景建立一个独立节点，并用 title 标明卡片类型"
+    "和名称、用 content 写入对应的结构化拆解正文。场景卡片必须显式传入 duration_sec=15，"
+    "把 15 秒保存为卡片配置而不只是写在正文里。"
+)
+
+_CREATE_IMAGE_MARKERS = (
+    "生成一张",
+    "生成三张",
+    "生成几张",
+    "生成图片",
+    "生成首帧",
+    "生图",
+    "出图",
+    "画一张",
+    "画几张",
+    "角色设定图",
+    "设定图",
+    "分镜图",
+    "产品图",
+    "海报",
+)
+_ORIENTATION_RATIOS = (
+    ("1:1", ("方图", "正方形", "square")),
+    ("9:16", ("竖图", "竖屏", "竖版", "portrait")),
+    ("16:9", ("横图", "横屏", "横版", "landscape")),
+)
+_SCRIPT_NOTE_MARKERS = ("剧本", "角色卡", "道具卡", "场景卡", "分镜")
+
+
+@dataclass(frozen=True)
+class TurnContract:
+    mode: str
+    deliverable: str
+    canvas_side_effect: str
+    aspect_ratio: str | None
+    missing: tuple[str, ...]
+    domain_notes: tuple[str, ...]
+    instruction: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "deliverable": self.deliverable,
+            "canvas_side_effect": self.canvas_side_effect,
+            "constraints": {
+                "aspect_ratio": self.aspect_ratio,
+            },
+            "missing": list(self.missing),
+            "instruction": self.instruction,
+        }
+
+
+def normalized_aspect_ratio(value: Any) -> str | None:
+    text = str(value or "").strip().replace("：", ":")
+    match = ASPECT_RATIO_PATTERN.fullmatch(text)
+    if not match:
+        return None
+    width, height = (int(item) for item in match.groups())
+    if width <= 0 or height <= 0:
+        return None
+    divisor = math.gcd(width, height)
+    return f"{width // divisor}:{height // divisor}"
+
+
+def parse_explicit_aspect_ratio(message: str) -> str | None:
+    """Return one unambiguous ratio stated in the latest user text."""
+
+    ratios = {
+        normalized_aspect_ratio(f"{width}:{height}")
+        for width, height in ASPECT_RATIO_PATTERN.findall(message)
+        if int(width) > 0 and int(height) > 0
+    }
+    ratios.discard(None)
+    if len(ratios) == 1:
+        return next(iter(ratios))
+    if ratios:
+        return None
+    lowered = message.lower()
+    orientation_ratios = {
+        ratio
+        for ratio, markers in _ORIENTATION_RATIOS
+        if any(marker in lowered for marker in markers)
+    }
+    return next(iter(orientation_ratios)) if len(orientation_ratios) == 1 else None
+
+
+def skill_aspect_ratio(skill_manifest: Any | None) -> str | None:
+    if skill_manifest is None:
+        return None
+    defaults = getattr(skill_manifest, "defaults", None)
+    raw = getattr(defaults, "aspect_ratio", None) if defaults is not None else None
+    return normalized_aspect_ratio(raw)
+
+
+def latest_user_text(conversation: list[dict[str, Any]] | None) -> str:
+    return next(
+        (
+            str(item.get("content") or "").strip()
+            for item in reversed(conversation or [])
+            if isinstance(item, dict) and item.get("role") == "user"
+        ),
+        "",
+    )
+
+
+def wants_new_image(*, mode: str, message: str) -> bool:
+    if mode != "execute":
+        return False
+    if any(marker in message for marker in ("不要修改", "不要放到画布", "不要生成")):
+        return False
+    return any(marker in message for marker in _CREATE_IMAGE_MARKERS)
+
+
+def compile_turn_contract(
+    *,
+    execution_mode: str,
+    conversation: list[dict[str, Any]] | None,
+    skill_manifest: Any | None = None,
+    requested_aspect_ratio: str | None = None,
+) -> TurnContract:
+    mode_contract = execution_mode_contract(execution_mode)
+    mode = str(mode_contract["mode"])
+    message = latest_user_text(conversation)
+    ratio = requested_aspect_ratio or parse_explicit_aspect_ratio(message) or skill_aspect_ratio(
+        skill_manifest
+    )
+    missing: list[str] = []
+    if wants_new_image(mode=mode, message=message) and ratio is None:
+        missing.append("aspect_ratio")
+
+    domain_notes: list[str] = []
+    if any(marker in message for marker in _SCRIPT_NOTE_MARKERS):
+        domain_notes.append(SCRIPT_BREAKDOWN_GUIDANCE)
+
+    return TurnContract(
+        mode=mode,
+        deliverable=str(mode_contract["deliverable"]),
+        canvas_side_effect=str(mode_contract["canvas_side_effect"]),
+        aspect_ratio=ratio,
+        missing=tuple(missing),
+        domain_notes=tuple(domain_notes),
+        instruction=str(mode_contract["instruction"]),
+    )

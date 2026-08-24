@@ -1354,6 +1354,113 @@ class CanvasService:
             created_by_user_id=created_by_user_id,
         )
 
+    async def patch_graph(
+        self,
+        job_id: uuid.UUID,
+        *,
+        upsert_nodes: list[dict[str, Any]] | None = None,
+        add_edges: list[dict[str, Any]] | None = None,
+        reason: str = "agent_patch",
+        created_by_user_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        """Apply node upserts and new edges as one canvas revision."""
+
+        job = await self._load_job(job_id, for_update=True)
+        graph = await self._current_graph(job)
+        existing_style_lock = str(graph.get("styleLock") or "").strip() or None
+        nodes_by_id = {
+            str(item.get("id") or ""): dict(item)
+            for item in graph["nodes"]
+            if isinstance(item, dict) and item.get("id")
+        }
+        order = [str(item.get("id") or "") for item in graph["nodes"] if item.get("id")]
+        created_ids: list[str] = []
+        updated_ids: list[str] = []
+
+        for raw in upsert_nodes or []:
+            if not isinstance(raw, dict):
+                continue
+            node = _canonical_node(_node_payload(raw))
+            if node.get("kind") in ("gen_image", "gen_video") and not node.get("referenceRole"):
+                if looks_like_character_reference(node.get("title"), node.get("prompt")):
+                    node["referenceRole"] = "character"
+            if node.get("kind") in ("gen_image", "gen_video") and not node.get("styleLock"):
+                if has_explicit_style_lock(existing_style_lock):
+                    node["styleLock"] = existing_style_lock
+            node_id = str(node["id"])
+            existing = nodes_by_id.get(node_id)
+            if existing is not None:
+                if existing.get("locked"):
+                    merged = {**existing, **node}
+                    if _locked_editable_projection(existing) != _locked_editable_projection(merged):
+                        raise ValueError("节点已锁定，请先解锁再修改配置")
+                nodes_by_id[node_id] = {**existing, **node}
+                updated_ids.append(node_id)
+                continue
+            node.setdefault("kind", "text")
+            node.setdefault("title", DEFAULT_TITLES.get(node["kind"], node["kind"]))
+            current_nodes = [nodes_by_id[item] for item in order if item in nodes_by_id]
+            default_x, default_y = _default_node_position(current_nodes, str(node["kind"]))
+            node.setdefault("x", default_x)
+            node.setdefault("y", default_y)
+            node.setdefault("prompt", "")
+            if node.get("kind") in ("gen_image", "gen_video"):
+                node.setdefault("variantCount", 1)
+            nodes_by_id[node_id] = node
+            order.append(node_id)
+            created_ids.append(node_id)
+
+        nodes = [nodes_by_id[item] for item in order if item in nodes_by_id]
+        node_ids = {item.get("id") for item in nodes}
+        edges = list(graph["edges"])
+        existing_pairs = {(edge.get("from"), edge.get("to")) for edge in edges}
+        created_edge_ids: list[str] = []
+        locked_ids = {str(item.get("id")) for item in nodes if item.get("locked")}
+        for raw in add_edges or []:
+            if not isinstance(raw, dict):
+                continue
+            from_id = str(raw.get("from") or "").strip()
+            to_id = str(raw.get("to") or "").strip()
+            if from_id not in node_ids or to_id not in node_ids:
+                raise ValueError("edge references unknown node")
+            if from_id == to_id:
+                raise ValueError("self-loop edge is not allowed")
+            if from_id in locked_ids or to_id in locked_ids:
+                raise ValueError("节点已锁定，请先解锁再修改连线")
+            if (from_id, to_id) in existing_pairs:
+                continue
+            from_port = str(raw.get("from_port") or raw.get("fromPort") or "").strip() or None
+            to_port = str(raw.get("to_port") or raw.get("toPort") or "").strip() or None
+            edge_id = str(raw.get("id") or f"e_{from_id}_{to_id}")
+            edges.append(
+                {
+                    "id": edge_id,
+                    "from": from_id,
+                    "to": to_id,
+                    **({"fromPort": from_port} if from_port else {}),
+                    **({"toPort": to_port} if to_port else {}),
+                }
+            )
+            existing_pairs.add((from_id, to_id))
+            created_edge_ids.append(edge_id)
+
+        committed = await self._commit_graph(
+            job,
+            nodes,
+            edges,
+            style_lock=(
+                existing_style_lock if has_explicit_style_lock(existing_style_lock) else None
+            ),
+            reason=reason,
+            created_by_user_id=created_by_user_id,
+        )
+        return {
+            "created_node_ids": created_ids,
+            "updated_node_ids": updated_ids,
+            "created_edge_ids": created_edge_ids,
+            **committed,
+        }
+
     async def set_style_lock(
         self,
         job_id: uuid.UUID,

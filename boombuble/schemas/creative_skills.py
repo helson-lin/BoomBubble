@@ -21,6 +21,7 @@ MAX_RUNTIME_GUIDANCE_CHARS = 12000
 
 CapabilityId = Literal[
     "canvas.graph.initialize",
+    "canvas.graph.patch",
     "canvas.node.create",
     "canvas.node.update",
     "canvas.edge.connect",

@@ -127,6 +127,15 @@ def intersect_allowed_tools(
         capability = CAPABILITY_BY_ID.get(capability_id)
         if capability is not None and capability.tool_name in mode_allowed:
             skill_tools.add(capability.tool_name)
+    # Batch patch is a single-revision compose of create/update/connect. Adding
+    # it when those capabilities are already allowed does not expand power.
+    patch_parts = {"canvas_add_node", "canvas_update_node", "canvas_connect"}
+    if (
+        "canvas_patch" in mode_allowed
+        and "canvas_patch" not in skill_tools
+        and patch_parts <= skill_tools
+    ):
+        skill_tools.add("canvas_patch")
     return frozenset(skill_tools)
 
 

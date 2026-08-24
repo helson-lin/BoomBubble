@@ -310,6 +310,7 @@ export interface CreativeSkillBindingResponse {
 export type CreativeSkillStatus = "draft" | "active" | "disabled"
 export type CreativeSkillCapabilityId =
   | "canvas.graph.initialize"
+  | "canvas.graph.patch"
   | "canvas.node.create"
   | "canvas.node.update"
   | "canvas.edge.connect"
@@ -443,6 +444,7 @@ export function emptyCreativeSkillManifest(
       "canvas.node.create",
       "canvas.node.update",
       "canvas.edge.connect",
+      "canvas.graph.patch",
       "canvas.node.execute",
       "canvas.media.inspect",
     ],

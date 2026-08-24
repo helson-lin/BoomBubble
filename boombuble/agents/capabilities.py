@@ -19,6 +19,7 @@ class AgentCapability:
 
 CAPABILITIES: tuple[AgentCapability, ...] = (
     AgentCapability("canvas.graph.initialize", "canvas_init", "初始化画布", "mutate"),
+    AgentCapability("canvas.graph.patch", "canvas_patch", "批量编辑画布", "mutate"),
     AgentCapability("canvas.node.create", "canvas_add_node", "添加节点", "mutate"),
     AgentCapability("canvas.node.update", "canvas_update_node", "更新节点", "mutate"),
     AgentCapability("canvas.edge.connect", "canvas_connect", "连线", "mutate"),

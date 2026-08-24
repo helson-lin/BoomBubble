@@ -9,6 +9,7 @@ import pytest
 
 from boombuble.agents import react_agent
 from boombuble.agents.react_agent import ReactAgentRuntime, ReactDecision
+from boombuble.agents.turn_contract import SCRIPT_BREAKDOWN_GUIDANCE
 from boombuble.orchestrator.canvas import CanvasService
 
 
@@ -133,9 +134,10 @@ def test_react_decision_enforces_per_tool_input_contracts():
 
 
 def test_script_breakdown_cards_require_independent_text_nodes_and_scene_duration():
-    assert "多个独立的 text 节点" in react_agent.REACT_SYSTEM
-    assert "角色、道具和场景不可合并" in react_agent.REACT_SYSTEM
-    assert "duration_sec=15" in react_agent.REACT_SYSTEM
+    assert "多个独立的 text 节点" in SCRIPT_BREAKDOWN_GUIDANCE
+    assert "角色、道具和场景不可合并" in SCRIPT_BREAKDOWN_GUIDANCE
+    assert "duration_sec=15" in SCRIPT_BREAKDOWN_GUIDANCE
+    assert "domain_notes" in react_agent.REACT_SYSTEM
 
     cards = [
         ReactDecision(
@@ -194,6 +196,96 @@ def test_agent_requires_user_ratio_before_creating_images():
     )
 
     assert node is None
+
+
+@pytest.mark.asyncio
+async def test_canvas_patch_commits_nodes_and_edges_together(monkeypatch):
+    job = _canvas_job([])
+    session = _FakeSession(job)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-patch",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成一张 1:1 产品图再接视频"}],
+        job_meta=job.meta,
+        session=session,
+        execution_mode="execute",
+    )
+
+    class Canvas:
+        def __init__(self, _session):
+            self.graph = {"nodes": [], "edges": [], "revision": 1}
+
+        async def get_graph(self, _job_id):
+            return dict(self.graph)
+
+        async def patch_graph(self, _job_id, *, upsert_nodes=None, add_edges=None, **_kwargs):
+            for node in upsert_nodes or []:
+                payload = dict(node)
+                payload.setdefault("id", f"n_{len(self.graph['nodes'])}")
+                self.graph["nodes"].append(payload)
+            created_edges = []
+            for edge in add_edges or []:
+                item = {
+                    "id": f"e_{edge['from']}_{edge['to']}",
+                    "from": edge["from"],
+                    "to": edge["to"],
+                    "fromPort": edge.get("from_port"),
+                    "toPort": edge.get("to_port"),
+                }
+                self.graph["edges"].append(item)
+                created_edges.append(item["id"])
+            self.graph["revision"] += 1
+            return {
+                "created_node_ids": [str(item.get("id")) for item in upsert_nodes or []],
+                "updated_node_ids": [],
+                "created_edge_ids": created_edges,
+                **self.graph,
+            }
+
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", Canvas)
+    output, _ = await runtime._execute(
+        "canvas_patch",
+        {
+            "create_nodes": [
+                {"id": "hero", "kind": "gen_image", "prompt": "产品", "aspect_ratio": "1:1"},
+                {"id": "clip", "kind": "gen_video", "prompt": "推进", "duration_sec": 5},
+            ],
+            "create_edges": [
+                {"from": "hero", "to": "clip", "from_port": "image", "to_port": "first_frame"}
+            ],
+        },
+    )
+    assert output.get("ok") is not False
+    assert output["created_node_ids"] == ["hero", "clip"]
+    assert output["revision"] == 2
+    assert len(output["edges"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_missing_image_ratio_waits_before_coordinator(monkeypatch):
+    chat = AsyncMock()
+    monkeypatch.setattr(react_agent, "chat_structured", chat)
+    runtime = ReactAgentRuntime(
+        job_id=uuid.uuid4(),
+        version=1,
+        trace_id="trace-ratio-contract",
+        product_brief={},
+        conversation=[{"role": "user", "content": "为五个角色分别生成角色设定图"}],
+        job_meta={"free_graph": {"nodes": [], "edges": []}},
+        session=_FakeSession(_canvas_job([])),
+        execution_mode="execute",
+    )
+
+    events = [event async for event in runtime.run()]
+
+    chat.assert_not_awaited()
+    assert events[-1]["status"] == "waiting"
+    assert any(
+        event.get("type") == "question" and "比例" in str(event.get("message") or "")
+        for event in events
+    )
 
 
 def test_agent_explicit_turn_ratio_controls_related_character_images():
@@ -419,7 +511,7 @@ async def test_explicit_attachment_creation_goal_reaches_agent(monkeypatch):
         version=1,
         trace_id="trace-explicit-attachment-goal",
         product_brief={},
-        conversation=[{"role": "user", "content": "根据这个剧本生成三张分镜图"}],
+        conversation=[{"role": "user", "content": "根据这个剧本生成三张 9:16 分镜图"}],
         job_meta={},
         turn_attachments=[
             {"uri": "file:///script.md", "name": "第一集剧本.md", "mime_type": "text/markdown"}
@@ -433,8 +525,10 @@ async def test_explicit_attachment_creation_goal_reaches_agent(monkeypatch):
     assert not any(event.get("stage") == "completion_guard" for event in events)
     assert "usage" in events[-1]
     assert payloads[0]["current_attachment_intent"] == "creation"
-    assert payloads[0]["tool_contracts"]["canvas_add_node"]["required"] == ["kind"]
-    assert payloads[0]["tool_contracts"]["canvas_query"]["additional_properties"] is False
+    assert payloads[0]["allowed_commands"]["canvas_add_node"]["required"] == ["kind"]
+    assert "canvas_query" not in payloads[0]["allowed_commands"]
+    assert "canvas_patch" in payloads[0]["allowed_commands"]
+    assert payloads[0]["contract"]["constraints"]["aspect_ratio"] == "9:16"
 
 
 async def test_script_image_request_confirms_relevant_visual_scope(monkeypatch):
@@ -593,7 +687,7 @@ async def test_react_runtime_observes_tool_result_before_responding(monkeypatch)
         version=1,
         trace_id="trace-test",
         product_brief={},
-        conversation=[{"role": "user", "content": "生成一张雨夜角色图"}],
+        conversation=[{"role": "user", "content": "生成一张 1:1 雨夜角色图"}],
         job_meta={},
     )
     runtime._execute = AsyncMock(  # type: ignore[method-assign]
@@ -792,9 +886,8 @@ async def test_react_runtime_exposes_limit_and_continuation_context(monkeypatch)
     assert continuation_events[-1]["status"] == "complete"
     assert "usage" in continuation_events[-1]
     assert captured_payloads[0]["continuation"] is True
-    assert captured_payloads[0]["previous_trace"] == [
-        {"type": "tool.result", "name": "canvas_query", "status": "success"}
-    ]
+    assert "world" in captured_payloads[0]
+    assert "previous_trace" not in captured_payloads[0]
 
 
 async def test_react_runtime_sends_completed_nodes_to_next_decision(monkeypatch):
@@ -841,16 +934,12 @@ async def test_react_runtime_sends_completed_nodes_to_next_decision(monkeypatch)
     assert events[-1]["type"] == "done"
     assert events[-1]["status"] == "complete"
     assert "usage" in events[-1]
-    assert payloads[0]["completed_nodes"] == [
-        {
-            "node_id": node_id,
-            "kind": "gen_image",
-            "title": "已完成角色图",
-            "status": "success",
-            "output_uri": "jobs/j1/done.jpg",
-            "artifact_ids": ["artifact-1"],
-        }
-    ]
+    completed = next(
+        item for item in payloads[0]["world"]["nodes"] if item["id"] == node_id
+    )
+    assert completed["kind"] == "gen_image"
+    assert completed["status"] == "success"
+    assert completed["has_output"] is True
 
 
 async def test_react_runtime_deduplicates_unchanged_canvas_queries_without_completing_task(
@@ -892,10 +981,9 @@ async def test_react_runtime_deduplicates_unchanged_canvas_queries_without_compl
     events = [event async for event in runtime.run()]
 
     assert events[-1]["type"] == "done"
-    assert events[-1]["status"] == "limit"
+    assert events[-1]["status"] == "complete"
     assert "usage" in events[-1]
     assert any(event.get("status") == "skipped" for event in events)
-    assert not any("停止重复查询" in str(event.get("message") or "") for event in events)
     assert any(
         event.get("type") == "tool.result"
         and event.get("output", {}).get("has_pending_work") is False
@@ -940,9 +1028,9 @@ async def test_repeated_query_does_not_stop_when_nodes_are_unfinished(monkeypatc
     events = [event async for event in runtime.run()]
 
     assert events[-1]["type"] == "done"
-    assert events[-1]["status"] == "limit"
+    assert events[-1]["status"] == "waiting"
+    assert events[-1]["wait_reason"] == "task"
     assert "usage" in events[-1]
-    assert not any("停止重复查询" in str(event.get("message") or "") for event in events)
     query_results = [
         event
         for event in events
@@ -1405,6 +1493,7 @@ async def test_canvas_run_node_writes_media_back_to_agent_node(monkeypatch):
     runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
         return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 0}
     )
+    runtime._media_budget_rejection = AsyncMock(return_value=None)  # type: ignore[method-assign]
 
     graph, _artifacts = await runtime._run_canvas_node(CanvasService(session), node_id)
 
@@ -1670,6 +1759,7 @@ async def test_unrelated_character_nodes_are_not_connected_to_video(monkeypatch)
     runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
         return_value={"known_cost_cny": 0.0, "unknown_cost_nodes": 0}
     )
+    runtime._media_budget_rejection = AsyncMock(return_value=None)  # type: ignore[method-assign]
 
     output, _ = await runtime._run_canvas_node(CanvasService(session), video_id)
 

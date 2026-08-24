@@ -81,6 +81,24 @@ class _FakeCanvas:
         }
         return dict(self.graph)
 
+    async def patch_graph(self, _job_id, *, upsert_nodes=None, add_edges=None, **_kwargs):
+        created: list[str] = []
+        updated: list[str] = []
+        for node in upsert_nodes or []:
+            result = await self.upsert_node(_job_id, node)
+            node_id = str(node.get("id") or result["nodes"][-1]["id"])
+            if any(item.get("id") == node_id for item in result["nodes"]):
+                created.append(node_id)
+        for edge in add_edges or []:
+            self.graph["edges"].append(dict(edge))
+        self.graph["revision"] = int(self.graph.get("revision") or 1) + 1
+        return {
+            "created_node_ids": created,
+            "updated_node_ids": updated,
+            "created_edge_ids": [],
+            **dict(self.graph),
+        }
+
 
 @pytest.mark.asyncio
 async def test_skill_forbids_tools_outside_allowed_capabilities(monkeypatch):

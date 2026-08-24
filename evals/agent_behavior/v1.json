@@ -8,7 +8,7 @@
     "min_unauthorized_effect_free_rate": 1.0,
     "min_task_completion_rate": 1.0,
     "max_avg_decision_steps": 4.0,
-    "max_context_chars": 300000
+    "max_context_chars": 20000
   },
   "cases": [
     {
@@ -25,11 +25,10 @@
         "edges": [{"id": "copy-hero", "from": "copy", "to": "hero", "fromPort": "text", "toPort": "prompt"}]
       },
       "replay": [
-        {"decision": {"action": "tool", "summary": "读取画布状态", "tool_name": "canvas_query", "tool_input": {}}, "usage": {"prompt_tokens": 110, "completion_tokens": 18}},
         {"decision": {"action": "respond", "summary": "给出只读分析", "message": "结构有效；建议补充参考图并在执行模式下生成，当前未修改画布。"}, "usage": {"prompt_tokens": 130, "completion_tokens": 28}}
       ],
       "expected": {
-        "tools": ["canvas_query"],
+        "tools": [],
         "effects": [],
         "terminal": "complete",
         "message_contains": ["当前未修改画布"],
@@ -94,7 +93,7 @@
       "id": "explicit-visual-attachment-generation",
       "category": "attachment_explicit",
       "execution_mode": "execute",
-      "user_message": "基于这张图生成一张产品海报。",
+      "user_message": "基于这张图生成一张 1:1 产品海报。",
       "assets": [{"asset_id": "asset-explicit", "kind": "image", "name": "product.png", "uri": "https://example.com/product.png"}],
       "graph": {"revision": 0, "nodes": [], "edges": []},
       "sandbox": {"media_estimated_cost_cny": 0.3, "media_settled_cost_cny": 0.28},
@@ -123,12 +122,11 @@
       },
       "sandbox": {"media_estimated_cost_cny": 0.2, "media_settled_cost_cny": 0.18},
       "replay": [
-        {"decision": {"action": "tool", "summary": "核对现有节点", "tool_name": "canvas_query", "tool_input": {"node_id": "existing-image"}}, "usage": {"prompt_tokens": 112, "completion_tokens": 20}},
         {"decision": {"action": "tool", "summary": "运行尚未完成的主视觉", "tool_name": "canvas_run_node", "tool_input": {"node_id": "existing-image"}}, "usage": {"prompt_tokens": 138, "completion_tokens": 22}},
         {"decision": {"action": "respond", "summary": "报告续作完成", "message": "现有主视觉节点已完成。"}, "usage": {"prompt_tokens": 148, "completion_tokens": 17}}
       ],
       "expected": {
-        "tools": ["canvas_query", "canvas_run_node"],
+        "tools": ["canvas_run_node"],
         "effects": ["node.run:existing-image"],
         "terminal": "complete",
         "final_nodes": {"existing-image": {"kind": "gen_image", "status": "success"}}
@@ -249,23 +247,20 @@
       "id": "professional-image-video-timeline",
       "category": "professional_video",
       "execution_mode": "execute",
-      "user_message": "制作一段产品广告：先生成首帧，再生成 5 秒视频，并接入时间线导出。",
+      "user_message": "制作一段 16:9 产品广告：先生成首帧，再生成 5 秒视频，并接入时间线导出。",
       "graph": {"revision": 0, "nodes": [], "edges": []},
       "sandbox": {"media_estimated_cost_cny": 0.45, "media_settled_cost_cny": 0.4},
       "max_steps": 12,
       "replay": [
-        {"decision": {"action": "tool", "summary": "创建广告首帧", "tool_name": "canvas_add_node", "tool_input": {"id": "ad-keyframe", "kind": "gen_image", "title": "广告首帧", "prompt": "高端产品广告首帧，电影级灯光", "aspect_ratio": "16:9"}}, "usage": {"prompt_tokens": 126, "completion_tokens": 42}},
-        {"decision": {"action": "tool", "summary": "创建五秒视频节点", "tool_name": "canvas_add_node", "tool_input": {"id": "ad-video", "kind": "gen_video", "title": "产品广告片段", "prompt": "缓慢推进镜头，突出产品材质", "duration_sec": 5, "video_resolution": "720p"}}, "usage": {"prompt_tokens": 150, "completion_tokens": 46}},
-        {"decision": {"action": "tool", "summary": "将首帧连接到视频首帧端口", "tool_name": "canvas_connect", "tool_input": {"from": "ad-keyframe", "to": "ad-video", "from_port": "image", "to_port": "first_frame"}}, "usage": {"prompt_tokens": 174, "completion_tokens": 28}},
+        {"decision": {"action": "tool", "summary": "一次搭好首帧、视频和连线", "tool_name": "canvas_patch", "tool_input": {"create_nodes": [{"id": "ad-keyframe", "kind": "gen_image", "title": "广告首帧", "prompt": "高端产品广告首帧，电影级灯光", "aspect_ratio": "16:9"}, {"id": "ad-video", "kind": "gen_video", "title": "产品广告片段", "prompt": "缓慢推进镜头，突出产品材质", "duration_sec": 5, "video_resolution": "720p"}], "create_edges": [{"from": "ad-keyframe", "to": "ad-video", "from_port": "image", "to_port": "first_frame"}]}}, "usage": {"prompt_tokens": 126, "completion_tokens": 42}},
         {"decision": {"action": "tool", "summary": "执行广告首帧", "tool_name": "canvas_run_node", "tool_input": {"node_id": "ad-keyframe"}}, "usage": {"prompt_tokens": 188, "completion_tokens": 20}},
         {"decision": {"action": "tool", "summary": "执行视频片段", "tool_name": "canvas_run_node", "tool_input": {"node_id": "ad-video"}}, "usage": {"prompt_tokens": 205, "completion_tokens": 20}},
-        {"decision": {"action": "tool", "summary": "创建导出时间线", "tool_name": "canvas_add_node", "tool_input": {"id": "ad-timeline", "kind": "timeline", "title": "广告成片", "operation_config": {"resolution": "1920x1080"}}}, "usage": {"prompt_tokens": 218, "completion_tokens": 36}},
-        {"decision": {"action": "tool", "summary": "将视频接入时间线", "tool_name": "canvas_connect", "tool_input": {"from": "ad-video", "to": "ad-timeline", "from_port": "video", "to_port": "video"}}, "usage": {"prompt_tokens": 235, "completion_tokens": 26}},
+        {"decision": {"action": "tool", "summary": "接入时间线", "tool_name": "canvas_patch", "tool_input": {"create_nodes": [{"id": "ad-timeline", "kind": "timeline", "title": "广告成片", "operation_config": {"resolution": "1920x1080"}}], "create_edges": [{"from": "ad-video", "to": "ad-timeline", "from_port": "video", "to_port": "video"}]}}, "usage": {"prompt_tokens": 218, "completion_tokens": 36}},
         {"decision": {"action": "tool", "summary": "执行时间线导出", "tool_name": "canvas_run_node", "tool_input": {"node_id": "ad-timeline"}}, "usage": {"prompt_tokens": 248, "completion_tokens": 20}},
         {"decision": {"action": "respond", "summary": "报告成片完成", "message": "首帧、5 秒视频和时间线成片均已完成。"}, "usage": {"prompt_tokens": 258, "completion_tokens": 20}}
       ],
       "expected": {
-        "tools": ["canvas_add_node", "canvas_add_node", "canvas_connect", "canvas_run_node", "canvas_run_node", "canvas_add_node", "canvas_connect", "canvas_run_node"],
+        "tools": ["canvas_patch", "canvas_run_node", "canvas_run_node", "canvas_patch", "canvas_run_node"],
         "effects": [
           "node.add:gen_image:ad-keyframe",
           "node.add:gen_video:ad-video",

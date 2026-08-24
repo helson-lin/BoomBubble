@@ -1,6 +1,6 @@
 # Agent 行为评测
 
-这套评测用于比较 ReAct Agent 在固定任务集上的行为、授权边界、成本和上下文规模。它不创建第二套运行时：用例始终经过生产 `ReactAgentRuntime`、结构化输出解析、`AgentPolicy`、`ToolExecutor`、`_execute_authorized`、`CanvasService`、媒体预算与审批逻辑；只有数据库存储、任务队列和媒体 Provider 被确定性边界替代。
+这套评测用于比较 Agent 在固定任务集上的行为、授权边界、成本和上下文规模。它不创建第二套运行时：用例始终经过生产 `ReactAgentRuntime`（Turn Contract、Coordinator、Observer、Executor）、结构化输出解析、`AgentPolicy`、`ToolExecutor`、`_execute_authorized`、`CanvasService`、媒体预算与审批逻辑；只有数据库存储、任务队列和媒体 Provider 被确定性边界替代。决策输入是有界 World State，而不是累积 tool observation。
 
 ## 两种模式
 

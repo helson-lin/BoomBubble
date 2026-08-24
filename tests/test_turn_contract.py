@@ -1,0 +1,53 @@
+from boombuble.agents.turn_contract import (
+    SCRIPT_BREAKDOWN_GUIDANCE,
+    compile_turn_contract,
+    parse_explicit_aspect_ratio,
+    wants_new_image,
+)
+
+
+def test_parse_explicit_aspect_ratio_accepts_orientation_words():
+    assert parse_explicit_aspect_ratio("生成一张竖图") == "9:16"
+    assert parse_explicit_aspect_ratio("来张 1:1 产品图") == "1:1"
+    assert parse_explicit_aspect_ratio("同时要 1:1 和 16:9") is None
+
+
+def test_wants_new_image_does_not_treat_continue_or_analyze_as_create():
+    assert wants_new_image(mode="execute", message="为五个角色分别生成角色设定图") is True
+    assert wants_new_image(mode="execute", message="继续生成，但先确认费用") is False
+    assert wants_new_image(mode="analyze", message="生成一张图") is False
+
+
+def test_compile_turn_contract_requires_ratio_only_for_new_images():
+    missing = compile_turn_contract(
+        execution_mode="execute",
+        conversation=[{"role": "user", "content": "生成一张产品海报"}],
+    )
+    assert "aspect_ratio" in missing.missing
+
+    confirmed = compile_turn_contract(
+        execution_mode="execute",
+        conversation=[{"role": "user", "content": "生成一张 16:9 产品海报"}],
+    )
+    assert confirmed.aspect_ratio == "16:9"
+    assert confirmed.missing == ()
+
+    analyze = compile_turn_contract(
+        execution_mode="analyze",
+        conversation=[{"role": "user", "content": "分析这张图"}],
+    )
+    assert analyze.missing == ()
+
+
+def test_script_breakdown_guidance_is_injected_only_when_relevant():
+    assert "多个独立的 text 节点" in SCRIPT_BREAKDOWN_GUIDANCE
+    contract = compile_turn_contract(
+        execution_mode="execute",
+        conversation=[{"role": "user", "content": "把剧本拆成角色卡和场景卡"}],
+    )
+    assert SCRIPT_BREAKDOWN_GUIDANCE in contract.domain_notes
+    image = compile_turn_contract(
+        execution_mode="execute",
+        conversation=[{"role": "user", "content": "生成一张 1:1 商品图"}],
+    )
+    assert image.domain_notes == ()
