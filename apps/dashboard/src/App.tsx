@@ -49,6 +49,7 @@ import type {
   MinimapNode,
 } from "@/components/canvas/CanvasMinimap";
 import { CanvasViewportControls } from "@/components/canvas/CanvasViewportControls";
+import { useCanvasEditHistory } from "@/components/canvas/hooks/useCanvasEditHistory";
 import { useCanvasViewport } from "@/components/canvas/hooks/useCanvasViewport";
 import {
   INSPECTOR_GAP,
@@ -60,6 +61,7 @@ import {
   type NodeVisualStatus,
 } from "@/components/canvas/PipelineNode";
 import { AgentCanvasNodes } from "@/components/canvas/AgentCanvasNodes";
+import { buildAgentCanvasGraph } from "@/components/canvas/agentCanvasGraph";
 import { FreeNodeCard } from "@/components/canvas/FreeNodeCard";
 import type {
   TimelineEditorClip,
@@ -219,7 +221,6 @@ import {
   restoreEditableSnapshot,
   unknownEstimate,
   writeLocalSnapshot,
-  type CanvasEditableSnapshot,
   type CanvasEstimate,
   type CanvasP0Node,
   type FreeNodeRunRecord,
@@ -839,12 +840,8 @@ function DashboardShell() {
     CanvasPersistenceSnapshot<FreeGraph>
   >(() => canvasPersistence.getSnapshot());
   const lastPersistenceStatusRef = useRef(canvasPersistenceState.status);
-  const undoStackRef = useRef<CanvasEditableSnapshot[]>([]);
-  const redoStackRef = useRef<CanvasEditableSnapshot[]>([]);
-  const lastHistoryEditRef = useRef<{ key: string; at: number } | null>(null);
   const localRecoveryNoticeRef = useRef<string | null>(null);
   const canvasEditSeqRef = useRef(0);
-  const [historyTick, setHistoryTick] = useState(0);
   const [canvasTaskState, setCanvasTaskState] =
     useState<CanvasTaskActivityState>({
       tasks: [],
@@ -876,6 +873,35 @@ function DashboardShell() {
   // True only when the user edits the canvas — server-side Agent changes are
   // synced without a redundant normalized CanvasGraph revision write.
   const userEditedCanvasRef = useRef(initialFreeCanvas.dirty);
+  const {
+    canUndo,
+    canRedo,
+    rememberEdit: rememberCanvasEdit,
+    undo: undoCanvasEdit,
+    redo: redoCanvasEdit,
+    clear: clearCanvasHistory,
+  } = useCanvasEditHistory({
+    nodesRef: freeNodesRef,
+    edgesRef: freeEdgesRef,
+    onMutation: () => {
+      canvasEditSeqRef.current += 1;
+      userEditedCanvasRef.current = true;
+      const recovery = canvasRecoveryRef.current;
+      if (recovery.protected) {
+        canvasRecoveryRef.current = {
+          ...recovery,
+          source: "none",
+          protected: false,
+          graph: null,
+        };
+      }
+    },
+    onRestore: replaceFreeGraph,
+    onRestoreComplete: () => {
+      setSelectedFreeNode(null);
+      setSelectedEdge(null);
+    },
+  });
 
   useEffect(
     () =>
@@ -1394,9 +1420,7 @@ function DashboardShell() {
     // and task callbacks may run before React commits the state update.
     replaceFreeGraph(recovery.graph);
     setCanvasRevision(recovery.revision);
-    undoStackRef.current = [];
-    redoStackRef.current = [];
-    setHistoryTick((value) => value + 1);
+    clearCanvasHistory();
     setHiddenNodes(loadHiddenCanvasNodes(layoutKey));
     setNodeTitles(loadCanvasNodeTitles(layoutKey));
     setLayout(loadCanvasLayout(layoutKey));
@@ -1535,89 +1559,6 @@ function DashboardShell() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-
-  function rememberCanvasEdit(key: string, coalesceMs = 0) {
-    const now = Date.now();
-    canvasEditSeqRef.current += 1;
-    userEditedCanvasRef.current = true;
-    const recovery = canvasRecoveryRef.current;
-    if (recovery.protected) {
-      canvasRecoveryRef.current = {
-        ...recovery,
-        source: "none",
-        protected: false,
-        graph: null,
-      };
-    }
-    const previous = lastHistoryEditRef.current;
-    if (
-      coalesceMs > 0 &&
-      previous?.key === key &&
-      now - previous.at < coalesceMs
-    ) {
-      lastHistoryEditRef.current = { key, at: now };
-      return;
-    }
-    undoStackRef.current = [
-      ...undoStackRef.current.slice(-49),
-      createEditableSnapshot(freeNodesRef.current, freeEdgesRef.current),
-    ];
-    redoStackRef.current = [];
-    lastHistoryEditRef.current = { key, at: now };
-    setHistoryTick((value) => value + 1);
-  }
-
-  function undoCanvasEdit() {
-    const snapshot = undoStackRef.current.pop();
-    if (!snapshot) return;
-    redoStackRef.current.push(
-      createEditableSnapshot(freeNodesRef.current, freeEdgesRef.current),
-    );
-    const restored = restoreEditableSnapshot(snapshot, freeNodesRef.current);
-    userEditedCanvasRef.current = true;
-    canvasRecoveryRef.current = {
-      ...canvasRecoveryRef.current,
-      source: "none",
-      protected: false,
-      graph: null,
-    };
-    canvasEditSeqRef.current += 1;
-    replaceFreeGraph({
-      nodes: restored.nodes,
-      edges: restored.edges,
-      styleLock: restored.nodes.find((node) => node.styleLock)?.styleLock,
-    });
-    setSelectedFreeNode(null);
-    setSelectedEdge(null);
-    lastHistoryEditRef.current = null;
-    setHistoryTick((value) => value + 1);
-  }
-
-  function redoCanvasEdit() {
-    const snapshot = redoStackRef.current.pop();
-    if (!snapshot) return;
-    undoStackRef.current.push(
-      createEditableSnapshot(freeNodesRef.current, freeEdgesRef.current),
-    );
-    const restored = restoreEditableSnapshot(snapshot, freeNodesRef.current);
-    userEditedCanvasRef.current = true;
-    canvasRecoveryRef.current = {
-      ...canvasRecoveryRef.current,
-      source: "none",
-      protected: false,
-      graph: null,
-    };
-    canvasEditSeqRef.current += 1;
-    replaceFreeGraph({
-      nodes: restored.nodes,
-      edges: restored.edges,
-      styleLock: restored.nodes.find((node) => node.styleLock)?.styleLock,
-    });
-    setSelectedFreeNode(null);
-    setSelectedEdge(null);
-    lastHistoryEditRef.current = null;
-    setHistoryTick((value) => value + 1);
-  }
 
   function onNodeDragStart(e: React.PointerEvent, id: string) {
     const pos = positionForNode(id);
@@ -4672,6 +4613,24 @@ function DashboardShell() {
     }
   }
 
+  const agentCanvasGraph = buildAgentCanvasGraph({
+    nodes: visibleCanvasNodes,
+    titles: nodeTitles,
+    statusById: statusMap,
+    workflowPlan: job?.metadata?.workflow_plan as
+      | {
+          nodes?: Array<{
+            task_name?: unknown;
+            depends_on?: unknown;
+          }>;
+        }
+      | undefined,
+    positionForNode,
+    mediaForNode: nodeMedia,
+    thumbnailForNode: nodeThumb,
+    messageForNode: nodeMessage,
+  });
+
   return (
     <div className="app-shell relative h-svh w-full overflow-hidden">
       {/* Ambient frosted backdrop */}
@@ -4960,8 +4919,8 @@ function DashboardShell() {
           aria-disabled={!projectCanWrite}
         >
           <CanvasP0Controls
-            canUndo={historyTick >= 0 && undoStackRef.current.length > 0}
-            canRedo={historyTick >= 0 && redoStackRef.current.length > 0}
+            canUndo={canUndo}
+            canRedo={canRedo}
             selectedNode={freeNodes.find(
               (node) => node.id === selectedFreeNode,
             )}
@@ -5002,107 +4961,48 @@ function DashboardShell() {
             transform: `translate(${pan.x}px, ${pan.y + 52}px) scale(${zoom})`,
           }}
         >
-          {(() => {
-            // Agent-planned nodes → the SAME FreeNodeCard component as free
-            // nodes; edges are read-only plan dependencies.
-            const agentNodes: FreeNode[] = visibleCanvasNodes.map((n) => {
-              const pos = positionForNode(n.id);
-              const st = statusMap[n.id] || "idle";
-              const media = nodeMedia(n.id);
-              const thumb = nodeThumb(n.id);
-              return {
-                id: n.id,
-                kind: "task",
-                taskName: n.id,
-                title: nodeTitles[n.id] || n.title,
-                subtitle: n.subtitle,
-                x: pos.x,
-                y: pos.y,
-                prompt: "",
-                content: undefined,
-                status:
-                  st === "running" || st === "active"
-                    ? "running"
-                    : st === "success" || st === "ready"
-                      ? "success"
-                      : st === "failed"
-                        ? "failed"
-                        : "idle",
-                message: nodeMessage(n.id) || undefined,
-                previewUrl: thumb || media?.urls?.[0] || null,
-                previewKind:
-                  media?.kind === "video"
-                    ? "video"
-                    : thumb || media?.urls?.length
-                      ? "image"
-                      : null,
-              } satisfies FreeNode;
-            });
-            const agentEdges: { from: string; to: string }[] = [];
-            {
-              const plan = job?.metadata?.workflow_plan as
-                | {
-                    nodes?: Array<{
-                      task_name?: unknown;
-                      depends_on?: unknown;
-                    }>;
-                  }
-                | undefined;
-              const visible = new Set(visibleCanvasNodes.map((n) => n.id));
-              for (const node of plan?.nodes || []) {
-                const to = String(node.task_name || "");
-                if (!visible.has(to)) continue;
-                for (const dep of (node.depends_on || []) as unknown[]) {
-                  const from = String(dep);
-                  if (visible.has(from)) agentEdges.push({ from, to });
-                }
+          <AgentCanvasNodes
+            nodes={agentCanvasGraph.nodes}
+            edges={agentCanvasGraph.edges}
+            selectedNode={selectedNode}
+            marqueeIds={marqueeIds}
+            nodeHeights={nodeHeights}
+            onSelectNode={(id) => {
+              if (suppressNodeClick.current) {
+                suppressNodeClick.current = false;
+                return;
               }
+              setMarqueeIds([]);
+              setSelectedFreeNode(null);
+              setSelectedNode((cur) => (cur === id ? null : id));
+            }}
+            onDragStart={onNodeDragStart}
+            onDeleteNode={(id, title) =>
+              setDeleteTarget({
+                title,
+                onConfirm: () => hideNode(id),
+              })
             }
-            return (
-              <AgentCanvasNodes
-                nodes={agentNodes}
-                edges={agentEdges}
-                selectedNode={selectedNode}
-                marqueeIds={marqueeIds}
-                nodeHeights={nodeHeights}
-                onSelectNode={(id) => {
-                  if (suppressNodeClick.current) {
-                    suppressNodeClick.current = false;
-                    return;
-                  }
-                  setMarqueeIds([]);
-                  setSelectedFreeNode(null);
-                  setSelectedNode((cur) => (cur === id ? null : id));
-                }}
-                onDragStart={onNodeDragStart}
-                onDeleteNode={(id, title) =>
-                  setDeleteTarget({
-                    title,
-                    onConfirm: () => hideNode(id),
+            onRenameNode={(id, title) =>
+              setNodeTitles((prev) =>
+                prev[id] === title ? prev : { ...prev, [id]: title },
+              )
+            }
+            onMeasureNode={(id, h) =>
+              setNodeHeights((prev) =>
+                prev[id] === h ? prev : { ...prev, [id]: h },
+              )
+            }
+            onPreview={(n) =>
+              n.previewUrl
+                ? setMediaPreview({
+                    url: n.previewUrl,
+                    kind: n.previewKind === "video" ? "video" : "image",
+                    title: n.title,
                   })
-                }
-                onRenameNode={(id, title) =>
-                  setNodeTitles((prev) =>
-                    prev[id] === title ? prev : { ...prev, [id]: title },
-                  )
-                }
-                onMeasureNode={(id, h) =>
-                  setNodeHeights((prev) =>
-                    prev[id] === h ? prev : { ...prev, [id]: h },
-                  )
-                }
-                onPreview={(n) =>
-                  n.previewUrl
-                    ? setMediaPreview({
-                        url: n.previewUrl,
-                        kind: n.previewKind === "video" ? "video" : "image",
-                        title: n.title,
-                      })
-                    : undefined
-                }
-              />
-            );
-          })()}
+                : undefined
+            }
+          />
           {/* Marquee selection rectangle (canvas world coords) */}
           {marquee && (
             <div
