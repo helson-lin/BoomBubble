@@ -78,7 +78,7 @@ function inlineNodes(tokens: Token[], keyPrefix: string): ReactNode[] {
       const closeIndex = findClosingToken(tokens, index, "a")
       const href = safeHref(tokenAttr(token, "href") || "")
       const content = inlineNodes(tokens.slice(index + 1, closeIndex), `${key}-link`)
-      nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">{content}</a> : <Fragment key={key}>{content}</Fragment>)
+      nodes.push(href ? <a key={key} href={href} target="_blank" rel="noreferrer" className="break-all text-primary underline underline-offset-2 [overflow-wrap:anywhere]">{content}</a> : <Fragment key={key}>{content}</Fragment>)
       index = closeIndex
     } else if (token.nesting === 1) {
       const closeIndex = findClosingToken(tokens, index, token.tag)
@@ -93,7 +93,7 @@ function inlineNodes(tokens: Token[], keyPrefix: string): ReactNode[] {
 }
 
 function blockClass(token: Token) {
-  if (token.type === "paragraph_open") return "min-h-[1em]"
+  if (token.type === "paragraph_open") return "min-h-[1em] min-w-0 max-w-full"
   if (token.type === "heading_open") return token.tag === "h1" ? "text-base font-semibold" : token.tag === "h2" ? "text-sm font-semibold" : "text-xs font-semibold"
   if (token.type === "table_open") return "w-full min-w-max border-collapse text-left text-[11px]"
   if (token.type === "thead_open") return "bg-muted/60"
@@ -148,5 +148,5 @@ function renderTokenSequence(tokens: Token[], start = 0, stopTag?: string): [Rea
 export function MarkdownText({ text, className }: { text: string; className?: string }) {
   const tokens = markdown.parse(normalizeAgentMarkdown(text), {})
   const [nodes] = renderTokenSequence(tokens)
-  return <div className={cn("space-y-1", className)}>{nodes}</div>
+  return <div className={cn("min-w-0 max-w-full space-y-1 break-words", className)}>{nodes}</div>
 }

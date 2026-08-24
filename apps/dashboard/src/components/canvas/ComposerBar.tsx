@@ -1151,7 +1151,7 @@ export function ComposerBar({
             <div
               ref={logRef}
               className={cn(
-                "space-y-1.5 overflow-y-auto px-4 pt-2.5",
+                "min-w-0 space-y-1.5 overflow-x-hidden overflow-y-auto px-4 pt-2.5",
                 "min-h-0 flex-1",
               )}
             >
@@ -1256,13 +1256,13 @@ export function ComposerBar({
                   >
                     <div
                       className={cn(
-                        "flex max-w-[90%] flex-col",
+                        "flex min-w-0 max-w-[90%] flex-col",
                         message.role === "user" ? "items-end" : "items-start",
                       )}
                     >
                       <div
                         className={cn(
-                          "w-fit max-w-full rounded-[12px] px-3 py-2.5 leading-relaxed",
+                          "min-w-0 w-fit max-w-full overflow-hidden rounded-[12px] px-3 py-2.5 leading-relaxed",
                           message.role === "user"
                             ? "rounded-br-sm bg-primary/12 text-foreground"
                             : "rounded-bl-sm bg-muted text-foreground/85",
@@ -1292,7 +1292,7 @@ export function ComposerBar({
                 ) && (
                   <div className="flex gap-2 text-[13px]">
                     {/*<span className="shrink-0 text-[10px] font-semibold text-muted-foreground/55">Agent</span>*/}
-                    <div className="flex max-w-[90%] flex-col items-start">
+                    <div className="flex min-w-0 max-w-[90%] flex-col items-start">
                       <MarkdownText
                         text={agentReply}
                         className="min-w-0 rounded-[12px] bg-muted px-3 py-2.5 leading-relaxed text-foreground/85"

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
+import { renderToStaticMarkup } from "react-dom/server"
 
-import { normalizeAgentMarkdown } from "./markdown"
+import { MarkdownText, normalizeAgentMarkdown } from "./markdown"
 
 describe("normalizeAgentMarkdown", () => {
   it("converts agent HTML blocks into renderable markdown", () => {
@@ -27,5 +28,14 @@ describe("normalizeAgentMarkdown", () => {
         "| 节点 | 状态 |\n| --- | :---: |\n| 图片 | **完成** |",
       ),
     ).toBe("| 节点 | 状态 |\n| --- | :---: |\n| 图片 | **完成** |")
+  })
+
+  it("allows long auto-linked media URLs to wrap inside the message", () => {
+    const url = `https://oss.example.com/jobs/${"a".repeat(180)}/generated-image.png`
+    const markup = renderToStaticMarkup(<MarkdownText text={`输出：${url}`} />)
+
+    expect(markup).toContain("break-all")
+    expect(markup).toContain("[overflow-wrap:anywhere]")
+    expect(markup).toContain(`href="${url}"`)
   })
 })
