@@ -464,6 +464,71 @@ async def test_interpret_summarizes_character_sheets_before_orchestration(monkey
     assert payloads[1]["contract"]["interpreted"] is True
 
 
+@pytest.mark.asyncio
+async def test_ratio_followup_does_not_reopen_character_sheet_purpose(monkeypatch):
+    payloads: list[dict] = []
+    decisions = iter(
+        [
+            GoalSpec(
+                summary="生成一张 9:16 竖图",
+                request_kind="image",
+                units="single",
+                needs_clarification=True,
+                question="你希望这张 9:16 竖图用于什么？",
+                options=["角色展示", "宣传海报"],
+            ),
+            ReactDecision(
+                action="ask",
+                summary="确认图片用途",
+                message="你希望这张 9:16 竖图用于什么？",
+                options=["角色展示", "宣传海报"],
+            ),
+            ReactDecision(
+                action="respond",
+                summary="沿用角色设定卡目标",
+                message="将继续为每个角色分别生成 9:16 设定图。",
+            ),
+        ]
+    )
+
+    async def fake_chat(**kwargs):
+        payloads.append(json.loads(kwargs["user"]))
+        return next(decisions), {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    job = _canvas_job([])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-ratio-followup",
+        product_brief={},
+        conversation=[
+            {"role": "user", "content": "帮我生成角色设定卡"},
+            {
+                "role": "assistant",
+                "content": "角色设定图（每个角色一张）用什么比例？",
+            },
+            {"role": "user", "content": "9:16 竖图"},
+        ],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        execution_mode="execute",
+        interpret_goal=True,
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1]["status"] == "complete"
+    assert not any(event.get("type") == "question" for event in events)
+    assert runtime.turn_contract.request_kind == "character_sheet"
+    assert runtime.turn_contract.goal == "帮我生成角色设定卡"
+    assert runtime.turn_contract.aspect_ratio == "9:16"
+    assert payloads[0]["user_message"] == "帮我生成角色设定卡"
+    assert payloads[0]["latest_user_message"] == "9:16 竖图"
+    assert payloads[0]["confirmed_constraints"]["aspect_ratio"] == "9:16"
+    assert payloads[-1]["contract"]["request_kind"] == "character_sheet"
+
+
 def test_agent_explicit_turn_ratio_controls_related_character_images():
     job = _canvas_job([])
     runtime = ReactAgentRuntime(

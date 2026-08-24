@@ -5,6 +5,7 @@ from boombuble.agents.turn_contract import (
     compile_turn_contract,
     infer_request_kind,
     parse_explicit_aspect_ratio,
+    resolved_turn_request,
     wants_image_generation,
     wants_new_image,
 )
@@ -41,6 +42,39 @@ def test_compile_turn_contract_requires_ratio_only_for_new_images():
         conversation=[{"role": "user", "content": "分析这张图"}],
     )
     assert analyze.missing == ()
+
+
+def test_ratio_clarification_keeps_the_active_character_sheet_goal():
+    conversation = [
+        {"role": "user", "content": "帮我生成角色设定卡"},
+        {
+            "role": "assistant",
+            "content": "角色设定图（每个角色一张）用什么比例？",
+        },
+        {"role": "user", "content": "9:16 竖图"},
+    ]
+
+    assert resolved_turn_request(conversation) == "帮我生成角色设定卡"
+    contract = compile_turn_contract(
+        execution_mode="execute",
+        conversation=conversation,
+    )
+
+    assert contract.goal == "帮我生成角色设定卡"
+    assert contract.request_kind == "character_sheet"
+    assert contract.units == "per_character"
+    assert contract.aspect_ratio == "9:16"
+    assert contract.missing == ()
+
+
+def test_ratio_message_does_not_reuse_an_unrelated_old_goal():
+    conversation = [
+        {"role": "user", "content": "帮我生成角色设定卡"},
+        {"role": "assistant", "content": "好的，已经完成。"},
+        {"role": "user", "content": "9:16 竖图"},
+    ]
+
+    assert resolved_turn_request(conversation) == "9:16 竖图"
 
 
 def test_character_sheet_request_is_image_not_video_or_script_cards():
@@ -101,6 +135,17 @@ def test_goal_spec_cannot_collapse_character_sheet_into_a_poster():
     assert "不要做成宣传图" in merged.goal or "角色设定图" in merged.goal
     assert "竖版宣传图" not in merged.goal
     assert "海报" in merged.out_of_scope
+
+    generic = apply_goal_spec(
+        base,
+        GoalSpec(
+            summary="生成一张 9:16 竖图",
+            request_kind="image",
+            units="single",
+        ),
+    )
+    assert generic.goal == base.goal
+    assert generic.request_kind == "character_sheet"
 
 
 def test_script_breakdown_guidance_is_injected_only_when_relevant():

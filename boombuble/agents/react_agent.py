@@ -122,6 +122,14 @@ _COST_APPROVAL_MARKERS = (
     "我已确认",
     "费用已确认",
 )
+_REOPEN_GOAL_QUESTION_MARKERS = (
+    "用于什么",
+    "用途是什么",
+    "想用来做什么",
+    "希望做什么",
+    "想生成什么",
+    "目标是什么",
+)
 _ATTACHMENT_CREATION_MARKERS = (
     "生成",
     "制作",
@@ -1233,7 +1241,11 @@ class ReactAgentRuntime:
             graph = {}
         world = await self._world_snapshot(phase="interpret")
         payload = {
-            "user_message": latest_user_text(self.conversation),
+            "user_message": self.turn_contract.goal,
+            "latest_user_message": latest_user_text(self.conversation),
+            "confirmed_constraints": {
+                "aspect_ratio": self.turn_contract.aspect_ratio,
+            },
             "mode": self.execution_mode,
             "world": world,
             "source_texts": project_source_texts(graph),
@@ -1253,6 +1265,15 @@ class ReactAgentRuntime:
         if spec is not None:
             self._prefetched_decision = (spec, meta if isinstance(meta, dict) else {})
         return None
+
+    def _clarification_reopens_known_goal(self, question: str) -> bool:
+        """Reject generic purpose questions after the deliverable is known."""
+
+        goal_was_restored = self.turn_contract.goal != latest_user_text(self.conversation)
+        goal_is_specific = self.turn_contract.request_kind == "character_sheet"
+        return (goal_was_restored or goal_is_specific) and any(
+            marker in question for marker in _REOPEN_GOAL_QUESTION_MARKERS
+        )
 
     def _ratio_question_event(self) -> dict[str, Any]:
         if self.turn_contract.request_kind == "character_sheet":
@@ -1432,7 +1453,11 @@ class ReactAgentRuntime:
                         "out_of_scope": list(self.turn_contract.out_of_scope),
                     },
                 }
-                if spec.needs_clarification and spec.question.strip():
+                if (
+                    spec.needs_clarification
+                    and spec.question.strip()
+                    and not self._clarification_reopens_known_goal(spec.question)
+                ):
                     options = [str(item) for item in spec.options if str(item).strip()][:4]
                     if len(options) < 2:
                         options = ["按你的理解继续", "我补充一下"]
@@ -1561,6 +1586,26 @@ class ReactAgentRuntime:
             }
 
             if decision.action in {"ask", "respond"}:
+                if decision.action == "ask" and self._clarification_reopens_known_goal(
+                    decision.message
+                ):
+                    self.observations.append(
+                        {
+                            "tool": "clarification_guard",
+                            "ok": False,
+                            "error": (
+                                "当前交付目标已由 contract 确认，不得再次询问用途；"
+                                "请直接执行，或只询问会实质改变产物的未决条件。"
+                            ),
+                        }
+                    )
+                    yield {
+                        "type": "trace",
+                        "stage": "clarification_guard",
+                        "status": "blocked",
+                        "summary": "已沿用上一轮确认的创作目标。",
+                    }
+                    continue
                 if decision.action == "respond":
                     blocker = self._response_blocker()
                     if blocker:

@@ -140,7 +140,9 @@ class GoalSpec(BaseModel):
 
 INTERPRET_SYSTEM = (
     "你只理解本轮用户要什么，不编排、不调用工具、不修改画布。"
-    "以最新用户原话为准。画布失败节点只是背景，除非用户明确要求修复或继续。"
+    "输入中的 user_message 是合并必要澄清回答后的当前完整目标，"
+    "latest_user_message 是用户本轮原话；若二者不同，后者只是在补充前者的约束，"
+    "不得重新询问完整目标的用途。画布失败节点只是背景，除非用户明确要求修复或继续。"
     "角色设定卡/图/人设 = character_sheet 且 units=per_character，"
     "不是宣传图、海报、封面或案件氛围图。"
     "用户确认 9:16/竖图/横图 只是构图比例，不能把人设任务改写成竖版宣传图。"
@@ -150,6 +152,8 @@ INTERPRET_SYSTEM = (
     "只问一个问题并给 2–4 个选项。只输出 JSON。"
 )
 _POSTER_MARKERS = ("宣传图", "海报", "主视觉", "封面")
+
+_RATIO_QUESTION_MARKERS = ("比例", "画幅", "横图", "竖图", "方图", "尺寸")
 
 _IMAGE_KINDS = frozenset({"character_sheet", "image", "mixed"})
 
@@ -251,6 +255,45 @@ def infer_request_kind(message: str) -> str:
     return "other"
 
 
+def resolved_turn_request(conversation: list[dict[str, Any]] | None) -> str:
+    """Keep the active creation goal when the latest turn only answers ratio.
+
+    Clarification answers such as ``9:16 竖图`` are constraints, not new
+    standalone image requests. Only inherit a prior goal when the immediately
+    preceding assistant message actually asked about ratio, so an unrelated
+    old request cannot leak into a new turn.
+    """
+
+    messages = [
+        item
+        for item in (conversation or [])
+        if isinstance(item, dict)
+        and item.get("role") in {"user", "assistant"}
+        and str(item.get("content") or "").strip()
+    ]
+    if not messages:
+        return ""
+    latest = str(messages[-1].get("content") or "").strip()
+    if messages[-1].get("role") != "user":
+        return latest_user_text(conversation)
+    if parse_explicit_aspect_ratio(latest) is None or infer_request_kind(latest) != "other":
+        return latest
+    if len(messages) < 2 or messages[-2].get("role") != "assistant":
+        return latest
+    question = str(messages[-2].get("content") or "")
+    if not any(marker in question for marker in _RATIO_QUESTION_MARKERS):
+        return latest
+    return next(
+        (
+            str(item.get("content") or "").strip()
+            for item in reversed(messages[:-2])
+            if item.get("role") == "user"
+            and infer_request_kind(str(item.get("content") or "")) != "other"
+        ),
+        latest,
+    )
+
+
 def wants_new_image(*, mode: str, message: str) -> bool:
     return mode == "execute" and (
         wants_image_generation(message) or is_character_sheet_request(message)
@@ -266,11 +309,15 @@ def compile_turn_contract(
 ) -> TurnContract:
     mode_contract = execution_mode_contract(execution_mode)
     mode = str(mode_contract["mode"])
-    message = latest_user_text(conversation)
+    latest_message = latest_user_text(conversation)
+    message = resolved_turn_request(conversation)
     goal = message[:_GOAL_CHAR_LIMIT]
     request_kind = infer_request_kind(message)
-    ratio = requested_aspect_ratio or parse_explicit_aspect_ratio(message) or skill_aspect_ratio(
-        skill_manifest
+    ratio = (
+        requested_aspect_ratio
+        or parse_explicit_aspect_ratio(latest_message)
+        or parse_explicit_aspect_ratio(message)
+        or skill_aspect_ratio(skill_manifest)
     )
     missing: list[str] = []
     if wants_new_image(mode=mode, message=message) and ratio is None:
@@ -333,11 +380,13 @@ def apply_goal_spec(base: TurnContract, spec: GoalSpec) -> TurnContract:
         keeps_sheet = any(
             marker in goal for marker in ("各生成", "每个角色", "分别", "人设", "角色设定")
         )
-        if posterish and not keeps_sheet:
-            goal = (
-                "为剧本中的每个具名角色各生成一张角色设定图，"
-                "不要做成宣传图、海报或主视觉。"
-            )
+        if not keeps_sheet:
+            goal = base.goal
+            if posterish:
+                goal = (
+                    "为剧本中的每个具名角色各生成一张角色设定图，"
+                    "不要做成宣传图、海报或主视觉。"
+                )
     if kind == "character_sheet" and units == "unspecified":
         units = "per_character"
     missing = list(base.missing)
