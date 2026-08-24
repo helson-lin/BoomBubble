@@ -172,43 +172,28 @@ def test_script_breakdown_cards_require_independent_text_nodes_and_scene_duratio
     assert cards[2].tool_input["duration_sec"] == 15
 
 
-def test_agent_related_character_images_share_one_turn_aspect_ratio():
+def test_agent_requires_user_ratio_before_creating_images():
     job = _canvas_job([])
     runtime = ReactAgentRuntime(
         job_id=job.id,
         version=1,
-        trace_id="trace-character-ratio",
+        trace_id="trace-ratio-required",
         product_brief={},
         conversation=[{"role": "user", "content": "为五个角色分别生成角色设定图"}],
         job_meta=job.meta,
         session=_FakeSession(job),
     )
 
-    first = runtime._normalize_related_image_ratio(
+    node = runtime._apply_requested_image_ratio(
         {
             "kind": "gen_image",
             "title": "角色设定图-小兔子",
             "reference_role": "character",
             "aspect_ratio": "4:3",
-            "image_size": "1440x2560",
-        },
-        graph={"nodes": [], "edges": []},
-    )
-    second = runtime._normalize_related_image_ratio(
-        {
-            "kind": "gen_image",
-            "title": "角色设定图-小熊",
-            "reference_role": "character",
-            "aspect_ratio": "1:1",
-            "image_size": "1k",
-        },
-        graph={"nodes": [first], "edges": []},
+        }
     )
 
-    assert first["aspectRatio"] == first["aspect_ratio"] == "4:3"
-    assert "image_size" not in first
-    assert second["aspectRatio"] == second["aspect_ratio"] == "4:3"
-    assert second["image_size"] == "1k"
+    assert node is None
 
 
 def test_agent_explicit_turn_ratio_controls_related_character_images():
@@ -223,67 +208,57 @@ def test_agent_explicit_turn_ratio_controls_related_character_images():
         session=_FakeSession(job),
     )
 
-    node = runtime._normalize_related_image_ratio(
+    node = runtime._apply_requested_image_ratio(
         {
             "kind": "gen_image",
             "title": "角色设定图-小鸟",
             "reference_role": "character",
             "aspect_ratio": "1:1",
-        },
-        graph={"nodes": [], "edges": []},
+        }
     )
 
+    assert node is not None
     assert node["aspectRatio"] == node["aspect_ratio"] == "16:9"
 
 
-def test_agent_does_not_force_unrelated_image_groups_to_share_ratio():
+def test_agent_accepts_user_selected_orientation_as_ratio():
     job = _canvas_job([])
     runtime = ReactAgentRuntime(
         job_id=job.id,
         version=1,
-        trace_id="trace-unrelated-ratios",
+        trace_id="trace-orientation-ratio",
         product_brief={},
-        conversation=[{"role": "user", "content": "创建角色图和场景图"}],
+        conversation=[{"role": "user", "content": "都使用竖图"}],
         job_meta=job.meta,
         session=_FakeSession(job),
     )
 
-    character = runtime._normalize_related_image_ratio(
-        {
-            "kind": "gen_image",
-            "title": "角色设定图-主角",
-            "reference_role": "character",
-            "aspect_ratio": "1:1",
-        },
-        graph={"nodes": [], "edges": []},
-    )
-    scene = runtime._normalize_related_image_ratio(
+    node = runtime._apply_requested_image_ratio(
         {
             "kind": "gen_image",
             "title": "场景图-码头",
             "reference_role": "scene",
-            "aspect_ratio": "16:9",
-        },
-        graph={"nodes": [character], "edges": []},
+            "aspect_ratio": "1:1",
+        }
     )
 
-    assert character["aspectRatio"] == "1:1"
-    assert scene["aspectRatio"] == "16:9"
+    assert node is not None
+    assert node["aspectRatio"] == node["aspect_ratio"] == "9:16"
 
 
-async def test_canvas_add_node_persists_uniform_character_image_ratio():
+async def test_canvas_add_node_rejects_model_guessed_ratio_without_user_choice():
     job = _canvas_job([])
     runtime = ReactAgentRuntime(
         job_id=job.id,
         version=1,
-        trace_id="trace-persist-character-ratio",
+        trace_id="trace-reject-guessed-ratio",
         product_brief={},
         conversation=[{"role": "user", "content": "为两个角色生成设定图"}],
         job_meta=job.meta,
         session=_FakeSession(job),
     )
 
-    await runtime._execute(
+    result, _ = await runtime._execute(
         "canvas_add_node",
         {
             "kind": "gen_image",
@@ -292,22 +267,10 @@ async def test_canvas_add_node_persists_uniform_character_image_ratio():
             "aspect_ratio": "4:3",
         },
     )
-    result, _ = await runtime._execute(
-        "canvas_add_node",
-        {
-            "kind": "gen_image",
-            "title": "角色设定图-小熊",
-            "reference_role": "character",
-            "aspect_ratio": "1:1",
-        },
-    )
 
-    character_ratios = {
-        node["aspectRatio"]
-        for node in result["nodes"]
-        if node.get("referenceRole") == "character"
-    }
-    assert character_ratios == {"4:3"}
+    assert result["error"] == "image_aspect_ratio_required"
+    assert result["options"] == ["1:1 方图", "9:16 竖图", "16:9 横图"]
+    assert result["nodes"] == []
 
 
 def test_large_canvas_context_stays_structured_and_bounded():
@@ -577,7 +540,7 @@ async def test_agent_cannot_initialize_canvas_with_script_media_edge():
         version=1,
         trace_id="trace-script-media-init",
         product_brief={},
-        conversation=[{"role": "user", "content": "根据剧本生成场景图"}],
+        conversation=[{"role": "user", "content": "根据剧本生成 16:9 场景图"}],
         job_meta=job.meta,
         session=_FakeSession(job),
     )
@@ -699,7 +662,7 @@ async def test_canvas_add_node_returns_authoritative_node_id():
         version=1,
         trace_id="trace-authoritative-node-id",
         product_brief={},
-        conversation=[],
+        conversation=[{"role": "user", "content": "生成 1:1 角色图"}],
         job_meta=job.meta,
         session=session,
     )

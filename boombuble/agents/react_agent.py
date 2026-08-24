@@ -62,7 +62,6 @@ from boombuble.media.uri_resolver import provider_image_input
 from boombuble.media.visual_style import (
     has_explicit_style_lock,
     infer_style_lock,
-    looks_like_character_reference,
 )
 from boombuble.orchestrator.canvas_estimates import estimate_nodes
 from boombuble.orchestrator.canvas_ports import EXECUTABLE_NODE_KINDS
@@ -413,7 +412,7 @@ canvas_inspect_media：检查成功媒体节点；参数 node_id。图片和已�
 - canvas_add_node 的结果会返回系统生成的 node.id；后续 canvas_connect、canvas_update_node、canvas_run_node 必须原样使用这个 id，不要重新生成或猜测节点 id。
 - canvas_add_node 的结果中会返回 `node_id`；后续操作必须使用该字段。若目标 ID 不存在，工具会返回当前可用节点列表，读取列表后改用真实 ID，不要继续猜测 ID。
 - 创建角色设定图时使用 reference_role="character"；用户明确指定画风后，同一项目的相关生图/生视频节点沿用返回结果中的 styleLock。
-- 同一用户请求内的一组角色设定图或其他同类参考图必须使用统一的 aspect_ratio；用户明确指定比例时每个相关生图节点都使用该比例，未指定时先确定一个合法比例并在整组节点中复用。禁止在同组节点中混用 auto、空值和不同画幅。
+- 创建任何生图节点前必须让用户确定统一的 aspect_ratio。用户已明确给出比例或明确选择方图、竖图、横图时，每个相关生图节点都使用该比例；用户未指定时必须先 ask，并提供“1:1 方图 / 9:16 竖图 / 16:9 横图”等选项。禁止由 Agent 猜测、沿用第一张、使用 auto 或直接套默认比例。
 - 可执行节点：gen_image、gen_video、tts、text、subtitle、bgm、timeline、remove_background、outpaint、upscale、inpaint、media_qa、variant_experiment、publish_video。text 执行仅确认文案就绪（不生成媒体）。
 - 专业制作中的剧本拆解、场景/道具整理和分镜规划由 Agent 直接完成；如果用户明确要求角色卡、道具卡、场景卡或类似可编辑卡片，execute 模式必须调用 canvas_add_node 创建多个独立的 text 节点作为卡片载体。角色、道具和场景不可合并到一个汇总节点：角色和道具至少分别建立独立节点，每个场景建立一个独立节点，并用 title 标明卡片类型和名称、用 content 写入对应的结构化拆解正文。场景卡片必须显式传入 duration_sec=15，把 15 秒保存为卡片配置而不只是写在正文里。只有用户没有要求落画布、且处于 draft/analyze 模式时，才在回复中提供文本形式的拆解；画布仍保留视频 → media_qa、变体实验和项目内发布等可审计生产节点。
 - 创建或更新 text 节点时，必须把实际拆解后的剧本/场景正文写入 content；prompt 只能写处理指令或留空，不能用 prompt 冒充拆解结果。
@@ -742,8 +741,9 @@ class ReactAgentRuntime:
         self.inspection_node_id: str | None = None
         self.visual_input_warnings: list[dict[str, str]] = []
         self._visual_input_cache: dict[str, str] = {}
-        self._related_image_aspect_ratios: dict[str, str] = {}
-        self._requested_image_aspect_ratio = self._turn_requested_aspect_ratio()
+        self._requested_image_aspect_ratio = (
+            self._turn_requested_aspect_ratio() or self._skill_image_aspect_ratio()
+        )
         self.attachment_intent = self._attachment_turn_intent()
         self.llm_ledger = LlmCostLedger(
             rate=resolve_llm_rate(
@@ -2137,22 +2137,32 @@ class ReactAgentRuntime:
             "",
         )
         ratios = {
-            f"{int(width)}:{int(height)}"
+            self._normalized_aspect_ratio(f"{width}:{height}")
             for width, height in _ASPECT_RATIO_PATTERN.findall(message)
             if int(width) > 0 and int(height) > 0
         }
-        return next(iter(ratios)) if len(ratios) == 1 else None
-
-    @staticmethod
-    def _related_image_group(node: dict[str, Any]) -> str | None:
-        if str(node.get("kind") or "") != "gen_image":
+        ratios.discard(None)
+        if len(ratios) == 1:
+            return next(iter(ratios))
+        if ratios:
             return None
-        role = str(node.get("reference_role") or node.get("referenceRole") or "").strip()
-        if role:
-            return role
-        if looks_like_character_reference(node.get("title"), node.get("prompt")):
-            return "character"
-        return None
+        orientation_ratios = {
+            ratio
+            for ratio, markers in (
+                ("1:1", ("方图", "正方形", "square")),
+                ("9:16", ("竖图", "竖屏", "竖版", "portrait")),
+                ("16:9", ("横图", "横屏", "横版", "landscape")),
+            )
+            if any(marker in message.lower() for marker in markers)
+        }
+        return next(iter(orientation_ratios)) if len(orientation_ratios) == 1 else None
+
+    def _skill_image_aspect_ratio(self) -> str | None:
+        """Treat a bound Skill default as a ratio already chosen by the user."""
+
+        if self.skill_manifest is None:
+            return None
+        return self._normalized_aspect_ratio(self.skill_manifest.defaults.aspect_ratio)
 
     @staticmethod
     def _normalized_aspect_ratio(value: Any) -> str | None:
@@ -2180,45 +2190,30 @@ class ReactAgentRuntime:
         node.pop("image_size", None)
         node.pop("imageSize", None)
 
-    def _normalize_related_image_ratio(
-        self,
-        node: dict[str, Any],
-        *,
-        graph: dict[str, Any],
-    ) -> dict[str, Any]:
-        """Keep related images in this Agent turn on one deterministic canvas ratio."""
+    def _apply_requested_image_ratio(self, node: dict[str, Any]) -> dict[str, Any] | None:
+        """Apply a user-selected ratio, or require input before Agent image creation."""
 
         prepared = dict(node)
-        group = self._related_image_group(prepared)
-        if group is None:
+        if str(prepared.get("kind") or "") != "gen_image":
             return prepared
-        ratio = self._related_image_aspect_ratios.get(group)
+        ratio = self._requested_image_aspect_ratio
         if ratio is None:
-            existing = {
-                candidate_ratio
-                for candidate in graph.get("nodes") or []
-                if isinstance(candidate, dict)
-                and self._related_image_group(candidate) == group
-                and (
-                    candidate_ratio := self._normalized_aspect_ratio(
-                        candidate.get("aspect_ratio", candidate.get("aspectRatio"))
-                    )
-                )
-            }
-            proposed = self._normalized_aspect_ratio(
-                prepared.get("aspect_ratio", prepared.get("aspectRatio"))
-            )
-            ratio = (
-                self._requested_image_aspect_ratio
-                or (next(iter(existing)) if len(existing) == 1 else None)
-                or proposed
-                or "9:16"
-            )
-            self._related_image_aspect_ratios[group] = ratio
+            return None
         prepared["aspect_ratio"] = ratio
         prepared["aspectRatio"] = ratio
         self._drop_conflicting_pixel_size(prepared, ratio)
         return prepared
+
+    @staticmethod
+    def _image_ratio_required(graph: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "error": "image_aspect_ratio_required",
+            "message": "创建生图节点前需要由用户确定图片比例，Agent 不能代选。",
+            "question": "这组图片希望使用什么比例？",
+            "options": ["1:1 方图", "9:16 竖图", "16:9 横图"],
+            **graph,
+        }
 
     async def _authoritative_graph(self) -> dict[str, Any]:
         from boombuble.orchestrator.canvas import CanvasService
@@ -2256,10 +2251,9 @@ class ReactAgentRuntime:
                         "message": prepared,
                         **current_graph,
                     }, []
-                prepared = self._normalize_related_image_ratio(
-                    prepared,
-                    graph={"nodes": nodes, "edges": []},
-                )
+                prepared = self._apply_requested_image_ratio(prepared)
+                if prepared is None:
+                    return self._image_ratio_required(current_graph), []
                 nodes.append(prepared)
             edges = [item for item in (args.get("edges") or []) if isinstance(item, dict)]
             approval_id = await self._consume_approval(
@@ -2313,7 +2307,9 @@ class ReactAgentRuntime:
                     "message": prepared,
                     **graph,
                 }, []
-            args = self._normalize_related_image_ratio(prepared, graph=graph)
+            args = self._apply_requested_image_ratio(prepared)
+            if args is None:
+                return self._image_ratio_required(graph), []
             constraint = self._video_node_constraint(args) or self._image_node_constraint(
                 args, graph=graph
             )
