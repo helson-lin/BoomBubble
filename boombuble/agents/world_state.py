@@ -50,7 +50,40 @@ def _node_summary(node: dict[str, Any]) -> dict[str, Any]:
     error = _compact(node.get("message") or node.get("error"), 120)
     if error and summary["status"] in {"failed", "cancelled", "canceled"}:
         summary["error"] = error
+    kind = str(node.get("kind") or "")
+    if kind == "text":
+        body = _compact(node.get("content") or node.get("prompt"), 160)
+        if body:
+            summary["content"] = body
     return summary
+
+
+def project_source_texts(
+    graph: dict[str, Any] | None,
+    *,
+    max_nodes: int = 6,
+    char_each: int = 1600,
+) -> list[dict[str, str]]:
+    """Return bounded script/text bodies the Coordinator can extract names from."""
+
+    graph = graph if isinstance(graph, dict) else {}
+    sources: list[dict[str, str]] = []
+    for node in graph.get("nodes") or []:
+        if not isinstance(node, dict) or str(node.get("kind") or "") != "text":
+            continue
+        body = str(node.get("content") or node.get("prompt") or "").strip()
+        if not body:
+            continue
+        sources.append(
+            {
+                "id": str(node.get("id") or ""),
+                "title": _compact(node.get("title"), 60),
+                "content": body[:char_each],
+            }
+        )
+        if len(sources) >= max_nodes:
+            break
+    return sources
 
 
 def _task_summary(task: Any) -> dict[str, Any]:

@@ -1,4 +1,8 @@
-from boombuble.agents.world_state import project_world_state, world_diff
+from boombuble.agents.world_state import (
+    project_source_texts,
+    project_world_state,
+    world_diff,
+)
 
 
 def test_world_projection_is_bounded_and_omits_prompt_bodies():
@@ -60,3 +64,21 @@ def test_world_diff_marks_terminal_task_and_unchanged_snapshots():
     assert "n1" in changed["nodes_updated"]
     unchanged = world_diff(second, second)
     assert unchanged["changed"] is False
+
+
+def test_source_texts_keep_script_bodies_for_character_extraction():
+    graph = {
+        "nodes": [
+            {
+                "id": "script",
+                "kind": "text",
+                "title": "剧本",
+                "content": "林默在雨夜追踪黑影。" * 10,
+            },
+            {"id": "hero", "kind": "gen_image", "title": "主视觉"},
+        ]
+    }
+    sources = project_source_texts(graph)
+    assert len(sources) == 1
+    assert sources[0]["id"] == "script"
+    assert "林默" in sources[0]["content"]

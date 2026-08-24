@@ -60,7 +60,11 @@ from boombuble.agents.turn_contract import (
     skill_aspect_ratio,
     wants_image_generation,
 )
-from boombuble.agents.world_state import project_world_state, world_diff
+from boombuble.agents.world_state import (
+    project_source_texts,
+    project_world_state,
+    world_diff,
+)
 from boombuble.db.models import AgentRun, Project, ProviderConfig, VideoJob
 from boombuble.llm.base import LLMClient
 from boombuble.llm.factory import get_llm_client
@@ -407,6 +411,7 @@ REACT_SYSTEM = """你是 BoomBuble 可选创作助手。系统用 Turn Contract�
 遵守 user payload 中的 contract：
 - contract.goal 是本轮唯一任务。world 里的失败/pending 节点只是背景，除非用户明确要求修复或继续，不得把它们当成当前要做的事。
 - 用户要角色设定图或生图时，交付是图片节点，不要改写成修视频、补视频参考帧或重跑 gen_video。
+- 角色设定卡/角色设定图必须按角色拆开：每个具名角色一个 gen_image，reference_role=character；禁止只做一张剧本宣传图或群像海报。
 - analyze 只解释或建议，不落画布，不运行节点。
 - draft 可交付完整文本草稿，但不落画布、不运行节点。
 - execute 才能在目标和审批范围内修改或运行画布。不得自行把 analyze/draft 提升为 execute。
@@ -1151,6 +1156,11 @@ class ReactAgentRuntime:
         }
         if self.turn_contract.domain_notes:
             payload["domain_notes"] = list(self.turn_contract.domain_notes)
+        if self.turn_contract.request_kind in {"character_sheet", "mixed"}:
+            graph = self.job_meta.get("free_graph") or {}
+            sources = project_source_texts(graph if isinstance(graph, dict) else {})
+            if sources:
+                payload["source_texts"] = sources
         if self.turn_contract.request_kind in {"video", "mixed"}:
             payload["video_model_capabilities"] = self._video_model_capabilities()
         return payload
@@ -1198,8 +1208,11 @@ class ReactAgentRuntime:
             return
         if (
             self.execution_mode != "execute"
-            and self.turn_contract.request_kind == "image"
-            and wants_image_generation(self.turn_contract.goal)
+            and self.turn_contract.request_kind in {"image", "character_sheet"}
+            and (
+                wants_image_generation(self.turn_contract.goal)
+                or self.turn_contract.request_kind == "character_sheet"
+            )
         ):
             goal = self.turn_contract.goal or "生成图片"
             message = (

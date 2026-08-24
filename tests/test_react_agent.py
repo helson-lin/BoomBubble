@@ -332,7 +332,7 @@ async def test_analyze_character_sheet_request_does_not_follow_failed_video(
     events = [event async for event in runtime.run()]
 
     chat.assert_not_awaited()
-    assert runtime.turn_contract.request_kind == "image"
+    assert runtime.turn_contract.request_kind == "character_sheet"
     assert runtime.turn_contract.goal == "帮我生成角色设定图卡片"
     assert events[-1]["status"] == "complete"
     assert any(
@@ -347,6 +347,58 @@ async def test_analyze_character_sheet_request_does_not_follow_failed_video(
     )
     assert "角色设定图" in reply
     assert "不是继续生成或修复视频" in reply
+
+
+@pytest.mark.asyncio
+async def test_execute_character_sheet_payload_includes_script_and_forbids_poster(
+    monkeypatch,
+):
+    payloads: list[dict] = []
+
+    async def fake_chat(**kwargs):
+        payloads.append(json.loads(kwargs["user"]))
+        return (
+            ReactDecision(
+                action="respond",
+                summary="先列出人设拆分",
+                message="将按角色分别出设定图。",
+            ),
+            {},
+        )
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    script = "林默是调查记者，穿深色风衣。陈舟是古董商，金丝眼镜。"
+    job = _canvas_job(
+        [
+            {
+                "id": "script",
+                "kind": "text",
+                "title": "剧本",
+                "status": "success",
+                "content": script,
+            }
+        ]
+    )
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-character-sheet-execute",
+        product_brief={},
+        conversation=[{"role": "user", "content": "帮我生成 1:1 角色设定卡"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        execution_mode="execute",
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1]["status"] == "complete"
+    payload = payloads[0]
+    assert payload["contract"]["request_kind"] == "character_sheet"
+    assert payload["source_texts"][0]["content"] == script
+    assert "每个角色一个独立节点" in payload["contract"]["instruction"]
+    assert "宣传图" in payload["contract"]["instruction"]
+    assert "video_model_capabilities" not in payload
 
 
 def test_agent_explicit_turn_ratio_controls_related_character_images():

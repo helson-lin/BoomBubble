@@ -36,6 +36,11 @@ _CREATE_IMAGE_MARKERS = (
     "画一张",
     "画几张",
     "角色设定图",
+    "角色设定卡",
+    "角色设定",
+    "人物设定",
+    "人设图",
+    "人设卡",
     "设定图",
     "分镜图",
     "产品图",
@@ -54,9 +59,25 @@ _IMAGE_REQUEST_INSTRUCTION = (
     "画布上失败或未完成的视频节点只是背景，除非用户明确要求修复、重跑或继续视频，"
     "不得把修视频、补参考帧或重跑 gen_video 当成当前任务。"
 )
+_CHARACTER_SHEET_INSTRUCTION = (
+    "角色设定卡/角色设定图是按角色拆开的人设图，不是剧本海报、宣传图或一张主视觉。"
+    "从 source_texts / 剧本文本提取全部具名角色，execute 时用 canvas_patch 一次创建多个 gen_image："
+    "每个角色一个独立节点，title 为「角色设定图 · 角色名」，reference_role=character，"
+    "prompt 只写该角色外形、服饰、年龄与气质，不要写剧情群像、片名或海报文案。"
+    "禁止把多名角色画进同一张图，禁止只出一张剧本宣传图。"
+    "除非用户明确要求，不要连接或重跑视频节点。"
+)
 _ANALYZE_IMAGE_INSTRUCTION = (
     "当前不是 execute 模式，不能创建或运行生图节点。"
     "回复必须针对本轮生图请求，并说明需要切换到执行；不要改写成分析或修复视频。"
+)
+_CHARACTER_SHEET_MARKERS = (
+    "角色设定图",
+    "角色设定卡",
+    "角色设定",
+    "人物设定",
+    "人设图",
+    "人设卡",
 )
 
 
@@ -163,9 +184,18 @@ def wants_video_generation(message: str) -> bool:
     )
 
 
+def is_character_sheet_request(message: str) -> bool:
+    return any(marker in message for marker in _CHARACTER_SHEET_MARKERS)
+
+
 def infer_request_kind(message: str) -> str:
-    image = wants_image_generation(message)
+    sheet = is_character_sheet_request(message)
+    image = wants_image_generation(message) or sheet
     video = wants_video_generation(message)
+    if sheet and video:
+        return "mixed"
+    if sheet:
+        return "character_sheet"
     if image and video:
         return "mixed"
     if image:
@@ -176,7 +206,9 @@ def infer_request_kind(message: str) -> str:
 
 
 def wants_new_image(*, mode: str, message: str) -> bool:
-    return mode == "execute" and wants_image_generation(message)
+    return mode == "execute" and (
+        wants_image_generation(message) or is_character_sheet_request(message)
+    )
 
 
 def compile_turn_contract(
@@ -199,15 +231,21 @@ def compile_turn_contract(
         missing.append("aspect_ratio")
 
     domain_notes: list[str] = []
-    # Character *images* are not script-breakdown text cards.
-    if request_kind != "image" and any(
+    # Visual character sheets are not script-breakdown text cards.
+    if request_kind not in {"image", "character_sheet"} and any(
         marker in message for marker in _SCRIPT_NOTE_MARKERS
     ):
         domain_notes.append(SCRIPT_BREAKDOWN_GUIDANCE)
 
     instruction = str(mode_contract["instruction"])
-    if request_kind in {"image", "mixed"}:
+    if request_kind == "character_sheet":
+        instruction = f"{instruction} {_IMAGE_REQUEST_INSTRUCTION} {_CHARACTER_SHEET_INSTRUCTION}"
+        if mode != "execute":
+            instruction = f"{instruction} {_ANALYZE_IMAGE_INSTRUCTION}"
+    elif request_kind in {"image", "mixed"}:
         instruction = f"{instruction} {_IMAGE_REQUEST_INSTRUCTION}"
+        if request_kind == "mixed" and is_character_sheet_request(message):
+            instruction = f"{instruction} {_CHARACTER_SHEET_INSTRUCTION}"
         if mode != "execute":
             instruction = f"{instruction} {_ANALYZE_IMAGE_INSTRUCTION}"
 

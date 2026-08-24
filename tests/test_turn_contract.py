@@ -44,7 +44,8 @@ def test_compile_turn_contract_requires_ratio_only_for_new_images():
 def test_character_sheet_request_is_image_not_video_or_script_cards():
     message = "帮我生成角色设定图卡片"
     assert wants_image_generation(message) is True
-    assert infer_request_kind(message) == "image"
+    assert infer_request_kind(message) == "character_sheet"
+    assert infer_request_kind("帮我生成角色设定卡") == "character_sheet"
     contract = compile_turn_contract(
         execution_mode="analyze",
         conversation=[
@@ -53,10 +54,12 @@ def test_character_sheet_request_is_image_not_video_or_script_cards():
         ],
     )
     assert contract.goal == message
-    assert contract.request_kind == "image"
+    assert contract.request_kind == "character_sheet"
     assert contract.domain_notes == ()
     assert "修视频" in contract.instruction
     assert "切换到执行" in contract.instruction
+    assert "宣传图" in contract.instruction
+    assert "每个角色一个独立节点" in contract.instruction
     mixed = infer_request_kind("制作一段 16:9 产品广告：先生成首帧，再生成 5 秒视频")
     assert mixed == "mixed"
 
