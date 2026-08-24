@@ -76,49 +76,47 @@ DEFAULT_TITLES = {
     "publish_video": "发布交付",
 }
 
+_DEFAULT_NODE_WIDTH = 208.0
+_DEFAULT_NODE_WIDTHS: dict[str, float] = {
+    "text": 320.0,
+    "tts": 315.0,
+    "timeline": 720.0,
+}
 
-def _default_node_position(nodes: list[dict[str, Any]], kind: str) -> tuple[float, float]:
-    """Find a nearby free slot for a node created without layout coordinates.
 
-    Agent-created nodes used to be placed at ``48 + count * 256`` on one
-    horizontal line. That made long text cards overlap and eventually put new
-    cards far outside the user's current canvas area. Keep the layout local to
-    the existing graph and use the same rough card metrics as the free canvas.
+def _node_width(node: dict[str, Any]) -> float:
+    """Return the persisted/rendered card width used by horizontal layout."""
+
+    kind = str(node.get("kind") or "")
+    default_width = _DEFAULT_NODE_WIDTHS.get(kind, _DEFAULT_NODE_WIDTH)
+    try:
+        return max(80.0, float(node.get("width") or default_width))
+    except (TypeError, ValueError):
+        return default_width
+
+
+def _uses_managed_agent_layout(reason: str) -> bool:
+    """Agent creates describe order; the server owns their initial coordinates."""
+
+    return str(reason or "").startswith("agent_")
+
+
+def _default_node_position(nodes: list[dict[str, Any]]) -> tuple[float, float]:
+    """Append a node to one horizontal row without crossing existing cards.
+
+    The old fixed 256px step overlapped wide text, TTS and timeline cards.
+    Advance from the actual right edge instead, retaining a visible gap.
     """
 
     if not nodes:
         return 48.0, 56.0
 
-    node_w = 320.0 if kind == "text" else 208.0
-    node_h = 200.0 if kind == "text" else 277.0
     gap = 48.0
     min_y = min(float(item.get("y") or 56.0) for item in nodes)
     max_right = max(
-        float(item.get("x") or 48.0)
-        + float(item.get("width") or (320.0 if item.get("kind") == "text" else 208.0))
+        float(item.get("x") or 48.0) + _node_width(item)
         for item in nodes
     )
-    column_step = node_w + gap
-    row_step = node_h + 40.0
-
-    # Prefer a short stack beside the current graph, then start another
-    # column. Every candidate is checked against the actual persisted cards.
-    for column in range(0, max(3, len(nodes) + 1)):
-        x = max_right + gap + column * column_step
-        for row in range(0, max(3, len(nodes) + 1)):
-            y = min_y + row * row_step
-            overlaps = any(
-                x < float(item.get("x") or 48.0)
-                + float(item.get("width") or (320.0 if item.get("kind") == "text" else 208.0))
-                and x + node_w > float(item.get("x") or 48.0)
-                and y < float(item.get("y") or 56.0)
-                + float(item.get("height") or (200.0 if item.get("kind") == "text" else 277.0))
-                and y + node_h > float(item.get("y") or 56.0)
-                for item in nodes
-            )
-            if not overlaps:
-                return x, y
-
     return max_right + gap, min_y
 # snake_case API fields → camelCase free-graph node fields (frontend format)
 _FIELD_MAP: dict[str, str] = {
@@ -1240,8 +1238,12 @@ class CanvasService:
             node = _canonical_node(n)
             node.setdefault("kind", "text")
             node.setdefault("title", DEFAULT_TITLES.get(node["kind"], node["kind"]))
-            node.setdefault("x", 48.0 + len(canon_nodes) * 256.0)
-            node.setdefault("y", 56.0)
+            if _uses_managed_agent_layout(reason):
+                node.pop("x", None)
+                node.pop("y", None)
+            default_x, default_y = _default_node_position(canon_nodes)
+            node.setdefault("x", default_x)
+            node.setdefault("y", default_y)
             node.setdefault("prompt", "")
             if node.get("kind") in ("gen_image", "gen_video"):
                 node.setdefault("variantCount", 1)
@@ -1332,9 +1334,12 @@ class CanvasService:
         else:
             node.setdefault("kind", "text")
             node.setdefault("title", DEFAULT_TITLES.get(node["kind"], node["kind"]))
+            if _uses_managed_agent_layout(reason):
+                node.pop("x", None)
+                node.pop("y", None)
             # Agent tool calls generally omit layout. Give each new node a
             # visible, non-overlapping default position.
-            default_x, default_y = _default_node_position(graph["nodes"], str(node["kind"]))
+            default_x, default_y = _default_node_position(graph["nodes"])
             node.setdefault("x", default_x)
             node.setdefault("y", default_y)
             node.setdefault("prompt", "")
@@ -1399,8 +1404,11 @@ class CanvasService:
                 continue
             node.setdefault("kind", "text")
             node.setdefault("title", DEFAULT_TITLES.get(node["kind"], node["kind"]))
+            if _uses_managed_agent_layout(reason):
+                node.pop("x", None)
+                node.pop("y", None)
             current_nodes = [nodes_by_id[item] for item in order if item in nodes_by_id]
-            default_x, default_y = _default_node_position(current_nodes, str(node["kind"]))
+            default_x, default_y = _default_node_position(current_nodes)
             node.setdefault("x", default_x)
             node.setdefault("y", default_y)
             node.setdefault("prompt", "")

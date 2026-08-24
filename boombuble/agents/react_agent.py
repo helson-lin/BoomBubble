@@ -431,6 +431,7 @@ REACT_SYSTEM = """你是 BoomBuble 可选创作助手。系统用 Turn Contract�
 
 硬约束：
 - 生图比例只使用 contract.constraints.aspect_ratio；缺失时系统会先向用户确认，禁止猜测、使用 auto 或沿用其他节点。
+- 新建节点不要传 x/y；服务端会按 create_nodes 顺序水平排列并避让已有节点。只有移动既有节点时才更新 x/y。
 - 禁止把 text 节点直接连到 gen_image / gen_video。
 - 删除、断线、恢复版本、重置非空画布必须等用户确认，不能伪造确认。
 - 工具返回 cost_approval_required 或 media_budget_exhausted 时停止付费动作，原样转述 confirmation_prompt。

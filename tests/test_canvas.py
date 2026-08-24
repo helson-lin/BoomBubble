@@ -130,6 +130,87 @@ async def test_agent_text_cards_use_distinct_slots_next_to_existing_graph():
     assert cards[1]["x"] >= 304.0
 
 
+async def test_agent_patch_owns_batch_layout_and_uses_rendered_node_widths():
+    job = _make_job()
+    session = _FakeSession(job)
+    svc = CanvasService(session)
+
+    graph = await svc.patch_graph(
+        job.id,
+        upsert_nodes=[
+            {"id": "image", "kind": "gen_image", "x": 0, "y": 0},
+            {"id": "timeline", "kind": "timeline", "x": 0, "y": 0},
+            {"id": "voice", "kind": "tts", "x": 0, "y": 0},
+        ],
+        reason="agent_patch",
+    )
+
+    positions = {
+        node["id"]: (node["x"], node["y"])
+        for node in graph["nodes"]
+    }
+    assert positions == {
+        "image": (48.0, 56.0),
+        "timeline": (304.0, 56.0),
+        "voice": (1072.0, 56.0),
+    }
+
+
+async def test_manual_patch_keeps_user_selected_coordinates():
+    job = _make_job()
+    session = _FakeSession(job)
+    svc = CanvasService(session)
+
+    graph = await svc.patch_graph(
+        job.id,
+        upsert_nodes=[{"id": "manual", "kind": "text", "x": 180, "y": 240}],
+        reason="manual_edit",
+    )
+
+    node = graph["nodes"][0]
+    assert (node["x"], node["y"]) == (180.0, 240.0)
+
+
+async def test_agent_patch_can_still_move_an_existing_node():
+    job = _make_job()
+    session = _FakeSession(job)
+    svc = CanvasService(session)
+    await svc.upsert_node(
+        job.id,
+        {"id": "existing", "kind": "gen_image", "x": 48, "y": 56},
+    )
+
+    graph = await svc.patch_graph(
+        job.id,
+        upsert_nodes=[{"id": "existing", "x": 800, "y": 420}],
+        reason="agent_patch",
+    )
+
+    node = graph["nodes"][0]
+    assert (node["x"], node["y"]) == (800.0, 420.0)
+
+
+async def test_agent_init_reflows_duplicate_model_coordinates_into_one_row():
+    job = _make_job()
+    session = _FakeSession(job)
+    svc = CanvasService(session)
+
+    graph = await svc.replace_graph(
+        job.id,
+        [
+            {"id": "role-a", "kind": "text", "x": 0, "y": 0},
+            {"id": "role-b", "kind": "text", "x": 0, "y": 0},
+        ],
+        [],
+        reason="agent_init",
+    )
+
+    assert [(node["x"], node["y"]) for node in graph["nodes"]] == [
+        (48.0, 56.0),
+        (416.0, 56.0),
+    ]
+
+
 async def test_connect_and_delete_edge():
     job = _make_job()
     session = _FakeSession(job)
