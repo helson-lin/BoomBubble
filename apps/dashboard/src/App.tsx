@@ -3549,13 +3549,15 @@ function DashboardShell() {
     }
   }
 
-  async function ensureAgentSessionForSkill(): Promise<string | null> {
+  async function ensureAgentSessionForSkill(
+    jobIdOverride?: string,
+  ): Promise<string | null> {
     if (activeAgentSessionIdRef.current) return activeAgentSessionIdRef.current;
-    if (!jobId) {
+    const targetJobId = jobIdOverride || jobId;
+    if (!targetJobId) {
       message.warning("请先打开一个项目（新项目可先发送消息或运行画布创建）");
       return null;
     }
-    const targetJobId = jobId;
     const loadSequence = ++agentSessionLoadSequence.current;
     setAgentSessionsLoading(true);
     try {
@@ -3592,24 +3594,27 @@ function DashboardShell() {
   }
 
   async function prepareSkillMenu() {
-    await refreshSkillOptions();
-    // Binding requires a session; create one lazily so the picker is usable
-    // immediately on a fresh project (no prior Agent messages).
-    if (jobId && !activeAgentSessionIdRef.current) {
-      await ensureAgentSessionForSkill();
+    setSkillBusy(true);
+    try {
+      // Materialize the blank project and session lazily so the picker is
+      // usable before the first Agent message on /projects/new.
+      const targetJobId = jobId || (await ensureCanvasJob());
+      await refreshSkillOptions();
+      if (!activeAgentSessionIdRef.current) {
+        await ensureAgentSessionForSkill(targetJobId);
+      }
+    } finally {
+      setSkillBusy(false);
     }
   }
 
   async function selectSkillForSession(skillId: string) {
-    if (!jobId) {
-      message.warning("请先打开一个项目");
-      return;
-    }
     setSkillBusy(true);
     try {
-      const sessionId = await ensureAgentSessionForSkill();
+      const targetJobId = jobId || (await ensureCanvasJob());
+      const sessionId = await ensureAgentSessionForSkill(targetJobId);
       if (!sessionId) return;
-      const result = await bindAgentSessionSkill(jobId, sessionId, skillId);
+      const result = await bindAgentSessionSkill(targetJobId, sessionId, skillId);
       setSkillBinding(result.binding);
       if (result.binding && result.binding.availability !== "active") {
         message.warning(skillAvailabilityMessage(result.binding.availability));

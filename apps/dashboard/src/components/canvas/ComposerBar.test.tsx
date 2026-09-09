@@ -27,6 +27,28 @@ const form: ComposerForm = {
 }
 
 describe("ComposerBar read-only mode", () => {
+  it("keeps Skill selectable before a new project has a job id", () => {
+    const html = renderToStaticMarkup(
+      <ComposerBar
+        open
+        form={form}
+        onChange={vi.fn()}
+        onSend={vi.fn()}
+        onUpload={vi.fn()}
+        onPrepareSkillMenu={vi.fn()}
+        skillProjectReady={false}
+        busy={false}
+        uploading={false}
+        error={null}
+      />,
+    )
+
+    expect(html).toMatch(/<button[^>]*aria-label="选择 Skill"[^>]*>/)
+    expect(html).not.toMatch(
+      /<button[^>]*disabled=""[^>]*aria-label="选择 Skill"/,
+    )
+  })
+
   it("keeps history visible while disabling every Agent mutation entry", () => {
     const html = renderToStaticMarkup(
       <ComposerBar

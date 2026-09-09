@@ -1600,9 +1600,7 @@ export function ComposerBar({
                       setSkillMenuOpen(next);
                       if (next) onPrepareSkillMenu?.();
                     }}
-                    disabled={
-                      readOnly || busy || skillBusy || !skillProjectReady
-                    }
+                    disabled={readOnly || busy || skillBusy}
                     className={cn(
                       "flex size-9 items-center justify-center rounded-xl transition hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40",
                       skillBinding?.name
@@ -1648,15 +1646,11 @@ export function ComposerBar({
                         </button>
                       </div>
                       <div className="max-h-52 overflow-y-auto p-1">
-                        {!skillProjectReady ? (
-                          <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                            请先打开项目，或在画布上运行/发送消息以创建项目。
-                          </p>
-                        ) : skillLoading || skillBusy ? (
+                        {skillLoading || skillBusy ? (
                           <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
                             <Loader2 className="mr-1 inline size-3 animate-spin" />
                             {skillBusy && !skillLoading
-                              ? "准备会话…"
+                              ? "准备项目与会话…"
                               : "加载 Skill…"}
                           </p>
                         ) : skillOptions.filter(
