@@ -155,6 +155,22 @@ _POSTER_MARKERS = ("宣传图", "海报", "主视觉", "封面")
 
 _RATIO_QUESTION_MARKERS = ("比例", "画幅", "横图", "竖图", "方图", "尺寸")
 
+# A revision request is a continuation of the active creative goal, not a new
+# blank turn. Keep this deliberately small and action-oriented so that ordinary
+# new requests are not accidentally merged with an old conversation.
+_REVISION_MARKERS = (
+    "重新设计",
+    "重新写",
+    "重写",
+    "改写",
+    "重新来",
+    "换一个版本",
+    "再设计",
+    "不满意",
+    "不太满意",
+    "不喜欢",
+    "推翻重来",
+)
 _IMAGE_KINDS = frozenset({"character_sheet", "image", "mixed"})
 
 
@@ -276,6 +292,25 @@ def resolved_turn_request(conversation: list[dict[str, Any]] | None) -> str:
     latest = str(messages[-1].get("content") or "").strip()
     if messages[-1].get("role") != "user":
         return latest_user_text(conversation)
+    # "不满意，重新设计" is feedback on the previous deliverable. Preserve
+    # the user's original subject so the interpreter can revise it instead of
+    # asking for the same brief again.
+    if any(marker in latest for marker in _REVISION_MARKERS):
+        previous_goal = next(
+            (
+                str(item.get("content") or "").strip()
+                for item in reversed(messages[:-1])
+                if item.get("role") == "user"
+                and str(item.get("content") or "").strip()
+                and not any(
+                    marker in str(item.get("content") or "")
+                    for marker in _REVISION_MARKERS
+                )
+            ),
+            "",
+        )
+        if previous_goal:
+            return f"{previous_goal}\n用户反馈：{latest}"[:_GOAL_CHAR_LIMIT]
     if parse_explicit_aspect_ratio(latest) is None or infer_request_kind(latest) != "other":
         return latest
     if len(messages) < 2 or messages[-2].get("role") != "assistant":

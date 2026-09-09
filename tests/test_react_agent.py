@@ -133,6 +133,23 @@ def test_react_decision_enforces_per_tool_input_contracts():
         )
 
 
+def test_specific_script_goal_rejects_generic_purpose_requestion():
+    job = _canvas_job([])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-specific-script-goal",
+        product_brief={},
+        conversation=[
+            {"role": "user", "content": "我需要的是猫狗之间玩耍的剧本，日常搞笑"}
+        ],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    assert runtime._clarification_reopens_known_goal("这个剧本用于什么？") is True
+
+
 def test_script_breakdown_cards_require_independent_text_nodes_and_scene_duration():
     assert "多个独立的 text 节点" in SCRIPT_BREAKDOWN_GUIDANCE
     assert "角色、道具和场景不可合并" in SCRIPT_BREAKDOWN_GUIDANCE

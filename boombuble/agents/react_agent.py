@@ -1319,7 +1319,24 @@ class ReactAgentRuntime:
         """Reject generic purpose questions after the deliverable is known."""
 
         goal_was_restored = self.turn_contract.goal != latest_user_text(self.conversation)
-        goal_is_specific = self.turn_contract.request_kind == "character_sheet"
+        goal_text = self.turn_contract.goal
+        goal_is_specific = (
+            self.turn_contract.request_kind == "character_sheet"
+            or len(goal_text.strip()) >= 12
+            and any(
+                marker in goal_text
+                for marker in (
+                    "剧本",
+                    "故事",
+                    "剧情",
+                    "日常",
+                    "搞笑",
+                    "角色",
+                    "场景",
+                    "分镜",
+                )
+            )
+        )
         return (goal_was_restored or goal_is_specific) and any(
             marker in question for marker in _REOPEN_GOAL_QUESTION_MARKERS
         )

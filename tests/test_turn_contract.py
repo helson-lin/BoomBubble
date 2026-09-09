@@ -77,6 +77,22 @@ def test_ratio_message_does_not_reuse_an_unrelated_old_goal():
     assert resolved_turn_request(conversation) == "9:16 竖图"
 
 
+def test_revision_feedback_keeps_the_active_script_goal():
+    conversation = [
+        {"role": "user", "content": "我需要的是猫狗之间玩耍的剧本，日常搞笑"},
+        {"role": "assistant", "content": "好的，这是第一版剧本。"},
+        {"role": "user", "content": "我不满意，重新设计，节奏更快一点"},
+    ]
+
+    resolved = resolved_turn_request(conversation)
+
+    assert "猫狗之间玩耍的剧本，日常搞笑" in resolved
+    assert "重新设计" in resolved
+    assert compile_turn_contract(
+        execution_mode="execute", conversation=conversation
+    ).goal.startswith("我需要的是猫狗之间玩耍的剧本")
+
+
 def test_character_sheet_request_is_image_not_video_or_script_cards():
     message = "帮我生成角色设定图卡片"
     assert wants_image_generation(message) is True
