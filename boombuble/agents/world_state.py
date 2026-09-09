@@ -89,13 +89,18 @@ def project_source_texts(
 def _task_summary(task: Any) -> dict[str, Any]:
     output = getattr(task, "output_json", None)
     output = output if isinstance(output, dict) else {}
-    return {
+    summary = {
         "task_id": str(getattr(task, "id", "") or ""),
         "node_id": str(getattr(task, "node_id", "") or ""),
         "status": str(getattr(task, "status", "") or ""),
         "error": _compact(getattr(task, "error_message", None) or output.get("message"), 160),
         "retryable": bool(output.get("retryable", False)),
     }
+    for key in ("error_code", "error_category", "user_message"):
+        value = output.get(key)
+        if value:
+            summary[key] = _compact(value, 200)
+    return summary
 
 
 def project_world_state(

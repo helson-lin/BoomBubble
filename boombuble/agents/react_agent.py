@@ -20,6 +20,12 @@ from boombuble.agents.capabilities import (
     CAPABILITY_BY_TOOL,
     execution_mode_contract,
 )
+from boombuble.agents.coordinator_context import (
+    bounded_conversation,
+    compact_tool_result,
+    compact_tool_schema,
+    recent_tool_observations,
+)
 from boombuble.agents.llm_budget import (
     DEFAULT_NEXT_OUTPUT_TOKEN_ESTIMATE,
     LlmCostLedger,
@@ -86,6 +92,11 @@ _request_from_canvas_node = CanvasTaskService.request_from_node
 REACT_HEARTBEAT_INTERVAL_SECONDS = 10.0
 MAX_PROVIDER_VISUAL_PAYLOAD_CHARS = 12 * 1024 * 1024
 _COORDINATOR_QUERY_TOOLS = frozenset({"canvas_query"})
+_DESTRUCTIVE_TOOL_MARKERS: dict[str, tuple[str, ...]] = {
+    "canvas_delete_node": ("删除", "删掉", "移除"),
+    "canvas_disconnect": ("断开连线", "删除连线", "移除连线"),
+    "canvas_restore_version": ("恢复版本", "恢复画布", "回退版本", "回滚版本"),
+}
 
 _CANVAS_MUTATION_TOOLS = {
     name
@@ -411,6 +422,19 @@ class ReactDecision(BaseModel):
 TOOL_LABELS: dict[str, str] = {
     name: capability.label for name, capability in CAPABILITY_BY_TOOL.items()
 }
+TOOL_DESCRIPTIONS: dict[str, str] = {
+    "canvas_init": "仅用于空画布初始化；非空画布会要求重置确认。",
+    "canvas_patch": "在一个画布版本中批量创建、更新节点和建立连线。",
+    "canvas_add_node": "创建一个节点并返回服务端生成的真实 node_id。",
+    "canvas_update_node": "按 node_id 修改现有节点的指定字段。",
+    "canvas_connect": "使用真实节点 ID 和兼容端口建立一条有向连线。",
+    "canvas_delete_node": "删除节点；执行前必须取得针对该节点的一次性确认。",
+    "canvas_disconnect": "按 edge_id 或端点断开连线；执行前需要一次性确认。",
+    "canvas_restore_version": "把历史版本恢复为新的头版本；执行前需要一次性确认。",
+    "canvas_run_node": "提交一个可执行节点到持久化后台任务；失败节点可修正后再次运行。",
+    "canvas_query": "读取权威画布、任务和可选版本历史；Coordinator 不用它轮询。",
+    "canvas_inspect_media": "把成功节点的图片或视频缩略图加入下一轮视觉检查。",
+}
 
 
 REACT_SYSTEM = """你是 BoomBuble 可选创作助手。系统用 Turn Contract、World State 和确定性观察器驱动循环；你只负责决策，不负责读取或判定任务状态。
@@ -451,41 +475,9 @@ REACT_SYSTEM = """你是 BoomBuble 可选创作助手。系统用 Turn Contract�
 """
 
 
-def _slim(value: Any, limit: int = 5000) -> Any:
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    if len(text) <= limit:
-        return value
-    return {"summary": text[:limit] + "…"}
-
-
 def _compact_text(value: Any, limit: int = 180) -> str:
     text = str(value or "").strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-def _conversation_context(
-    messages: list[dict[str, Any]], *, char_budget: int = 24000
-) -> list[dict[str, str]]:
-    """Keep recent dialogue within a deterministic model-context budget."""
-
-    selected: list[dict[str, str]] = []
-    remaining = max(1000, char_budget)
-    for item in reversed(messages[-20:]):
-        if not isinstance(item, dict):
-            continue
-        role = str(item.get("role") or "")
-        content = str(item.get("content") or "").strip()
-        if role not in {"user", "assistant"} or not content:
-            continue
-        content = content[: min(4000, remaining)]
-        if not content:
-            break
-        selected.append({"role": role, "content": content})
-        remaining -= len(content)
-        if remaining <= 0:
-            break
-    selected.reverse()
-    return selected
 
 
 def _canvas_context(graph: dict[str, Any], *, char_budget: int = 16000) -> dict[str, Any]:
@@ -578,6 +570,7 @@ def _tool_contracts(
     allowed_tools: frozenset[str] | None = None,
     allowed_node_kinds: frozenset[str] | None = None,
     exclude_tools: frozenset[str] | None = None,
+    include_schemas_for: frozenset[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Expose compact, machine-readable contracts without embedding full JSON Schema."""
 
@@ -597,12 +590,15 @@ def _tool_contracts(
         )
         if kind_values is not None and allowed_node_kinds is not None:
             kind_values = [item for item in kind_values if item in allowed_node_kinds]
-        contracts[name] = {
+        contract = {
+            "description": TOOL_DESCRIPTIONS[name],
             "required": list(raw.get("required") or []),
             "fields": list(properties),
-            "additional_properties": False,
             **({"kind_values": kind_values} if kind_values is not None else {}),
         }
+        if include_schemas_for is None or name in include_schemas_for:
+            contract["schema"] = compact_tool_schema(raw)
+        contracts[name] = contract
     return contracts
 
 
@@ -1138,15 +1134,24 @@ class ReactAgentRuntime:
         visual_inputs: list[dict[str, str]],
         step: int,
     ) -> dict[str, Any]:
+        coordinator_tools = self._coordinator_allowed_tools()
+        dialogue = bounded_conversation(self.conversation)
+        failed_tools = frozenset(
+            str(item.get("tool") or "")
+            for item in self.observations[-6:]
+            if isinstance(item, dict) and item.get("ok") is False
+        )
         payload: dict[str, Any] = {
             "contract": self.turn_contract.as_dict(),
             "turn_goal": self.turn_goal,
+            "recent_observations": recent_tool_observations(self.observations),
             "world": world,
             "diff": diff,
             "allowed_commands": _tool_contracts(
-                allowed_tools=self.allowed_tools,
+                allowed_tools=coordinator_tools,
                 allowed_node_kinds=self.allowed_node_kinds,
                 exclude_tools=_COORDINATOR_QUERY_TOOLS,
+                include_schemas_for=failed_tools,
             ),
             "visual_inputs": visual_inputs,
             "media_budget": {
@@ -1169,6 +1174,8 @@ class ReactAgentRuntime:
                 else None
             ),
         }
+        if len(dialogue) > 1:
+            payload["recent_dialogue"] = dialogue
         if self.turn_contract.domain_notes:
             payload["domain_notes"] = list(self.turn_contract.domain_notes)
         if self.turn_contract.request_kind in {"character_sheet", "mixed"}:
@@ -1179,6 +1186,47 @@ class ReactAgentRuntime:
         if self.turn_contract.request_kind in {"video", "mixed"}:
             payload["video_model_capabilities"] = self._video_model_capabilities()
         return payload
+
+    def _coordinator_allowed_tools(self) -> frozenset[str]:
+        """Expose only tools relevant to this turn while policy remains authoritative."""
+
+        allowed = set(self.allowed_tools) - set(_COORDINATOR_QUERY_TOOLS)
+        if self.execution_mode != "execute":
+            return frozenset(allowed)
+        # canvas_patch is the canonical empty/non-empty graph composer, so the
+        # coordinator does not need the broader reset semantics of canvas_init.
+        allowed.discard("canvas_init")
+        goal = self.turn_contract.goal.casefold()
+        graph = self.job_meta.get("free_graph")
+        nodes = [
+            item
+            for item in (graph.get("nodes") if isinstance(graph, dict) else []) or []
+            if isinstance(item, dict)
+        ]
+        if self.turn_contract.request_kind in {"video", "mixed"}:
+            allowed.discard("canvas_add_node")
+        needs_update = any(
+            str(node.get("status") or "").lower() == "failed" for node in nodes
+        ) or any(marker in goal for marker in ("修改", "更新", "调整", "修复", "改成"))
+        needs_update = needs_update or any(
+            isinstance(item, dict)
+            and item.get("ok") is False
+            and str(item.get("tool") or "") == "canvas_update_node"
+            for item in self.observations[-6:]
+        )
+        if not needs_update:
+            allowed.discard("canvas_update_node")
+        if not any(marker in goal for marker in ("连线", "连接", "接入", "串联")):
+            allowed.discard("canvas_connect")
+        needs_inspection = any(
+            marker in goal for marker in ("检查", "查看", "比较", "验收", "分析画面")
+        )
+        if not needs_inspection:
+            allowed.discard("canvas_inspect_media")
+        for tool_name, markers in _DESTRUCTIVE_TOOL_MARKERS.items():
+            if not any(marker.casefold() in goal for marker in markers):
+                allowed.discard(tool_name)
+        return frozenset(allowed)
 
     async def _llm_cost_gate_events(self, *, context_chars: int) -> list[dict[str, Any]]:
         next_llm_estimate = estimate_next_llm_step(
@@ -1736,7 +1784,7 @@ class ReactAgentRuntime:
                 observation = {
                     "tool": tool_name,
                     "ok": output.get("ok", True) is not False,
-                    "result": _slim(output),
+                    "result": compact_tool_result(output),
                 }
                 self.observations.append(observation)
                 self._record_turn_progress(tool_name, decision.tool_input, output, artifacts)
@@ -3370,7 +3418,7 @@ class ReactAgentRuntime:
         self, graph: dict[str, Any], node: dict[str, Any]
     ) -> dict[str, Any] | None:
         kind = str(node.get("kind") or "")
-        if kind not in _PAID_CANVAS_KINDS:
+        if kind not in _PAID_CANVAS_KINDS or self.cost_unlimited:
             return None
         planned_outputs = max(1, int(node.get("variantCount") or 1))
         if self.media_runs_started + planned_outputs > self.max_media_runs:
@@ -3390,11 +3438,7 @@ class ReactAgentRuntime:
                 **graph,
             }
 
-        estimate = (
-            {"known_cost_cny": 0.0, "unknown_cost_nodes": 1}
-            if self.cost_unlimited
-            else await self._estimate_media_node(node)
-        )
+        estimate = await self._estimate_media_node(node)
         self.media_rate_snapshots.append(
             {
                 "node_id": str(node.get("id") or ""),
@@ -3433,11 +3477,9 @@ class ReactAgentRuntime:
         )
         if requires_confirmation and not approval_id:
             known_total = float(joint.get("total_known_cost_cny") or 0.0)
-            if self.cost_unlimited or has_unknown_cost:
+            if has_unknown_cost:
                 cost_text = (
-                    "本次会提交付费媒体生成任务，当前费率未配置"
-                    if self.cost_unlimited
-                    else f"已知预计累计约 ¥{known_total:.2f}（含 LLM 与媒体），且本节点费率未知"
+                    f"已知预计累计约 ¥{known_total:.2f}（含 LLM 与媒体），且本节点费率未知"
                     if known_total
                     else "本节点没有可用费率，实际费用未知"
                 )
@@ -3562,6 +3604,9 @@ class ReactAgentRuntime:
                     else None
                 ),
             )
+        elif kind in _PAID_CANVAS_KINDS and self.cost_unlimited and not deduplicated:
+            self.media_runs_started += max(1, int(node.get("variantCount") or 1))
+            self.media_task_count += 1
         task_status = str(getattr(task, "status", "pending") or "pending")
         return {
             "ok": True,

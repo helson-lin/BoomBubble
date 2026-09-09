@@ -2646,6 +2646,33 @@ async def test_unknown_cost_accepts_explicit_natural_language_confirmation():
     assert approved == {"approval_consumed": rejected["approval"]["id"]}
 
 
+async def test_unlimited_cost_mode_skips_media_limits_estimates_and_confirmation():
+    node = {"id": "unlimited-image", "kind": "gen_image", "variantCount": 8}
+    job = _canvas_job([node])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="unlimited-media-cost",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成产品图"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        cost_mode="unlimited",
+        max_media_runs=1,
+    )
+    runtime.media_runs_started = 20
+    runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
+        side_effect=AssertionError("unlimited mode must not estimate media cost")
+    )
+
+    rejection = await runtime._media_budget_rejection(job.meta["free_graph"], node)
+    llm_events = await runtime._llm_cost_gate_events(context_chars=100_000)
+
+    assert rejection is None
+    assert llm_events == []
+    assert runtime.pending_approval is None
+
+
 def test_agent_image_parameters_fail_fast_against_model_catalog():
     runtime = ReactAgentRuntime(
         job_id=uuid.uuid4(),

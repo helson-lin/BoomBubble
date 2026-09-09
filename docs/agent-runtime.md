@@ -150,6 +150,8 @@ Observer 投影 World State；仅在 diff 有效时再唤醒 Coordinator
 
 运行等待状态由数据库而不是 SSE 持有。媒体任务进入后台后，`AgentRun` 保存有界 checkpoint，并通过 generation/CAS 与 transactional outbox 幂等恢复；刷新或断线不会丢失真实状态，新用户指令会把旧等待轮次标为 `superseded`。
 
+Agent 成本验证由 `REACT_COST_MODE` 控制。默认 `limited` 会执行 LLM/媒体费用估算、单轮媒体输出上限和费用确认；显式配置为 `unlimited` 后，首次运行和后台恢复都会跳过这些成本门禁，不再询问费用或要求费用确认。该配置只放开成本策略，不会绕过执行模式、素材权限、节点能力校验以及删除、断线、恢复版本等破坏性操作确认。
+
 ## 扩展原则
 
 新增领域应从最小能力开始，而不是先固化完整流水线：

@@ -129,9 +129,12 @@ class Settings(BaseSettings):
     # Hard per-turn ceiling for provider-backed canvas calls. Reaching it asks
     # the user to continue in a fresh turn instead of silently growing spend.
     react_max_media_runs: int = Field(default=4, ge=1, le=20)
-    # Known estimated spend above this amount requires an explicit chat
-    # confirmation before the provider task is enqueued.
+    # ``unlimited`` is an administrator opt-out from all Agent cost gates:
+    # no LLM/media estimate, media-output ceiling, or cost confirmation.
+    # Permission and destructive-operation approvals remain enforced.
     react_cost_mode: Literal["limited", "unlimited"] = "limited"
+    # In limited mode, known estimated spend above this amount requires an
+    # explicit chat confirmation before the provider task is enqueued.
     react_cost_confirmation_cny: float = Field(default=5.0, ge=0.0, le=10000.0)
     # A crashed stream must not block the project forever. A newer turn may
     # expire a run older than this lease before acquiring the project slot.
