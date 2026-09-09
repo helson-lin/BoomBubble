@@ -48,6 +48,23 @@ def bounded_conversation(
     return selected
 
 
+def bounded_interpretation_conversation(
+    messages: list[dict[str, Any]], *, per_message_chars: int = 600
+) -> list[dict[str, str]]:
+    """Keep the 20-turn dialogue skeleton without one long delivery crowding it out."""
+
+    selected: list[dict[str, str]] = []
+    limit = max(200, int(per_message_chars))
+    for item in messages[-20:]:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "")
+        content = str(item.get("content") or "").strip()
+        if role in {"user", "assistant"} and content:
+            selected.append({"role": role, "content": content[:limit]})
+    return selected
+
+
 def compact_tool_schema(raw: dict[str, Any]) -> dict[str, Any]:
     """Express a tool schema as compact field type signatures."""
 

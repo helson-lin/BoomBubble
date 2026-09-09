@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from boombuble.agents.coordinator_context import (
     bounded_conversation,
+    bounded_interpretation_conversation,
     compact_tool_result,
     recent_tool_observations,
 )
@@ -147,3 +148,20 @@ def test_bounded_conversation_keeps_latest_turns():
 
     assert selected[-1]["content"].startswith("要求 11")
     assert sum(len(item["content"]) for item in selected) <= 2200
+
+
+def test_interpretation_conversation_preserves_twenty_message_skeleton():
+    messages = [
+        {
+            "role": "user" if index % 2 == 0 else "assistant",
+            "content": f"turn-{index} " + "x" * 5000,
+        }
+        for index in range(20)
+    ]
+
+    selected = bounded_interpretation_conversation(messages, per_message_chars=600)
+
+    assert len(selected) == 20
+    assert selected[0]["content"].startswith("turn-0 ")
+    assert selected[-1]["content"].startswith("turn-19 ")
+    assert all(len(item["content"]) <= 600 for item in selected)

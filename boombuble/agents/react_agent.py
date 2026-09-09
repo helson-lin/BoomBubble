@@ -22,6 +22,7 @@ from boombuble.agents.capabilities import (
 )
 from boombuble.agents.coordinator_context import (
     bounded_conversation,
+    bounded_interpretation_conversation,
     compact_tool_result,
     compact_tool_schema,
     recent_tool_observations,
@@ -132,14 +133,6 @@ _COST_APPROVAL_MARKERS = (
     "我确认了",
     "我已确认",
     "费用已确认",
-)
-_REOPEN_GOAL_QUESTION_MARKERS = (
-    "用于什么",
-    "用途是什么",
-    "想用来做什么",
-    "希望做什么",
-    "想生成什么",
-    "目标是什么",
 )
 _ATTACHMENT_CREATION_MARKERS = (
     "生成",
@@ -1289,9 +1282,20 @@ class ReactAgentRuntime:
         if not isinstance(graph, dict):
             graph = {}
         world = await self._world_snapshot(phase="interpret")
+        dialogue = bounded_interpretation_conversation(self.conversation)
+        latest_delivery_context = next(
+            (
+                item["content"]
+                for item in reversed(dialogue[:-1])
+                if item.get("role") == "assistant"
+            ),
+            "",
+        )
         payload = {
             "user_message": self.turn_contract.goal,
             "latest_user_message": latest_user_text(self.conversation),
+            "dialogue": dialogue,
+            "latest_delivery_context": latest_delivery_context,
             "confirmed_constraints": {
                 "aspect_ratio": self.turn_contract.aspect_ratio,
             },
@@ -1314,32 +1318,6 @@ class ReactAgentRuntime:
         if spec is not None:
             self._prefetched_decision = (spec, meta if isinstance(meta, dict) else {})
         return None
-
-    def _clarification_reopens_known_goal(self, question: str) -> bool:
-        """Reject generic purpose questions after the deliverable is known."""
-
-        goal_was_restored = self.turn_contract.goal != latest_user_text(self.conversation)
-        goal_text = self.turn_contract.goal
-        goal_is_specific = (
-            self.turn_contract.request_kind == "character_sheet"
-            or len(goal_text.strip()) >= 12
-            and any(
-                marker in goal_text
-                for marker in (
-                    "剧本",
-                    "故事",
-                    "剧情",
-                    "日常",
-                    "搞笑",
-                    "角色",
-                    "场景",
-                    "分镜",
-                )
-            )
-        )
-        return (goal_was_restored or goal_is_specific) and any(
-            marker in question for marker in _REOPEN_GOAL_QUESTION_MARKERS
-        )
 
     def _ratio_question_event(self) -> dict[str, Any]:
         if self.turn_contract.request_kind == "character_sheet":
@@ -1502,7 +1480,18 @@ class ReactAgentRuntime:
             except Exception:  # noqa: BLE001
                 spec = None
             if spec is not None:
-                self.turn_contract = apply_goal_spec(self.turn_contract, spec)
+                evidenced_ratios = frozenset(
+                    ratio
+                    for item in self.conversation
+                    if isinstance(item, dict) and item.get("role") == "user"
+                    for ratio in [parse_explicit_aspect_ratio(str(item.get("content") or ""))]
+                    if ratio is not None
+                )
+                self.turn_contract = apply_goal_spec(
+                    self.turn_contract,
+                    spec,
+                    evidenced_aspect_ratios=evidenced_ratios,
+                )
                 if (
                     self.turn_contract.aspect_ratio
                     and not self._requested_image_aspect_ratio
@@ -1522,7 +1511,7 @@ class ReactAgentRuntime:
                 if (
                     spec.needs_clarification
                     and spec.question.strip()
-                    and not self._clarification_reopens_known_goal(spec.question)
+                    and spec.question_status == "new"
                 ):
                     options = [str(item) for item in spec.options if str(item).strip()][:4]
                     if len(options) < 2:
@@ -1652,26 +1641,6 @@ class ReactAgentRuntime:
             }
 
             if decision.action in {"ask", "respond"}:
-                if decision.action == "ask" and self._clarification_reopens_known_goal(
-                    decision.message
-                ):
-                    self.observations.append(
-                        {
-                            "tool": "clarification_guard",
-                            "ok": False,
-                            "error": (
-                                "当前交付目标已由 contract 确认，不得再次询问用途；"
-                                "请直接执行，或只询问会实质改变产物的未决条件。"
-                            ),
-                        }
-                    )
-                    yield {
-                        "type": "trace",
-                        "stage": "clarification_guard",
-                        "status": "blocked",
-                        "summary": "已沿用上一轮确认的创作目标。",
-                    }
-                    continue
                 if decision.action == "respond":
                     blocker = self._response_blocker()
                     if blocker:

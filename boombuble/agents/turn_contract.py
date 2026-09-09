@@ -97,6 +97,7 @@ class TurnContract:
     instruction: str
     out_of_scope: tuple[str, ...] = ()
     interpreted: bool = False
+    turn_relation: str = "new_task"
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -112,6 +113,7 @@ class TurnContract:
             "missing": list(self.missing),
             "out_of_scope": list(self.out_of_scope),
             "interpreted": self.interpreted,
+            "turn_relation": self.turn_relation,
             "instruction": self.instruction,
         }
 
@@ -136,13 +138,21 @@ class GoalSpec(BaseModel):
     needs_clarification: bool = False
     question: str = Field(default="", max_length=400)
     options: list[str] = Field(default_factory=list, max_length=4)
+    question_status: Literal["new", "already_answered", "not_needed"] = "new"
+    turn_relation: Literal["new_task", "clarification_answer", "revision"] = "new_task"
+    confirmed_aspect_ratio: str | None = Field(default=None, max_length=32)
 
 
 INTERPRET_SYSTEM = (
     "你只理解本轮用户要什么，不编排、不调用工具、不修改画布。"
-    "输入中的 user_message 是合并必要澄清回答后的当前完整目标，"
-    "latest_user_message 是用户本轮原话；若二者不同，后者只是在补充前者的约束，"
-    "不得重新询问完整目标的用途。画布失败节点只是背景，除非用户明确要求修复或继续。"
+    "dialogue 是最近的真实问答历史，latest_delivery_context 是本轮用户消息前"
+    "最近一次助手交付或提问。user_message 是确定性初始请求，latest_user_message "
+    "是用户本轮原话；语义关系必须以 dialogue 为准。"
+    "先区分独立新任务、对助手问题的回答、以及对最近交付的连续修订；独立新任务不得继承旧目标，"
+    "澄清回答和连续修订必须保留此前已确认的目标与全部约束。"
+    "只有确实缺少会实质改变产物的信息才可追问；不得重问 dialogue 中已有用户回答的问题。"
+    "若 question 是新问题，question_status=new；已回答则 already_answered；无需追问则 not_needed。"
+    "画布失败节点只是背景，除非用户明确要求修复或继续。"
     "角色设定卡/图/人设 = character_sheet 且 units=per_character，"
     "不是宣传图、海报、封面或案件氛围图。"
     "用户确认 9:16/竖图/横图 只是构图比例，不能把人设任务改写成竖版宣传图。"
@@ -152,25 +162,8 @@ INTERPRET_SYSTEM = (
     "只问一个问题并给 2–4 个选项。只输出 JSON。"
 )
 _POSTER_MARKERS = ("宣传图", "海报", "主视觉", "封面")
-
 _RATIO_QUESTION_MARKERS = ("比例", "画幅", "横图", "竖图", "方图", "尺寸")
 
-# A revision request is a continuation of the active creative goal, not a new
-# blank turn. Keep this deliberately small and action-oriented so that ordinary
-# new requests are not accidentally merged with an old conversation.
-_REVISION_MARKERS = (
-    "重新设计",
-    "重新写",
-    "重写",
-    "改写",
-    "重新来",
-    "换一个版本",
-    "再设计",
-    "不满意",
-    "不太满意",
-    "不喜欢",
-    "推翻重来",
-)
 _IMAGE_KINDS = frozenset({"character_sheet", "image", "mixed"})
 
 
@@ -206,6 +199,19 @@ def parse_explicit_aspect_ratio(message: str) -> str | None:
         if any(marker in lowered for marker in markers)
     }
     return next(iter(orientation_ratios)) if len(orientation_ratios) == 1 else None
+
+
+def is_ratio_only_answer(message: str) -> bool:
+    """Return true only when the whole user turn is an aspect-ratio answer."""
+
+    return bool(
+        re.fullmatch(
+            r"\s*\d{1,2}\s*[:：]\s*\d{1,2}\s*"
+            r"(?:方图|正方形|竖图|竖屏|竖版|横图|横屏|横版)?\s*",
+            message,
+            flags=re.IGNORECASE,
+        )
+    )
 
 
 def skill_aspect_ratio(skill_manifest: Any | None) -> str | None:
@@ -272,13 +278,7 @@ def infer_request_kind(message: str) -> str:
 
 
 def resolved_turn_request(conversation: list[dict[str, Any]] | None) -> str:
-    """Keep the active creation goal when the latest turn only answers ratio.
-
-    Clarification answers such as ``9:16 竖图`` are constraints, not new
-    standalone image requests. Only inherit a prior goal when the immediately
-    preceding assistant message actually asked about ratio, so an unrelated
-    old request cannot leak into a new turn.
-    """
+    """Resolve only an explicit ratio answer; semantic relations need the model."""
 
     messages = [
         item
@@ -287,46 +287,21 @@ def resolved_turn_request(conversation: list[dict[str, Any]] | None) -> str:
         and item.get("role") in {"user", "assistant"}
         and str(item.get("content") or "").strip()
     ]
-    if not messages:
-        return ""
-    latest = str(messages[-1].get("content") or "").strip()
-    if messages[-1].get("role") != "user":
-        return latest_user_text(conversation)
-    # "不满意，重新设计" is feedback on the previous deliverable. Preserve
-    # the user's original subject so the interpreter can revise it instead of
-    # asking for the same brief again.
-    if any(marker in latest for marker in _REVISION_MARKERS):
-        previous_goal = next(
-            (
-                str(item.get("content") or "").strip()
-                for item in reversed(messages[:-1])
-                if item.get("role") == "user"
-                and str(item.get("content") or "").strip()
-                and not any(
-                    marker in str(item.get("content") or "")
-                    for marker in _REVISION_MARKERS
-                )
-            ),
-            "",
-        )
-        if previous_goal:
-            return f"{previous_goal}\n用户反馈：{latest}"[:_GOAL_CHAR_LIMIT]
-    if parse_explicit_aspect_ratio(latest) is None or infer_request_kind(latest) != "other":
+    latest = latest_user_text(conversation)
+    if len(messages) < 3 or messages[-1].get("role") != "user":
         return latest
-    if len(messages) < 2 or messages[-2].get("role") != "assistant":
+    if not is_ratio_only_answer(latest):
         return latest
-    question = str(messages[-2].get("content") or "")
-    if not any(marker in question for marker in _RATIO_QUESTION_MARKERS):
-        return latest
-    return next(
-        (
-            str(item.get("content") or "").strip()
-            for item in reversed(messages[:-2])
-            if item.get("role") == "user"
-            and infer_request_kind(str(item.get("content") or "")) != "other"
-        ),
-        latest,
-    )
+    assistant = str(messages[-2].get("content") or "")
+    prior = str(messages[-3].get("content") or "").strip()
+    if (
+        messages[-2].get("role") == "assistant"
+        and messages[-3].get("role") == "user"
+        and any(marker in assistant for marker in _RATIO_QUESTION_MARKERS)
+        and infer_request_kind(prior) in _IMAGE_KINDS
+    ):
+        return prior
+    return latest
 
 
 def wants_new_image(*, mode: str, message: str) -> bool:
@@ -399,7 +374,12 @@ def _instruction_for(*, mode: str, request_kind: str, message: str) -> str:
     return instruction
 
 
-def apply_goal_spec(base: TurnContract, spec: GoalSpec) -> TurnContract:
+def apply_goal_spec(
+    base: TurnContract,
+    spec: GoalSpec,
+    *,
+    evidenced_aspect_ratios: frozenset[str] = frozenset(),
+) -> TurnContract:
     """Replace keyword guess with a validated model interpretation."""
 
     kind = spec.request_kind if spec.request_kind != "other" else base.request_kind
@@ -424,10 +404,16 @@ def apply_goal_spec(base: TurnContract, spec: GoalSpec) -> TurnContract:
                 )
     if kind == "character_sheet" and units == "unspecified":
         units = "per_character"
+    interpreted_ratio = normalized_aspect_ratio(spec.confirmed_aspect_ratio)
+    if spec.turn_relation == "new_task" or interpreted_ratio not in evidenced_aspect_ratios:
+        interpreted_ratio = None
+    aspect_ratio = base.aspect_ratio or interpreted_ratio
     missing = list(base.missing)
     needs_image = base.mode == "execute" and kind in _IMAGE_KINDS
-    if needs_image and base.aspect_ratio is None and "aspect_ratio" not in missing:
+    if needs_image and aspect_ratio is None and "aspect_ratio" not in missing:
         missing.append("aspect_ratio")
+    if aspect_ratio is not None:
+        missing = [item for item in missing if item != "aspect_ratio"]
     if not needs_image:
         missing = [item for item in missing if item != "aspect_ratio"]
     out_of_scope = [
@@ -442,10 +428,12 @@ def apply_goal_spec(base: TurnContract, spec: GoalSpec) -> TurnContract:
         goal=goal[:_GOAL_CHAR_LIMIT],
         request_kind=kind,
         units=units,
+        aspect_ratio=aspect_ratio,
         missing=tuple(missing),
         instruction=_instruction_for(
             mode=base.mode, request_kind=kind, message=goal
         ),
         out_of_scope=tuple(out_of_scope)[:8],
         interpreted=True,
+        turn_relation=spec.turn_relation,
     )

@@ -133,23 +133,6 @@ def test_react_decision_enforces_per_tool_input_contracts():
         )
 
 
-def test_specific_script_goal_rejects_generic_purpose_requestion():
-    job = _canvas_job([])
-    runtime = ReactAgentRuntime(
-        job_id=job.id,
-        version=1,
-        trace_id="trace-specific-script-goal",
-        product_brief={},
-        conversation=[
-            {"role": "user", "content": "我需要的是猫狗之间玩耍的剧本，日常搞笑"}
-        ],
-        job_meta=job.meta,
-        session=_FakeSession(job),
-    )
-
-    assert runtime._clarification_reopens_known_goal("这个剧本用于什么？") is True
-
-
 def test_script_breakdown_cards_require_independent_text_nodes_and_scene_duration():
     assert "多个独立的 text 节点" in SCRIPT_BREAKDOWN_GUIDANCE
     assert "角色、道具和场景不可合并" in SCRIPT_BREAKDOWN_GUIDANCE
@@ -493,12 +476,9 @@ async def test_ratio_followup_does_not_reopen_character_sheet_purpose(monkeypatc
                 needs_clarification=True,
                 question="你希望这张 9:16 竖图用于什么？",
                 options=["角色展示", "宣传海报"],
-            ),
-            ReactDecision(
-                action="ask",
-                summary="确认图片用途",
-                message="你希望这张 9:16 竖图用于什么？",
-                options=["角色展示", "宣传海报"],
+                question_status="not_needed",
+                turn_relation="clarification_answer",
+                confirmed_aspect_ratio="9:16",
             ),
             ReactDecision(
                 action="respond",
@@ -544,6 +524,93 @@ async def test_ratio_followup_does_not_reopen_character_sheet_purpose(monkeypatc
     assert payloads[0]["latest_user_message"] == "9:16 竖图"
     assert payloads[0]["confirmed_constraints"]["aspect_ratio"] == "9:16"
     assert payloads[-1]["contract"]["request_kind"] == "character_sheet"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("conversation", "interpreted_summary", "relation", "must_include", "must_exclude"),
+    [
+        (
+            [
+                {"role": "user", "content": "写一个猫狗日常短剧"},
+                {"role": "assistant", "content": "希望是什么基调？"},
+                {"role": "user", "content": "轻松搞笑，但不要拟人说话"},
+                {"role": "assistant", "content": "这是第一版。"},
+                {"role": "user", "content": "重新设计，冲突来得更早"},
+                {"role": "assistant", "content": "这是第二版。"},
+                {"role": "user", "content": "不满意，结尾再温暖一点"},
+            ],
+            "重写猫狗日常短剧：轻松搞笑，不拟人说话，冲突提前，结尾温暖",
+            "revision",
+            "轻松搞笑，但不要拟人说话",
+            "",
+        ),
+        (
+            [
+                {"role": "user", "content": "写一个猫狗日常短剧"},
+                {"role": "assistant", "content": "这是第一版。"},
+                {
+                    "role": "user",
+                    "content": "把这段产品说明改写成三句卖点：续航两天，支持快充",
+                },
+            ],
+            "把产品说明改写成三句卖点：续航两天，支持快充",
+            "new_task",
+            "把这段产品说明改写成三句卖点",
+            "猫狗日常短剧",
+        ),
+    ],
+)
+async def test_runtime_interpret_and_decide_preserve_turn_boundaries(
+    monkeypatch, conversation, interpreted_summary, relation, must_include, must_exclude
+):
+    payloads: list[dict] = []
+    responses = iter(
+        [
+            GoalSpec(
+                summary=interpreted_summary,
+                request_kind="text",
+                units="single",
+                turn_relation=relation,
+            ),
+            ReactDecision(
+                action="respond",
+                summary="完成当前文本请求",
+                message=interpreted_summary,
+            ),
+        ]
+    )
+
+    async def fake_chat(**kwargs):
+        payloads.append(json.loads(kwargs["user"]))
+        return next(responses), {}
+
+    monkeypatch.setattr(react_agent, "chat_structured", fake_chat)
+    job = _canvas_job([])
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="trace-turn-boundaries",
+        product_brief={},
+        conversation=conversation,
+        job_meta=job.meta,
+        session=_FakeSession(job),
+        execution_mode="execute",
+        interpret_goal=True,
+    )
+
+    events = [event async for event in runtime.run()]
+
+    assert events[-1]["status"] == "complete"
+    assert runtime.turn_contract.goal == interpreted_summary
+    assert runtime.turn_contract.turn_relation == relation
+    assert must_include in json.dumps(payloads[0]["dialogue"], ensure_ascii=False)
+    if must_exclude:
+        assert must_exclude not in payloads[0]["user_message"]
+        assert must_exclude not in runtime.turn_contract.goal
+    assert payloads[0]["latest_delivery_context"] == conversation[-2]["content"]
+    assert payloads[1]["contract"]["goal"] == interpreted_summary
+    assert payloads[1]["contract"]["turn_relation"] == relation
 
 
 def test_agent_explicit_turn_ratio_controls_related_character_images():

@@ -77,7 +77,7 @@ def test_ratio_message_does_not_reuse_an_unrelated_old_goal():
     assert resolved_turn_request(conversation) == "9:16 竖图"
 
 
-def test_revision_feedback_keeps_the_active_script_goal():
+def test_revision_feedback_is_left_for_history_aware_interpretation():
     conversation = [
         {"role": "user", "content": "我需要的是猫狗之间玩耍的剧本，日常搞笑"},
         {"role": "assistant", "content": "好的，这是第一版剧本。"},
@@ -86,11 +86,56 @@ def test_revision_feedback_keeps_the_active_script_goal():
 
     resolved = resolved_turn_request(conversation)
 
-    assert "猫狗之间玩耍的剧本，日常搞笑" in resolved
-    assert "重新设计" in resolved
+    assert resolved == conversation[-1]["content"]
     assert compile_turn_contract(
         execution_mode="execute", conversation=conversation
-    ).goal.startswith("我需要的是猫狗之间玩耍的剧本")
+    ).goal == conversation[-1]["content"]
+
+
+def test_consecutive_revisions_are_not_heuristically_concatenated_or_truncated():
+    conversation = [
+        {"role": "user", "content": "写一个猫狗日常短剧"},
+        {"role": "assistant", "content": "希望是什么基调？"},
+        {"role": "user", "content": "轻松搞笑，但不要拟人说话"},
+        {"role": "assistant", "content": "这是第一版。"},
+        {"role": "user", "content": "重新设计，冲突来得更早"},
+        {"role": "assistant", "content": "这是第二版。"},
+        {"role": "user", "content": "不满意，结尾再温暖一点"},
+    ]
+
+    resolved = resolved_turn_request(conversation)
+
+    assert resolved == "不满意，结尾再温暖一点"
+
+
+def test_self_contained_rewrite_request_does_not_inherit_old_goal():
+    conversation = [
+        {"role": "user", "content": "写一个猫狗日常短剧"},
+        {"role": "assistant", "content": "这是第一版。"},
+        {"role": "user", "content": "把这段产品说明改写成三句电商卖点：续航两天，支持快充"},
+    ]
+
+    assert resolved_turn_request(conversation) == conversation[-1]["content"]
+
+
+def test_assistant_question_does_not_capture_a_new_text_task():
+    conversation = [
+        {"role": "user", "content": "生成一张角色设定图"},
+        {"role": "assistant", "content": "图片用什么比例？"},
+        {"role": "user", "content": "改写这段文字：今天新品发布"},
+    ]
+
+    assert resolved_turn_request(conversation) == conversation[-1]["content"]
+
+
+def test_non_answer_after_question_is_not_classified_deterministically():
+    for latest in ("不知道", "你决定", "换个任务，帮我写标题"):
+        conversation = [
+            {"role": "user", "content": "生成一张角色设定图"},
+            {"role": "assistant", "content": "图片用什么比例？"},
+            {"role": "user", "content": latest},
+        ]
+        assert resolved_turn_request(conversation) == latest
 
 
 def test_character_sheet_request_is_image_not_video_or_script_cards():
@@ -133,6 +178,47 @@ def test_goal_spec_overrides_keyword_guess_with_per_character_sheets():
     assert merged.units == "per_character"
     assert "宣传图" in merged.instruction
     assert "重跑视频" in merged.out_of_scope
+
+
+def test_goal_spec_carries_ratio_across_a_later_revision():
+    base = compile_turn_contract(
+        execution_mode="execute",
+        conversation=[
+            {"role": "user", "content": "生成角色设定图"},
+            {"role": "assistant", "content": "图片用什么比例？"},
+            {"role": "user", "content": "9:16"},
+            {"role": "assistant", "content": "这是第一版。"},
+            {"role": "user", "content": "重新设计，服装更简洁"},
+        ],
+    )
+
+    merged = apply_goal_spec(
+        base,
+        GoalSpec(
+            summary="重新设计角色设定图，服装更简洁，保持 9:16",
+            request_kind="character_sheet",
+            units="per_character",
+            turn_relation="revision",
+            confirmed_aspect_ratio="9:16",
+        ),
+        evidenced_aspect_ratios=frozenset({"9:16"}),
+    )
+
+    assert merged.aspect_ratio == "9:16"
+    assert merged.missing == ()
+    assert merged.turn_relation == "revision"
+
+    ungrounded = apply_goal_spec(
+        base,
+        GoalSpec(
+            summary="角色设定图，保持 16:9",
+            request_kind="character_sheet",
+            turn_relation="revision",
+            confirmed_aspect_ratio="16:9",
+        ),
+        evidenced_aspect_ratios=frozenset({"9:16"}),
+    )
+    assert ungrounded.aspect_ratio is None
 
 
 def test_goal_spec_cannot_collapse_character_sheet_into_a_poster():
