@@ -264,6 +264,229 @@ async def test_canvas_patch_commits_nodes_and_edges_together(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_canvas_update_node_preserves_ratio_when_patch_does_not_touch_it(monkeypatch):
+    existing = {
+        "id": "hero",
+        "kind": "gen_image",
+        "title": "旧标题",
+        "aspectRatio": "16:9",
+    }
+    job = _canvas_job([existing])
+
+    class Canvas:
+        graph = {"nodes": [dict(existing)], "edges": [], "revision": 1}
+
+        def __init__(self, _session):
+            pass
+
+        async def get_graph(self, _job_id):
+            return {**self.graph, "nodes": [dict(node) for node in self.graph["nodes"]]}
+
+        async def upsert_node(self, _job_id, node, **_kwargs):
+            self.graph["nodes"] = [
+                {**item, **node} if item["id"] == node["id"] else item
+                for item in self.graph["nodes"]
+            ]
+            return await self.get_graph(_job_id)
+
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", Canvas)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="update-preserve-ratio",
+        product_brief={},
+        conversation=[{"role": "user", "content": "把标题改成新标题"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    output, _ = await runtime._execute(
+        "canvas_update_node", {"node_id": "hero", "title": "新标题"}
+    )
+
+    assert output["node"]["aspectRatio"] == "16:9"
+
+
+@pytest.mark.asyncio
+async def test_canvas_update_node_rejects_unconfirmed_ratio_and_image_kind_conversion(monkeypatch):
+    existing = {"id": "card", "kind": "text", "title": "角色卡"}
+    job = _canvas_job([existing])
+
+    class Canvas:
+        writes = 0
+
+        def __init__(self, _session):
+            pass
+
+        async def get_graph(self, _job_id):
+            return {"nodes": [dict(existing)], "edges": [], "revision": 1}
+
+        async def upsert_node(self, *_args, **_kwargs):
+            self.writes += 1
+            raise AssertionError("rejected updates must not write")
+
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", Canvas)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="update-image-conversion",
+        product_brief={},
+        conversation=[{"role": "user", "content": "把这个节点改成图片节点"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    converted, _ = await runtime._execute(
+        "canvas_update_node", {"node_id": "card", "kind": "gen_image"}
+    )
+
+    assert converted["error"] == "image_aspect_ratio_required"
+    assert Canvas.writes == 0
+
+
+@pytest.mark.asyncio
+async def test_canvas_update_confirmed_ratio_clears_conflicting_existing_pixel_size(monkeypatch):
+    existing = {
+        "id": "hero",
+        "kind": "gen_image",
+        "aspectRatio": "1:1",
+        "imageSize": "1024x1024",
+    }
+    job = _canvas_job([existing])
+
+    class Canvas:
+        graph = {"nodes": [dict(existing)], "edges": [], "revision": 1}
+
+        def __init__(self, _session):
+            pass
+
+        async def get_graph(self, _job_id):
+            return {**self.graph, "nodes": [dict(node) for node in self.graph["nodes"]]}
+
+        async def upsert_node(self, _job_id, node, **_kwargs):
+            self.graph["nodes"] = [{**self.graph["nodes"][0], **node}]
+            return await self.get_graph(_job_id)
+
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", Canvas)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="update-clear-size",
+        product_brief={},
+        conversation=[{"role": "user", "content": "改成 16:9"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    output, _ = await runtime._execute(
+        "canvas_update_node",
+        {"node_id": "hero", "aspect_ratio": "4:3", "image_size": "1024x1024"},
+    )
+
+    assert output["node"]["aspectRatio"] == "16:9"
+    assert output["node"]["imageSize"] == ""
+
+
+@pytest.mark.asyncio
+async def test_canvas_patch_validates_repeated_updates_against_effective_state(monkeypatch):
+    existing = {"id": "card", "kind": "text", "title": "角色卡"}
+    job = _canvas_job([existing])
+
+    class Canvas:
+        writes = 0
+
+        def __init__(self, _session):
+            pass
+
+        async def get_graph(self, _job_id):
+            return {"nodes": [dict(existing)], "edges": [], "revision": 1}
+
+        async def patch_graph(self, *_args, **_kwargs):
+            self.writes += 1
+            raise AssertionError("the whole rejected batch must be atomic")
+
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", Canvas)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="patch-effective-state",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成 9:16 的角色设定图"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    output, _ = await runtime._execute(
+        "canvas_patch",
+        {
+            "update_nodes": [
+                {"node_id": "card", "kind": "gen_image", "prompt": "侦探角色外形"},
+                {"node_id": "card", "title": "侦探宣传海报"},
+            ]
+        },
+    )
+
+    assert output["error"] == "character_sheet_required"
+    assert Canvas.writes == 0
+
+
+@pytest.mark.asyncio
+async def test_canvas_patch_applies_updates_after_created_node_admission(monkeypatch):
+    job = _canvas_job([])
+
+    class Canvas:
+        submitted = []
+
+        def __init__(self, _session):
+            pass
+
+        async def get_graph(self, _job_id):
+            return {"nodes": [], "edges": [], "revision": 1}
+
+        async def patch_graph(self, _job_id, *, upsert_nodes=None, **_kwargs):
+            Canvas.submitted[:] = [dict(node) for node in upsert_nodes or []]
+            merged = {}
+            for node in Canvas.submitted:
+                merged = {**merged, **node}
+            return {
+                "nodes": [merged],
+                "edges": [],
+                "revision": 2,
+                "created_node_ids": ["hero"],
+                "updated_node_ids": ["hero"],
+                "created_edge_ids": [],
+            }
+
+    monkeypatch.setattr("boombuble.orchestrator.canvas.CanvasService", Canvas)
+    runtime = ReactAgentRuntime(
+        job_id=job.id,
+        version=1,
+        trace_id="patch-create-then-update",
+        product_brief={},
+        conversation=[{"role": "user", "content": "生成一张 9:16 角色图"}],
+        job_meta=job.meta,
+        session=_FakeSession(job),
+    )
+
+    output, _ = await runtime._execute(
+        "canvas_patch",
+        {
+            "create_nodes": [
+                {"id": "hero", "kind": "gen_image", "prompt": "角色"}
+            ],
+            "update_nodes": [
+                {"node_id": "hero", "aspect_ratio": "4:3"}
+            ],
+        },
+    )
+
+    assert output["revision"] == 2
+    assert Canvas.submitted[0]["aspectRatio"] == "9:16"
+    assert Canvas.submitted[1]["aspectRatio"] == "9:16"
+    assert output["nodes"][0]["aspectRatio"] == "9:16"
+
+
+@pytest.mark.asyncio
 async def test_missing_image_ratio_waits_before_coordinator(monkeypatch):
     chat = AsyncMock()
     monkeypatch.setattr(react_agent, "chat_structured", chat)

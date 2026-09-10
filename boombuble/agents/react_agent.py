@@ -2523,6 +2523,63 @@ class ReactAgentRuntime:
         self._drop_conflicting_pixel_size(prepared, ratio)
         return prepared
 
+    def _admit_agent_node_change(
+        self,
+        graph: dict[str, Any],
+        payload: dict[str, Any],
+        *,
+        existing: dict[str, Any] | None = None,
+        creating: bool = False,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+        """Apply shared image/character admission while keeping updates sparse."""
+
+        patch = dict(payload)
+        candidate = {**(existing or {}), **patch}
+        if str(candidate.get("kind") or "") == "gen_image":
+            ratio_fields = {"aspect_ratio", "aspectRatio", "image_size", "imageSize"}
+            changes_ratio = any(field in patch for field in ratio_fields)
+            creating_image = creating or str((existing or {}).get("kind") or "") != "gen_image"
+            ratio = self._requested_image_aspect_ratio
+            if creating_image:
+                if ratio is None:
+                    return None, None, self._image_ratio_required(graph)
+                patch["aspect_ratio"] = ratio
+                patch["aspectRatio"] = ratio
+            elif changes_ratio:
+                if ratio is None:
+                    return None, None, self._image_ratio_required(graph)
+                patch["aspect_ratio"] = ratio
+                patch["aspectRatio"] = ratio
+
+            if ratio is not None and (creating_image or changes_ratio):
+                before = dict(candidate)
+                candidate = {**candidate, **patch}
+                self._drop_conflicting_pixel_size(candidate, ratio)
+                if any(before.get(field) for field in ("image_size", "imageSize")) and not any(
+                    candidate.get(field) for field in ("image_size", "imageSize")
+                ):
+                    patch["image_size"] = ""
+                    patch["imageSize"] = ""
+                else:
+                    self._drop_conflicting_pixel_size(patch, ratio)
+
+            patch = self._stamp_character_sheet_node(patch)
+            candidate = {**(existing or {}), **patch}
+            sheet_error = self._character_sheet_rejection(graph, candidate)
+            if sheet_error is not None:
+                return None, None, sheet_error
+
+        candidate = {**(existing or {}), **patch}
+        model_error = reject_invalid_model_pair(candidate)
+        if model_error:
+            return None, None, {
+                "ok": False,
+                "error": "skill_node_policy_rejected",
+                "message": model_error,
+                **graph,
+            }
+        return patch, candidate, None
+
     @staticmethod
     def _image_ratio_required(graph: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -2570,9 +2627,12 @@ class ReactAgentRuntime:
                         "message": prepared,
                         **current_graph,
                     }, []
-                prepared = self._apply_requested_image_ratio(prepared)
-                if prepared is None:
-                    return self._image_ratio_required(current_graph), []
+                prepared, _candidate, admission_error = self._admit_agent_node_change(
+                    current_graph, prepared, creating=True
+                )
+                if admission_error is not None:
+                    return admission_error, []
+                assert prepared is not None
                 nodes.append(prepared)
             edges = [item for item in (args.get("edges") or []) if isinstance(item, dict)]
             approval_id = await self._consume_approval(
@@ -2617,6 +2677,9 @@ class ReactAgentRuntime:
         if tool_name == "canvas_patch":
             graph = await canvas.get_graph(self.job_id)
             create_nodes: list[dict[str, Any]] = []
+            effective_by_id = {
+                str(node.get("id") or ""): dict(node) for node in graph["nodes"]
+            }
             for raw in args.get("create_nodes") or []:
                 if not isinstance(raw, dict):
                     continue
@@ -2630,19 +2693,22 @@ class ReactAgentRuntime:
                         "message": prepared,
                         **graph,
                     }, []
-                prepared = self._apply_requested_image_ratio(prepared)
-                if prepared is None:
-                    return self._image_ratio_required(graph), []
-                prepared = self._stamp_character_sheet_node(prepared)
-                sheet_error = self._character_sheet_rejection(graph, prepared)
-                if sheet_error is not None:
-                    return sheet_error, []
+                node_id = str(prepared.get("id") or "")
+                existing = effective_by_id.get(node_id) if node_id else None
+                prepared, candidate, admission_error = self._admit_agent_node_change(
+                    graph, prepared, existing=existing, creating=True
+                )
+                if admission_error is not None:
+                    return admission_error, []
+                assert prepared is not None and candidate is not None
                 constraint = self._video_node_constraint(prepared) or self._image_node_constraint(
-                    prepared, graph=graph
+                    candidate, graph=graph
                 )
                 if constraint:
                     return self._video_constraint_rejection(graph, constraint), []
                 create_nodes.append(prepared)
+                if node_id:
+                    effective_by_id[node_id] = candidate
             update_nodes: list[dict[str, Any]] = []
             for raw in args.get("update_nodes") or []:
                 if not isinstance(raw, dict):
@@ -2652,14 +2718,7 @@ class ReactAgentRuntime:
                 if payload.get("kind") == "text":
                     payload = self._normalize_text_node_args(payload)
                 payload["id"] = node_id
-                existing = next(
-                    (
-                        node
-                        for node in graph["nodes"]
-                        if str(node.get("id") or "") == node_id
-                    ),
-                    None,
-                )
+                existing = effective_by_id.get(node_id)
                 if existing is not None and not payload.get("kind"):
                     payload["kind"] = existing.get("kind")
                 prepared = self._prepare_agent_node(payload, apply_defaults=False)
@@ -2670,13 +2729,27 @@ class ReactAgentRuntime:
                         "message": prepared,
                         **graph,
                     }, []
+                prepared, candidate, admission_error = self._admit_agent_node_change(
+                    graph, prepared, existing=existing
+                )
+                if admission_error is not None:
+                    return admission_error, []
+                assert prepared is not None and candidate is not None
+                if "kind" not in raw:
+                    prepared.pop("kind", None)
+                constraint = self._video_node_constraint(candidate) or self._image_node_constraint(
+                    candidate, graph=graph
+                )
+                if constraint:
+                    return self._video_constraint_rejection(graph, constraint), []
                 update_nodes.append(prepared)
+                effective_by_id[node_id] = candidate
             create_edges = [
                 item for item in (args.get("create_edges") or []) if isinstance(item, dict)
             ]
             prospective_nodes = list(graph["nodes"])
             by_id = {str(node.get("id") or ""): dict(node) for node in prospective_nodes}
-            for node in [*update_nodes, *create_nodes]:
+            for node in [*create_nodes, *update_nodes]:
                 node_id = str(node.get("id") or "")
                 by_id[node_id] = {**by_id.get(node_id, {}), **node}
             prospective_nodes = list(by_id.values())
@@ -2718,15 +2791,23 @@ class ReactAgentRuntime:
                     "message": prepared,
                     **graph,
                 }, []
-            args = self._apply_requested_image_ratio(prepared)
-            if args is None:
-                return self._image_ratio_required(graph), []
-            args = self._stamp_character_sheet_node(args)
-            sheet_error = self._character_sheet_rejection(graph, args)
-            if sheet_error is not None:
-                return sheet_error, []
-            constraint = self._video_node_constraint(args) or self._image_node_constraint(
-                args, graph=graph
+            node_id = str(prepared.get("id") or "")
+            existing = next(
+                (
+                    node
+                    for node in graph["nodes"]
+                    if node_id and str(node.get("id") or "") == node_id
+                ),
+                None,
+            )
+            args, candidate, admission_error = self._admit_agent_node_change(
+                graph, prepared, existing=existing, creating=True
+            )
+            if admission_error is not None:
+                return admission_error, []
+            assert args is not None and candidate is not None
+            constraint = self._video_node_constraint(candidate) or self._image_node_constraint(
+                candidate, graph=graph
             )
             if constraint:
                 return self._video_constraint_rejection(graph, constraint), []
@@ -2772,7 +2853,12 @@ class ReactAgentRuntime:
                     "message": prepared,
                     **current_graph,
                 }, []
-            payload = prepared
+            payload, prospective_node, admission_error = self._admit_agent_node_change(
+                current_graph, prepared, existing=existing
+            )
+            if admission_error is not None:
+                return admission_error, []
+            assert payload is not None
             if not kind_was_explicit:
                 payload.pop("kind", None)
             prospective_nodes = [
@@ -2781,7 +2867,7 @@ class ReactAgentRuntime:
             ]
             prospective_node = next(
                 (node for node in prospective_nodes if str(node.get("id") or "") == node_id),
-                None,
+                prospective_node,
             )
             constraint = (
                 self._video_node_constraint(prospective_node)

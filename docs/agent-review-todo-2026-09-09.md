@@ -26,10 +26,12 @@
 
 ## P0：约束绕过与状态误判
 
-- [ ] **AR2-P0-01 图片比例硬约束只覆盖创建路径，更新路径可绕过**
+- [x] **AR2-P0-01 图片比例硬约束只覆盖创建路径，更新路径可绕过**
   - 当前风险：`_apply_requested_image_ratio` 仅挂在 `canvas_init`、`canvas_patch.create_nodes`、`canvas_add_node` 三处（`react_agent.py:2604`、`:2664`、`:2752`）。`canvas_update_node`（`:2781`）与 `canvas_patch.update_nodes`（`:2677`）没有任何比例校验，而 `CanvasUpdateNodeInput` 继承 `_NodeFields`，`aspect_ratio` 可写。模型可以先创建合规节点再用 update 改掉用户确认过的比例，或在用户从未选择比例时通过 update 自行指定。`_image_node_constraint`（`:2139`）只做模型能力校验，拦不住这条路径。同一问题影响 `_stamp_character_sheet_node` 与 `_character_sheet_rejection`，二者同样只覆盖创建路径。
   - 实现要求：把「skill 策略 → 比例 → character_sheet → 模型能力约束」抽成单一准入函数（例如 `_admit_node(node, *, creating: bool)`），create、init、patch-create、patch-update、update 全部经过它；`creating=False` 时不套用 Skill 默认值，但比例与 character_sheet 规则必须生效。
   - 验收：新增用例覆盖「update 单独设置 aspect_ratio」「patch.update_nodes 设置 aspect_ratio」「用户已确认比例后 update 试图改写」三种情况，均返回 `image_aspect_ratio_required` 或保持用户已确认值；现有 `tests/test_react_agent.py` 中创建路径用例保持通过。
+  - 2026-09-10 完成：共享 `_admit_agent_node_change` 覆盖 init、add、单节点更新、批量创建与更新；在实际合并后的节点上检查比例、角色设定与模型配置。增量编辑保留未修改的比例/尺寸，明确改比例时清除冲突像素尺寸；其他类型转为生图、同批创建后更新、重复更新同一节点以及 add 复用既有 ID 均纳入校验，批量拒绝不落部分修改。未改动手动画布服务或媒体执行器。
+  - 验证：14 个相关测试模块共 278 项通过，包含 `tests/test_agent_image_admission.py` 的 18 项真实 CanvasService 持久化回归；使用内存会话替身，未调用真实模型或媒体 provider。其余 AR2 条目仍未完成。
 
 - [ ] **AR2-P0-02 用中文关键词裁剪 Coordinator 命令表造成静默降级**
   - 当前风险：`_coordinator_allowed_tools`（`react_agent.py:1190`）根据 `turn_contract.goal` 的中文子串决定是否暴露 `canvas_connect`（需含「连线/连接/接入/串联」）、`canvas_inspect_media`（需含「检查/查看/比较/验收/分析画面」）以及全部破坏性工具（`_DESTRUCTIVE_TOOL_MARKERS`）。英文或换一种中文说法即拿不到工具，且模型看不到工具缺失的原因，只能改换动作或空转到 `no_progress_streak >= 4`。`_allows_force_rerun`（`:2283`）同类：`force=true` 被静默降级为 false，`canvas_run_node` 返回「已跳过重复执行」，模型无从判断真实原因。
