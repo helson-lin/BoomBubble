@@ -46,3 +46,6 @@ boombuble/storage/__pycache__/
 .idea/
 .vscode/
 *.swp
+
+# Tool output
+.impeccable/
