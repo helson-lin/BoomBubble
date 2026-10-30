@@ -578,6 +578,9 @@ def _canvas_base_revision(raw: Any) -> int:
     return revision
 
 
+_SETTLED_NODE_STATUSES = frozenset({"success", "completed", "done", "idle"})
+
+
 def _graph_image_uri(project) -> str | None:
     """Return the newest usable image URI from the project's canvas graph."""
 
@@ -619,7 +622,7 @@ def _graph_image_uri(project) -> str | None:
             for candidate in candidates:
                 if not isinstance(candidate, dict):
                     continue
-                if str(candidate.get("status") or "success") not in {"success", "completed", "done", "idle"}:
+                if str(candidate.get("status") or "success") not in _SETTLED_NODE_STATUSES:
                     continue
                 for key in (
                     "previewUrl",

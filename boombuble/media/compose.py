@@ -188,7 +188,9 @@ async def edit_timeline_audio(
         filters.append(f"afade=t=in:st=0:d={max(0.01, float(fade_in_sec)):.4f}")
     if fade_out_sec > 0 and end_sec is not None:
         length = max(0.01, float(end_sec) - start)
-        filters.append(f"afade=t=out:st={max(0, length - float(fade_out_sec)):.4f}:d={max(0.01, float(fade_out_sec)):.4f}")
+        fade_out_start = max(0, length - float(fade_out_sec))
+        fade_out_len = max(0.01, float(fade_out_sec))
+        filters.append(f"afade=t=out:st={fade_out_start:.4f}:d={fade_out_len:.4f}")
     if timeline_start_sec > 0:
         delay = int(round(float(timeline_start_sec) * 1000))
         filters.append(f"adelay={delay}:all=1")
@@ -695,7 +697,11 @@ async def compose_final_video(
             if mute_video:
                 ffmpeg = find_ffmpeg()
                 code, _, err = await _run(
-                    [ffmpeg, "-y", "-i", str(concat_path), "-map", "0:v:0", "-c:v", "copy", "-an", str(output_path)],
+                    [
+                        ffmpeg, "-y", "-i", str(concat_path),
+                        "-map", "0:v:0", "-c:v", "copy", "-an",
+                        str(output_path),
+                    ],
                     label="mute-video-audio",
                 )
                 if code != 0:

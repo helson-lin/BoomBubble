@@ -282,6 +282,9 @@ async def test_react_agent_does_not_auto_wire_unrelated_characters(monkeypatch):
         conversation=[],
         job_meta={},
         session=None,
+        # This test covers node wiring, not the paid-media approval gate,
+        # which has dedicated coverage in tests/test_react_agent.py.
+        media_auto_approve=True,
     )
     canvas = _Canvas()
     runtime._estimate_media_node = AsyncMock(  # type: ignore[method-assign]
@@ -621,6 +624,9 @@ async def test_agent_enqueues_without_persisting_artifacts(monkeypatch):
         conversation=[],
         job_meta={},
         session=NoPersistenceSession(),
+        # This test covers artifact ownership, not the paid-media approval
+        # gate, which has dedicated coverage in tests/test_react_agent.py.
+        media_auto_approve=True,
     )
     captured = []
 

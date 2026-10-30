@@ -1,7 +1,6 @@
 from unittest.mock import Mock, patch
 
-from boombuble.api.routes_uploads import _file_size
-from boombuble.api.routes_uploads import _media_url
+from boombuble.api.routes_uploads import _file_size, _media_url
 
 
 def test_file_size_degrades_for_uri_outside_local_storage_root():

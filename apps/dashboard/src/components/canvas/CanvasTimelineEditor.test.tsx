@@ -281,15 +281,18 @@ describe("CanvasTimelineEditor standalone editor (openCut)", () => {
     expect(html).toContain("导出中…");
   });
 
-  it("offers the composed video download after a successful export", () => {
+  it("flips the export button to a re-export after a successful export", () => {
     const html = renderOpenCut({
       exportState: {
         status: "success",
         outputUrl: "/api/v1/media?uri=jobs/final.mp4",
       },
     });
-    expect(html).toContain('aria-label="下载成片"');
     expect(html).toContain("重新导出");
+    expect(html).not.toContain("导出中…");
+    // The editor deliberately carries no download control: downloading the
+    // composed video is the canvas media node's action, not a duplicate here.
+    expect(html).not.toContain('aria-label="下载成片"');
   });
 
   it("surfaces export failures with the server error text", () => {

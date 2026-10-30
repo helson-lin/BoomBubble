@@ -17,7 +17,6 @@ from boombuble.media.camera_control import (
     apply_camera_control,
     camera_control_from_node,
 )
-from boombuble.media.compose import ken_burns_from_image
 from boombuble.media.download import download_bytes
 from boombuble.media.factory import get_image_client, get_video_client
 from boombuble.media.product_images import fit_product_to_portrait, parse_size
@@ -637,7 +636,9 @@ async def run_gen_video(
 
     model_spec = get_video_model_spec(model, provider)
     max_references = int((model_spec or {}).get("max_reference_images") or 1)
-    unique_uris = list(dict.fromkeys(as_storage_uri(uri) for uri in parent_uris if as_storage_uri(uri)))
+    unique_uris = list(
+        dict.fromkeys(as_storage_uri(uri) for uri in parent_uris if as_storage_uri(uri))
+    )
     if required_reference_count > max_references:
         raise RuntimeError(
             f"当前视频模型最多支持 {max_references} 张参考图，无法同时锁定 "
@@ -745,54 +746,6 @@ async def run_gen_video(
             "message": f"视频完成 · {model} · {ratio} · {dur}s",
         }
 
-    # Fallback: Ken Burns from local still (no public URL for Seedance)
-    if not local_bytes:
-        raise RuntimeError("no parent image bytes for video")
-    import tempfile
-    import uuid as _uuid
-
-    for index in range(count):
-        tmp_dir = Path(tempfile.mkdtemp(prefix="bb_free_"))
-        img_path = tmp_dir / "src.jpg"
-        img_path.write_bytes(local_bytes)
-        out_path = tmp_dir / "out.mp4"
-        await ken_burns_from_image(img_path, out_path, duration_sec=float(dur))
-        run_token = _uuid.uuid4().hex[:12]
-        rel = f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4"
-        clip_bytes = await asyncio.to_thread(out_path.read_bytes)
-        uri = await storage.put_bytes(rel, clip_bytes, content_type="video/mp4")
-        clip = {
-            "id": f"{node_id}_variant_{index + 1}_{run_token}",
-            "node_id": node_id,
-            "kind": "gen_video",
-            "prompt": text,
-            "local_uri": uri,
-            "method": "ken_burns",
-            "model": "ffmpeg_ken_burns",
-            "duration_sec": dur,
-            "note": "parent image had no public URL; used Ken Burns",
-        }
-        clips.append(clip)
-        artifacts.append(
-            _artifact(
-                ArtifactType.VIDEO.value,
-                uri,
-                summary=f"自由画布视频(Ken Burns) · {node_id} · 候选 {index + 1}",
-                preview=clip,
-                variant_index=index,
-            )
-        )
-    return {
-        "ok": True,
-        "node_id": node_id,
-        "kind": "gen_video",
-        "clips": clips,
-        "variants": clips,
-        "selected_variant_id": clips[0]["id"],
-        "primary_video_uri": clips[0]["local_uri"],
-        "artifacts": artifacts,
-        "message": "视频完成 · Ken Burns（上游无公网图 URL）",
-    }
 
 
 async def run_text(
@@ -1041,7 +994,12 @@ async def run_canvas_media_operation(
         timeline_document,
         upscale_image,
     )
-    from boombuble.media.compose import compose_timeline, edit_timeline_audio, probe_duration_sec, trim_video_clip
+    from boombuble.media.compose import (
+        compose_timeline,
+        edit_timeline_audio,
+        probe_duration_sec,
+        trim_video_clip,
+    )
 
     storage = get_storage()
     run_token = _uuid.uuid4().hex[:12]
@@ -1292,15 +1250,29 @@ async def run_canvas_media_operation(
             clip_paths.append(edited_path)
         voice_path = None
         if voice:
-            raw_voice_path = await _materialize_media(str(voice["uri"]), directory, "voice_source", ".mp3")
+            raw_voice_path = await _materialize_media(
+                str(voice["uri"]), directory, "voice_source", ".mp3"
+            )
             audio_segments = operation_config.get("audio_segments")
-            segment = next((item for item in audio_segments or [] if isinstance(item, dict) and str(item.get("source_id")) == str(voice.get("node_id"))), None)
+            segment = next(
+                (
+                    item
+                    for item in audio_segments or []
+                    if isinstance(item, dict)
+                    and str(item.get("source_id")) == str(voice.get("node_id"))
+                ),
+                None,
+            )
             if isinstance(segment, dict):
                 voice_path = await edit_timeline_audio(
                     raw_voice_path,
                     directory / "voice_edited.mp3",
                     start_sec=float(segment.get("trim_start_sec") or 0),
-                    end_sec=float(segment["trim_end_sec"]) if segment.get("trim_end_sec") is not None else None,
+                    end_sec=(
+                        float(segment["trim_end_sec"])
+                        if segment.get("trim_end_sec") is not None
+                        else None
+                    ),
                     timeline_start_sec=float(segment.get("start_time_sec") or 0),
                     volume=float(segment.get("volume", 1)),
                     fade_in_sec=float(segment.get("fade_in_sec") or 0),

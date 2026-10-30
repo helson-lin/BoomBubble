@@ -120,7 +120,7 @@ async def test_agent_text_cards_use_distinct_slots_next_to_existing_graph():
     svc = CanvasService(session)
 
     await svc.upsert_node(job.id, {"kind": "gen_image", "x": 48, "y": 56})
-    first = await svc.upsert_node(job.id, {"kind": "text", "title": "角色卡"})
+    await svc.upsert_node(job.id, {"kind": "text", "title": "角色卡"})
     second = await svc.upsert_node(job.id, {"kind": "text", "title": "场景卡"})
 
     cards = [node for node in second["nodes"] if node["kind"] == "text"]

@@ -439,7 +439,9 @@ async def test_project_role_counts_distinct_users_instead_of_memberships():
 
         async def execute(self, statement):
             self.statements.append(statement)
-            return _Rows([("admin", 1), ("user", 1)] if len(self.statements) == 1 else [("owner", 2)])
+            if len(self.statements) == 1:
+                return _Rows([("admin", 1), ("user", 1)])
+            return _Rows([("owner", 2)])
 
     session = _RoleSession()
     roles = await list_roles(

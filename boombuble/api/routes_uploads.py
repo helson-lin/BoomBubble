@@ -50,6 +50,7 @@ _IMAGE_ALLOWED = {"image/jpeg", "image/png", "image/webp", "image/jpg"}
 _VIDEO_ALLOWED = {"video/mp4", "video/webm", "video/quicktime"}
 _AUDIO_ALLOWED = {"audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/mp4", "audio/x-m4a"}
 _IMAGE_MAX = 8 * 1024 * 1024
+_AUDIO_MAX = 50 * 1024 * 1024
 _VIDEO_MAX = 200 * 1024 * 1024
 _DOCUMENT_MAX = 20 * 1024 * 1024
 _IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
@@ -616,7 +617,7 @@ async def upload_canvas_media(
         raw = await upload.read()
         if not raw:
             continue
-        maximum = _IMAGE_MAX if kind == "image" else 50 * 1024 * 1024 if kind == "audio" else _VIDEO_MAX
+        maximum = {"image": _IMAGE_MAX, "audio": _AUDIO_MAX}.get(kind, _VIDEO_MAX)
         if len(raw) > maximum:
             raise HTTPException(status_code=400, detail=f"file too large: {filename}")
 

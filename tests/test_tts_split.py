@@ -1,4 +1,5 @@
 import json
+
 import pytest
 
 from boombuble import provider_config

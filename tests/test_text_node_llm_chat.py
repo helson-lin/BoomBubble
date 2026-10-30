@@ -25,7 +25,9 @@ async def test_text_node_llm_chat_uses_standalone_llm_not_agent(monkeypatch):
     node_id = "text-1"
     job = _job()
     session = SimpleNamespace()
-    chat = AsyncMock(return_value=("独立生成的剧本", {"provider": "minimax", "model": "MiniMax-M2.1"}))
+    chat = AsyncMock(
+        return_value=("独立生成的剧本", {"provider": "minimax", "model": "MiniMax-M2.1"})
+    )
     skill = AsyncMock()
     stream = AsyncMock()
     monkeypatch.setattr(routes_jobs, "get_authorized_job", AsyncMock(return_value=job))

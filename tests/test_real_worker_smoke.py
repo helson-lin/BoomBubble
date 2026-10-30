@@ -308,6 +308,18 @@ async def test_real_agent_wait_worker_resume_round_trip(monkeypatch: pytest.Monk
     monkeypatch.setattr(routes_jobs, "get_settings", lambda: fast_settings)
     monkeypatch.setattr(run_resume, "get_settings", lambda: fast_settings)
 
+    # Paid media submission always needs an explicit user approval, so the cost
+    # threshold above no longer bypasses it. This test exercises the persisted
+    # wait and fenced resume, not the approval handshake, which is covered by
+    # tests/test_react_agent.py — so stand in a runtime that pre-approves.
+    class AutoApprovedRuntime(react_agent.ReactAgentRuntime):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs.setdefault("media_auto_approve", True)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(react_agent, "ReactAgentRuntime", AutoApprovedRuntime)
+    monkeypatch.setattr(run_resume, "ReactAgentRuntime", AutoApprovedRuntime)
+
     scripted_llm = ScriptedLLMClient(
         [
             (
