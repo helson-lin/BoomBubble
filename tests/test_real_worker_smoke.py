@@ -19,6 +19,7 @@ from sqlalchemy import delete, select
 
 from boombuble import worker as worker_module
 from boombuble.agents import react_agent, run_resume
+from boombuble.agents.turn_contract import INTERPRET_SYSTEM
 from boombuble.api import routes_jobs
 from boombuble.api.main import app
 from boombuble.config import get_settings
@@ -44,14 +45,55 @@ pytestmark = pytest.mark.asyncio
 
 
 class ScriptedLLMClient(LLMClient):
-    """Queue-backed external-port substitute that still exercises structured parsing."""
+    """Queue-backed external-port substitute that still exercises structured parsing.
+
+    The agent turn opens with a goal-interpretation call before it reaches the
+    coordinator, and both arrive here. Only coordinator decisions are scripted;
+    interpretation is answered from `goal_spec` so the queue stays aligned with
+    the decisions a test means to drive.
+    """
 
     provider = "newapi"
     supports_multimodal = True
 
-    def __init__(self, responses: Iterable[tuple[dict[str, Any], dict[str, int]]]) -> None:
+    def __init__(
+        self,
+        responses: Iterable[tuple[dict[str, Any], dict[str, int]]],
+        *,
+        goal_spec: dict[str, Any] | None = None,
+    ) -> None:
         self.responses = deque(responses)
         self.calls: list[list[ChatMessage]] = []
+        self.usages: list[dict[str, int]] = []
+        self.goal_spec = goal_spec or {
+            "summary": "执行画布上的目标节点",
+            "request_kind": "image",
+            "units": "single",
+            "needs_clarification": False,
+            "question_status": "not_needed",
+            "turn_relation": "new_task",
+        }
+
+    @property
+    def reported_tokens(self) -> tuple[int, int]:
+        """Prompt/completion totals this port handed back, across all calls."""
+
+        return (
+            sum(item["prompt_tokens"] for item in self.usages),
+            sum(item["completion_tokens"] for item in self.usages),
+        )
+
+    @property
+    def coordinator_calls(self) -> list[list[ChatMessage]]:
+        """Decision calls only — what a fencing assertion means to count."""
+
+        return [item for item in self.calls if not self._is_interpretation(item)]
+
+    @staticmethod
+    def _is_interpretation(messages: list[ChatMessage]) -> bool:
+        head = messages[0] if messages else None
+        content = head.get("content") if isinstance(head, dict) else getattr(head, "content", "")
+        return str(content or "").startswith(INTERPRET_SYSTEM[:40])
 
     async def chat(
         self,
@@ -63,9 +105,16 @@ class ScriptedLLMClient(LLMClient):
     ) -> LLMResponse:
         del temperature, response_format_json
         self.calls.append(messages)
-        if not self.responses:
-            raise AssertionError("scripted LLM received an unexpected extra call")
-        payload, usage = self.responses.popleft()
+        if self._is_interpretation(messages):
+            payload: dict[str, Any] = self.goal_spec
+            usage = {"prompt_tokens": 20, "completion_tokens": 5}
+        else:
+            if not self.responses:
+                raise AssertionError(
+                    "scripted LLM received an unexpected extra coordinator call"
+                )
+            payload, usage = self.responses.popleft()
+        self.usages.append(usage)
         return LLMResponse(
             content=json.dumps(payload, ensure_ascii=False),
             model=model or "sandbox-llm",
@@ -81,6 +130,22 @@ def _assert_isolated_integration_targets() -> Any:
     if not database_name.endswith("_test") or redis_db != "15":
         pytest.fail("real integration requires an isolated *_test database and Redis DB 15")
     return settings
+
+
+@pytest.fixture(autouse=True)
+def _isolate_provider_overrides():
+    """Reset the provider-override cache around every test in this module.
+
+    `refresh_provider_overrides` keeps a process-local TTL, so a test that
+    seeds its own ProviderConfig rows within that window of an earlier test
+    silently reads the earlier snapshot and resolves no pricing.
+    """
+
+    clear_provider_overrides()
+    clear_runtime_caches()
+    yield
+    clear_provider_overrides()
+    clear_runtime_caches()
 
 
 def _parse_sse(payload: str) -> list[dict[str, Any]]:
@@ -305,9 +370,7 @@ async def test_real_api_outbox_worker_text_node_round_trip():
     os.environ.get("RUN_REAL_INTEGRATION") != "1",
     reason="opt-in PostgreSQL + Redis + Arq Worker integration test",
 )
-async def test_real_agent_wait_worker_resume_round_trip(
-    monkeypatch: pytest.MonkeyPatch, configured_providers
-):
+async def test_real_agent_wait_worker_resume_round_trip(monkeypatch: pytest.MonkeyPatch):
     """Exercise persisted Agent wait, canvas delivery, and fenced background resume."""
 
     settings = _assert_isolated_integration_targets()
@@ -565,7 +628,7 @@ async def test_real_agent_wait_worker_resume_round_trip(
 
             stale = await run_resume.resume_agent_run_from_checkpoint(run_id, 0)
             assert stale == {"ok": True, "skipped": True}
-            assert len(scripted_llm.calls) == 1
+            assert len(scripted_llm.coordinator_calls) == 1
 
             await _dispatch_and_run_worker(
                 settings=settings,
@@ -580,9 +643,16 @@ async def test_real_agent_wait_worker_resume_round_trip(
                 assistant = await session.get(Message, run.assistant_message_id if run else None)
                 assert run is not None and run.status == "completed"
                 assert run.resume_generation == 1
-                assert run.input_tokens == 70
-                assert run.output_tokens == 18
-                assert float(run.llm_estimated_cost_cny or 0) == pytest.approx(0.000106)
+                # The run must bank every token the LLM port reported,
+                # interpretation round-trips included.
+                assert (run.input_tokens, run.output_tokens) == scripted_llm.reported_tokens
+                # Priced at the sandbox-llm rates this test seeds above, so
+                # the figure follows the tokens instead of being pinned.
+                billed_in, billed_out = scripted_llm.reported_tokens
+                expected_llm_cost = billed_in * 0.001 / 1000 + billed_out * 0.002 / 1000
+                assert float(run.llm_estimated_cost_cny or 0) == pytest.approx(
+                    expected_llm_cost
+                )
                 assert run.llm_cost_unknown is False
                 assert float(run.media_estimated_cost_cny or 0) == pytest.approx(0.25)
                 assert float(run.media_settled_cost_cny or 0) == pytest.approx(0.20)
@@ -602,7 +672,7 @@ async def test_real_agent_wait_worker_resume_round_trip(
 
             duplicate = await run_resume.resume_agent_run_from_checkpoint(run_id, 1)
             assert duplicate == {"ok": True, "skipped": True}
-            assert len(scripted_llm.calls) == 2
+            assert len(scripted_llm.coordinator_calls) == 2
             assert provider_calls == ["sandbox-image"]
 
             deleted = await client.delete(f"/api/v1/video-jobs/{job_id}")
