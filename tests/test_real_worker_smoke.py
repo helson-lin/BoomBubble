@@ -503,7 +503,9 @@ async def test_real_agent_wait_worker_resume_round_trip(
             streamed = await client.post(
                 f"/api/v1/video-jobs/{job_id}/agent-stream",
                 json={
-                    "message": "生成这个图片节点",
+                    # Image generation needs an explicit ratio from the user,
+                    # otherwise the agent stops to ask and never queues a task.
+                    "message": "生成这个图片节点，用 9:16 竖图",
                     "execution_mode": "execute",
                     "client_request_id": f"agent-resume-{suffix}",
                 },
