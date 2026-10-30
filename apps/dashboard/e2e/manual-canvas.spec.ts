@@ -11,8 +11,8 @@ test("empty project runs and restores a text node without Agent", async ({ page,
   await page.getByRole("button", { name: "添加文本节点" }).click()
   // A meaningful edit materializes a stable project before any node runs.
   await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
-  await page.locator("[data-free-node]").first().click()
-  const editor = page.getByPlaceholder("输入文本内容…")
+  await page.locator("[data-free-node]").first().dblclick()
+  const editor = page.getByRole("textbox", { name: "编辑文本节点内容" })
   await expect(editor).toBeVisible()
   await editor.fill(content)
   await page.getByRole("button", { name: "发送生成请求" }).click()
@@ -136,8 +136,8 @@ test("an edited draft survives refresh before any node runs", async ({ page, req
   await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
 
   const node = page.locator("[data-free-node]").first()
-  await node.click()
-  await page.getByPlaceholder("输入文本内容…").fill(content)
+  await node.dblclick()
+  await page.getByRole("textbox", { name: "编辑文本节点内容" }).fill(content)
   await page.keyboard.press("Escape")
 
   await expect.poll(async () => {
@@ -351,13 +351,13 @@ test("Agent conversation stays on the populated manual canvas", async ({ page, r
   await page.goto("/projects/new")
   await page.getByRole("button", { name: "添加文本节点" }).click()
   const node = page.locator("[data-free-node]").first()
-  await node.click()
-  await page.getByPlaceholder("输入文本内容…").fill(content)
+  await node.dblclick()
+  await page.getByRole("textbox", { name: "编辑文本节点内容" }).fill(content)
   await page.getByRole("button", { name: "发送生成请求" }).click()
   await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000001$/)
 
-  await node.click()
-  await page.getByPlaceholder("输入文本内容…").fill(editedContent)
+  await node.dblclick()
+  await page.getByRole("textbox", { name: "编辑文本节点内容" }).fill(editedContent)
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-free-inspector]")).toHaveCount(0)
 
@@ -462,8 +462,8 @@ test("Agent conversation materializes a populated draft without blanking it", as
   await page.goto("/projects/new")
   await page.getByRole("button", { name: "添加文本节点" }).click()
   const node = page.locator("[data-free-node]").first()
-  await node.click()
-  await page.getByPlaceholder("输入文本内容…").fill(content)
+  await node.dblclick()
+  await page.getByRole("textbox", { name: "编辑文本节点内容" }).fill(content)
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-free-inspector]")).toHaveCount(0)
 

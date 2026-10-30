@@ -58,8 +58,8 @@ test("create → publish → bind → agent turn → unbind Skill", async ({
   await page.goto("/projects/new")
   await expect(page.getByRole("button", { name: "添加文本节点" })).toBeVisible()
   await page.getByRole("button", { name: "添加文本节点" }).click()
-  await page.locator("[data-free-node]").first().click()
-  await page.getByPlaceholder("输入文本内容…").fill("无 Skill 手动画布仍可运行")
+  await page.locator("[data-free-node]").first().dblclick()
+  await page.getByRole("textbox", { name: "编辑文本节点内容" }).fill("无 Skill 手动画布仍可运行")
   await page.getByRole("button", { name: "发送生成请求" }).click()
   await expect(
     page.getByRole("status").filter({ hasText: "已提交 1 个画布任务" }),

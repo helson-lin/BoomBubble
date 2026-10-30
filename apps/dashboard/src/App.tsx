@@ -5712,13 +5712,10 @@ function DashboardShell() {
           }}
         />
 
-        {/* Node palette — full controls appear after the first creation */}
-        {showCanvas &&
-          projectCanWrite &&
-          !shouldShowCanvasEmptyState(
-            freeNodes.length,
-            visibleCanvasNodes.length,
-          ) && (
+        {/* Node palette. Stays available on an empty canvas: adding a text or
+            TTS node must not require creating an image or video first, and the
+            onboarding starters only cover those two plus import. */}
+        {showCanvas && projectCanWrite && (
           <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
             <div className="canvas-palette-dock flex items-center gap-0.5 rounded-xl p-1.5">
               <button
