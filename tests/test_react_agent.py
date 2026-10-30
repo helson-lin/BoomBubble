@@ -1001,7 +1001,10 @@ def test_large_canvas_context_stays_structured_and_bounded():
     assert len(json.dumps(context, ensure_ascii=False)) < 10000
 
 
-async def test_agent_rejects_single_video_node_longer_than_model_limit():
+async def test_agent_rejects_single_video_node_longer_than_model_limit(configured_providers):
+    # The node names a concrete volcengine model, and this test asserts the
+    # duration limit rejects it — not that the catalog hides an unconfigured
+    # provider, which would reject it one step earlier for the wrong reason.
     job = _canvas_job([])
     session = _FakeSession(job)
     runtime = ReactAgentRuntime(

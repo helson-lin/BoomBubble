@@ -98,6 +98,17 @@ def _parse_sse(payload: str) -> list[dict[str, Any]]:
     return events
 
 
+def _stream_digest(events: list[dict[str, Any]]) -> str:
+    """Readable account of an agent stream, for assertion messages."""
+
+    lines = []
+    for event in events:
+        kind = str(event.get("type") or "?")
+        detail = event.get("error") or event.get("message") or event.get("run_status") or ""
+        lines.append(f"  {kind}: {str(detail)[:200]}" if detail else f"  {kind}")
+    return "agent stream:\n" + ("\n".join(lines) or "  <empty>")
+
+
 async def _dispatch_and_run_worker(
     *,
     settings: Any,
@@ -294,7 +305,9 @@ async def test_real_api_outbox_worker_text_node_round_trip():
     os.environ.get("RUN_REAL_INTEGRATION") != "1",
     reason="opt-in PostgreSQL + Redis + Arq Worker integration test",
 )
-async def test_real_agent_wait_worker_resume_round_trip(monkeypatch: pytest.MonkeyPatch):
+async def test_real_agent_wait_worker_resume_round_trip(
+    monkeypatch: pytest.MonkeyPatch, configured_providers
+):
     """Exercise persisted Agent wait, canvas delivery, and fenced background resume."""
 
     settings = _assert_isolated_integration_targets()
@@ -497,8 +510,17 @@ async def test_real_agent_wait_worker_resume_round_trip(monkeypatch: pytest.Monk
             )
             assert streamed.status_code == 200, streamed.text
             events = _parse_sse(streamed.text)
-            pending_event = next(event for event in events if event.get("type") == "task.pending")
-            terminal = next(event for event in reversed(events) if event.get("type") == "done")
+            pending_event = next(
+                (event for event in events if event.get("type") == "task.pending"), None
+            )
+            # Report the stream when the node never reached the queue: a bare
+            # next() here raises StopIteration, which asyncio reports as an
+            # unrelated RuntimeError and hides why the run stopped.
+            assert pending_event is not None, _stream_digest(events)
+            terminal = next(
+                (event for event in reversed(events) if event.get("type") == "done"), None
+            )
+            assert terminal is not None, _stream_digest(events)
             run_id = uuid.UUID(str(terminal["run_id"]))
             task_id = uuid.UUID(str(pending_event["task_id"]))
             assert terminal["run_status"] == "waiting_task"

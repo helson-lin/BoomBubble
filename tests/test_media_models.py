@@ -17,7 +17,9 @@ from boombuble.media.model_catalog import (
 from boombuble.pipeline_options import resolve_image_model, resolve_video_model
 
 
-def test_catalog_has_defaults():
+def test_catalog_has_defaults(configured_providers):
+    # The catalog only advertises providers that carry credentials, so the
+    # defaults asserted below exist only once something is configured.
     cat = catalog_payload()
     registered = {
         "volcengine",

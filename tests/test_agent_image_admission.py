@@ -7,6 +7,16 @@ import pytest
 from boombuble.agents.react_agent import ReactAgentRuntime
 
 
+@pytest.fixture(autouse=True)
+def _advertise_named_models(configured_providers):
+    """Every node here names tencent/hy-image-lite.
+
+    Admission would otherwise reject the pair as an unknown model combination
+    wherever that provider carries no credentials, masking the image-geometry
+    rules these tests actually cover.
+    """
+
+
 class _Session:
     def __init__(self, job):
         self.job = job
