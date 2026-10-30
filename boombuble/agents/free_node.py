@@ -1311,6 +1311,66 @@ async def run_canvas_media_operation(
         bgm_path = (
             await _materialize_media(str(bgm["uri"]), directory, "bgm", ".mp3") if bgm else None
         )
+        # Overlay video tracks (track 2+): absolutely positioned on the output
+        # timeline, layered in track order so higher tracks render on top.
+        overlay_clips: list[dict[str, Any]] = []
+        raw_overlays = [
+            item
+            for item in operation_config.get("overlay_segments") or []
+            if isinstance(item, dict)
+        ]
+        for overlay in sorted(raw_overlays, key=lambda item: float(item.get("track") or 2)):
+            source_node_id = str(overlay.get("source_id") or "")
+            source_item = next(
+                (item for item in clips if str(item.get("node_id") or "") == source_node_id),
+                None,
+            )
+            if not source_item:
+                continue
+            uri = str(source_item["uri"])
+            if uri not in materialized:
+                materialized[uri] = await _materialize_media(
+                    uri,
+                    directory,
+                    f"overlay_source_{source_node_id}",
+                    ".mp4",
+                )
+            source_path = materialized[uri]
+            source_duration = await probe_duration_sec(source_path)
+            if not source_duration:
+                continue
+            trim_start = min(
+                max(0.0, float(overlay.get("trim_start_sec") or 0)),
+                max(0.0, source_duration - 0.2),
+            )
+            requested_trim_end = overlay.get("trim_end_sec")
+            trim_end = min(
+                source_duration,
+                float(requested_trim_end) if requested_trim_end is not None else source_duration,
+            )
+            if trim_end - trim_start < 0.2:
+                continue
+            overlay_source = source_path
+            if trim_start > 0.01 or trim_end < source_duration - 0.01:
+                overlay_source = directory / f"overlay_{len(overlay_clips)}_trimmed.mp4"
+                await trim_video_clip(
+                    source_path,
+                    overlay_source,
+                    start_sec=trim_start,
+                    end_sec=trim_end,
+                )
+            overlay_clips.append(
+                {
+                    "path": overlay_source,
+                    "start_sec": max(0.0, float(overlay.get("start_time_sec") or 0)),
+                    "trim_start_sec": 0.0 if overlay_source != source_path else trim_start,
+                    "trim_end_sec": (
+                        (trim_end - trim_start)
+                        if overlay_source != source_path
+                        else trim_end
+                    ),
+                }
+            )
         subtitle_path = (
             await _materialize_media(str(subtitle["uri"]), directory, "subtitle", ".srt")
             if subtitle and bool(operation_config.get("burn_subtitles", True))
@@ -1326,6 +1386,7 @@ async def run_canvas_media_operation(
             bgm_volume=float(operation_config.get("bgm_volume", 0.2)),
             target_duration_sec=operation_config.get("target_duration_sec"),
             mute_video=bool(operation_config.get("video_muted", False)),
+            overlay_clips=overlay_clips,
         )
         video_uri = await storage.put_file(
             f"jobs/{job_id}/v{version}/free/{node_id}_{run_token}.mp4",

@@ -66,6 +66,17 @@ export type TimelineAudioSegment = {
   fade_out_sec?: number
 }
 
+/** Overlay video track segment (track 2+), positioned on the output timeline. */
+export type TimelineOverlaySegment = {
+  id: string
+  source_id: string
+  track: number
+  start_time_sec: number
+  trim_start_sec?: number
+  trim_end_sec?: number
+  volume?: number
+}
+
 export type FreeNodeOperationConfig = {
   /** TTS provider parameters, persisted with the node and sent at execution. */
   tts_speed?: number
@@ -97,6 +108,8 @@ export type FreeNodeOperationConfig = {
   /** Preferred ordered segments (supports multi-cut from one source). */
   timeline_segments?: TimelineSegment[]
   audio_segments?: TimelineAudioSegment[]
+  /** Overlay video tracks (track 2+). */
+  overlay_segments?: TimelineOverlaySegment[]
   /** Legacy source order; still written for older readers. */
   clip_order?: string[]
   clip_edits?: Record<string, TimelineClipEdit>

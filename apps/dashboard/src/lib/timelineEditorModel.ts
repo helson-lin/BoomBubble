@@ -49,6 +49,7 @@ export type TimelineOperationConfigModel = {
   clip_edits?: Record<string, TimelineClipEditModel>;
   excluded_clip_ids?: string[];
   audio_segments?: TimelineAudioSegmentModel[];
+  overlay_segments?: TimelineOverlaySegmentModel[];
 };
 
 export type TimelineAudioSegmentModel = {
@@ -178,6 +179,55 @@ export function serializeTimelineAudioConfig(
   return {
     ...base,
     audio_segments: segments.map((segment) => ({ ...segment })),
+  };
+}
+
+/** Overlay video track segment (track 2+), positioned on the output timeline. */
+export type TimelineOverlaySegmentModel = {
+  id: string;
+  source_id: string;
+  /** 1 = main track; overlay tracks start at 2. */
+  track: number;
+  start_time_sec: number;
+  trim_start_sec?: number;
+  trim_end_sec?: number;
+  volume?: number;
+};
+
+export function hydrateTimelineOverlaySegments(
+  sources: Array<{ id: string }>,
+  config?: TimelineOperationConfigModel | null,
+): TimelineOverlaySegmentModel[] {
+  const sourceIds = new Set(sources.map((item) => item.id));
+  const raw = Array.isArray(config?.overlay_segments)
+    ? config!.overlay_segments!
+    : [];
+  return raw
+    .filter((segment) => segment && sourceIds.has(String(segment.source_id)))
+    .map((segment) => ({
+      id: String(segment.id || newTimelineSegmentId("overlay")),
+      source_id: String(segment.source_id),
+      track: Math.max(2, Number(segment.track || 2)),
+      start_time_sec: Math.max(0, Number(segment.start_time_sec || 0)),
+      trim_start_sec:
+        segment.trim_start_sec === undefined
+          ? undefined
+          : Number(segment.trim_start_sec),
+      trim_end_sec:
+        segment.trim_end_sec === undefined
+          ? undefined
+          : Number(segment.trim_end_sec),
+      volume: Math.min(2, Math.max(0, Number(segment.volume ?? 1))),
+    }));
+}
+
+export function serializeTimelineOverlayConfig(
+  segments: TimelineOverlaySegmentModel[],
+  base?: TimelineOperationConfigModel | null,
+): TimelineOperationConfigModel {
+  return {
+    ...base,
+    overlay_segments: segments.map((segment) => ({ ...segment })),
   };
 }
 

@@ -4,7 +4,9 @@ import {
   buildTimelineEditorAudioClips,
   buildTimelineEditorClips,
   hydrateTimelineAudioSegments,
+  hydrateTimelineOverlaySegments,
   serializeTimelineAudioConfig,
+  serializeTimelineOverlayConfig,
 } from "./timelineEditorModel";
 
 describe("buildTimelineEditorClips", () => {
@@ -72,6 +74,56 @@ describe("timeline audio segments", () => {
         fade_in_sec: 0,
         fade_out_sec: 0,
       }],
+    });
+  });
+});
+
+describe("timeline overlay segments", () => {
+  it("hydrates overlay segments, dropping unknown sources and clamping tracks", () => {
+    expect(
+      hydrateTimelineOverlaySegments([{ id: "video-a" }, { id: "video-b" }], {
+        overlay_segments: [
+          {
+            id: "ov-1",
+            source_id: "video-a",
+            track: 0,
+            start_time_sec: -2,
+            trim_start_sec: 0.5,
+          },
+          { id: "ov-2", source_id: "missing", track: 3, start_time_sec: 1 },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: "ov-1",
+        source_id: "video-a",
+        track: 2,
+        start_time_sec: 0,
+        trim_start_sec: 0.5,
+        trim_end_sec: undefined,
+        volume: 1,
+      },
+    ]);
+  });
+
+  it("round-trips overlay segments through serialization", () => {
+    const segments = hydrateTimelineOverlaySegments([{ id: "video-a" }], {
+      overlay_segments: [
+        { id: "ov-1", source_id: "video-a", track: 3, start_time_sec: 2.5 },
+      ],
+    });
+    expect(serializeTimelineOverlayConfig(segments)).toEqual({
+      overlay_segments: [
+        {
+          id: "ov-1",
+          source_id: "video-a",
+          track: 3,
+          start_time_sec: 2.5,
+          trim_start_sec: undefined,
+          trim_end_sec: undefined,
+          volume: 1,
+        },
+      ],
     });
   });
 });

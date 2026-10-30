@@ -568,6 +568,75 @@ async def _mux_voice(
         raise RuntimeError(f"ffmpeg mux voice failed: {(err or '')[-600:]}")
 
 
+async def apply_video_overlays(
+    base_path: Path,
+    output_path: Path,
+    overlays: list[dict[str, Any]],
+) -> Path:
+    """Composite overlay video clips (track 2+) on top of the base timeline.
+
+    Each overlay spec: {path, start_sec, trim_start_sec, trim_end_sec}.
+    Specs are layered in list order — later entries render on top.
+    """
+
+    if not overlays:
+        shutil.copy2(base_path, output_path)
+        return output_path
+
+    width, height = await _video_size(base_path)
+    args = [find_ffmpeg(), "-y", "-i", str(base_path)]
+    for overlay in overlays:
+        args += ["-i", str(Path(overlay["path"]))]
+
+    filters: list[str] = []
+    previous = "0:v"
+    for index, overlay in enumerate(overlays, start=1):
+        trim_start = max(0.0, float(overlay.get("trim_start_sec") or 0))
+        trim_end = float(overlay["trim_end_sec"])
+        start = max(0.0, float(overlay.get("start_sec") or 0))
+        length = max(0.2, trim_end - trim_start)
+        end = start + length
+        chain = (
+            f"[{index}:v]"
+            f"trim=start={trim_start:.3f}:end={trim_end:.3f},"
+            f"setpts=PTS-STARTPTS+{start:.3f}/TB,"
+            f"scale={width}:{height},"
+            f"format=yuva420p[ov{index}]"
+        )
+        filters.append(chain)
+        label = f"vstack{index}" if index < len(overlays) else "vout"
+        filters.append(
+            f"[{previous}][ov{index}]"
+            f"overlay=enable='between(t,{start:.3f},{end:.3f})'"
+            f":eof_action=pass[{label}]"
+        )
+        previous = label
+
+    args += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        f"[{previous}]",
+        "-map",
+        "0:a?",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        str(output_path),
+    ]
+    code, _, err = await _run(args, label="timeline-video-overlays")
+    if code != 0 or not output_path.is_file():
+        raise RuntimeError(f"ffmpeg video overlay failed: {(err or '')[-600:]}")
+    return output_path
+
+
 async def compose_final_video(
     clip_paths: list[Path],
     output_path: Path,
@@ -684,8 +753,13 @@ async def compose_timeline(
     bgm_volume: float = 0.2,
     target_duration_sec: float | None = None,
     mute_video: bool = False,
+    overlay_clips: list[dict[str, Any]] | None = None,
 ) -> ComposeResult:
-    """Render the manual timeline with optional voice, BGM, and burned subtitles."""
+    """Render the manual timeline with optional voice, BGM, and burned subtitles.
+
+    `overlay_clips` are video-track overlays (track 2+): dicts with
+    {path, start_sec, trim_start_sec, trim_end_sec}, layered in list order.
+    """
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -698,9 +772,14 @@ async def compose_timeline(
             target_duration_sec=target_duration_sec,
             mute_video=mute_video,
         )
+        current = base
+        if overlay_clips:
+            overlaid = Path(tmp) / "overlaid.mp4"
+            await apply_video_overlays(base, overlaid, overlay_clips)
+            current = overlaid
         if bgm_path or subtitle_path:
             await _apply_timeline_layers(
-                base,
+                current,
                 output_path,
                 bgm_path=bgm_path,
                 bgm_volume=bgm_volume,
@@ -708,11 +787,13 @@ async def compose_timeline(
                 has_voice=bool(voice_path),
             )
         else:
-            shutil.copy2(base, output_path)
+            shutil.copy2(current, output_path)
     duration = await probe_duration_sec(output_path)
     layers = ["clips"]
     if voice_path:
         layers.append("voice")
+    if overlay_clips:
+        layers.append(f"overlays{len(overlay_clips)}")
     if bgm_path:
         layers.append("bgm")
     if subtitle_path:
