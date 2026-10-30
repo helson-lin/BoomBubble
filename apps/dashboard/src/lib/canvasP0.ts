@@ -7,7 +7,7 @@ import {
 import type { RunStatus } from "@/lib/runStatus";
 
 export const CANVAS_P0_CONTROLS_CLASSNAME =
-  "absolute right-2 top-14 z-40 flex items-start gap-2 sm:right-4 sm:top-4 lg:right-[29rem]";
+  "absolute right-2 top-14 z-40 flex items-start gap-2 sm:right-4 sm:top-4 lg:right-[2rem]";
 
 export type FreeNodeRunRecord = {
   id: string;
