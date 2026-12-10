@@ -4,7 +4,6 @@ import {
   Circle,
   Film,
   Image as ImageIcon,
-  Loader2,
   Mic,
   Package,
   Pause,
@@ -18,6 +17,8 @@ import {
   XCircle,
 } from "lucide-react"
 
+import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
+import { MediaImage, MediaLoadFallback } from "@/components/ui/media-player"
 import { cn } from "@/lib/utils"
 import type { TaskStatus } from "@/lib/api"
 import { isMediaNode, nodeSize } from "@/lib/pipeline"
@@ -52,7 +53,7 @@ function StatusGlyph({ status }: { status: NodeVisualStatus }) {
     return <CheckCircle2 className="size-3.5 text-emerald-500" />
   if (status === "failed") return <XCircle className="size-3.5 text-red-500" />
   if (status === "running" || status === "active")
-    return <Loader2 className="size-3.5 animate-spin text-amber-500" />
+    return <DotMatrixLoader size={3.5} className="text-amber-500" />
   if (status === "skipped")
     return <Circle className="size-3.5 text-slate-400" />
   return <Circle className="size-3.5 text-slate-300" />
@@ -63,6 +64,7 @@ function VideoPreview({ src }: { src: string }) {
   const ref = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   function toggle(e: React.SyntheticEvent) {
     e.stopPropagation()
@@ -82,7 +84,7 @@ function VideoPreview({ src }: { src: string }) {
 
   return (
     <div
-      className="group/video relative min-h-0 flex-1 cursor-pointer bg-black"
+      className="group/video media-void relative min-h-0 flex-1 cursor-pointer"
       onPointerDown={(e) => {
         // Don't start node drag when scrubbing / tapping play
         e.stopPropagation()
@@ -105,25 +107,31 @@ function VideoPreview({ src }: { src: string }) {
         muted
         loop
         playsInline
-        preload="metadata"
+        preload="auto"
         draggable={false}
+        onError={() => setFailed(true)}
         onLoadedData={() => setReady(true)}
+        onCanPlay={() => setReady(true)}
+        onLoadedMetadata={(e) => {
+          if (e.currentTarget.readyState >= 2) setReady(true)
+        }}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
       />
+      {failed && <MediaLoadFallback kind="video" label="视频预览不可用" />}
       {/* Dim + play affordance when paused */}
       <div
         className={cn(
           "pointer-events-none absolute inset-0 flex items-center justify-center transition",
           playing
-            ? "bg-transparent opacity-0 group-hover/video:bg-black/25 group-hover/video:opacity-100"
-            : "bg-black/35 opacity-100",
+            ? "bg-transparent opacity-0 group-hover/video:bg-[var(--scrim)] group-hover/video:opacity-100"
+            : "bg-[var(--scrim)] opacity-100",
         )}
       >
         <span
           className={cn(
-            "flex size-9 items-center justify-center rounded-full border border-white/20 bg-black/55 text-white shadow-md backdrop-blur-sm",
+            "chrome-on-media flex size-9 items-center justify-center rounded-full border border-border bg-[var(--scrim)] backdrop-blur-sm",
             !ready && "opacity-50",
           )}
         >
@@ -146,21 +154,23 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
   const urls = media.urls.slice(0, 3)
   if (!urls.length) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 bg-black/40 text-muted-foreground">
+      <div className="media-void-soft flex min-h-0 flex-1 flex-col items-center justify-center gap-1 text-[color:var(--node-muted-foreground)]">
         <ImageIcon className="size-6 opacity-40" />
-        <span className="text-[9px]">暂无预览</span>
+        <span className="text-[11px]">暂无预览</span>
       </div>
     )
   }
 
   if (urls.length === 1) {
     return (
-      <div className="relative min-h-0 flex-1 bg-black/30">
-        <img
+      <div className="media-void relative min-h-0 flex-1">
+        <MediaImage
           src={urls[0]}
           alt=""
-          className="pointer-events-none absolute inset-0 size-full object-cover"
-          draggable={false}
+          fit="cover"
+          loading="eager"
+          className="pointer-events-none absolute inset-0 size-full"
+          mediaClassName="pointer-events-none"
         />
       </div>
     )
@@ -169,17 +179,19 @@ function MediaBody({ media }: { media: NodeMediaPreview }) {
   return (
     <div
       className={cn(
-        "grid min-h-0 flex-1 gap-px bg-black/50",
+        "media-void grid min-h-0 flex-1 gap-px",
         urls.length === 2 ? "grid-cols-2" : "grid-cols-3",
       )}
     >
       {urls.map((u) => (
-        <div key={u} className="relative min-h-0 overflow-hidden bg-black/40">
-          <img
+        <div key={u} className="media-void relative min-h-0 overflow-hidden">
+          <MediaImage
             src={u}
             alt=""
-            className="pointer-events-none absolute inset-0 size-full object-cover"
-            draggable={false}
+            fit="cover"
+            loading="eager"
+            className="pointer-events-none absolute inset-0 size-full"
+            mediaClassName="pointer-events-none"
           />
         </div>
       ))}
@@ -241,23 +253,22 @@ export function PipelineNodeCard({
       }}
       style={{ left: x, top: y, width: w, height: h }}
       className={cn(
-        "glass-soft absolute flex cursor-grab flex-col overflow-hidden rounded-xl text-left transition active:cursor-grabbing",
+            "glass-node absolute flex cursor-grab flex-col overflow-hidden rounded-md border border-border text-left transition active:cursor-grabbing",
         "hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         "touch-none select-none",
         selected && "border-primary ring-2 ring-primary/35 z-10",
         running && "border-[color:var(--warning)]/70",
-        ok && "border-[color:var(--success)]/50",
         bad && "border-destructive/70",
       )}
     >
       {/* Header strip */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-white/6 px-2 py-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-2 py-1.5">
         <div
           className={cn(
-            "flex size-6 shrink-0 items-center justify-center rounded-md",
+            "flex size-6 shrink-0 items-center justify-center rounded-full",
             running
               ? "bg-[color:oklch(0.78_0.12_85/0.18)] text-[color:var(--warning)]"
-              : "bg-muted text-muted-foreground",
+              : "bg-primary/15 text-primary",
             ok &&
               "bg-[color:oklch(0.72_0.12_155/0.18)] text-[color:var(--success)]",
             bad && "bg-destructive/15 text-destructive",
@@ -272,7 +283,7 @@ export function PipelineNodeCard({
             </span>
             <StatusGlyph status={status} />
           </div>
-          <p className="truncate text-[9px] text-muted-foreground">
+          <p className="truncate text-[11px] text-[color:var(--node-muted-foreground)]">
             {showMedia
               ? message?.includes("模型")
                 ? message
@@ -285,8 +296,8 @@ export function PipelineNodeCard({
       {showMedia && media ? (
         <>
           <MediaBody media={media} />
-          <div className="shrink-0 border-t border-white/6 px-2 py-1">
-            <p className="line-clamp-1 text-[9px] text-muted-foreground">
+          <div className="shrink-0 border-t border-border px-2 py-1">
+            <p className="line-clamp-1 text-[11px] text-[color:var(--node-muted-foreground)]">
               {message ||
                 (running
                   ? "生成中…"
@@ -306,11 +317,11 @@ export function PipelineNodeCard({
             <img
               src={thumbUrl}
               alt=""
-              className="pointer-events-none size-7 shrink-0 rounded-md border border-white/10 object-cover"
+              className="pointer-events-none size-7 shrink-0 rounded-md border border-border object-cover"
               draggable={false}
             />
           ) : null}
-          <p className="line-clamp-2 min-w-0 flex-1 text-[9px] leading-snug text-muted-foreground">
+          <p className="line-clamp-2 min-w-0 flex-1 text-[11px] leading-snug text-[color:var(--node-muted-foreground)]">
             {message ||
               (status === "pending" || status === "idle"
                 ? "等待中"

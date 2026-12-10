@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from boombuble.db.models import Artifact, JobTask, VideoJob
+from boombuble.db.models import (
+    Artifact,
+    Conversation,
+    JobTask,
+    JobTaskAttempt,
+    Project,
+    ProjectMember,
+    ProjectRun,
+    VideoJob,
+)
 from boombuble.logging_setup import get_logger
 from boombuble.orchestrator.dag import (
     TASK_TO_STATUS,
@@ -32,17 +41,24 @@ from boombuble.schemas.planning import (
 from boombuble.schemas.product import ProductBrief
 
 log = get_logger(__name__)
+STALE_RUNNING_SECONDS = 120
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class OrchestratorService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def create_job(self, req: CreateVideoJobRequest) -> VideoJob:
+    async def create_job(
+        self,
+        req: CreateVideoJobRequest,
+        *,
+        owner_user_id: uuid.UUID | None = None,
+        actor_role: str = "user",
+    ) -> VideoJob:
         product = (
             req.product.model_copy(deep=True)
             if req.product is not None
@@ -73,6 +89,7 @@ class OrchestratorService:
 
         from boombuble.config import get_settings
         from boombuble.pipeline_options import resolve_image_model, resolve_video_model
+        from boombuble.provider_config import provider_runtime_snapshot
         from boombuble.templates import resolve_hook_type, resolve_template_id
 
         # Normalize template onto brief so all agents share one source of truth
@@ -98,6 +115,8 @@ class OrchestratorService:
         extra["image_model"] = img_model
         extra["video_model"] = vid_model
         extra["work_mode"] = work_mode
+        extra["agent_action"] = req.agent_action
+        extra["agent_runtime"] = req.agent_runtime
         messages = []
         if req.agent_message and req.agent_message.strip():
             message = req.agent_message.strip()
@@ -110,14 +129,101 @@ class OrchestratorService:
         tts_enabled = (
             req.tts_enabled if req.tts_enabled is not None else settings.tts_enabled
         )
-        # Agent jobs begin with planning; legacy free canvas remains an idle
-        # workspace and fixed pipeline jobs retain the old behavior.
+        # Canvas projects start idle and are advanced by the ReAct SSE turn or
+        # direct manual node runs. Only the fixed compatibility pipeline needs
+        # an orchestrator start step.
         initial_status = (
-            JobStatus.READY.value if work_mode == "free" else JobStatus.CREATED.value
+            JobStatus.CREATED.value
+            if work_mode == "pipeline"
+            else JobStatus.READY.value
         )
         job_platform = product.platform or "general"
+        project: Project | None = None
+        project_created = False
+        if req.project_id:
+            try:
+                project_id = uuid.UUID(req.project_id)
+            except ValueError as exc:
+                raise ValueError("invalid project_id") from exc
+            project = await self.session.get(Project, project_id)
+            if project is None:
+                raise ValueError("project not found")
+            if (
+                owner_user_id is not None
+                and actor_role != "admin"
+                and project.owner_user_id != owner_user_id
+            ):
+                membership = await self.session.scalar(
+                    select(ProjectMember).where(
+                        ProjectMember.project_id == project.id,
+                        ProjectMember.user_id == owner_user_id,
+                        ProjectMember.status == "active",
+                        ProjectMember.role.in_(("owner", "admin", "editor", "operator")),
+                    )
+                )
+                if membership is None:
+                    raise ValueError("project does not belong to current user")
+        else:
+            project = Project(
+                id=uuid.uuid4(),
+                owner_user_id=owner_user_id,
+                name=(req.project_name or product.product_name or "未命名项目").strip()
+                or "未命名项目",
+                status="active",
+            )
+            project_created = True
+            self.session.add(project)
+            await self.session.flush()
+
+        run = ProjectRun(
+            project_id=project.id,
+            triggered_by_user_id=owner_user_id,
+            run_type=work_mode,
+            status=initial_status.lower(),
+            input_snapshot=product.model_dump(mode="json"),
+            config_snapshot={
+                "variant_count": req.variant_count,
+                "tts_enabled": bool(tts_enabled),
+                "image_model": img_model,
+                "video_model": vid_model,
+                "llm_provider": req.llm_provider,
+                "llm_model": req.llm_model,
+                "work_mode": work_mode,
+                "providers": provider_runtime_snapshot(),
+            },
+        )
+        self.session.add(run)
+        await self.session.flush()
+        if owner_user_id is not None and (
+            project_created or project.owner_user_id == owner_user_id
+        ):
+            membership = await self.session.scalar(
+                select(ProjectMember).where(
+                    ProjectMember.project_id == project.id,
+                    ProjectMember.user_id == owner_user_id,
+                )
+            )
+            if membership is None:
+                self.session.add(
+                    ProjectMember(
+                        project_id=project.id,
+                        user_id=owner_user_id,
+                        role="owner",
+                        status="active",
+                        joined_at=_utcnow(),
+                    )
+                )
+        conversation = await self.session.scalar(
+            select(Conversation).where(Conversation.project_id == project.id).limit(1)
+        )
+        if conversation is None:
+            self.session.add(Conversation(project_id=project.id))
+            await self.session.flush()
+
         job = VideoJob(
             id=uuid.uuid4(),
+            project_id=project.id,
+            run_id=run.id,
             product_id=product.product_id,
             platform=job_platform,
             style=product.style,
@@ -135,9 +241,15 @@ class OrchestratorService:
                 "hook_type": htype,
                 "image_model": img_model,
                 "video_model": vid_model,
+                "llm_provider": req.llm_provider,
+                "llm_model": req.llm_model,
                 "work_mode": work_mode,
                 "agent_message": req.agent_message.strip() if req.agent_message else "",
                 "agent_messages": messages,
+                "agent_action": req.agent_action,
+                "agent_runtime": req.agent_runtime,
+                "agent_interaction": "direct" if req.agent_action else None,
+                "agent_intent": "image_generation" if req.agent_action == "gen_image" else None,
                 "workflow_plan": None,
                 "free_graph": {"nodes": [], "edges": []} if work_mode == "free" else None,
                 "pipeline": {
@@ -169,18 +281,6 @@ class OrchestratorService:
                         output_json={},
                     )
                 )
-        elif work_mode == "agent":
-            self.session.add(
-                JobTask(
-                    job_id=job_id,
-                    task_name=TaskName.PLAN_WORKFLOW.value,
-                    agent_name=agent_for_task(TaskName.PLAN_WORKFLOW),
-                    status=TaskStatus.PENDING.value,
-                    version=1,
-                    input_json={},
-                    output_json={},
-                )
-            )
         await self.session.commit()
         reloaded = await self.get_job(job_id, with_details=False)
         assert reloaded is not None
@@ -193,60 +293,6 @@ class OrchestratorService:
         )
         return reloaded
 
-    async def append_agent_message(
-        self, job_id: uuid.UUID, message: str
-    ) -> tuple[VideoJob, int]:
-        """Start a new Planner turn while preserving the conversation history."""
-
-        job = await self.get_job(job_id, with_details=False)
-        if job is None:
-            raise ValueError(f"job not found: {job_id}")
-        content = message.strip()
-        if not content:
-            raise ValueError("agent message cannot be empty")
-
-        meta = dict(job.meta or {})
-        history = list(meta.get("agent_messages") or [])
-        history.append({"role": "user", "content": content})
-        history = history[-20:]
-        combined = "\n".join(
-            str(item.get("content") or "")
-            for item in history
-            if isinstance(item, dict) and item.get("content")
-        )
-        brief = dict(job.product_brief or {})
-        extra = dict(brief.get("extra") or {})
-        extra["agent_message"] = combined
-        extra["agent_messages"] = history
-        job.product_brief = {**brief, "extra": extra}
-        job.current_version += 1
-        version = job.current_version
-        job.status = JobStatus.CREATED.value
-        job.error_message = None
-        job.meta = {
-            **meta,
-            "agent_message": combined,
-            "agent_messages": history,
-            "workflow_plan": None,
-            "agent_questions": [],
-            "agent_goal": "",
-        }
-        self.session.add(
-            JobTask(
-                job_id=job.id,
-                task_name=TaskName.PLAN_WORKFLOW.value,
-                agent_name=agent_for_task(TaskName.PLAN_WORKFLOW),
-                status=TaskStatus.PENDING.value,
-                version=version,
-                input_json={},
-                output_json={},
-            )
-        )
-        await self.session.commit()
-        reloaded = await self.get_job(job_id, with_details=False)
-        assert reloaded is not None
-        return reloaded, version
-
     async def get_job(self, job_id: uuid.UUID, *, with_details: bool = True) -> VideoJob | None:
         stmt = select(VideoJob).where(VideoJob.id == job_id)
         if with_details:
@@ -254,6 +300,7 @@ class OrchestratorService:
                 selectinload(VideoJob.tasks),
                 selectinload(VideoJob.artifacts),
             )
+        stmt = stmt.options(selectinload(VideoJob.project))
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -279,17 +326,16 @@ class OrchestratorService:
         return int(result.scalar_one() or 0)
 
     async def enqueue_start(self, job_id: uuid.UUID) -> list[TaskName]:
-        """Move job out of CREATED and return first runnable tasks."""
+        """Start the fixed compatibility pipeline and return runnable tasks."""
         job = await self.get_job(job_id)
         if job is None:
             raise ValueError(f"job not found: {job_id}")
         if job.status != JobStatus.CREATED.value:
-            return first_tasks()
+            return []
+        if (job.meta or {}).get("work_mode") != "pipeline":
+            return []
 
-        if (job.meta or {}).get("work_mode") == "agent":
-            starters = [TaskName.PLAN_WORKFLOW]
-        else:
-            starters = first_tasks()
+        starters = first_tasks()
         job.status = TASK_TO_STATUS[starters[0]].value
         job.updated_at = _utcnow()
         await self.session.commit()
@@ -298,10 +344,49 @@ class OrchestratorService:
     async def mark_task_running(
         self, job_id: uuid.UUID, task_name: TaskName, version: int | None = None
     ) -> JobTask:
-        task = await self._get_task(job_id, task_name, version)
+        task_stmt = (
+            select(JobTask)
+            .where(
+                JobTask.job_id == job_id,
+                JobTask.task_name == task_name.value,
+            )
+            .with_for_update()
+        )
+        if version is not None:
+            task_stmt = task_stmt.where(JobTask.version == version)
+        else:
+            task_stmt = task_stmt.order_by(JobTask.version.desc())
+        task = (await self.session.execute(task_stmt)).scalars().first()
+        if task is None:
+            raise ValueError(f"task not found: {job_id} {task_name}")
+        if task.status == TaskStatus.SUCCESS.value:
+            return task
+        if task.status == TaskStatus.RUNNING.value:
+            raise ValueError(f"task already claimed: {job_id} {task_name} v{task.version}")
+        if task.status not in (TaskStatus.PENDING.value, TaskStatus.FAILED.value):
+            raise ValueError(f"task is not runnable: {job_id} {task_name} {task.status}")
+        token = uuid.uuid4().hex
+        attempt_no = int(
+            await self.session.scalar(
+                select(func.coalesce(func.max(JobTaskAttempt.attempt_no), 0)).where(
+                    JobTaskAttempt.task_id == task.id
+                )
+            )
+            or 0
+        ) + 1
         task.status = TaskStatus.RUNNING.value
         task.started_at = _utcnow()
         task.error_message = None
+        task.lease_token = token
+        self.session.add(
+            JobTaskAttempt(
+                task_id=task.id,
+                attempt_no=attempt_no,
+                status="running",
+                lease_expires_at=_utcnow() + timedelta(seconds=STALE_RUNNING_SECONDS),
+                heartbeat_at=_utcnow(),
+            )
+        )
         # Avoid selectinload of all tasks (stales sibling rows in identity map).
         job = await self.get_job(job_id, with_details=False)
         if job:
@@ -311,12 +396,109 @@ class OrchestratorService:
         await self.session.refresh(task)
         return task
 
+    @staticmethod
+    def _assert_lease(task: JobTask, lease_token: str | None) -> None:
+        if not task.lease_token or not lease_token or task.lease_token != lease_token:
+            raise ValueError(f"task lease lost: {task.id}")
+
+    async def _finish_attempt(
+        self,
+        task: JobTask,
+        *,
+        status: str,
+        error: str | None = None,
+    ) -> None:
+        attempt = await self.session.scalar(
+            select(JobTaskAttempt)
+            .where(
+                JobTaskAttempt.task_id == task.id,
+                JobTaskAttempt.status == "running",
+            )
+            .order_by(JobTaskAttempt.attempt_no.desc())
+        )
+        if attempt is not None:
+            attempt.status = status
+            attempt.finished_at = _utcnow()
+            attempt.heartbeat_at = _utcnow()
+            attempt.lease_expires_at = None
+            attempt.error_message = error
+
+    async def heartbeat_task(
+        self,
+        task_id: uuid.UUID,
+        lease_token: str,
+        *,
+        lease_seconds: int = STALE_RUNNING_SECONDS,
+    ) -> bool:
+        """Extend a worker lease only while the same worker still owns it."""
+
+        task = await self.session.scalar(
+            select(JobTask).where(
+                JobTask.id == task_id,
+                JobTask.status == TaskStatus.RUNNING.value,
+                JobTask.lease_token == lease_token,
+            )
+        )
+        if task is None:
+            return False
+        attempt = await self.session.scalar(
+            select(JobTaskAttempt)
+            .where(
+                JobTaskAttempt.task_id == task.id,
+                JobTaskAttempt.status == "running",
+            )
+            .order_by(JobTaskAttempt.attempt_no.desc())
+        )
+        if attempt is None:
+            return False
+        now = _utcnow()
+        attempt.heartbeat_at = now
+        attempt.lease_expires_at = now + timedelta(seconds=lease_seconds)
+        await self.session.commit()
+        return True
+
+    async def release_expired_task(self, task_id: uuid.UUID) -> bool:
+        """Return an expired running task to pending for safe redelivery."""
+
+        task = await self.session.scalar(
+            select(JobTask).where(JobTask.id == task_id).with_for_update()
+        )
+        if task is None or task.status != TaskStatus.RUNNING.value:
+            return False
+        attempt = await self.session.scalar(
+            select(JobTaskAttempt)
+            .where(
+                JobTaskAttempt.task_id == task.id,
+                JobTaskAttempt.status == "running",
+            )
+            .order_by(JobTaskAttempt.attempt_no.desc())
+        )
+        now = _utcnow()
+        expired = (
+            attempt is not None
+            and attempt.lease_expires_at is not None
+            and attempt.lease_expires_at <= now
+        ) or (
+            attempt is None
+            and task.started_at is not None
+            and task.started_at < now - timedelta(seconds=STALE_RUNNING_SECONDS)
+        )
+        if not expired:
+            return False
+        await self._finish_attempt(task, status="expired", error="worker lease expired")
+        task.status = TaskStatus.PENDING.value
+        task.lease_token = None
+        task.error_message = "worker lease expired; requeued"
+        task.started_at = None
+        return True
+
     async def mark_task_success(
         self,
         job_id: uuid.UUID,
         task_name: TaskName,
         output: dict[str, Any] | None = None,
         version: int | None = None,
+        lease_token: str | None = None,
     ) -> list[TaskName]:
         """Mark task success; return next tasks to enqueue (empty if waiting on siblings).
 
@@ -331,9 +513,12 @@ class OrchestratorService:
             raise ValueError(f"job not found: {job_id}")
 
         task = await self._get_task(job_id, task_name, version)
+        self._assert_lease(task, lease_token)
         task.status = TaskStatus.SUCCESS.value
+        task.lease_token = None
         task.ended_at = _utcnow()
         task.output_json = output or {}
+        await self._finish_attempt(task, status="success")
         await self.session.flush()
 
         if task_name == TaskName.PLAN_WORKFLOW:
@@ -362,8 +547,10 @@ class OrchestratorService:
                 "workflow_plan": plan_json,
                 "planner": (output or {}).get("planner") or "llm",
                 "agent_intent": plan.intent_type,
+                "agent_interaction": plan.interaction_mode,
                 "agent_goal": plan.goal_summary,
                 "agent_questions": plan.clarifying_questions,
+                "agent_question_options": plan.clarifying_options,
                 "agent_needs_input": plan.needs_input,
                 "agent_response": (output or {}).get("message") or "",
             }
@@ -440,7 +627,14 @@ class OrchestratorService:
             if row is None or row.status != TaskStatus.PENDING.value:
                 continue
             deps = [str(dep) for dep in (node.get("depends_on") or [])]
-            if all(by_name.get(dep) and by_name[dep].status == TaskStatus.SUCCESS.value for dep in deps):
+            # Dependencies without a JobTask (concept steps / expanded drama
+            # breakdown nodes) are treated as satisfied — they carry data but
+            # have no worker, so they must not block the executable chain.
+            if all(
+                (not by_name.get(dep))
+                or by_name[dep].status == TaskStatus.SUCCESS.value
+                for dep in deps
+            ):
                 ready.append(TaskName(name))
 
         pending_or_running = [
@@ -449,9 +643,12 @@ class OrchestratorService:
             if row.status in (TaskStatus.PENDING.value, TaskStatus.RUNNING.value)
         ]
         if not pending_or_running:
+            has_plannable_task = any(
+                row.task_name in {task.value for task in PLANNABLE_TASKS} for row in rows
+            )
             job.status = (
                 JobStatus.PLANNED.value
-                if not any(row.task_name in {task.value for task in PLANNABLE_TASKS} for row in rows)
+                if not has_plannable_task
                 else JobStatus.READY.value
             )
             job.updated_at = _utcnow()
@@ -472,12 +669,16 @@ class OrchestratorService:
         *,
         retryable: bool = True,
         version: int | None = None,
+        lease_token: str | None = None,
     ) -> None:
         task = await self._get_task(job_id, task_name, version)
+        self._assert_lease(task, lease_token)
         task.status = TaskStatus.FAILED.value
+        task.lease_token = None
         task.ended_at = _utcnow()
         task.error_message = error
         task.retry_count = (task.retry_count or 0) + 1
+        await self._finish_attempt(task, status="failed", error=error)
 
         job = await self.get_job(job_id)
         if job:
@@ -555,7 +756,11 @@ class OrchestratorService:
                     agent_name=agent_for_task(name),
                     status=TaskStatus.PENDING.value,
                     version=new_version,
-                    input_json={"injected_script": script} if script and name == TaskName.GENERATE_SCRIPT else {},
+                    input_json=(
+                        {"injected_script": script}
+                        if script and name == TaskName.GENERATE_SCRIPT
+                        else {}
+                    ),
                     output_json={},
                 )
             )

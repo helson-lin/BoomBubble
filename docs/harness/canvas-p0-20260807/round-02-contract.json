@@ -1,0 +1,25 @@
+{
+  "round": 2,
+  "name": "Deterministic bulk execution and honest queue control",
+  "scope": [
+    "Run all, downstream, and selected scopes",
+    "Stable topological preflight and serial dispatch",
+    "Visible active and pending queue with pause/resume and pending-item cancellation"
+  ],
+  "acceptanceCriteria": [
+    "All runs every eligible unlocked node; downstream runs the root and descendants; selected runs only selected nodes",
+    "Dependencies outside the selected scope must already have a usable output or preflight blocks before any paid request",
+    "Cycles, missing nodes, and locked nodes without output produce a clear message before dispatch",
+    "Only one synchronous node request is dispatched at a time on a canvas",
+    "Pause prevents the next queued request; resume continues in the same stable topological order",
+    "Cancel removes only pending items; a running request is labeled as running and never presented as hard-cancelled",
+    "Reload reconciles terminal node results from the authoritative server graph",
+    "Manual execution uses the same real node endpoint and is never gated by Agent chat"
+  ],
+  "observableEvidence": [
+    "Pure graph tests cover ordering, cycles, all/downstream/selected scopes, external dependencies, and locks",
+    "Frontend build and manual check cover queue pause/resume/cancel and state labels",
+    "Message popup reports all preflight failures and terminal batch outcomes"
+  ],
+  "status": "approved"
+}

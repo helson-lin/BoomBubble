@@ -208,7 +208,7 @@ export function taskArtifacts(
     compliance_review: ["compliance", "script"],
     generate_storyboard: ["storyboard", "subtitle"],
     qa_check: ["qa"],
-    generate_variants: ["video"],
+    generate_variants: ["variant_manifest"],
     output: ["video", "cover", "audio"],
   }
   const types = map[taskName] || []

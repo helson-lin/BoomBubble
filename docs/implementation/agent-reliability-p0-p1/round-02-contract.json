@@ -1,0 +1,50 @@
+{
+  "round": 2,
+  "goal": "Persist truthful Agent lifecycle and recoverable task continuation without making SSE the state owner.",
+  "ownedTasks": ["P1-01", "P1-02", "P1-03", "P1-04", "P1-05", "P1-06", "P1-07", "P1-08"],
+  "deliverables": [
+    "Explicit AgentRun lifecycle and persisted continuation context.",
+    "Idempotent task-completion wake/resume intent integrated with existing durable task infrastructure.",
+    "Correct terminal-failure and no-progress behavior.",
+    "Dashboard stream-close and task-cancellation reconciliation."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "waiting_user, waiting_task and limit_reached are never stored as completed or success.",
+      "howToCheck": "Route/runtime tests assert exact event-to-database status mapping and active-slot behavior.",
+      "hardFail": true
+    },
+    {
+      "criterion": "A linked Agent media task terminal transition creates at most one durable continuation intent and leaves enough persisted context to resume or explain the result.",
+      "howToCheck": "Service/worker tests run duplicate completion delivery and assert idempotent state/event updates.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Terminal failed/cancelled nodes can be reported honestly and media inspection never trips the mutation no-progress limit.",
+      "howToCheck": "Runtime regression tests exercise both paths.",
+      "hardFail": true
+    },
+    {
+      "criterion": "The dashboard unlocks only after the stream reader closes and refreshes authoritative run state.",
+      "howToCheck": "TypeScript unit test or deterministic API helper test plus dashboard build.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "A second Agent planner.",
+    "Physical provider cancellation where the provider has no cancel API."
+  ],
+  "handoffPaths": [
+    "boombuble/db/models.py",
+    "boombuble/agents/react_agent.py",
+    "boombuble/api/routes_jobs.py",
+    "boombuble/orchestrator/canvas_tasks.py",
+    "boombuble/outbox.py",
+    "boombuble/worker.py",
+    "apps/dashboard/src/App.tsx"
+  ],
+  "notes": [
+    "Reuse the database and outbox as durable truth.",
+    "A terminal task failure may resume only to explain or attempt an explicitly bounded repair."
+  ]
+}

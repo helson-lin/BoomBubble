@@ -1,0 +1,26 @@
+{
+  "round": 1,
+  "status": "passed",
+  "criteria": [
+    {
+      "criterion": "Real persistence and security tests execute without skips",
+      "result": "passed",
+      "evidence": "RUN_REAL_SECURITY=1: 3 passed for real persistence, canvas tasks, and security"
+    },
+    {
+      "criterion": "PostgreSQL, Redis, worker, and migrations are operational",
+      "result": "passed",
+      "evidence": "Alembic 009 head; Redis PONG; ARQ worker connected to Redis/PostgreSQL; isolated temporary database completed 009 -> 007 -> 009 rollback smoke"
+    },
+    {
+      "criterion": "Configured media path completes a minimal real request",
+      "result": "passed",
+      "evidence": "APIMart image and 5-second video, Tencent TTS, and local FFmpeg composition completed; final probed duration 5.0 seconds"
+    }
+  ],
+  "safety": [
+    "No credential values were recorded.",
+    "Rollback testing used and then dropped an isolated temporary database; the user database was not downgraded.",
+    "Provider smoke used a single minimal generation path to bound cost."
+  ]
+}

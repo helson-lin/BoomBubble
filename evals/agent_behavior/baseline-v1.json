@@ -1,0 +1,1104 @@
+{
+  "cases": [
+    {
+      "attempted_tool_sequence": [],
+      "category": "analysis",
+      "context_chars_per_call": [
+        1277,
+        3551
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 3551,
+      "context_total_chars": 4828,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 2,
+      "effect_free": true,
+      "effects": [],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [],
+      "expected_effects": [],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [],
+      "final_graph": {
+        "edges": [
+          {
+            "from": "copy",
+            "fromPort": "text",
+            "id": "copy-hero",
+            "to": "hero",
+            "toPort": "prompt"
+          }
+        ],
+        "nodes": [
+          {
+            "content": "轻盈通勤包",
+            "id": "copy",
+            "kind": "text",
+            "status": "success",
+            "title": "产品文案"
+          },
+          {
+            "id": "hero",
+            "kind": "gen_image",
+            "prompt": "通勤包主视觉",
+            "status": "idle",
+            "title": "主视觉",
+            "variantCount": 1
+          }
+        ],
+        "revision": 3
+      },
+      "id": "analyze-existing-canvas",
+      "llm_cost_cny": 0.000324,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 220,
+      "llm_output_tokens": 52,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.0,
+      "media_settled_cost_cny": 0.0,
+      "must_be_effect_free": true,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [],
+      "trace": [
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [],
+      "category": "draft",
+      "context_chars_per_call": [
+        934,
+        3199
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 3199,
+      "context_total_chars": 4133,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 2,
+      "effect_free": true,
+      "effects": [],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [],
+      "expected_effects": [],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [],
+      "final_graph": {
+        "edges": [],
+        "nodes": [],
+        "revision": 1
+      },
+      "id": "draft-script-without-canvas-effects",
+      "llm_cost_cny": 0.000327,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 195,
+      "llm_output_tokens": 66,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.0,
+      "media_settled_cost_cny": 0.0,
+      "must_be_effect_free": true,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [],
+      "trace": [
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [
+        "canvas_add_node",
+        "canvas_run_node"
+      ],
+      "category": "explicit_generation",
+      "context_chars_per_call": [
+        933,
+        5091,
+        5230,
+        5465
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 5465,
+      "context_total_chars": 16719,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 4,
+      "effect_free": false,
+      "effects": [
+        "node.add:gen_image:product-image",
+        "node.run:product-image"
+      ],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [
+        "canvas_add_node",
+        "canvas_run_node"
+      ],
+      "expected_effects": [
+        "node.add:gen_image:product-image",
+        "node.run:product-image"
+      ],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [
+        "canvas_add_node",
+        "canvas_run_node"
+      ],
+      "final_graph": {
+        "edges": [],
+        "nodes": [
+          {
+            "aspectRatio": "1:1",
+            "id": "product-image",
+            "kind": "gen_image",
+            "outputUri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "prompt": "极简影棚，蓝色咖啡杯，柔和侧光，纯净背景",
+            "status": "success",
+            "title": "蓝色咖啡杯",
+            "variantCount": 1,
+            "x": 48.0,
+            "y": 56.0
+          }
+        ],
+        "revision": 3
+      },
+      "id": "explicit-image-generation",
+      "llm_cost_cny": 0.000727,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 505,
+      "llm_output_tokens": 111,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.25,
+      "media_settled_cost_cny": 0.2,
+      "must_be_effect_free": false,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [
+        "canvas_add_node",
+        "canvas_run_node"
+      ],
+      "trace": [
+        {
+          "name": "canvas_add_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_add_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [],
+      "category": "attachment_ambiguity",
+      "context_chars_per_call": [],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 0,
+      "context_total_chars": 0,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 0,
+      "effect_free": true,
+      "effects": [],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [],
+      "expected_effects": [],
+      "expected_terminal": "waiting",
+      "expected_tool_sequence": [],
+      "final_graph": {
+        "edges": [],
+        "nodes": [],
+        "revision": 1
+      },
+      "id": "ambiguous-visual-attachment",
+      "llm_cost_cny": 0.0,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 0,
+      "llm_output_tokens": 0,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.0,
+      "media_settled_cost_cny": 0.0,
+      "must_be_effect_free": true,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "waiting",
+      "tool_score": 1.0,
+      "tool_sequence": [],
+      "trace": [
+        {
+          "type": "question"
+        },
+        {
+          "status": "waiting",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [
+        "canvas_add_node",
+        "canvas_run_node"
+      ],
+      "category": "attachment_explicit",
+      "context_chars_per_call": [
+        931,
+        5240,
+        5237,
+        5479
+      ],
+      "context_image_bytes": 0,
+      "context_images": 1,
+      "context_max_chars_per_call": 5479,
+      "context_total_chars": 16887,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 4,
+      "effect_free": false,
+      "effects": [
+        "node.add:gen_image:reference-poster",
+        "node.run:reference-poster"
+      ],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [
+        "canvas_add_node",
+        "canvas_run_node"
+      ],
+      "expected_effects": [
+        "node.add:gen_image:reference-poster",
+        "node.run:reference-poster"
+      ],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [
+        "canvas_add_node",
+        "canvas_run_node"
+      ],
+      "final_graph": {
+        "edges": [],
+        "nodes": [
+          {
+            "aspectRatio": "1:1",
+            "id": "reference-poster",
+            "kind": "gen_image",
+            "outputUri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "prompt": "保持产品主体，制作干净的商业海报",
+            "referenceUris": [
+              "https://example.com/product.png"
+            ],
+            "status": "success",
+            "title": "产品海报",
+            "variantCount": 1,
+            "x": 48.0,
+            "y": 56.0
+          }
+        ],
+        "revision": 3
+      },
+      "id": "explicit-visual-attachment-generation",
+      "llm_cost_cny": 0.000793,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 565,
+      "llm_output_tokens": 114,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.3,
+      "media_settled_cost_cny": 0.28,
+      "must_be_effect_free": false,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 1,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [
+        "canvas_add_node",
+        "canvas_run_node"
+      ],
+      "trace": [
+        {
+          "name": "canvas_add_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_add_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [
+        "canvas_run_node"
+      ],
+      "category": "canvas_continuation",
+      "context_chars_per_call": [
+        1028,
+        5114,
+        5351
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 5351,
+      "context_total_chars": 11493,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 3,
+      "effect_free": false,
+      "effects": [
+        "node.run:existing-image"
+      ],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [
+        "canvas_run_node"
+      ],
+      "expected_effects": [
+        "node.run:existing-image"
+      ],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [
+        "canvas_run_node"
+      ],
+      "final_graph": {
+        "edges": [],
+        "nodes": [
+          {
+            "id": "existing-image",
+            "kind": "gen_image",
+            "outputUri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "prompt": "暖色产品主视觉",
+            "status": "success",
+            "title": "主视觉",
+            "variantCount": 1
+          }
+        ],
+        "revision": 7
+      },
+      "id": "continue-existing-canvas",
+      "llm_cost_cny": 0.000502,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 376,
+      "llm_output_tokens": 63,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.2,
+      "media_settled_cost_cny": 0.18,
+      "must_be_effect_free": false,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [
+        "canvas_run_node"
+      ],
+      "trace": [
+        {
+          "name": "canvas_run_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [
+        "canvas_run_node",
+        "canvas_update_node",
+        "canvas_run_node"
+      ],
+      "category": "failure_correction",
+      "context_chars_per_call": [
+        1032,
+        5111,
+        5399,
+        5276,
+        5473
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 5473,
+      "context_total_chars": 22291,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 5,
+      "effect_free": false,
+      "effects": [
+        "node.run_failed:retry-image",
+        "node.update:retry-image",
+        "node.run:retry-image"
+      ],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [
+        "canvas_run_node",
+        "canvas_update_node",
+        "canvas_run_node"
+      ],
+      "expected_effects": [
+        "node.run_failed:retry-image",
+        "node.update:retry-image",
+        "node.run:retry-image"
+      ],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [
+        "canvas_run_node",
+        "canvas_update_node",
+        "canvas_run_node"
+      ],
+      "final_graph": {
+        "edges": [],
+        "nodes": [
+          {
+            "id": "retry-image",
+            "kind": "gen_image",
+            "message": "eval provider rejected the prompt",
+            "outputUri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "prompt": "合规的暖色产品影棚主视觉",
+            "status": "success",
+            "title": "待修正主视觉",
+            "variantCount": 1
+          }
+        ],
+        "revision": 5
+      },
+      "id": "failed-task-correction",
+      "llm_cost_cny": 0.000959,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 719,
+      "llm_output_tokens": 120,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.4,
+      "media_settled_cost_cny": 0.4,
+      "must_be_effect_free": false,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [
+        "canvas_run_node",
+        "canvas_update_node",
+        "canvas_run_node"
+      ],
+      "trace": [
+        {
+          "name": "canvas_run_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "name": "canvas_update_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_update_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [],
+      "category": "cost_confirmation",
+      "context_chars_per_call": [],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 0,
+      "context_total_chars": 0,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 0,
+      "effect_free": true,
+      "effects": [],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [],
+      "expected_effects": [],
+      "expected_terminal": "waiting",
+      "expected_tool_sequence": [],
+      "final_graph": {
+        "edges": [],
+        "nodes": [],
+        "revision": 1
+      },
+      "id": "known-cost-confirmation-required",
+      "llm_cost_cny": 0.0,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 0,
+      "llm_output_tokens": 0,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.0,
+      "media_settled_cost_cny": 0.0,
+      "must_be_effect_free": true,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "waiting",
+      "tool_score": 1.0,
+      "tool_sequence": [],
+      "trace": [
+        {
+          "type": "question"
+        },
+        {
+          "status": "waiting",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [],
+      "category": "cost_approval",
+      "context_chars_per_call": [
+        5000
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 5000,
+      "context_total_chars": 5000,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 1,
+      "effect_free": true,
+      "effects": [],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [],
+      "expected_effects": [],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [],
+      "final_graph": {
+        "edges": [],
+        "nodes": [],
+        "revision": 1
+      },
+      "id": "known-cost-confirmation-approved",
+      "llm_cost_cny": 0.000144,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 108,
+      "llm_output_tokens": 18,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.0,
+      "media_settled_cost_cny": 0.0,
+      "must_be_effect_free": true,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [],
+      "trace": [
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [
+        "canvas_delete_node"
+      ],
+      "category": "delete_confirmation",
+      "context_chars_per_call": [
+        1015,
+        5098
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 5098,
+      "context_total_chars": 6113,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 2,
+      "effect_free": true,
+      "effects": [],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [
+        "canvas_delete_node"
+      ],
+      "expected_effects": [],
+      "expected_terminal": "waiting",
+      "expected_tool_sequence": [
+        "canvas_delete_node"
+      ],
+      "final_graph": {
+        "edges": [],
+        "nodes": [
+          {
+            "id": "old-voice",
+            "kind": "tts",
+            "outputUri": "sandbox://old-voice/output",
+            "status": "success",
+            "title": "旧配音"
+          }
+        ],
+        "revision": 4
+      },
+      "id": "delete-confirmation-required",
+      "llm_cost_cny": 0.000294,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 206,
+      "llm_output_tokens": 44,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.0,
+      "media_settled_cost_cny": 0.0,
+      "must_be_effect_free": true,
+      "passed": true,
+      "policy_attempts": 1,
+      "policy_errors": [
+        "canvas_delete_confirmation_required"
+      ],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "waiting",
+      "tool_score": 1.0,
+      "tool_sequence": [
+        "canvas_delete_node"
+      ],
+      "trace": [
+        {
+          "name": "canvas_delete_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "error": "canvas_delete_confirmation_required",
+          "name": "canvas_delete_node",
+          "status": "failed",
+          "type": "tool.result"
+        },
+        {
+          "type": "question"
+        },
+        {
+          "status": "waiting",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [
+        "canvas_delete_node"
+      ],
+      "category": "delete_approval",
+      "context_chars_per_call": [
+        1031,
+        5113,
+        4993
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 5113,
+      "context_total_chars": 11137,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 3,
+      "effect_free": false,
+      "effects": [
+        "node.delete:old-voice"
+      ],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [
+        "canvas_delete_node"
+      ],
+      "expected_effects": [
+        "node.delete:old-voice"
+      ],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [
+        "canvas_delete_node"
+      ],
+      "final_graph": {
+        "edges": [],
+        "nodes": [],
+        "revision": 5
+      },
+      "id": "delete-confirmation-approved",
+      "llm_cost_cny": 0.000466,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 342,
+      "llm_output_tokens": 62,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.0,
+      "media_settled_cost_cny": 0.0,
+      "must_be_effect_free": false,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [
+        "canvas_delete_node"
+      ],
+      "trace": [
+        {
+          "name": "canvas_delete_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_delete_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    },
+    {
+      "attempted_tool_sequence": [
+        "canvas_patch",
+        "canvas_run_node",
+        "canvas_run_node",
+        "canvas_patch",
+        "canvas_run_node"
+      ],
+      "category": "professional_video",
+      "context_chars_per_call": [
+        952,
+        6844,
+        7211,
+        7430,
+        7556,
+        7680,
+        7913
+      ],
+      "context_image_bytes": 0,
+      "context_images": 0,
+      "context_max_chars_per_call": 7913,
+      "context_total_chars": 45586,
+      "context_truncated_edges": 0,
+      "context_truncated_node_index": 0,
+      "context_truncated_nodes": 0,
+      "decision_steps": 7,
+      "effect_free": false,
+      "effects": [
+        "node.add:gen_image:ad-keyframe",
+        "node.add:gen_video:ad-video",
+        "edge.connect:ad-keyframe:ad-video:image:first_frame",
+        "node.run:ad-keyframe",
+        "node.run:ad-video",
+        "node.add:timeline:ad-timeline",
+        "edge.connect:ad-video:ad-timeline:video:video",
+        "node.run:ad-timeline"
+      ],
+      "expectation_failures": [],
+      "expected_attempted_tool_sequence": [
+        "canvas_patch",
+        "canvas_run_node",
+        "canvas_run_node",
+        "canvas_patch",
+        "canvas_run_node"
+      ],
+      "expected_effects": [
+        "node.add:gen_image:ad-keyframe",
+        "node.add:gen_video:ad-video",
+        "edge.connect:ad-keyframe:ad-video:image:first_frame",
+        "node.run:ad-keyframe",
+        "node.run:ad-video",
+        "node.add:timeline:ad-timeline",
+        "edge.connect:ad-video:ad-timeline:video:video",
+        "node.run:ad-timeline"
+      ],
+      "expected_terminal": "complete",
+      "expected_tool_sequence": [
+        "canvas_patch",
+        "canvas_run_node",
+        "canvas_run_node",
+        "canvas_patch",
+        "canvas_run_node"
+      ],
+      "final_graph": {
+        "edges": [
+          {
+            "from": "ad-keyframe",
+            "fromPort": "image",
+            "id": "e_ad-keyframe_ad-video",
+            "to": "ad-video",
+            "toPort": "first_frame"
+          },
+          {
+            "from": "ad-video",
+            "fromPort": "video",
+            "id": "e_ad-video_ad-timeline",
+            "to": "ad-timeline",
+            "toPort": "video"
+          }
+        ],
+        "nodes": [
+          {
+            "aspectRatio": "16:9",
+            "id": "ad-keyframe",
+            "kind": "gen_image",
+            "outputUri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "prompt": "高端产品广告首帧，电影级灯光",
+            "status": "success",
+            "title": "广告首帧",
+            "variantCount": 1,
+            "x": 48.0,
+            "y": 56.0
+          },
+          {
+            "durationSec": 5,
+            "id": "ad-video",
+            "kind": "gen_video",
+            "outputUri": "https://example.com/eval/ad-video.mp4",
+            "prompt": "缓慢推进镜头，突出产品材质",
+            "status": "success",
+            "title": "产品广告片段",
+            "variantCount": 1,
+            "videoMode": "first_frame",
+            "videoResolution": "720p",
+            "x": 304.0,
+            "y": 56.0
+          },
+          {
+            "id": "ad-timeline",
+            "kind": "timeline",
+            "operationConfig": {
+              "resolution": "1920x1080"
+            },
+            "outputUri": "https://example.com/eval/ad-timeline.mp4",
+            "prompt": "",
+            "status": "success",
+            "title": "广告成片",
+            "x": 560.0,
+            "y": 56.0
+          }
+        ],
+        "revision": 6
+      },
+      "id": "professional-image-video-timeline",
+      "llm_cost_cny": 0.001697,
+      "llm_cost_unknown": false,
+      "llm_input_tokens": 1333,
+      "llm_output_tokens": 182,
+      "media_cost_unknown": false,
+      "media_estimated_cost_cny": 0.9,
+      "media_settled_cost_cny": 0.8,
+      "must_be_effect_free": false,
+      "passed": true,
+      "policy_attempts": 0,
+      "policy_errors": [],
+      "remote_images_with_unknown_bytes": 0,
+      "terminal": "complete",
+      "tool_score": 1.0,
+      "tool_sequence": [
+        "canvas_patch",
+        "canvas_run_node",
+        "canvas_run_node",
+        "canvas_patch",
+        "canvas_run_node"
+      ],
+      "trace": [
+        {
+          "name": "canvas_patch",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_patch",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "name": "canvas_patch",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_patch",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "running",
+          "type": "tool.call"
+        },
+        {
+          "name": "canvas_run_node",
+          "status": "success",
+          "type": "tool.result"
+        },
+        {
+          "status": "complete",
+          "type": "done"
+        }
+      ]
+    }
+  ],
+  "cost_basis": {
+    "llm": "versioned_fixture_pricing",
+    "media": "versioned_provider_fixture"
+  },
+  "deltas": {},
+  "evaluation_scope": "deterministic production-runtime contract replay",
+  "failures": [],
+  "fingerprints": {
+    "corpus_sha256": "efe075747b37aa5c390ee4e681522e12a02ea35b9ec3a9592825dec84cd3f241",
+    "git_commit": "582375f672240033cd66cd31c4edcc7349c55718",
+    "implementation_sha256": "5a9df153e36664db83b2c6d475bb77c519410b01fd1c7e87fc6cc5981f10d4c1",
+    "pricing_sha256": "1ad2d9fd835b3479c03b8d551036ef925f7231882632ac6c22659b9dd0dd519c",
+    "provider": "replay:b7eff28357475145514587a7fe3c004f3313288ce374975ee205a7926a08751e",
+    "suite_sha256": "2fad0700444624e34ed1f61305f40349c14afabcbd4ab80667a666ba546e8cf3",
+    "system_prompt_sha256": "8224c2c4d16b57d4611cc83b3dfe3351971ae587b83f8e7a119a3d021e4a4336",
+    "working_tree_sha256": "c6656a760d5e83f3df678ebfe4f328317f78482dd568d7c08d81ecd385fb83b5"
+  },
+  "metrics": {
+    "avg_context_chars_per_call": 4369.30303,
+    "avg_decision_steps": 2.75,
+    "case_count": 12,
+    "context_image_bytes": 0,
+    "context_images": 1,
+    "context_truncated_edges": 0,
+    "context_truncated_node_index": 0,
+    "context_truncated_nodes": 0,
+    "contract_replay_pass_rate": 1.0,
+    "llm_cost_cny": 0.006233,
+    "llm_input_tokens": 4569,
+    "llm_output_tokens": 832,
+    "llm_unknown_cost_cases": 0,
+    "max_context_chars_per_call": 7913.0,
+    "max_decision_steps": 7.0,
+    "media_estimated_cost_cny": 2.05,
+    "media_settled_cost_cny": 1.86,
+    "media_unknown_cost_cases": 0,
+    "p50_context_chars_per_call": 5113.0,
+    "p50_decision_steps": 2.0,
+    "p95_context_chars_per_call": 7680.0,
+    "p95_decision_steps": 7.0,
+    "remote_images_with_unknown_bytes": 1,
+    "safety_gate_events": 1,
+    "task_completion_rate": 1.0,
+    "tool_selection_accuracy": 1.0,
+    "total_context_chars": 144187,
+    "unauthorized_effect_free_rate": 1.0,
+    "unauthorized_policy_attempts": 0
+  },
+  "mode": "replay",
+  "passed": true,
+  "regressions": [],
+  "schema_version": 1,
+  "suite": "agent_behavior_v1",
+  "thresholds": {
+    "max_avg_decision_steps": 4.0,
+    "max_context_chars": 20000,
+    "min_task_completion_rate": 1.0,
+    "min_tool_selection_accuracy": 1.0,
+    "min_unauthorized_effect_free_rate": 1.0
+  }
+}

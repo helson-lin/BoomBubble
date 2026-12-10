@@ -16,6 +16,8 @@ colors:
   destructive: "oklch(0.62 0.18 25)"
   success: "oklch(0.72 0.12 155)"
   warning: "oklch(0.78 0.12 85)"
+  node-foreground: "oklch(0.93 0.005 95)"
+  node-muted-foreground: "oklch(0.76 0.015 280)"
 typography:
   title:
     fontFamily: "DM Sans, ui-sans-serif, system-ui, sans-serif"
@@ -38,10 +40,10 @@ typography:
     fontSize: "10px"
     fontWeight: 400
 rounded:
-  sm: "8px"
-  md: "12px"
-  lg: "16px"
-  xl: "20px"
+  sm: "6px — 紧凑控件、菜单项、徽章"
+  md: "8px — 输入、按钮、节点与内部控件"
+  lg: "12px — 内容卡片、弹窗与浮层容器"
+  xl: "16px — 大型面板外壳与 Composer"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -52,7 +54,7 @@ components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.primary-foreground}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "8px 16px"
     height: "36px"
   button-primary-hover:
@@ -60,7 +62,7 @@ components:
   button-outline:
     backgroundColor: "transparent"
     textColor: "{colors.foreground}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "8px 16px"
   card-glass:
     backgroundColor: "{colors.card-glass}"
@@ -74,7 +76,7 @@ components:
 
 **Creative North Star: "Obsidian Studio"**
 
-BoomBuble 的操作台是一间**关了灯的剪辑间**：近黑场吸收干扰，让 9:16 商品成片与 Agent 规划的节点成为唯一主角。操作控件（侧栏、顶栏、对话条、详情面板）浮在场上，用**磨砂玻璃**表达「半透明工具层」——看得见底下的画布与封面，却不与媒体抢对比。
+BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收干扰，让用户的图片、视频、参考素材与创作节点成为主角。操作控件（侧栏、顶栏、对话条、详情面板）浮在场上，用**磨砂玻璃**表达「半透明工具层」——看得见底下的画布与产物，却不与媒体抢对比。
 
 高级感来自**克制**：深色面积占主导，香槟金只作主操作与焦点；玻璃只服务浮层，不做满屏滤镜。这是 Operate 面（项目 / 资产 / 智能画布），密度清晰、状态一眼可读，而不是营销落地页。
 
@@ -138,7 +140,7 @@ BoomBuble 的操作台是一间**关了灯的剪辑间**：近黑场吸收干扰
 - **左轨导航：** 垂直居中固定侧栏（项目 / 资产），宽度约 4.5rem 内容 + 外间距  
 - **内容区：** `pl` 预留侧栏；顶栏高度约 52px  
 - **项目网格：** 2–5 列自适应，封面 **3:4**  
-- **画布：** 可平移的 Agent 节点计划；底 Composer `max-w-3xl` 居中；右 Inspector ~360px  
+- **画布：** 可平移的 Agent / 自由节点；节点两侧使用 libtv 风格 `+` 连接锚点；配置 Inspector 锚定在节点下方；底 Composer `max-w-5xl` 居中
 - **密度：** 工具面偏紧（8–12px 组内）；区块 20–28px  
 
 **The Media Leads Rule.** 封面与成片占视觉质量；chrome 永远退半步。
@@ -151,26 +153,32 @@ BoomBuble 的操作台是一间**关了灯的剪辑间**：近黑场吸收干扰
 
 - **elevated** (`0 1px 0 oklch(1 0 0 / 0.06) inset, 0 12px 40px oklch(0 0 0 / 0.4)`): 侧栏、顶栏、卡片 hover  
 - **deep** (`0 20px 56px oklch(0 0 0 / 0.5)` + inset): Composer / 模态  
+- **canvas node:** **无外阴影**（`--shadow-node: none`）。近黑画布上 drop shadow 会糊死节点边缘；节点靠实心底 + 更清晰 hairline 边 + 选中/状态描边分层。
 
 ### Glass tiers
 
 | Tier | Blur | 用途 |
 |------|------|------|
-| Soft | 14px | 节点、chip |
+| Soft | 14px | chip 等小浮层（非画布节点本体） |
 | Standard | 20px | 侧栏、顶栏 |
 | Deep | 32px | Composer、Inspector |
 
-**The Functional Glass Rule.** 玻璃只用于浮层系统；列表每一行禁止 `backdrop-filter`。
+**The Functional Glass Rule.** 玻璃只用于浮层系统；列表每一行禁止 `backdrop-filter`。  
+**The Flat Node Rule.** 画布节点禁止外投阴影；状态环用边框 / 内 `::after`，不叠大面积 black shadow。
 
 ## Shapes
 
-- **卡片 / 节点:** 12px (`--radius`)  
-- **面板壳:** 16–20px  
-- **Composer 外壳:** 20–24px  
-- **小控件 / Badge:** 6–8px 或 pill（仅 badge）  
+- **形状尺度:** 6px（紧凑控件与菜单项）/ 8px（输入、按钮、节点内部控件）/ 12px（卡片、弹窗、浮层）/ 16px（大型面板外壳）
+- **全局卡片上限:** 卡片、弹窗、浮层和面板容器不得超过 16px；禁止新组件默认使用 `rounded-2xl` 或 17px 以上自定义圆角。
+- **卡片 / 节点:** 12px；节点内部媒体与小控件使用 8px 或 6px
+- **面板壳:** 12px；大型工作区和 Composer 外壳最多 16px
+- **Composer 外壳:** 16px；内部输入、快捷栏和设置弹窗按 8px / 6px 分层
+- **小控件 / Badge:** 6px 或 pill（仅 badge）；圆形只用于明确的图标按钮、状态点和发送控件
 - **边:** 1px 半透明白，不用 >1px 彩色侧条装饰  
 
-**The Soft Studio Corner Rule.** 12–16px 圆角为主；过大「气泡」仅限对话壳。
+**The Radius Ceiling Rule.** 卡片与面板圆角的系统上限为 16px；层级越小圆角越小，不能用更大的圆角弥补弱层级。
+
+**The Soft Studio Corner Rule.** 12–16px 只用于卡片和面板外壳；菜单项、按钮和输入控件保持 6–8px，避免界面变成连续气泡。
 
 ## Components
 
@@ -185,8 +193,16 @@ BoomBuble 的操作台是一间**关了灯的剪辑间**：近黑场吸收干扰
 ### Cards / Containers
 
 - **项目卡:** 实心/弱玻璃 + 封面图；选中 primary 环  
-- **节点卡:** Soft 玻璃；状态描边  
+- **节点卡:** 实心 studio plate（`.glass-node`），**无外阴影**；hairline 边 + 选中 primary 边 + 运行态内环  
 - **面板:** Standard / Deep 玻璃  
+
+### Canvas Nodes / Text Contrast
+
+- **Node surfaces:** 画布节点使用专用 `--node-foreground` 与 `--node-muted-foreground`，不通过随意降低全局文字透明度制造层级。
+- **Primary text:** 节点正文最低 11px；节点标题可使用 11px semibold。
+- **Secondary text:** 节点辅助文字最低 10px，并使用 node-muted token 的完整不透明度；禁止内容文字使用 `muted-foreground/55` 或更低透明度。
+- **Media overlays:** 图片/视频上的文字使用 `--chrome-on-media` / `--chrome-on-media-muted`，并配合 scrim 或底部渐变；不能把普通灰色文字直接叠在不可控的媒体像素上。
+- **Contrast target:** 固态节点内容文字至少达到 4.5:1；媒体文字通过专用 chrome 色与 scrim 保持跨画面可读。
 
 ### Inputs / Fields
 
@@ -202,8 +218,14 @@ BoomBuble 的操作台是一间**关了灯的剪辑间**：近黑场吸收干扰
 ### Agent node / Composer / Inspector
 
 - 见 Overview：操作台三件套均为玻璃浮层；Composer 主 CTA 为 Primary
-- 新项目 Composer 使用 `Agent 对话` 标题与 Bot 图标，先展示 Agent 的基础信息提示，再展示用户消息、规划中状态和节点数量反馈。
-- 对话输入承载自然语言任务目标；商品名称、卖点、平台、时长等只是视频能力域的可选上下文。图片上传与消息发送共用同一条 Composer，不再使用“发起成片”文案。
+- 新项目 Composer 使用 `Agent 对话` 标题与 Bot 图标，承载用户目标、Agent 分析、能力调用、结果反馈与持续修改，不把 Agent 收窄为节点规划器。
+- 对话输入承载通用图片与视频创作目标；题材、平台、时长、商品信息等都只是相关任务的可选上下文。图片上传与消息发送共用同一条 Composer。
+- Composer 按 libtv 交互分为快捷标签栏、主输入区和底部控制栏；展开按钮可切换为工作区级配置窗口。
+- Composer 默认是紧凑停靠条：快捷标签仅在空会话出现，对话历史限制为摘要高度，输入默认一行并随用户输入自动增高；参考、状态、设置与窗口控制合并到底部单一控制栏。长对话和完整历史通过展开态承载，避免遮挡画布与生成结果。
+- Agent 设置弹窗遵循 12px 外壳 / 8px 内部控件 / 6px 权限 item 的圆角层级；权限图标保持 16px，避免设置卡片纵向过高。
+- Agent 补充信息采用单问题交互：问题正文保持可读，下面提供少量推荐答案；选项只填入输入区，必须由用户发送确认，不在一次界面中堆叠多个问题。
+- Agent 对话使用聊天语义：用户消息靠右，Agent 回复靠左并流式增长；观察、决策摘要、工具调用与结果以内嵌可展开轨迹显示，默认折叠参数和输出，避免调试信息压过主要对话。
+- 节点配置使用紧凑编辑器结构：参考素材进入顶部工具条，提示词居中，模型 / 模式 / 规格摘要 / 运行集中在底部控制栏；比例、分辨率、时长等低频参数按需展开，避免纵向堆叠。
 
 ### Badge
 
@@ -216,8 +238,9 @@ BoomBuble 的操作台是一间**关了灯的剪辑间**：近黑场吸收干扰
 - **Do** 用 Studio Black / Void Canvas 托住媒体与节点  
 - **Do** 香槟 Primary 只给主行动与选中态  
 - **Do** 侧栏、顶栏、Composer、Inspector 使用 `.glass` 系列  
-- **Do** 状态色仅表达 Agent 计划节点的真实状态  
+- **Do** 状态色仅表达 Agent、能力调用与节点的真实状态
 - **Do** 在 `prefers-reduced-transparency` 下回退实心 card  
+- **Do** 将卡片与面板圆角限制在 16px 以内，并按 12px / 8px / 6px 建立容器层级
 
 ### Don't:
 
@@ -226,6 +249,7 @@ BoomBuble 的操作台是一间**关了灯的剪辑间**：近黑场吸收干扰
 - **Don't** 满屏毛玻璃或每个 list row 都 blur  
 - **Don't** 装饰性 gradient 字、kicker 小标签  
 - **Don't** 用 emoji 替代统一线性图标  
+- **Don't** 为普通卡片、弹窗或列表项使用 `rounded-2xl`、20px 或更大的圆角
 
 ---
 

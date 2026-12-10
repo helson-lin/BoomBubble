@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { createPortal } from "react-dom"
 import {
   Film,
   Image as ImageIcon,
-  Loader2,
   Maximize2,
   Pause,
   Play,
@@ -12,8 +10,12 @@ import {
   X,
 } from "lucide-react"
 
+import { InlineTitle } from "@/components/ui/inline-title"
+import { DotMatrixLoader } from "@/components/ui/dot-matrix-loader"
 import { AutoTextarea } from "@/components/ui/auto-textarea"
 import { Button } from "@/components/ui/button"
+import { MediaLightbox } from "@/components/ui/media-player"
+import { Select } from "@/components/ui/select"
 import {
   artifactContentUrl,
   runFreeNode,
@@ -23,7 +25,6 @@ import {
 } from "@/lib/api"
 import {
   ASPECT_OPTIONS,
-  DURATION_OPTIONS,
   FREE_NODE_H,
   FREE_NODE_W,
   canConnect,
@@ -33,8 +34,17 @@ import {
   type FreeGraph,
   type FreeNode,
   type FreeNodeKind,
+  type FreeNodeVariant,
 } from "@/lib/freeCanvas"
+import { resolveCanvasPorts } from "@/lib/canvasPorts"
 import { cn } from "@/lib/utils"
+import { buildCanvasNodeRunRequest } from "@/lib/canvasExecution"
+import {
+  aspectRatioLabel,
+  preferredVideoParameters,
+  videoAspectRatios,
+  videoDurationOptions,
+} from "@/lib/videoModelCapabilities"
 
 type WireState = { from: string; x: number; y: number }
 type SpawnMenu = {
@@ -44,9 +54,6 @@ type SpawnMenu = {
   sy: number
   from: string
 }
-
-const fieldSelect =
-  "h-6 w-full cursor-pointer rounded-md border border-white/10 bg-black/40 px-1 text-[9px] text-foreground outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
 
 function FreeEdges({ graph, wire }: { graph: FreeGraph; wire: WireState | null }) {
   const paths: { key: string; d: string; draft?: boolean }[] = []
@@ -85,7 +92,7 @@ function FreeEdges({ graph, wire }: { graph: FreeGraph; wire: WireState | null }
           d={p.d}
           fill="none"
           stroke={
-            p.draft ? "oklch(0.86 0.04 95 / 0.85)" : "oklch(1 0 0 / 0.28)"
+            p.draft ? "var(--canvas-edge-active)" : "var(--canvas-edge)"
           }
           strokeWidth={2}
           strokeDasharray={p.draft ? "5 4" : undefined}
@@ -106,82 +113,13 @@ function PreviewLightbox({
   title: string
   onClose: () => void
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null)
-  useEffect(() => {
-    const prev = document.body.style.overflow
-    document.body.style.overflow = "hidden"
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault()
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    // capture phase so canvas handlers can't swallow Escape
-    window.addEventListener("keydown", onKey, true)
-    return () => {
-      document.body.style.overflow = prev
-      window.removeEventListener("keydown", onKey, true)
-    }
-  }, [onClose])
-
-  // Portal to body — avoids being trapped by ancestor overflow/stacking
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[200] flex flex-col bg-black/90"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title || "预览"}
-    >
-      {/* Full-screen dimmer — click anywhere outside media to close */}
-      <button
-        type="button"
-        className="absolute inset-0 cursor-default"
-        aria-label="关闭预览"
-        onClick={onClose}
-      />
-      <div className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-4 py-3">
-        <p className="min-w-0 truncate text-sm text-white/90">{title}</p>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="hidden text-[11px] text-white/40 sm:inline">
-            Esc 或点击空白关闭
-          </span>
-          <button
-            type="button"
-            className="flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
-            onClick={(e) => {
-              e.stopPropagation()
-              onClose()
-            }}
-            aria-label="关闭"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-      </div>
-      <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4 pointer-events-none">
-        {kind === "video" ? (
-          <video
-            ref={videoRef}
-            src={url}
-            controls
-            autoPlay
-            playsInline
-            className="pointer-events-auto max-h-full max-w-full rounded-lg shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-        ) : (
-          <img
-            src={url}
-            alt=""
-            className="pointer-events-auto max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-            draggable={false}
-          />
-        )}
-      </div>
-    </div>,
-    document.body,
+  return (
+    <MediaLightbox
+      url={url}
+      kind={kind}
+      title={title}
+      onClose={onClose}
+    />
   )
 }
 
@@ -196,14 +134,14 @@ function NodeTypeMenu({
 }) {
   return (
     <div
-      className="fixed z-50 w-52 overflow-hidden rounded-xl border border-white/12 bg-[oklch(0.16_0.012_280/0.96)] shadow-2xl backdrop-blur-xl"
+      className="fixed z-50 w-52 overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-2xl backdrop-blur-xl"
       style={{ left: menu.sx, top: menu.sy }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="flex items-center justify-between border-b border-white/8 px-2.5 py-1.5">
+      <div className="flex items-center justify-between border-b border-border px-2.5 py-1.5">
         <span className="text-[10px] text-muted-foreground">添加节点</span>
-        <button type="button" className="rounded p-0.5 hover:bg-white/10" onClick={onClose}>
+        <button type="button" className="rounded p-0.5 hover:bg-accent hover:text-accent-foreground" onClick={onClose}>
           <X className="size-3.5" />
         </button>
       </div>
@@ -217,7 +155,7 @@ function NodeTypeMenu({
           <button
             key={o.kind}
             type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-white/8"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-accent hover:text-accent-foreground"
             onClick={() => onPick(o.kind)}
           >
             <span className="flex size-7 items-center justify-center rounded-md bg-muted">
@@ -261,10 +199,18 @@ function FreeNodeCard({
   const videoRef = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const running = node.status === "running"
-  const ok = node.status === "success"
   const bad = node.status === "failed"
   const Icon = node.kind === "gen_image" ? ImageIcon : Film
   const models = node.kind === "gen_image" ? imageModels : videoModels
+  const selectedVideoModel =
+    node.kind === "gen_video"
+      ? videoModels.find((model) => model.id === node.model) || videoModels[0]
+      : undefined
+  const videoRatios = videoAspectRatios(selectedVideoModel)
+  const videoDurations = videoDurationOptions(
+    selectedVideoModel,
+    node.videoResolution,
+  )
 
   function toggleVideo(e: React.MouseEvent) {
     e.stopPropagation()
@@ -286,12 +232,11 @@ function FreeNodeCard({
       data-free-node={node.id}
       style={{ left: node.x, top: node.y, width: FREE_NODE_W, height: FREE_NODE_H }}
       className={cn(
-        "glass-soft absolute flex cursor-grab flex-col overflow-hidden rounded-xl",
+        "glass-soft absolute flex cursor-grab flex-col overflow-hidden rounded-md",
         "touch-none select-none border transition",
         selected && "z-20 border-primary ring-2 ring-primary/35",
         wireActive && "ring-2 ring-primary/50",
         running && "border-[color:var(--warning)]/70",
-        ok && "border-[color:var(--success)]/50",
         bad && "border-destructive/70",
       )}
       onPointerDown={(e) => {
@@ -307,19 +252,21 @@ function FreeNodeCard({
       }}
     >
       {/* Header */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-white/6 px-2 py-1">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-2 py-1">
         <div className="flex size-5 items-center justify-center rounded-md bg-muted text-muted-foreground">
           <Icon className="size-3" />
         </div>
-        <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">
-          {node.title}
-        </span>
+        <InlineTitle
+          value={node.title}
+          onRename={(title) => onChange(node.id, { title })}
+          className="min-w-0 flex-1 text-[11px] font-semibold"
+        />
         {node.previewUrl && (
           <button
             type="button"
             data-no-drag
             title="放大预览"
-            className="rounded p-0.5 text-muted-foreground hover:bg-white/10"
+            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
             onClick={(e) => {
               e.stopPropagation()
               onPreview(node)
@@ -332,7 +279,7 @@ function FreeNodeCard({
           type="button"
           data-no-drag
           title="删除"
-          className="rounded p-0.5 text-muted-foreground hover:bg-white/10"
+          className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
           onClick={(e) => {
             e.stopPropagation()
             onDelete(node.id)
@@ -344,7 +291,7 @@ function FreeNodeCard({
 
       {/* Preview */}
       <div
-        className="group/prev relative min-h-0 flex-1 cursor-pointer bg-black/55"
+        className="group/prev media-void relative min-h-0 flex-1 cursor-pointer"
         data-no-drag
         onClick={(e) => {
           e.stopPropagation()
@@ -370,11 +317,11 @@ function FreeNodeCard({
                 className={cn(
                   "pointer-events-none absolute inset-0 flex items-center justify-center transition",
                   playing
-                    ? "opacity-0 group-hover/prev:bg-black/25 group-hover/prev:opacity-100"
-                    : "bg-black/30 opacity-100",
+                    ? "opacity-0 group-hover/prev:bg-[var(--scrim)] group-hover/prev:opacity-100"
+                    : "bg-[var(--scrim)] opacity-100",
                 )}
               >
-                <span className="flex size-8 items-center justify-center rounded-full border border-white/20 bg-black/55 text-white">
+                <span className="chrome-on-media flex size-8 items-center justify-center rounded-full border border-border bg-[var(--scrim)]">
                   {playing ? (
                     <Pause className="size-3.5 fill-current" />
                   ) : (
@@ -383,6 +330,14 @@ function FreeNodeCard({
                 </span>
               </div>
             </>
+          ) : node.previewKind === "audio" ? (
+            <audio
+              src={node.previewUrl}
+              controls
+              preload="metadata"
+              className="absolute inset-x-2 top-1/2 w-[calc(100%-1rem)] -translate-y-1/2"
+              onClick={(e) => e.stopPropagation()}
+            />
           ) : (
             <img
               src={node.previewUrl}
@@ -394,7 +349,7 @@ function FreeNodeCard({
         ) : (
           <div className="flex size-full flex-col items-center justify-center gap-1 text-muted-foreground">
             <Icon className="size-6 opacity-35" />
-            <span className="text-[9px]">
+            <span className="text-[10px]">
               {node.kind === "gen_video" ? "需上游生图" : "待生成"}
             </span>
           </div>
@@ -417,85 +372,107 @@ function FreeNodeCard({
       </div>
 
       {/* Params + prompt + run */}
-      <div className="shrink-0 space-y-1 border-t border-white/6 p-1.5" data-no-drag>
+      <div className="shrink-0 space-y-1 border-t border-border p-1.5" data-no-drag>
         <div className="grid grid-cols-2 gap-1">
-          <select
+          <Select
             value={node.model || models[0]?.id || ""}
-            onChange={(e) => onChange(node.id, { model: e.target.value })}
-            className={fieldSelect}
-            title="模型"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {(models.length
+            onChange={(v) => {
+              const selectedModel = models.find((model) => model.id === v)
+              onChange(node.id, {
+                model: v,
+                ...(node.kind === "gen_video"
+                  ? preferredVideoParameters(selectedModel, node)
+                  : {}),
+              })
+            }}
+            options={(models.length
               ? models
               : [{ id: node.model || "", label: node.model || "默认" }]
-            ).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-          <select
-            value={node.aspectRatio || "9:16"}
-            onChange={(e) => onChange(node.id, { aspectRatio: e.target.value })}
-            className={fieldSelect}
-            title="比例"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {ASPECT_OPTIONS.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
+            ).map((m) => ({ value: m.id, label: m.label }))}
+            title="模型"
+            ariaLabel="模型"
+          />
+          {(node.kind !== "gen_video" || videoRatios.length > 0) && (
+            <Select
+              value={node.aspectRatio || videoRatios[0] || "9:16"}
+              onChange={(v) => onChange(node.id, { aspectRatio: v })}
+              options={
+                node.kind === "gen_video"
+                  ? videoRatios.map((ratio) => ({
+                      value: ratio,
+                      label: aspectRatioLabel(ratio),
+                    }))
+                  : ASPECT_OPTIONS.map((a) => ({
+                      value: a.id,
+                      label: a.label,
+                    }))
+              }
+              title="比例"
+              ariaLabel="画面比例"
+            />
+          )}
         </div>
         {node.kind === "gen_video" && (
-          <select
+          <Select
             value={String(node.durationSec || 10)}
-            onChange={(e) =>
-              onChange(node.id, { durationSec: Number(e.target.value) })
-            }
-            className={fieldSelect}
+            onChange={(v) => onChange(node.id, { durationSec: Number(v) })}
+            options={videoDurations.map((d) => ({
+              value: String(d),
+              label: `${d}s`,
+            }))}
             title="时长"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {DURATION_OPTIONS.map((d) => (
-              <option key={d} value={d}>
-                {d}s
-              </option>
-            ))}
-          </select>
+            ariaLabel="时长"
+          />
         )}
         <AutoTextarea
-          value={node.prompt}
-          onChange={(e) => onChange(node.id, { prompt: e.target.value })}
+          value={node.kind === "text" ? node.content ?? node.prompt : node.prompt}
+          onChange={(e) =>
+            onChange(
+              node.id,
+              node.kind === "text"
+                ? { content: e.target.value }
+                : { prompt: e.target.value },
+            )
+          }
           minRows={1}
           maxRows={3}
           placeholder={
-            node.kind === "gen_video" ? "视频 prompt…" : "生图 prompt…"
+            node.kind === "text"
+              ? "输入文本内容…"
+              : node.kind === "tts"
+                ? "输入配音文本…"
+                : node.kind === "gen_video"
+                  ? "视频 prompt…"
+                  : "生图 prompt…"
           }
-          className="w-full rounded-md border border-input bg-black/30 px-1.5 py-1 text-[10px] leading-snug"
+          className="w-full rounded-md border border-input bg-muted px-1.5 py-1 text-[10px] leading-snug"
           onClick={(e) => e.stopPropagation()}
         />
         <Button
           type="button"
           size="sm"
           className="h-6 w-full gap-1 text-[10px]"
-          disabled={running || !node.prompt.trim()}
+          disabled={
+            running ||
+            (node.kind !== "tts" &&
+              !(node.kind === "text"
+                ? node.content?.trim() || node.prompt.trim()
+                : node.prompt.trim()))
+          }
           onClick={(e) => {
             e.stopPropagation()
             onRun(node.id)
           }}
         >
           {running ? (
-            <Loader2 className="size-3 animate-spin" />
+            <DotMatrixLoader size={3} />
           ) : (
             <Play className="size-3" />
           )}
           {running ? "运行中" : "运行"}
         </Button>
         {node.message && (
-          <p className="line-clamp-1 text-[9px] text-muted-foreground">
+          <p className="line-clamp-1 text-[10px] text-muted-foreground">
             {node.message}
           </p>
         )}
@@ -513,6 +490,8 @@ export function FreeCanvas({
   videoModel,
   imageModels = [],
   videoModels = [],
+  imageChannels = [],
+  videoChannels = [],
 }: {
   jobId: string
   artifacts: ArtifactOut[]
@@ -522,6 +501,8 @@ export function FreeCanvas({
   videoModel?: string
   imageModels?: MediaModelItem[]
   videoModels?: MediaModelItem[]
+  imageChannels?: { id: string; label: string }[]
+  videoChannels?: { id: string; label: string }[]
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -533,11 +514,30 @@ export function FreeCanvas({
     title: string
   } | null>(null)
   const graphRef = useRef(graph)
+  const knownNodeIds = useRef<Set<string> | null>(null)
   // Keep ref in sync when parent hydrates graph (job open) — but persist()
   // also writes here first so concurrent node updates never lose each other.
   useEffect(() => {
     graphRef.current = graph
   }, [graph])
+
+  // Agent mutations arrive through the graph refresh path. Bring the first
+  // newly-created card into the user's current viewport instead of leaving
+  // it somewhere off-screen on the canvas.
+  useEffect(() => {
+    const currentIds = new Set(graph.nodes.map((node) => node.id))
+    const previousIds = knownNodeIds.current
+    knownNodeIds.current = currentIds
+    if (!previousIds) return
+    const added = graph.nodes.find((node) => !previousIds.has(node.id))
+    if (!added) return
+    requestAnimationFrame(() => {
+      const element = scrollRef.current?.querySelector<HTMLElement>(
+        `[data-free-node="${CSS.escape(added.id)}"]`,
+      )
+      element?.scrollIntoView({ block: "nearest", inline: "nearest" })
+    })
+  }, [graph.nodes])
 
   const drag = useRef<{
     id: string
@@ -559,6 +559,9 @@ export function FreeCanvas({
     : videoModel
       ? [{ id: videoModel, label: videoModel }]
       : []
+  const defaultVideoParameters = preferredVideoParameters(
+    vidModels.find((model) => model.id === videoModel) || vidModels[0],
+  )
 
   const toCanvas = useCallback((clientX: number, clientY: number) => {
     const el = scrollRef.current
@@ -589,7 +592,13 @@ export function FreeCanvas({
         x: 48 + g.nodes.length * 36,
         y: 48 + (g.nodes.length % 3) * 40,
       },
-      { imageModel, videoModel },
+      {
+        imageModel,
+        videoModel,
+        imageProvider: imageChannels[0]?.id,
+        videoProvider: videoChannels[0]?.id,
+        ...defaultVideoParameters,
+      },
     )
     persist({ ...g, nodes: [...g.nodes, n] })
     setSelected(n.id)
@@ -615,9 +624,23 @@ export function FreeCanvas({
   function connect(from: string, to: string) {
     const g = graphRef.current
     if (!canConnect(g, from, to)) return
+    const source = g.nodes.find((node) => node.id === from)
+    const target = g.nodes.find((node) => node.id === to)
+    if (!source || !target) return
+    const ports = resolveCanvasPorts(source.kind, target.kind, g.edges, to)
+    if (!ports) return
     persist({
       ...g,
-      edges: [...g.edges, { id: `e_${from}_${to}`, from, to }],
+      edges: [
+        ...g.edges,
+        {
+          id: `e_${from}_${to}`,
+          from,
+          to,
+          fromPort: ports.fromPort.name,
+          toPort: ports.toPort.name,
+        },
+      ],
     })
   }
 
@@ -679,7 +702,13 @@ export function FreeCanvas({
     const n = createFreeNode(
       kind,
       { x: spawnMenu.x, y: spawnMenu.y },
-      { imageModel, videoModel },
+      {
+        imageModel,
+        videoModel,
+        imageProvider: imageChannels[0]?.id,
+        videoProvider: videoChannels[0]?.id,
+        ...defaultVideoParameters,
+      },
     )
     const g = graphRef.current
     const next: FreeGraph = {
@@ -687,7 +716,19 @@ export function FreeCanvas({
       edges: [...g.edges],
     }
     if (canConnect(next, from, n.id)) {
-      next.edges.push({ id: `e_${from}_${n.id}`, from, to: n.id })
+      const source = next.nodes.find((node) => node.id === from)
+      const ports = source
+        ? resolveCanvasPorts(source.kind, n.kind, next.edges, n.id)
+        : null
+      if (ports) {
+        next.edges.push({
+          id: `e_${from}_${n.id}`,
+          from,
+          to: n.id,
+          fromPort: ports.fromPort.name,
+          toPort: ports.toPort.name,
+        })
+      }
     }
     persist(next)
     setSelected(n.id)
@@ -698,6 +739,13 @@ export function FreeCanvas({
     const g0 = graphRef.current
     const node = g0.nodes.find((n) => n.id === id)
     if (!node || !jobId) return
+    if (node.kind === "task") {
+      updateNode(id, {
+        status: "failed",
+        message: "任务节点由 Agent 编排执行",
+      })
+      return
+    }
     updateNode(id, { status: "running", message: "运行中…" })
     // Parents from latest graph after status patch
     const g = graphRef.current
@@ -707,29 +755,74 @@ export function FreeCanvas({
 
     const parent_uris: string[] = []
     const parent_artifact_ids: string[] = []
+    const parent_texts: string[] = []
+    const input_media: Array<{
+      uri: string
+      port?: string
+      kind?: string
+      node_id?: string
+      variant_id?: string
+      artifact_id?: string
+    }> = []
     for (const p of parents) {
+      if (p.kind === "text") {
+        const value = (p.content ?? p.prompt).trim()
+        if (value) parent_texts.push(value)
+      }
       if (p.remoteUrl) parent_uris.push(p.remoteUrl)
       else if (p.outputUri) parent_uris.push(p.outputUri)
       for (const aid of p.artifactIds || []) parent_artifact_ids.push(aid)
+      const edge = g.edges.find((candidate) => candidate.from === p.id && candidate.to === id)
+      const port =
+        edge?.toPort ||
+        resolveCanvasPorts(p.kind, node.kind, [], id)?.toPort.name ||
+        "input"
+      const variants: Array<Partial<FreeNodeVariant>> =
+        node.kind === "variant_experiment" && p.variants?.length
+          ? p.variants
+          : [
+              p.variants?.find((variant) => variant.id === p.selectedVariantId) ||
+                p.variants?.[0] ||
+                {},
+            ]
+      for (const variant of variants) {
+        const uri =
+          variant.remoteUrl || variant.outputUri || p.remoteUrl || p.outputUri || ""
+        if (!uri) continue
+        input_media.push({
+          uri,
+          port,
+          kind: p.kind,
+          node_id: p.id,
+          ...(variant.id ? { variant_id: variant.id } : {}),
+          ...(variant.artifactId || p.artifactIds?.[0]
+            ? { artifact_id: variant.artifactId || p.artifactIds?.[0] || "" }
+            : {}),
+        })
+      }
     }
 
     try {
-      const res = await runFreeNode(jobId, {
-        node_id: id,
-        kind: node.kind,
-        prompt: node.prompt,
-        parent_uris,
-        parent_artifact_ids,
-        image_model: node.kind === "gen_image" ? node.model : imageModel,
-        video_model: node.kind === "gen_video" ? node.model : videoModel,
-        duration_sec: node.durationSec,
-        aspect_ratio: node.aspectRatio || "9:16",
-      })
+      const res = await runFreeNode(
+        jobId,
+        buildCanvasNodeRunRequest({
+          node,
+          graph: g,
+          force: true,
+          parentUris: parent_uris,
+          parentArtifactIds: parent_artifact_ids,
+          inputMedia: input_media,
+          upstreamText: parent_texts[0],
+          defaultImageModel: imageModel,
+          defaultVideoModel: videoModel,
+        }),
+      )
       const out = res.output || {}
       let previewUrl: string | null = null
-      let previewKind: "image" | "video" | null = null
+      let previewKind: "image" | "video" | "audio" | null = null
       let outputUri: string | null = null
       let remoteUrl: string | null = null
+      let content = node.content
 
       // Bind preview strictly to this run's artifact id (+ cache buster)
       const artId = res.artifact_ids[0]
@@ -743,7 +836,7 @@ export function FreeCanvas({
           previewUrl = `${artifactContentUrl(jobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`
           previewKind = "image"
         }
-      } else {
+      } else if (node.kind === "gen_video") {
         const clip = (out.clips as Array<Record<string, unknown>>)?.[0]
         outputUri = clip
           ? String(clip.local_uri || out.primary_video_uri || "")
@@ -753,6 +846,16 @@ export function FreeCanvas({
           previewUrl = `${artifactContentUrl(jobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`
           previewKind = "video"
         }
+      } else if (node.kind === "tts") {
+        const audio = out.audio as Record<string, unknown> | undefined
+        outputUri = audio ? String(audio.local_uri || "") : null
+        remoteUrl = audio?.remote_url ? String(audio.remote_url) : null
+        if (artId) {
+          previewUrl = `${artifactContentUrl(jobId, artId)}?n=${encodeURIComponent(id)}&t=${Date.now()}`
+          previewKind = "audio"
+        }
+      } else {
+        content = String(out.text || node.content || node.prompt)
       }
 
       // Only patch this node — never rewrite other nodes' previews
@@ -764,6 +867,7 @@ export function FreeCanvas({
         previewKind,
         outputUri,
         remoteUrl,
+        content,
       })
     } catch (e) {
       updateNode(id, {
@@ -789,9 +893,14 @@ export function FreeCanvas({
       return {
         ...n,
         previewUrl: `${artifactContentUrl(jobId, a.id)}?n=${encodeURIComponent(n.id)}`,
-        previewKind: (/\.(mp4|webm|mov)/i.test(a.uri) ? "video" : "image") as
+        previewKind: (/\.(mp4|webm|mov)/i.test(a.uri)
+          ? "video"
+          : /\.(wav|mp3|m4a|aac|ogg)/i.test(a.uri)
+            ? "audio"
+            : "image") as
           | "image"
-          | "video",
+          | "video"
+          | "audio",
       }
     })
     if (changed) {
@@ -805,12 +914,12 @@ export function FreeCanvas({
   return (
     <div className="relative size-full">
       <div className="absolute left-3 top-3 z-30 flex flex-wrap items-center gap-1.5">
-        <div className="glass-soft flex items-center gap-1 rounded-full p-1">
+        <div className="glass-soft flex items-center gap-1 rounded-lg p-1">
           <Button
             type="button"
             size="sm"
             variant="ghost"
-            className="h-8 gap-1 rounded-full px-2.5 text-xs"
+            className="h-8 gap-1 rounded-md px-2.5 text-xs"
             onClick={() => addNode("gen_image")}
           >
             <Plus className="size-3.5" />
@@ -821,7 +930,7 @@ export function FreeCanvas({
             type="button"
             size="sm"
             variant="ghost"
-            className="h-8 gap-1 rounded-full px-2.5 text-xs"
+            className="h-8 gap-1 rounded-md px-2.5 text-xs"
             onClick={() => addNode("gen_video")}
           >
             <Plus className="size-3.5" />
@@ -880,9 +989,11 @@ export function FreeCanvas({
               onChange={updateNode}
               onPreview={(node) => {
                 if (!node.previewUrl) return
+                // Audio plays inline on the card — lightbox is image/video only.
+                if (node.previewKind === "audio") return
                 setLightbox({
                   url: node.previewUrl,
-                  kind: node.previewKind || "image",
+                  kind: node.previewKind === "video" ? "video" : "image",
                   title: node.title,
                 })
               }}

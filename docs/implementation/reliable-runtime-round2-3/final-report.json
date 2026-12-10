@@ -1,0 +1,35 @@
+{
+  "title": "Reliable Canvas Persistence and Task Control",
+  "roundsCompleted": [2, 3],
+  "finalDecision": "pass",
+  "importedFiles": [
+    "alembic/versions/007_canvas_revisions.py",
+    "alembic/versions/008_canvas_tasks.py",
+    "boombuble/orchestrator/canvas.py",
+    "boombuble/orchestrator/canvas_tasks.py",
+    "boombuble/api/routes_jobs.py",
+    "boombuble/worker.py",
+    "boombuble/outbox.py",
+    "apps/dashboard/src/lib/canvasPersistence.ts",
+    "apps/dashboard/src/lib/canvasTasks.ts",
+    "apps/dashboard/src/components/canvas/CanvasP0Controls.tsx",
+    "todo.md"
+  ],
+  "verification": {
+    "round2Backend": "48 passed",
+    "round3Backend": "focused gates passed",
+    "dashboard": "16 passed; build and lint passed",
+    "fullBackend": "225 passed, 3 skipped, 2 pre-existing unrelated failures",
+    "independentReview": "Round 2 PASS; Round 3 PASS"
+  },
+  "unresolvedRisks": [
+    "Real PostgreSQL migration and multi-session race tests must run in deployment because the sandbox database endpoint is unavailable.",
+    "The model catalog default visibility and provider ciphertext tamper tests remain separate pre-existing failures.",
+    "Provider physical cancellation is capability-gated; unsupported providers use truthful logical cancellation."
+  ],
+  "recommendedNextTasks": [
+    "Complete Round 4 typed ports and graph validation.",
+    "Complete deterministic run snapshots and cache hashing.",
+    "Run Alembic 006→007→008 and rollback checks against deployment PostgreSQL."
+  ]
+}

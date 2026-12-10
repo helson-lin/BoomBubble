@@ -22,6 +22,7 @@ from boombuble.media.compose import (
 )
 from boombuble.media.download import download_bytes
 from boombuble.media.factory import get_video_client
+from boombuble.provider_config import effective_config, get_default_provider
 from boombuble.schemas.enums import ArtifactType
 from boombuble.storage import get_storage
 
@@ -268,10 +269,11 @@ class VolcRenderAgent(BaseAgent):
 
     async def run(self, ctx: AgentContext) -> AgentResult:
         settings = get_settings()
-        if settings.video_provider != "volcengine":
+        video_provider = get_default_provider("video", settings.video_provider)
+        if video_provider not in {"volcengine", "minimax", "apimart"}:
             return AgentResult(
                 success=False,
-                error=f"video_provider={settings.video_provider} not supported",
+                error=f"video_provider={video_provider} not supported",
                 retryable=False,
             )
 
@@ -365,13 +367,16 @@ class VolcRenderAgent(BaseAgent):
             input_data=ctx.input_data,
             product_brief=brief,
         )
+        video_model = str(
+            effective_config(video_provider, "video").get("default_model") or video_model
+        )
         tts_on = resolve_tts_enabled(
             input_data=ctx.input_data, product_brief=brief
         )
         gen_audio = resolve_seedance_generate_audio(
             tts_enabled=tts_on, input_data=ctx.input_data
         )
-        client = get_video_client()
+        client = get_video_client(video_provider)
         storage = get_storage()
         clips: list[dict[str, Any]] = []
         artifacts: list[dict[str, Any]] = []
@@ -592,6 +597,7 @@ class VolcRenderAgent(BaseAgent):
                         return await self._degrade_with_images(
                             ctx,
                             images,
+                            provider=video_provider,
                             reason=(
                                 f"Seedance 模型未开通或不可用 ({video_model}). "
                                 f"请在火山方舟控制台开通视频生成模型。"
@@ -636,6 +642,7 @@ class VolcRenderAgent(BaseAgent):
                 return await self._degrade_with_images(
                     ctx,
                     images,
+                    provider=video_provider,
                     reason=f"Seedance 网络超时/失败，已降级为仅生图。详情: {joined[:300]}",
                 )
             return AgentResult(
@@ -764,7 +771,7 @@ class VolcRenderAgent(BaseAgent):
             msg += f" · 成片 ~{compose_meta['duration_sec']:.1f}s"
 
         timeline = {
-            "provider": "volcengine",
+            "provider": video_provider,
             "model": video_model,
             "ratio": settings.volc_video_ratio,
             "requested_clip_durations_sec": durations,
@@ -789,7 +796,7 @@ class VolcRenderAgent(BaseAgent):
         out = {
             "stage": "compose_video",
             "message": msg,
-            "provider": "volcengine",
+            "provider": video_provider,
             "model": video_model,
             "video_model": video_model,
             "clip_count": len(clips),
@@ -824,17 +831,17 @@ class VolcRenderAgent(BaseAgent):
         ctx: AgentContext,
         images: list[dict[str, Any]],
         *,
+        provider: str,
         reason: str,
     ) -> AgentResult:
         doc = {
-            "provider": "volcengine",
+            "provider": provider,
             "mode": "image_only_degraded",
             "reason": reason,
             "images": images,
             "note": "视频模型未就绪，仅打包生图产物",
         }
         uri = await _put_json(ctx, "render/final.degraded.json", doc)
-        cover = images[0].get("local_uri") if images else uri
         arts = [
             _artifact(
                 ArtifactType.VIDEO.value,
@@ -861,7 +868,7 @@ class VolcRenderAgent(BaseAgent):
             output={
                 "stage": "compose_video",
                 "message": f"视频降级：{reason[:120]}",
-                "provider": "volcengine",
+                "provider": provider,
                 "degraded": True,
                 "clip_count": 0,
                 "images": images,

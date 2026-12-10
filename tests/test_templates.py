@@ -1,4 +1,5 @@
 from boombuble.templates import (
+    instantiate_master_prompt,
     instantiate_storyboard_shots,
     list_templates,
     resolve_template,
@@ -12,12 +13,32 @@ def test_list_templates_has_core_ids():
     assert "gadget_demo" in ids
     assert "problem_solution" in ids
     assert len(ids) >= 10
+    # Path B: every template exposes a free-canvas master prompt
+    for t in list_templates():
+        assert t.get("master_prompt_en"), t["id"]
 
 
 def test_resolve_template_id_category_and_alias():
     assert resolve_template_id({"style": "ugc"}) == "faceless_ugc"
     assert resolve_template_id({"template_id": "gadget_demo"}) == "gadget_demo"
     assert resolve_template_id({"category": "router"}) == "gadget_demo"
+
+
+def test_instantiate_master_prompt_path_b():
+    """Free-canvas Path B: single filled prompt, no storyboard requirement."""
+    out = instantiate_master_prompt(
+        {
+            "product_name": "Cudy TR3000",
+            "pain_points": ["信号差"],
+            "selling_points": ["全屋覆盖"],
+        },
+        template_id="gadget_demo",
+    )
+    assert out["template_id"] == "gadget_demo"
+    assert out["aspect_ratio"] == "9:16"
+    assert "Cudy TR3000" in out["prompt"]
+    assert "信号差" in out["prompt"]
+    assert "[" not in out["prompt"] or "product" not in out["prompt"].lower()
 
 
 def test_instantiate_storyboard_from_template():
@@ -32,6 +53,7 @@ def test_instantiate_storyboard_from_template():
     spec = resolve_template(brief)
     assert spec["template_id"] == "gadget_demo"
     assert "信号" in spec["hook_line"] or "痛" in spec["hook_line"] or "信号差" in spec["hook_line"]
+    assert "Cudy" in (spec.get("master_prompt") or "")
 
     script = {
         "hooks": [spec["hook_line"]],

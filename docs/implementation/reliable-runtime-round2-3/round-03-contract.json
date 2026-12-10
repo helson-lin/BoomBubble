@@ -1,0 +1,86 @@
+{
+  "round": 3,
+  "goal": "Move manual canvas work into the durable JobTask/outbox/worker contract and provide truthful activity, cancellation, retry and recovery controls.",
+  "ownedTasks": ["P0-03", "P0-04-worker"],
+  "deliverables": [
+    "Migration 008 extends JobTask with source, node_id, kind, batch_id, batch_sequence, run_scope, client_request_id, created_by_user_id, retry_of_task_id, cancel_requested_at, cancellation_mode, provider_task_id, progress, stage and queued_at; unique (job_id,client_request_id,batch_sequence), while existing pipeline uniqueness and rows remain valid.",
+    "Canvas task APIs: POST /{job_id}/canvas-tasks; GET /{job_id}/canvas-tasks and /{task_id}; POST /{task_id}/cancel and /{task_id}/retry.",
+    "Outbox and worker dispatch by task id with legacy pipeline compatibility, project concurrency, lease heartbeat, periodic stale recovery and atomic lease-checked completion.",
+    "Dashboard uses server tasks as activity authority and restores unfinished runs after refresh.",
+    "Service/API/worker/dashboard regression tests."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "Manual image/video/text/TTS and Agent canvas execution create the same durable canvas JobTask snapshot and no API/SSE process directly calls a provider.",
+      "howToCheck": "Parametrized tests assert both adapters enqueue the same normalized NodeExecutionRequest fields after orchestration; source/trigger metadata may differ and Agent-only auto-wired references are compared after wiring. Static checks prohibit direct execute_node calls in routes_jobs.py and react_agent.py. Agent SSE emits task.pending with task_id and canvas_query observes terminal state without treating pending as completion.",
+      "hardFail": true
+    },
+    {
+      "criterion": "The legacy POST /free-nodes/run response shape remains FreeNodeRunResponse while execution occurs only in the durable worker.",
+      "howToCheck": "Compatibility tests assert the endpoint enqueues one canvas task and waits up to LEGACY_RUN_WAIT_SECONDS=900; a terminal task returns the prior final output/artifact response, while timeout returns HTTP 202 using the same response shape with output.task_id and output.status=pending. No provider is called in the API process.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Project task enqueue is idempotent, server-owned and concurrency-limited with FIFO batch dependency order.",
+      "howToCheck": "POST body is {node_ids,scope,force,client_request_id}; response is HTTP 202 {batch_id,tasks}. Each task_name is canvas:{task_uuid}, version=1, and outbox key is canvas.task:{task_id}. Replaying client_request_id returns the identical ordered task-id list under unique (job_id,client_request_id,batch_sequence). Canvas-only claims enforce Settings.canvas_project_concurrency default 2; N+1 leaves overflow pending. Within a batch, sequence N is claimable only after N-1 is success/cached/skipped.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Pending cancellation prevents provider execution; running cancellation is truthfully physical or logical and late results cannot patch nodes or persist artifacts.",
+      "howToCheck": "Exact transitions: pending→cancelled with cancellation_mode=logical and no claim; running cancel API atomically sets cancel_requested_at, revokes the lease, closes the attempt, becomes cancelled, and records a canvas.cancel:{task_id} control outbox event. Only a worker may invoke optional provider cancellation; it records mode=physical on provider acknowledgement and otherwise logical. Static/tests prove routes never call generation or cancellation adapters. Worker tests replay control/generation outbox and completion, asserting terminal state, node and Artifact counts remain unchanged for cancelled/stale leases.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Retry creates a new linked logical task and keeps the original immutable.",
+      "howToCheck": "Retry body requires {client_request_id}. API/service tests assert retry_of_task_id, fresh task, preserved original result/error/attempts and permission enforcement; replaying the same client_request_id reuses unique (job_id,client_request_id,batch_sequence=0) and returns the identical retry task/outbox instead of creating another.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Task APIs return a stable activity contract and enforce project access.",
+      "howToCheck": "List/detail fields include id,source,node_id,kind,batch_id,batch_sequence,run_scope,status,progress,stage,created/started/finished timestamps,cancel_requested_at,cancellation_mode,cancellable,retryable,retry_of_task_id,error and attempts. Viewer may list/detail; owner/admin/editor/operator may enqueue/cancel/retry; cross-project/unauthorized returns 404.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Worker claims have lease tokens and attempts, heartbeat extends only the owner, stale recovery runs periodically and converges to pending or worker_lost failure without duplicate output.",
+      "howToCheck": "Settings.canvas_task_max_attempts defaults to 3. WorkerSettings registers _recover_stale_tasks every 30 seconds in addition to startup. Tests assert lease mismatch rejection; two concurrent recovery calls create one redelivery; expired attempts below 3 requeue once; attempt 3 becomes failed error_code=worker_lost; duplicate delivery calls provider once; lease validation, node patch, Artifact dedupe and success commit occur atomically.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Activity list/detail and actions obey project roles; refresh of a READY free project restores pending/running task ids, stages and progress.",
+      "howToCheck": "Route role matrix plus apps/dashboard/src/lib/canvasTasks.test.ts and apps/dashboard/src/components/canvas/CanvasP0Controls.test.tsx cover load polling independent of JobStatus, cancel/retry platform messages, logical-vs-physical copy, offline state and pause semantics.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Round 3 verification gates exit zero.",
+      "howToCheck": "Run `uv run --extra dev pytest -q tests/test_canvas_task_service.py tests/test_canvas_task_api.py tests/test_canvas_task_worker.py tests/test_real_persistence.py`; separately `RUN_REAL_SECURITY=1 uv run --extra dev pytest -q tests/test_real_canvas_tasks.py tests/test_real_persistence.py`; `npm --prefix apps/dashboard run test -- --run`; build; lint; and migration fixture chain `uv run alembic upgrade 007`, `uv run alembic upgrade 008`, `uv run alembic downgrade 007`, `uv run alembic upgrade 008`. Every command exits 0.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "Pretending unsupported providers were physically cancelled.",
+    "Full billing ledger redesign.",
+    "General error taxonomy beyond task-control errors."
+  ],
+  "handoffPaths": [
+    "alembic/versions/008_canvas_tasks.py",
+    "boombuble/db/models.py",
+    "boombuble/orchestrator/canvas_tasks.py",
+    "boombuble/outbox.py",
+    "boombuble/worker.py",
+    "boombuble/api/routes_jobs.py",
+    "boombuble/schemas/api.py",
+    "apps/dashboard/src/lib/api.ts",
+    "apps/dashboard/src/App.tsx",
+    "apps/dashboard/src/components/canvas/CanvasP0Controls.tsx",
+    "tests/test_canvas_task_service.py",
+    "tests/test_canvas_task_api.py",
+    "tests/test_canvas_task_worker.py"
+    ,"apps/dashboard/src/lib/canvasTasks.test.ts"
+    ,"apps/dashboard/src/components/canvas/CanvasP0Controls.test.tsx"
+  ],
+  "notes": [
+    "JobTask remains the single logical task entity; pipeline task_name/version compatibility is preserved.",
+    "Completion must validate the current lease/cancel state before any Artifact or node mutation commits.",
+    "input_json stores the normalized NodeExecutionRequest after graph orchestration; task source, user and lineage metadata are excluded from execution-payload equality."
+  ]
+}

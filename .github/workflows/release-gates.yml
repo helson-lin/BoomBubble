@@ -1,0 +1,141 @@
+name: Release Gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gates-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests and Ruff
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_ENV: test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m ruff check .
+      - run: python -m pytest -q
+
+  dashboard:
+    name: Dashboard tests, build and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/dashboard
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/dashboard/package-lock.json
+      - run: npm ci
+      - run: npm test -- --run
+      - run: npm run build
+      - run: npm run lint
+
+  contracts:
+    name: API schema and migration contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APP_ENV: test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python scripts/check_migration_chain.py
+      - name: Verify API and migration contracts
+        run: >-
+          python -m pytest -q
+          tests/test_openapi.py
+          tests/test_*migration.py
+
+  agent-behavior:
+    name: Agent behavior regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APP_ENV: test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests/test_agent_behavior_eval.py
+      - name: Compare Agent behavior with the versioned baseline
+        run: >-
+          python -m evals.agent_behavior.run
+          --mode replay
+          --baseline evals/agent_behavior/baseline-v1.json
+          --fail-on-regression
+          --output artifacts/agent-evals/current.json
+      - name: Upload Agent behavior report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: agent-behavior-report
+          path: artifacts/agent-evals/current.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  real-worker-smoke:
+    name: PostgreSQL, Redis and Worker smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: boombuble
+          POSTGRES_PASSWORD: boombuble
+          POSTGRES_DB: boombuble_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U boombuble -d boombuble_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      RUN_REAL_INTEGRATION: "1"
+      DATABASE_URL: postgresql+asyncpg://boombuble:boombuble@localhost:5432/boombuble_test
+      REDIS_URL: redis://localhost:6379/15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: alembic upgrade head
+      - run: python -m pytest -q tests/test_real_worker_smoke.py

@@ -1,0 +1,495 @@
+.login-page {
+  --login-story-surface: color-mix(
+    in oklab,
+    var(--secondary) 88%,
+    var(--primary) 12%
+  );
+  --login-input-surface: color-mix(
+    in oklab,
+    var(--background) 72%,
+    var(--card) 28%
+  );
+  --login-error-surface: color-mix(
+    in oklab,
+    var(--destructive) 10%,
+    var(--card) 90%
+  );
+
+  position: relative;
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+  overflow: auto;
+  padding: clamp(20px, 4vw, 56px);
+  background:
+    radial-gradient(
+      circle at 12% 8%,
+      color-mix(in oklab, var(--primary) 12%, transparent),
+      transparent 34%
+    ),
+    var(--background);
+  color: var(--foreground);
+}
+
+.login-shell {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(360px, 0.88fr);
+  width: min(960px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl-token);
+  background: var(--card);
+  box-shadow: var(--shadow-glass-deep);
+  animation: login-arrive 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.login-story {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: clamp(32px, 5vw, 54px);
+  border-right: 1px solid var(--border);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--login-story-surface) 74%, transparent),
+      color-mix(in oklab, var(--login-story-surface) 92%, transparent) 66%,
+      var(--login-story-surface)
+    ),
+    url("/assets/auth/login-studio-art.png") center / cover no-repeat;
+}
+
+.login-story::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  content: "";
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--background) 12%, transparent),
+      transparent 40%,
+      color-mix(in oklab, var(--background) 52%, transparent)
+    ),
+    linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--background) 36%, transparent),
+      transparent 72%
+    );
+  pointer-events: none;
+}
+
+.login-brand {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+}
+
+.login-mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  place-items: center;
+  object-fit: contain;
+  border-radius: 12px;
+}
+
+.login-brand-text,
+.login-point-body {
+  display: grid;
+  min-width: 0;
+}
+
+.login-brand-text {
+  gap: 2px;
+  line-height: 1.2;
+}
+
+.login-brand-name {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.login-brand-tag {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.login-story-copy {
+  position: relative;
+  z-index: 1;
+  max-width: 440px;
+  margin-top: clamp(72px, 14vh, 148px);
+}
+
+.login-story-copy h2 {
+  max-width: 12ch;
+  margin: 0;
+  font-size: clamp(32px, 4vw, 46px);
+  font-weight: 650;
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+.login-story-copy p {
+  max-width: 30ch;
+  margin: 20px 0 0;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.login-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(32px, 4.5vw, 52px);
+  background: var(--card);
+  color: var(--card-foreground);
+}
+
+.login-panel-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: -12px -12px 26px 0;
+}
+
+.login-theme-toggle {
+  border: 1px solid var(--border);
+  background: var(--secondary);
+}
+
+.login-heading h1 {
+  margin: 0;
+  font-size: clamp(26px, 3vw, 32px);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.login-heading p {
+  margin: 9px 0 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.login-form {
+  display: grid;
+  gap: 18px;
+  margin-top: 32px;
+}
+
+.login-field {
+  display: grid;
+  gap: 8px;
+}
+
+.login-field label {
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.login-form input {
+  width: 100%;
+  height: 48px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md-token);
+  outline: none;
+  background: var(--login-input-surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 14px;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.login-form input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.login-form input:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--foreground) 22%, var(--input));
+}
+
+.login-form input:focus {
+  border-color: color-mix(in oklab, var(--foreground) 42%, var(--input));
+  background: var(--card);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+
+.login-form input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.login-form input[aria-invalid="true"] {
+  border-color: var(--destructive);
+  box-shadow: 0 0 0 3px
+    color-mix(in oklab, var(--destructive) 16%, transparent);
+}
+
+.login-turnstile {
+  min-height: 65px;
+  overflow: hidden;
+}
+
+.login-password-wrap {
+  position: relative;
+}
+
+.login-password-wrap input {
+  padding-right: 48px;
+}
+
+.login-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  transform: translateY(-50%);
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.login-password-toggle:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.login-password-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.login-password-toggle:focus-visible,
+.login-submit:focus-visible,
+.login-theme-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+.login-submit {
+  display: inline-flex;
+  width: 100%;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 2px;
+  border: 0;
+  border-radius: var(--radius-md-token);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 28%, transparent),
+    0 10px 24px color-mix(in oklab, var(--foreground) 15%, transparent);
+  transition:
+    filter 160ms ease,
+    opacity 160ms ease,
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.login-submit:hover:not(:disabled) {
+  filter: brightness(1.035);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 32%, transparent),
+    0 14px 30px color-mix(in oklab, var(--foreground) 19%, transparent);
+}
+
+.login-submit:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.login-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+  box-shadow: none;
+}
+
+.login-submit-arrow {
+  transition: transform 160ms ease;
+}
+
+.login-submit:hover:not(:disabled) .login-submit-arrow {
+  transform: translateX(2px);
+}
+
+.login-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 11px 12px;
+  border: 1px solid
+    color-mix(in oklab, var(--destructive) 44%, var(--border));
+  border-radius: 10px;
+  background: var(--login-error-surface);
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.login-error svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.login-footnote {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.login-footnote-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--secondary);
+  color: color-mix(in oklab, var(--primary) 70%, var(--foreground));
+}
+
+.login-footnote p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@keyframes login-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@media (max-width: 840px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+    width: min(620px, 100%);
+  }
+
+  .login-story {
+    padding: 28px 30px 26px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .login-story-copy {
+    margin-top: 32px;
+  }
+
+  .login-story-copy h2 {
+    max-width: none;
+    font-size: 32px;
+  }
+
+  .login-story-copy p {
+    max-width: 56ch;
+  }
+
+  .login-panel {
+    padding: 30px;
+  }
+}
+
+@media (max-width: 600px) {
+  .login-page {
+    place-items: start center;
+    padding: 12px;
+  }
+
+  .login-shell {
+    border-radius: 16px;
+  }
+
+  .login-story,
+  .login-panel {
+    padding: 22px 20px;
+  }
+
+  .login-story-copy h2 {
+    font-size: 28px;
+  }
+
+  .login-panel-toolbar {
+    margin: -8px -8px 18px 0;
+  }
+
+  .login-form {
+    margin-top: 26px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-shell {
+    animation: none;
+  }
+
+  .login-submit,
+  .login-submit-arrow {
+    transition: none;
+  }
+
+  .login-submit:hover:not(:disabled),
+  .login-submit:hover:not(:disabled) .login-submit-arrow {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .login-story {
+    background: var(--login-story-surface);
+  }
+
+  .login-story::before {
+    display: none;
+  }
+}

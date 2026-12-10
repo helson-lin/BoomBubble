@@ -15,7 +15,7 @@ Strategy (IMAGE_FIDELITY_MODE):
 from __future__ import annotations
 
 import base64
-from typing import Any, Literal
+from typing import Any
 
 from boombuble.agents.base import AgentContext, AgentResult, BaseAgent
 from boombuble.agents.demo import _artifact, _put_json
@@ -31,6 +31,7 @@ from boombuble.media.product_images import (
     resolve_reference_images,
 )
 from boombuble.media.volc_image import ImageGenResult, VolcArkImageClient
+from boombuble.provider_config import effective_config, get_default_provider
 from boombuble.schemas.enums import ArtifactType
 from boombuble.storage import get_storage
 
@@ -106,7 +107,8 @@ def _build_prompt(
             f"{angle_hint}\n"
             "硬性约束：\n"
             "1. 必须是参考图中的同一台设备，禁止换成其他品牌/型号/外观的路由器或数码产品\n"
-            "2. 外形轮廓、开孔布局、接口位置、天线/指示灯、logo 字体与位置、颜色材质必须与参考图一致\n"
+            "2. 外形轮廓、开孔布局、接口位置、天线/指示灯、logo 字体与位置、"
+            "颜色材质必须与参考图一致\n"
             "3. 禁止美化成「通用路由器」；禁止添加参考图中没有的部件\n"
             "4. 仅允许：轻微调整背景、布光、景深、构图裁切；不允许重设计产品\n"
             "5. 若无法确定细节，宁可更接近参考图，也不要自由发挥\n"
@@ -200,10 +202,11 @@ class VolcAssetAgent(BaseAgent):
 
     async def run(self, ctx: AgentContext) -> AgentResult:
         settings = get_settings()
-        if settings.image_provider != "volcengine":
+        image_provider = get_default_provider("image", settings.image_provider)
+        if image_provider not in {"volcengine", "minimax", "newapi", "apimart"}:
             return AgentResult(
                 success=False,
-                error=f"image_provider={settings.image_provider} not supported in VolcAssetAgent",
+                error=f"image_provider={image_provider} not supported in asset pipeline",
                 retryable=False,
             )
 
@@ -214,6 +217,9 @@ class VolcAssetAgent(BaseAgent):
         image_model = resolve_image_model(
             input_data=ctx.input_data,
             product_brief=brief,
+        )
+        image_model = str(
+            effective_config(image_provider, "image").get("default_model") or image_model
         )
         refs = await resolve_reference_images(
             brief, max_refs=max(4, settings.volc_max_images + 2)
@@ -463,7 +469,7 @@ class VolcAssetAgent(BaseAgent):
             msg += " · 警告：请上传真实多角度商品图以保持产品一致"
 
         manifest = {
-            "provider": "volcengine",
+            "provider": image_provider,
             "model": image_model,
             "fidelity_mode": fidelity,
             "product_ref_count": len(refs),
@@ -496,7 +502,7 @@ class VolcAssetAgent(BaseAgent):
                 "stage": "process_assets",
                 "image_model": image_model,
                 "message": msg,
-                "provider": "volcengine",
+                "provider": image_provider,
                 "model": image_model,
                 "fidelity_mode": fidelity,
                 "product_ref_count": len(refs),

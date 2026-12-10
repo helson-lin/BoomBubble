@@ -1,0 +1,46 @@
+{
+  "title": "Reliable Canvas Persistence and Task Control",
+  "problem": "Manual canvas edits and executions must survive refreshes, conflicts, API restarts, Redis interruptions and worker loss without requiring an Agent conversation.",
+  "userOutcomes": [
+    "Canvas edits autosave with visible state and never disappear silently on conflict or network failure.",
+    "Users can inspect, restore and audit bounded immutable canvas revisions.",
+    "Manual image, video, text and TTS runs are durable server-owned tasks visible after refresh.",
+    "Users can truthfully cancel or retry authorized tasks while late or duplicate workers cannot overwrite newer state."
+  ],
+  "scope": {
+    "mustHave": [
+      "Authoritative project canvas revisions with optimistic concurrency and migration backfill.",
+      "Conflict-safe autosave, local recovery, version reading and version restore.",
+      "Unified durable JobTask records for pipeline and manual canvas work.",
+      "Project activity APIs, cancellation, retry lineage, concurrency limits, leases and periodic recovery.",
+      "Dashboard refresh reconciliation and server-authoritative activity controls."
+    ],
+    "shouldHave": [
+      "Physical provider cancellation when an adapter exposes it.",
+      "Progress and stage reporting where the provider exposes useful status."
+    ],
+    "outOfScope": [
+      "Typed port contracts and graph migrations.",
+      "Full provider configuration snapshots and deterministic cache redesign.",
+      "General error taxonomy and billing accounting redesign."
+    ]
+  },
+  "acceptanceThemes": [
+    "feature_completeness",
+    "functionality",
+    "ux_or_design_quality",
+    "code_quality"
+  ],
+  "constraints": [
+    "Manual canvas is primary and never requires AgentRun, Conversation, Message or agent_message.",
+    "Existing pipeline jobs and legacy JSON graphs remain compatible; the legacy free-node endpoint keeps its response shape while executing through the durable worker.",
+    "Logical cancellation must never be presented as physical provider cancellation.",
+    "Only task-owned files and hunks may be committed from the dirty worktree."
+  ],
+  "risks": [
+    "Project-scoped normalized graphs and job-scoped legacy JSON can diverge.",
+    "Late workers can persist artifacts before lease validation unless completion is atomic.",
+    "Provider cancellation support is uneven.",
+    "Real concurrency guarantees require PostgreSQL row-lock tests."
+  ]
+}

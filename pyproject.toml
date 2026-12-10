@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "boombuble"
 version = "0.1.0"
-description = "商品营销视频 Agent — MVP"
+description = "通用 AI 视频与图片制作平台"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -22,7 +22,9 @@ dependencies = [
   "structlog>=24.4.0",
   "python-multipart>=0.0.17",
   "Pillow>=11.0.0",
+  "pypdf>=5.0.0",
   "boto3>=1.35.0",
+  "cryptography>=43.0.0",
   "greenlet>=3.1.0",
   "imageio-ffmpeg>=0.5.1",
 ]
@@ -53,3 +55,8 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# This module contains a long, user-facing ReAct system prompt where source-line
+# wrapping would also change the model input.
+"boombuble/agents/react_agent.py" = ["E501"]

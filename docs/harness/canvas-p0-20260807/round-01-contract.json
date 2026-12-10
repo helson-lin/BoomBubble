@@ -1,0 +1,32 @@
+{
+  "round": 1,
+  "name": "Recovery, lock, cache, and history primitives",
+  "scope": [
+    "Graph undo/redo state with coalesced drag edits",
+    "Project-scoped revision-aware local autosave and server-side bounded graph versions",
+    "Node lock state and deterministic unchanged-input cache semantics",
+    "Bounded immutable execution history with result restore"
+  ],
+  "acceptanceCriteria": [
+    "Ctrl/Cmd+Z restores only user-editable node position, content, settings, lock state, and edges; runtime status, paid outputs, fingerprints, and history are preserved; Ctrl/Cmd+Shift+Z reapplies the edit",
+    "One continuous drag creates one undo entry and keyboard shortcuts ignore input, textarea, and contenteditable targets",
+    "A local snapshot contains project key, schema version, graph revision, and timestamp; it is ignored when corrupt, incompatible, cross-project, or older than server state",
+    "Server versions are project scoped, content-hash deduplicated, latest-first, capped at 30, and restoring creates a new head revision",
+    "A stale full-graph save returns 409 and cannot overwrite execution outputs or history",
+    "A locked node remains movable and viewable but rejects configuration edits, deletion, and execution in both UI and API until unlocked",
+    "The cache fingerprint covers kind, prompt/content, provider/model, generation parameters, references, selected upstream artifacts, and style lock; only an exact match may reuse output and explicit regeneration bypasses it",
+    "Every real execution success or failure adds a sanitized timestamped history item, latest-first and capped at 20; cache hits do not add generation history",
+    "Two history items can be compared and restoring one changes the visible selected result without deleting newer history",
+    "An empty draft supports undo, lock, and local recovery without an Agent message, Agent-created task, or style lock; its first real run creates the canvas job"
+  ],
+  "observableEvidence": [
+    "Pure state tests cover editable-only history transitions, drag coalescing, and graph fingerprints including upstream changes",
+    "API tests cover stale revision rejection, version deduplication/cap/restore-as-head, cross-project authorization, lock rejection, success/failure/cache history, and history cap",
+    "Canvas UI exposes undo, redo, lock, cached state, history compare, and restore actions"
+  ],
+  "nonGoals": [
+    "Bulk run scheduling",
+    "Cost estimation UI"
+  ],
+  "status": "approved-after-review"
+}

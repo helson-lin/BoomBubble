@@ -1,0 +1,20 @@
+{
+  "round": 3,
+  "name": "Preflight cost and time estimates",
+  "scope": [
+    "Estimate the exact preflight scope before multi-node execution",
+    "Expose configured pricing/latency and unknown coverage honestly"
+  ],
+  "acceptanceCriteria": [
+    "Estimate uses provider configuration pricing for image per output, video per second, and TTS per 1000 characters when available",
+    "Unknown price or latency remains unknown and is never replaced with invented precision",
+    "Serial queue duration is the sum of known node estimates and reports unknown node count",
+    "The confirmation names node count, approximate time, approximate cost, and unknown coverage before enqueue",
+    "The user can cancel confirmation without creating a job or dispatching a node"
+  ],
+  "observableEvidence": [
+    "Pure estimate tests cover configured rates, variants, video duration, TTS length, and unknown values",
+    "Frontend build and manual check cover estimate confirmation and cancel"
+  ],
+  "status": "approved"
+}

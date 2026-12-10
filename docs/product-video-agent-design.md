@@ -1,12 +1,38 @@
-# 商品营销视频 Agent 工程设计文档
+# 商品营销视频 Agent 专业能力蓝图
+
+> **文档状态：专业能力蓝图，不是当前工具清单。** 本文描述 BoomBuble 中“商品营销视频”能力域的目标方案，并标明已经产品化的真实节点；文中其余 Agent/模块命名不代表已注册。当前生产行为、权限、持久化与 10 个 ReAct 工具以 [`agent-runtime.md`](agent-runtime.md) 和 [`agent-tools.md`](agent-tools.md) 为准。
 
 ## 概述
 
-本文档给出商品营销视频这一能力域的工程实现方案。系统运行在通用 Agent 入口之下：用户先用自然语言描述目标，Planner 根据识别出的意图选择并连接商品解析、脚本生成、分镜生成、媒体生成、视频合成、审核质检和实验优化能力；执行器按服务端校验后的依赖运行节点，以提升稳定性、可观测性和批量化产能。[cite:5][cite:10]
+本文档给出商品营销视频这一能力域的目标工程方案。理想形态运行在通用 ReAct Agent 入口之下：用户先用自然语言描述目标，Agent 根据真实画布上下文选择已经注册的稳定 capability。剧本拆解、角色/道具整理和分镜规划由 Agent 直接完成；专业制作画布只保留媒体 QA、变体实验和项目内发布等需要可审计执行的生产节点。[cite:5][cite:10]
 
-该方案适用于商品推荐视频、数字人口播视频、短剧带货视频和参数对比类视频。相较于单体式“一个大模型做全流程”，Planner + 多 Agent 更适合处理素材校验、失败重试、并行生成、质量评分和多版本 A/B 测试。[cite:5][cite:11]
+该方案适用于商品推荐视频、数字人口播视频、短剧带货视频和参数对比类视频。相较于单体式“一个大模型做全流程”，ReAct 控制面与独立能力执行器更适合处理素材校验、失败重试、并行生成、质量评分和多版本 A/B 测试。[cite:5][cite:11]
 
-> 当前实现以 `docs/agent-planner.md` 为最新架构补充：前端不再让用户选择固定流水线或自由画布；固定 DAG 仅作为兼容历史项目，通用 Planner 先追问再选择能力域。
+> 当前实现只有一个 Agent 对话运行时：ReAct SSE。固定 DAG 仅作为隔离的兼容 Pipeline；它的内部模块不是 ReAct 的回退路径或可调用工具。本文后续使用“Agent”命名时，除非明确标记“当前已注册”，均表示目标职责/模块，而不是线上工具。
+
+### 当前实现与蓝图的边界
+
+| 能力 | 当前状态 |
+|---|---|
+| 画布查询、节点创建/更新、typed-port 连线、执行、媒体检查、受审批删除/恢复 | 当前 ReAct 已注册；以 `agent-tools.md` 为准 |
+| 图片、视频、TTS、文本和时间线处理 | 通过真实画布节点与 durable CanvasTask 执行 |
+| `media_qa`、`variant_experiment`、`publish_video` | 当前真实画布节点；手动与 Agent 共用 CanvasTask/Worker。发布仅生成项目内下载，不外投 |
+| 固定商品 Pipeline 的商品校验、合规、媒体生成、TTS 和 FFmpeg 合成 | 兼容运行域已具备部分/全部实现，但不属于 ReAct 工具注册表 |
+| Product Parser、独立 Compliance、外部 Publisher 与自动投放 | 蓝图能力；未注册前不得在产品文案或 Agent 回复中冒充已执行 |
+
+### 已产品化的最小专业链路
+
+```text
+Agent（剧本/角色/道具/分镜）→ 生图/生视频 → media_qa → variant_experiment → publish_video
+video → media_qa ───────────────┐
+video variants → variant_experiment ─→ publish_video → project_download
+```
+
+- 三个专业制作节点通过通用 `canvas_add_node` / `canvas_connect` / `canvas_run_node` 被 Agent 编排，并不是新的顶层 ReAct 工具。
+- QA、实验和发布文档都有严格版本化 schema；产物可回放、可审计。剧本拆解与分镜结果属于 Agent 对话产物，不再作为专业制作节点暴露。
+- QA 读取真实媒体解码信息；实验只绑定真实候选和用户/系统提供的真实指标；发布必须匹配已通过 QA，连接完成态实验时必须发布胜出候选。
+- 这些本地确定性步骤不调用 Provider、费用为 0；上游生图、生视频和 TTS 仍按各 Provider 的真实价格与审批规则执行。
+- `publish_video` 只复制不可变项目交付并生成 manifest，不调用任何外部平台 API。
 
 ## 目标与边界
 
@@ -24,18 +50,18 @@
 
 ## 总体架构
 
-系统建议划分为四层：编排层、验证/预处理层、内容生成层和后处理/投放层。多 Agent 视频系统的常见分层方式也是由编排器调度任务，再由校验、脚本、语音、视频和交付模块分工完成生产流程。[cite:5]
+目标系统可划分为四层：编排层、验证/预处理层、内容生成层和后处理/投放层。下表是演进方向，不是当前 ReAct 工具注册表。多 Agent 视频系统的常见分层方式也是由编排器调度任务，再由校验、脚本、语音、视频和交付模块分工完成生产流程。[cite:5]
 
 ### 分层说明
 
-| 层级 | 核心组件 | 主要职责 |
+| 层级 | 目标组件 | 主要职责 |
 |---|---|---|
-| 编排层 | Planner Agent、Orchestrator、Workflow Engine | 规划受约束节点图、状态管理、重试补偿、按依赖调度下游 Agent [cite:5] |
+| 编排层 | ReAct Agent、CanvasService、Orchestrator | 操作真实节点图、状态管理、重试补偿与 Pipeline 兼容调度 [cite:5] |
 | 验证层 | Product Validator、Asset Validator、Compliance Agent | 校验商品字段、图片/视频素材、敏感词与合规风险 [cite:5][cite:11] |
 | 生成层 | Script Agent、Storyboard Agent、Voice Agent、Avatar/Scene Agent、Subtitle Agent | 生成脚本、分镜、配音、画面片段、字幕和封面 [cite:5][cite:6] |
 | 后处理层 | Editor Agent、QA Agent、Experiment Agent、Publisher | 合成视频、评分、A/B 变体生成、导出与发布 [cite:5][cite:8][cite:10] |
 
-### 逻辑数据流
+### 目标逻辑数据流
 
 1. API 接收商品任务并写入任务表。
 2. Orchestrator 创建工作流实例和子任务 DAG。
@@ -159,6 +185,8 @@ Editor Agent 将视频片段、商品图、字幕、配音、BGM、贴纸和 CTA
 
 QA Agent 对输出视频做程序化质检和规则评分。多 Agent 视频工作流会在交付前检查音频存在性、时长、文件完整性和输出格式，以便发现失败任务并触发回退。[cite:5]
 
+当前最小实现是 `media_qa` 画布节点：使用 FFprobe/FFmpeg 测量真实文件的可解码性、时长、尺寸/画幅和音轨，并输出 `media-qa/v1`。字幕越界、首帧质量、文音相似度和黑帧/静音段仍属于后续蓝图，不能从当前分数推断。
+
 **检查项**
 - 视频时长是否在目标范围
 - 分辨率是否为 1080x1920
@@ -171,6 +199,8 @@ QA Agent 对输出视频做程序化质检和规则评分。多 Agent 视频工�
 ### 10. Experiment Agent
 
 Experiment Agent 用于生成多个版本做 A/B 测试，例如更换前 3 秒 hook、CTA、字幕风格或封面标题。营销视频场景通常支持从同一脚本或商品 brief 派生多个变体，以优化点击率和转化率。[cite:8][cite:5]
+
+当前最小实现是 `variant_experiment` 画布节点：它不会生成新媒体，只对至少两个内容不同的真实视频记录变量与指标；只有每个候选都有真实目标指标时才计算 winner。自动派生变体和投放数据回流仍属于后续蓝图。
 
 ## 统一数据模型
 

@@ -1,0 +1,60 @@
+{
+  "round": 3,
+  "goal": "Complete P1 cost, audit, security, replay and stable tool-contract foundations.",
+  "ownedTasks": ["P1-09", "P1-10", "P1-11", "P1-12", "P1-13", "P1-14", "P1-15", "P1-16", "P1-17", "P1-18", "P1-19"],
+  "deliverables": [
+    "Estimated/settled/unknown cost and rate snapshot fields with variant-aware budgets.",
+    "Actor attribution and redacted replayable Agent events.",
+    "Execution-time asset/URI authorization.",
+    "Stable capability policy plus typed canvas connection ports and contract tests.",
+    "Product documentation aligned with implemented Agent capabilities."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "Variant/output budget is enforced before enqueue and cost never presents unknown as zero.",
+      "howToCheck": "Runtime and API tests cover multi-variant limits, known estimates, settled values and unknown sources.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Session replay includes run and redacted event summaries without credentials, signed queries or full data URLs.",
+      "howToCheck": "Serialization tests persist sensitive-shaped arguments and assert safe output.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Every Agent mutation and run is attributable to an actor and AgentRun.",
+      "howToCheck": "Service/API tests assert creator/run IDs on revisions, tasks and runs.",
+      "hardFail": true
+    },
+    {
+      "criterion": "canvas_connect accepts typed ports and rejects incompatible ports using the same backend graph contract.",
+      "howToCheck": "Tool-contract tests exercise first/last/reference/audio/subtitle style ports and invalid pairs.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Full backend tests, dashboard tests/build/lint and changed-file lint pass.",
+      "howToCheck": "Run the repository verification commands recorded in the final report.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "Exact billing for providers that do not expose usage or pricing.",
+    "Creative Skill UI or persistence.",
+    "A public capability marketplace."
+  ],
+  "handoffPaths": [
+    "alembic/versions",
+    "boombuble/db/models.py",
+    "boombuble/schemas/api.py",
+    "boombuble/agents/react_agent.py",
+    "boombuble/orchestrator",
+    "boombuble/api/routes_jobs.py",
+    "apps/dashboard/src/lib/api.ts",
+    "apps/dashboard/src/components/canvas/ComposerBar.tsx",
+    "docs/agent-runtime.md",
+    "docs/agent-tools.md"
+  ],
+  "notes": [
+    "Capability identifiers are stable product contracts; internal tool names remain implementation details.",
+    "Cost fields name whether values are estimates or settled facts."
+  ]
+}

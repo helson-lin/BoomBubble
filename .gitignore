@@ -9,7 +9,9 @@ build/
 .venv/
 venv/
 .env
-.env.local
+.env.*
+!.env.example
+infra/docker/compose.env
 *.egg
 
 # Tooling
@@ -19,10 +21,21 @@ venv/
 .coverage
 htmlcov/
 .DS_Store
+apps/dashboard/playwright-report/
+apps/dashboard/test-results/
+apps/admin/node_modules/
+apps/admin/dist/
+apps/admin/*.tsbuildinfo
+apps/admin/vite.config.js
+apps/admin/vite.config.d.ts
 
 # Runtime data
+artifacts/
 data/
 storage/
+!boombuble/storage/
+!boombuble/storage/**
+boombuble/storage/__pycache__/
 *.mp4
 *.mp3
 *.wav
@@ -33,3 +46,6 @@ storage/
 .idea/
 .vscode/
 *.swp
+
+# Tool output
+.impeccable/

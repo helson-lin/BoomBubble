@@ -1,7 +1,7 @@
-# MVP 技术选型
+# 通用图片与视频制作平台技术选型
 
-> 依据 `docs/product-video-agent-design.md` 第一阶段范围，优先**跑通最小可交付链路**：  
-> 用户目标 → Agent 意图理解/追问 → Planner 节点流程 → 已注册能力执行；商品视频是当前最完整的示例链路。
+> 平台定位以 `PRODUCT.md` 为准：BoomBuble 是通用视频与图片制作平台。
+> 技术实现优先跑通“用户目标与素材 → Agent 分析与能力调用 → 图片/视频产物 → 持续修改”的最小闭环。商品视频是已有领域实现，不是平台边界；Agent 统一使用 ReAct 工具循环。
 
 本文只做选型与边界，不展开完整实现细节。后续实现以本文冻结的栈为准；若需替换，应先更新本文再改代码。
 
@@ -12,15 +12,15 @@
 | 维度 | 目标 |
 |---|---|
 | 输入 | 一句话自然语言目标；领域所需信息由 Agent 按需追问 |
-| 输出 | 3 个 15–30s、1080×1920 营销视频 + 脚本/字幕/封面等中间产物 |
-| 模板 | 钩子 → 痛点/卖点 → 证据 → CTA（固定结构） |
-| 能力 | 脚本、字幕、TTS、Ken Burns 动效、模板合成、基础质检 |
-| 明确不做 | 数字人、长视频、多平台自动投放、复杂角色一致性 |
+| 输出 | 一项或多项图片、短视频、音频、文本及可继续编辑的中间产物 |
+| 结构 | 简单任务直接调用能力；复杂任务才生成可观测节点计划 |
+| 能力 | 素材分析、提示词、参考图、生图、生视频、TTS、基础合成与质检 |
+| 明确不做 | 完整传统 NLE 时间线、多人实时协作、自动发布、未接入能力的虚假执行 |
 | 工程原则 | 统一 schema、显式状态机、产物版本化、可重跑 |
 
 **选型原则**
 
-1. **先稳后炫**：模板化生产 + 生成式增强，避免一开始上重型工作流/GPU 集群。
+1. **目标优先**：先跑通通用图片与视频创作闭环，不强迫简单请求进入固定流程。
 2. **单语言优先**：全链路 Python，降低 Agent / 媒体 / API 协作成本。
 3. **接口可替换**：LLM、TTS、对象存储均通过 adapter 抽象，供应商可换。
 4. **本地可跑通**：开发环境用 Docker Compose（Postgres + Redis + MinIO），不依赖云 GPU。
@@ -38,7 +38,7 @@
 | 业务库 | PostgreSQL 16 | — | JSONB + 事务 + 任务审计 |
 | ORM | SQLAlchemy 2.x (async) + Alembic | — | 成熟迁移与类型友好 |
 | 缓存 / 队列 | Redis 7 | — | 队列、限流、幂等键、会话缓存一体 |
-| 任务编排 | **自研轻量 Orchestrator + Arq** | Temporal / Celery | Planner 输出受约束 WorkflowPlan；Arq 与 FastAPI async 同栈 |
+| 任务编排 | **ReAct Agent + 轻量 Orchestrator + Arq** | Temporal / Celery | Agent 操作真实画布节点；固定 Pipeline 由 Arq 与状态机执行 |
 | 对象存储 | MinIO（本地）/ S3 API | 云 OSS | 路径统一 `s3://`，上云零改业务 |
 | LLM | **火山方舟 / 豆包（默认）** | OpenAI-compatible 热切 | 国内默认；OpenAI 兼容协议统一接入 |
 | TTS | **腾讯云精品音色（默认）** | 火山 / 阿里云 / edge 降级 | 精品音色套餐，TextToVoice 稳定 |
@@ -75,7 +75,7 @@
 
 ### 3.2 工作流 / 队列
 
-设计文档候选：Temporal、Celery、Arq。当前采用 Arq，并在其上增加 Planner Agent 与动态依赖调度。
+设计文档候选：Temporal、Celery、Arq。当前采用 Arq 执行持久化媒体任务，ReAct Agent 通过画布工具创建、连接和运行节点。
 
 | 候选 | 适合场景 | MVP 适配度 |
 |---|---|---|
@@ -86,16 +86,17 @@
 
 **MVP 编排策略**
 
-- **通用 Planner Agent**：先识别意图并判断是否需要追问，再输出 `WorkflowPlan`；只允许选择已注册能力或标记为概念步骤。
-- **Orchestrator**（进程内状态机）：校验并持久化计划，按依赖动态推进任务；固定 DAG 只作为 legacy fallback。
+- **通用创作 Agent**：持续理解目标、追问、调用能力、检查结果和迭代交付；不是单独的节点编排器。
+- **单一 ReAct Agent**：每一步基于真实工具 observation 继续、追问或交付，多步骤依赖写入画布节点与连线。
+- **Orchestrator**（进程内状态机）：持久化任务状态并推进固定 Pipeline 兼容链路。
 - **Arq workers**：执行具体能力 Agent（`script` / `storyboard` / `voice` / `asset` / `render` / `qa`）。
-- 可并行步骤：由计划决定；默认计划会让 `process_assets` 与 `synthesize_voice` 在 storyboard 完成后 fan-out。
+- 可并行步骤：固定商品 Pipeline 会让 `process_assets` 与 `synthesize_voice` 在 storyboard 完成后 fan-out；画布任务按真实连线决定依赖。
 - 幂等键：`job_id + task_name + version`（与设计文档一致）。
 
-Agent 模式的状态机：
+商品视频领域执行器当前使用的状态机（不是通用 Agent 的固定对话流程）：
 
 ```text
-CREATED → PLANNING → VALIDATING → SCRIPTING → STORYBOARDING
+CREATED → VALIDATING → SCRIPTING → STORYBOARDING
   → ASSET_PROCESSING / VOICE_SYNTHESIS（并行）
   → VIDEO_RENDERING → QA_CHECKING → EXPERIMENTING → READY
 ```
@@ -239,7 +240,7 @@ MVP 不做主观创意打分模型，只做**可机器判定**项：
 ### 3.9 前端 / 运营台
 
 - **MVP：不做正式 Dashboard**。验收用 REST + 本地产物目录 / 预签名 URL。
-- 可选：极简 Streamlit 上传商品图并展示 `job` 状态（非必须）。
+- 可选：极简 Streamlit 上传参考素材并展示 `job` 状态（非必须）。
 - 二期：`apps/dashboard`（Next.js）对接 artifacts。
 
 ### 3.10 部署与本地环境
@@ -266,8 +267,8 @@ BoomBuble/
 ├── apps/
 │   └── api/                 # FastAPI 入口
 ├── services/
-│   ├── orchestrator/        # 状态机 + 动态计划推进
-│   ├── planner_agent.py     # WorkflowPlan 规划 Agent
+│   ├── orchestrator/        # 状态机 + Pipeline 兼容调度
+│   ├── react_agent.py       # 单一 ReAct Agent 运行时
 │   ├── script_agent/
 │   ├── storyboard_agent/
 │   ├── asset_agent/
@@ -293,12 +294,14 @@ MVP **暂不实现**：`avatar-agent`、正式 `dashboard`、k8s/terraform。
 
 ---
 
-## 5. MVP 最小 Agent 集合
+## 5. 商品视频能力域的最小 Agent / 能力集合
+
+> 本表记录当前商品视频执行器的实现拆分，不是通用平台要求所有任务经过的固定 Agent 列表。
 
 | Agent | 是否必须 | 实现要点 |
 |---|---|---|
 | Orchestrator | 是 | 状态机、调度、重试、version |
-| Planner Agent | 是 | Product Brief → 受约束 `WorkflowPlan`；LLM 失败走默认计划 |
+| 通用创作 Agent | 是 | 理解目标、选择能力、检查结果并持续迭代 |
 | Product Validator | 是 | 字段完整、图片可读、数量 3–10 |
 | Script Agent | 是 | LLM → `ScriptPackage` JSON |
 | Compliance Agent | 是（轻量） | 敏感词规则 + LLM risk_level |
@@ -418,9 +421,9 @@ ruff
 
 | 设计文档要求 | MVP 落地方式 |
 |---|---|
-| Agent 规划 + 能力执行 | Planner Agent 输出 WorkflowPlan；worker 按服务端校验后的依赖动态启动能力 Agent |
+| Agent 行动 | ReAct Agent 创建、连接和运行真实画布节点；工具结果驱动下一步 |
 | 统一 ProductBrief 等 | `packages/schemas` Pydantic |
-| 状态机 + 动态 DAG | orchestrator + job_tasks 表；固定 DAG 仅作为 legacy fallback |
+| 状态机 + 画布依赖 | CanvasService 管理节点图；orchestrator + job_tasks 执行固定 Pipeline |
 | FastAPI 或 Fiber | FastAPI |
 | Temporal/Celery/Arq | Arq + 自研编排 |
 | FFmpeg 合成 | render_agent + ffmpeg_templates |

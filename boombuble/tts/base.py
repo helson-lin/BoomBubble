@@ -30,6 +30,9 @@ class TTSProvider(ABC):
         voice_id: str | None = None,
         speed: float | None = None,
         volume: float | None = None,
+        pitch: float | None = None,
+        emotion: str | None = None,
+        emotion_intensity: int | None = None,
     ) -> TTSResult:
         """Synthesize speech for a single text segment (respect provider length limits)."""
 
@@ -40,9 +43,20 @@ class TTSProvider(ABC):
         voice_id: str | None = None,
         speed: float | None = None,
         volume: float | None = None,
+        pitch: float | None = None,
+        emotion: str | None = None,
+        emotion_intensity: int | None = None,
     ) -> TTSResult:
         """Default: join short segments; providers may override for long form."""
         text = "，".join(s.strip() for s in segments if s and s.strip())
         if not text:
             raise ValueError("empty TTS text")
-        return await self.synthesize(text, voice_id=voice_id, speed=speed, volume=volume)
+        return await self.synthesize(
+            text,
+            voice_id=voice_id,
+            speed=speed,
+            volume=volume,
+            pitch=pitch,
+            emotion=emotion,
+            emotion_intensity=emotion_intensity,
+        )

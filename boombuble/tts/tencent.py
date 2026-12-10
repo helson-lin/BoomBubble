@@ -14,7 +14,7 @@ import json
 import time
 import uuid
 import wave
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -51,7 +51,7 @@ def _tc3_authorization(
     timestamp: int,
 ) -> dict[str, str]:
     """Build TC3-HMAC-SHA256 headers for Tencent Cloud API."""
-    date = datetime.fromtimestamp(timestamp, tz=timezone.utc).strftime("%Y-%m-%d")
+    date = datetime.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%d")
     http_request_method = "POST"
     canonical_uri = "/"
     canonical_querystring = ""
@@ -205,12 +205,21 @@ class TencentTTSProvider(TTSProvider):
         voice_id: str | None = None,
         speed: float | None = None,
         volume: float | None = None,
+        pitch: float | None = None,
+        emotion: str | None = None,
+        emotion_intensity: int | None = None,
     ) -> TTSResult:
         parts = _split_text(text)
         if not parts:
             raise ValueError("empty TTS text")
         return await self._synthesize_parts(
-            parts, full_text=text, voice_id=voice_id, speed=speed, volume=volume
+            parts,
+            full_text=text,
+            voice_id=voice_id,
+            speed=speed,
+            volume=volume,
+            emotion=emotion,
+            emotion_intensity=emotion_intensity,
         )
 
     async def synthesize_script(
@@ -220,6 +229,9 @@ class TencentTTSProvider(TTSProvider):
         voice_id: str | None = None,
         speed: float | None = None,
         volume: float | None = None,
+        pitch: float | None = None,
+        emotion: str | None = None,
+        emotion_intensity: int | None = None,
     ) -> TTSResult:
         cleaned = [s.strip() for s in segments if s and s.strip()]
         if not cleaned:
@@ -230,7 +242,13 @@ class TencentTTSProvider(TTSProvider):
             parts.extend(_split_text(seg))
         full = "。".join(cleaned).replace("。。", "。")
         return await self._synthesize_parts(
-            parts, full_text=full, voice_id=voice_id, speed=speed, volume=volume
+            parts,
+            full_text=full,
+            voice_id=voice_id,
+            speed=speed,
+            volume=volume,
+            emotion=emotion,
+            emotion_intensity=emotion_intensity,
         )
 
     async def _synthesize_parts(
@@ -241,10 +259,17 @@ class TencentTTSProvider(TTSProvider):
         voice_id: str | None,
         speed: float | None,
         volume: float | None,
+        emotion: str | None,
+        emotion_intensity: int | None,
     ) -> TTSResult:
         if len(parts) == 1:
             return await self._text_to_voice(
-                parts[0], voice_id=voice_id, speed=speed, volume=volume
+                parts[0],
+                voice_id=voice_id,
+                speed=speed,
+                volume=volume,
+                emotion=emotion,
+                emotion_intensity=emotion_intensity,
             )
 
         results: list[TTSResult] = []
@@ -256,6 +281,8 @@ class TencentTTSProvider(TTSProvider):
                     voice_id=voice_id,
                     speed=speed,
                     volume=volume,
+                    emotion=emotion,
+                    emotion_intensity=emotion_intensity,
                     force_codec="wav",
                 )
             )
@@ -285,6 +312,8 @@ class TencentTTSProvider(TTSProvider):
         voice_id: str | None = None,
         speed: float | None = None,
         volume: float | None = None,
+        emotion: str | None = None,
+        emotion_intensity: int | None = None,
         force_codec: str | None = None,
     ) -> TTSResult:
         if not self.secret_id or not self.secret_key:
@@ -309,6 +338,10 @@ class TencentTTSProvider(TTSProvider):
             "ProjectId": self.project_id,
             "ModelType": 1,
         }
+        if emotion:
+            body["EmotionCategory"] = emotion
+            body["EmotionIntensity"] = max(50, min(200, int(emotion_intensity or 100)))
+            body["EmotionIntensity"] = max(50, min(200, int(emotion_intensity or 100)))
         payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
         timestamp = int(time.time())
         headers = _tc3_authorization(

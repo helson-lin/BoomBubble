@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useState } from "react"
-import { Loader2, Sparkles, X } from "lucide-react"
+import { Sparkles, Trash2, X } from "lucide-react"
+
+import { Select } from "@/components/ui/select"
 
 import { AutoTextarea } from "@/components/ui/auto-textarea"
 import { Button } from "@/components/ui/button"
+import {
+  InspectorAttachments,
+  InspectorFooter,
+  NodeInspectorShell,
+} from "@/components/ui/node-config-panel"
 import {
   artifactContentUrl,
   isPreviewableMedia,
@@ -19,11 +26,8 @@ export type ModelOption = {
 }
 
 /** Codex-style image strip + prompt — room for multi-ref strip */
-export const INSPECTOR_W = 420
+export const INSPECTOR_W = 480
 export const INSPECTOR_GAP = 12
-
-const fieldSelect =
-  "h-8 w-full cursor-pointer rounded-md border border-input bg-black/30 px-2 text-[11px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 function withCurrent(options: ModelOption[], current: string): ModelOption[] {
   if (!current) return options
@@ -187,6 +191,7 @@ function MediaComposePanel({
   regenerating,
   onGenerate,
   error,
+  onPreviewReference,
 }: {
   kind: "image" | "video"
   refImages: { id: string; url: string; label: string }[]
@@ -197,52 +202,37 @@ function MediaComposePanel({
   regenerating: boolean
   onGenerate: () => void
   error?: string | null
+  onPreviewReference?: (url: string, label: string) => void
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Reference strip only */}
-      <div className="shrink-0 border-b border-white/6 px-2 pb-2 pt-1.5">
-        {refImages.length > 0 ? (
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {refImages.map((img) => (
-              <div
-                key={img.id}
-                className="relative size-[4.5rem] shrink-0 overflow-hidden rounded-lg border border-white/10 bg-black/50"
-                title={img.label}
-              >
-                <img
-                  src={img.url}
-                  alt={img.label}
-                  className="size-full object-cover"
-                  draggable={false}
-                />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="flex h-16 items-center justify-center rounded-lg border border-dashed border-white/10 text-[10px] text-muted-foreground">
-            暂无参考图
-          </div>
-        )}
-      </div>
+      <InspectorAttachments
+        images={refImages.map((img) => ({
+          id: img.id,
+          url: img.url,
+          label: img.label,
+        }))}
+        emptyLabel="暂无参考图"
+        onPreviewImage={(reference) =>
+          onPreviewReference?.(reference.url, reference.label)
+        }
+      />
 
       {/* Prompt */}
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
-        {modelSelect}
-
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         <AutoTextarea
           value={prompt}
           onChange={(e) => onPromptChange(e.target.value)}
-          minRows={3}
-          maxRows={12}
+          minRows={5}
+          maxRows={16}
           placeholder={
             kind === "video"
               ? "描述镜头运动、画面与口播…"
-              : "描述商品画面、构图与风格…"
+              : "描述主体、构图、光线与风格…"
           }
           className={cn(
-            "w-full rounded-lg border border-input bg-black/35 px-2.5 py-2",
-            "text-[12px] leading-relaxed text-foreground",
+            "min-h-36 w-full rounded-lg border border-border bg-muted px-3 py-2.5",
+            "text-[13px] leading-relaxed text-foreground",
             "placeholder:text-muted-foreground/70",
           )}
         />
@@ -254,26 +244,15 @@ function MediaComposePanel({
         )}
       </div>
 
-      {/* Sticky generate */}
-      <div className="shrink-0 border-t border-white/6 p-2">
-        <Button
-          type="button"
-          className="h-8 w-full gap-1.5 text-xs font-medium"
-          disabled={!canGenerate || regenerating || !prompt.trim()}
-          onClick={onGenerate}
-        >
-          {regenerating ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="size-3.5" />
-          )}
-          {regenerating
-            ? "生成中…"
-            : kind === "video"
-              ? "生成视频"
-              : "生成图片"}
-        </Button>
-      </div>
+      <InspectorFooter
+        actionLabel={kind === "video" ? "生成视频" : "生成图片"}
+        actionBusy={regenerating}
+        actionDisabled={!canGenerate || regenerating || !prompt.trim()}
+        onAction={onGenerate}
+        hint={regenerating ? "生成中…" : undefined}
+      >
+        {modelSelect}
+      </InspectorFooter>
     </div>
   )
 }
@@ -295,6 +274,8 @@ export function NodeInspector({
   onVideoModelChange,
   onRegenerate,
   regenerating = false,
+  onDeleteNode,
+  onPreviewReference,
   onClose,
   x,
   y,
@@ -321,11 +302,27 @@ export function NodeInspector({
     video_prompts?: Record<string, string>
   }) => void
   regenerating?: boolean
+  onDeleteNode?: () => void
+  onPreviewReference?: (url: string, label: string) => void
   onClose: () => void
   x: number
   y: number
   width?: number
 }) {
+  const deleteButton = onDeleteNode ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-6 shrink-0 text-muted-foreground hover:text-red-400"
+      onClick={onDeleteNode}
+      title="删除节点"
+      aria-label="删除节点"
+    >
+      <Trash2 className="size-3.5" />
+    </Button>
+  ) : null
+
   const pool = allArtifacts?.length ? allArtifacts : artifacts
 
   const isImageNode = nodeId === "process_assets"
@@ -395,64 +392,47 @@ export function NodeInspector({
 
   const modelSelect =
     isImageNode && onImageModelChange ? (
-      <select
+      <Select
         value={imageModel || imgOpts[0]?.id || ""}
-        onChange={(e) => onImageModelChange(e.target.value)}
-        className={fieldSelect}
-        aria-label="图片模型"
-      >
-        {imgOpts.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ))}
-      </select>
+        onChange={(v) => onImageModelChange(v)}
+        options={imgOpts.map((m) => ({ value: m.id, label: m.label }))}
+        ariaLabel="图片模型"
+      />
     ) : isVideoNode && onVideoModelChange ? (
-      <select
+      <Select
         value={videoModel || vidOpts[0]?.id || ""}
-        onChange={(e) => onVideoModelChange(e.target.value)}
-        className={fieldSelect}
-        aria-label="视频模型"
-      >
-        {vidOpts.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ))}
-      </select>
+        onChange={(v) => onVideoModelChange(v)}
+        options={vidOpts.map((m) => ({ value: m.id, label: m.label }))}
+        ariaLabel="视频模型"
+      />
     ) : null
 
   // Non-media nodes: keep minimal status panel
   if (!isComposePanel) {
     return (
-      <aside
-        data-node-inspector
-        role="dialog"
-        aria-label={title}
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-        onWheel={(e) => e.stopPropagation()}
-        style={{ left: x, top: y, width }}
-        className={cn(
-          "glass-deep absolute z-40 flex max-h-[min(280px,50vh)] flex-col overflow-hidden rounded-xl",
-          "border border-white/12 shadow-2xl shadow-black/40",
-        )}
+      <NodeInspectorShell
+        variant="pipeline"
+        ariaLabel={title}
+        x={x}
+        y={y}
+        width={width}
+        onClose={onClose}
+        className="flex max-h-[min(280px,50vh)] flex-col overflow-hidden"
       >
-        <div
-          className="pointer-events-none absolute -top-1.5 left-1/2 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
-          aria-hidden
-        />
-        <div className="flex h-7 items-center justify-between border-b border-white/6 px-2">
+        <div className="flex h-7 items-center justify-between border-b border-border px-2">
           <span className="text-[10px] text-muted-foreground">{status}</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-6"
-            onClick={onClose}
-          >
-            <X className="size-3.5" />
-          </Button>
+          <div className="flex items-center gap-0.5">
+            {deleteButton}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-6"
+              onClick={onClose}
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
         </div>
         <div className="space-y-2 p-2">
           {task?.error && (
@@ -465,57 +445,47 @@ export function NodeInspector({
             <p className="text-[11px] text-muted-foreground">—</p>
           )}
         </div>
-      </aside>
+      </NodeInspectorShell>
     )
   }
 
   const panelW = Math.max(width, INSPECTOR_W)
 
   return (
-    <aside
-      data-node-inspector
-      role="dialog"
-      aria-label={title}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-      onWheel={(e) => e.stopPropagation()}
-      style={{ left: x, top: y, width: panelW }}
-      className={cn(
-        "glass-deep absolute z-40 flex max-h-[min(480px,75vh)] w-full flex-col overflow-hidden rounded-xl",
-        "border border-white/12 shadow-2xl shadow-black/40",
-      )}
+    <NodeInspectorShell
+      variant="pipeline"
+      ariaLabel={title}
+      x={x}
+      y={y}
+      width={panelW}
+      onClose={onClose}
+      className="flex max-h-[min(560px,78vh)] w-full flex-col overflow-visible"
     >
-      <div
-        className="pointer-events-none absolute -top-1.5 left-1/2 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/12 bg-[var(--glass-deep,oklch(0.16_0.02_260))]"
-        aria-hidden
-      />
 
       {/* Chrome */}
-      <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-white/6 px-1.5 pl-2.5">
-        <span
-          className={cn(
-            "truncate text-[10px] tabular-nums text-muted-foreground",
-            status === "running" || status === "active"
-              ? "text-amber-400"
-              : status === "success" || status === "ready"
-                ? "text-emerald-400"
-                : status === "failed"
-                  ? "text-red-400"
-                  : undefined,
-          )}
-        >
-          {status}
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-6 shrink-0 text-muted-foreground"
-          onClick={onClose}
-          aria-label="关闭"
-        >
-          <X className="size-3.5" />
-        </Button>
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+            <Sparkles className="size-3.5" />
+          </span>
+          <span className="truncate text-[12px] font-semibold text-foreground/90">
+            {title} 配置
+          </span>
+          <span className="text-[10px] text-muted-foreground/70">{status}</span>
+        </div>
+        <div className="flex items-center gap-0.5">
+          {deleteButton}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 shrink-0 text-muted-foreground"
+            onClick={onClose}
+            aria-label="关闭"
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
       </div>
 
       <MediaComposePanel
@@ -528,7 +498,8 @@ export function NodeInspector({
         regenerating={regenerating}
         onGenerate={handleGenerate}
         error={task?.error}
+        onPreviewReference={onPreviewReference}
       />
-    </aside>
+    </NodeInspectorShell>
   )
 }

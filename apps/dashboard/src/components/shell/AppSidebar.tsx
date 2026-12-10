@@ -1,15 +1,27 @@
-import { useState } from "react"
-import { FolderKanban, Images, type LucideIcon } from "lucide-react"
+import { useState, type ComponentType } from "react";
+import {
+  FolderKanban,
+  Images,
+  Loader2,
+  LogOut,
+} from "lucide-react";
 
-import { cn } from "@/lib/utils"
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
+import { SkillIcon } from "@/components/ui/skill-icon";
+import { cn } from "@/lib/utils";
 
-export type NavKey = "projects" | "assets" | "canvas"
+export type NavKey = "projects" | "assets" | "skills" | "canvas";
+
+type NavIcon = ComponentType<{
+  className?: string;
+  strokeWidth?: number | string;
+}>;
 
 const ITEMS: {
-  key: NavKey
-  label: string
-  icon: LucideIcon
-  description: string
+  key: NavKey;
+  label: string;
+  icon: NavIcon;
+  description: string;
 }[] = [
   {
     key: "projects",
@@ -23,98 +35,168 @@ const ITEMS: {
     icon: Images,
     description: "上传的参考图",
   },
-]
+  {
+    key: "skills",
+    label: "Skill",
+    icon: SkillIcon,
+    description: "私有创作方法",
+  },
+];
 
-/**
- * Auto-collapsed left rail: peeks as a thin edge; expands on hover / focus.
- */
+/** Persistent icon rail inspired by Laper: labels reveal on hover/focus. */
 export function AppSidebar({
   active,
   onSelect,
+  onLogout,
+  loggingOut = false,
 }: {
-  active: NavKey
-  onSelect: (key: NavKey) => void
+  active: NavKey;
+  onSelect: (key: NavKey) => void;
+  onLogout?: () => void;
+  loggingOut?: boolean;
 }) {
-  const [open, setOpen] = useState(false)
+  const [expanded, setExpanded] = useState(false);
+  const labelClassName = cn(
+    "min-w-0 whitespace-nowrap text-[13px] font-medium transition-[max-width,opacity,transform] duration-200 ease-out",
+    expanded
+      ? "max-w-36 translate-x-0 opacity-100"
+      : "max-w-0 -translate-x-1 opacity-0",
+  );
 
   return (
     <aside
-      className="fixed left-0 top-1/2 z-50 -translate-y-1/2"
+      data-sidebar-expanded={expanded}
+      className={cn(
+        "fixed inset-y-0 left-0 z-[80] overflow-visible transition-[width] duration-200 ease-out",
+        expanded ? "w-56" : "w-16",
+      )}
       aria-label="主导航"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocusCapture={() => setOpen(true)}
-      onBlurCapture={(e) => {
-        // Collapse when focus leaves the sidebar entirely
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setOpen(false)
+      onPointerEnter={() => setExpanded(true)}
+      onPointerLeave={() => setExpanded(false)}
+      onFocusCapture={() => setExpanded(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setExpanded(false);
         }
       }}
     >
-      {/* Wider hit area so hover is easy when collapsed */}
       <div
+        data-sidebar-surface="floating"
         className={cn(
-          "flex items-center py-12 transition-[padding] duration-300",
-          open ? "pl-3 pr-4" : "pl-0 pr-3",
+          "flex h-full origin-left flex-col overflow-hidden rounded-r-md ring-1 backdrop-blur-md ring-inset transition-[width,background-color,box-shadow] duration-200 ease-out",
+          expanded
+            ? "w-56 bg-background/95 shadow-[14px_0_36px_oklch(0_0_0/0.14)] ring-border/70 backdrop-blur-xl"
+            : "w-16 bg-transparent shadow-none ring-transparent",
         )}
       >
-        {/* Peek tab when collapsed */}
-        <div
-          className={cn(
-            "pointer-events-none absolute left-0 top-1/2 h-16 w-1 -translate-y-1/2 rounded-r-full bg-primary/70 transition-opacity duration-300",
-            open ? "opacity-0" : "opacity-100",
-          )}
-          aria-hidden
-        />
+        <div className="flex h-16 shrink-0 items-center px-3">
+          <img
+            className="size-10 shrink-0 rounded-md bg-primary/10 object-contain shadow-sm"
+            src="/assets/boombuble-icon.png"
+            alt=""
+            aria-hidden
+          />
+          <span
+            aria-hidden
+            className={cn(
+              labelClassName,
+              "pl-3 text-sm font-semibold tracking-tight",
+            )}
+          >
+            BoomBuble
+          </span>
+        </div>
 
         <nav
-          className={cn(
-            "glass flex flex-col items-center gap-1.5 rounded-full p-1.5",
-            "origin-left transition-all duration-300 ease-out",
-            open
-              ? "translate-x-0 scale-100 opacity-100 shadow-[0_12px_40px_oklch(0_0_0/0.45)]"
-              : "-translate-x-[calc(100%-10px)] scale-[0.92] opacity-70",
-          )}
+          data-sidebar-placement="top"
+          className="flex min-h-0 flex-1 flex-col justify-start gap-1 px-3 pb-4 pt-2"
         >
           {ITEMS.map((item) => {
-            const Icon = item.icon
-            const on = active === item.key
+            const Icon = item.icon;
+            const on = active === item.key;
             return (
-              <button
-                key={item.key}
-                type="button"
-                title={`${item.label} · ${item.description}`}
-                aria-label={item.label}
-                aria-current={on ? "page" : undefined}
-                onClick={() => onSelect(item.key)}
-                className={cn(
-                  "flex flex-col items-center justify-center rounded-full transition",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  open ? "size-11" : "size-9",
-                  on
-                    ? "bg-primary text-primary-foreground shadow-[0_4px_16px_oklch(0.86_0.04_95/0.25)]"
-                    : "text-muted-foreground hover:bg-white/10 hover:text-foreground",
-                )}
-              >
-                <Icon
-                  className={cn(open ? "size-[1.15rem]" : "size-4")}
-                  strokeWidth={1.75}
-                />
-                <span
+                <button
+                  key={item.key}
+                  type="button"
+                  title={`${item.label} · ${item.description}`}
+                  aria-label={item.label}
+                  aria-current={on ? "page" : undefined}
+                  onClick={(event) => {
+                    setExpanded(false);
+                    event.currentTarget.blur();
+                    onSelect(item.key);
+                  }}
                   className={cn(
-                    "overflow-hidden text-[10px] font-medium leading-none transition-all duration-300",
-                    open
-                      ? "mt-0.5 max-h-4 opacity-100"
-                      : "mt-0 max-h-0 opacity-0",
+                    "group/item flex h-10 w-full min-w-0 items-center overflow-hidden rounded-sm transition-colors",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    on
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
                   )}
                 >
-                  {item.label}
-                </span>
-              </button>
-            )
+                  <span className="flex size-10 shrink-0 items-center justify-center">
+                    <Icon
+                      className={cn(
+                        "size-[18px]",
+                        item.key === "skills" && "scale-[1.35]",
+                      )}
+                      strokeWidth={1.75}
+                    />
+                  </span>
+                  <span
+                    data-sidebar-label={item.label}
+                    aria-hidden
+                    className={cn(labelClassName, "pr-3")}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+            );
           })}
         </nav>
+
+        <div
+          className={cn(
+            "mx-3 shrink-0 space-y-1 py-3 transition-shadow",
+            expanded && "shadow-[inset_0_1px_0_var(--border)]",
+          )}
+        >
+          <ThemeToggle
+            compact
+            compactLabel="外观"
+            className="h-10 w-full justify-start overflow-hidden rounded-sm"
+            compactLabelClassName={labelClassName}
+          />
+          {onLogout && (
+            <button
+              type="button"
+              title="退出当前会话"
+              aria-label="退出"
+              disabled={loggingOut}
+              onClick={(event) => {
+                setExpanded(false);
+                event.currentTarget.blur();
+                onLogout();
+              }}
+              className="flex h-10 w-full min-w-0 items-center overflow-hidden rounded-sm text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            >
+              <span className="flex size-10 shrink-0 items-center justify-center">
+                {loggingOut ? (
+                  <Loader2
+                    className="size-[18px] animate-spin"
+                    strokeWidth={1.75}
+                  />
+                ) : (
+                  <LogOut className="size-[18px]" strokeWidth={1.75} />
+                )}
+              </span>
+              <span aria-hidden className={cn(labelClassName, "pr-3")}>
+                {loggingOut ? "退出中" : "退出"}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
     </aside>
-  )
+  );
 }

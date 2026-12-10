@@ -1,6 +1,136 @@
-/** Free-canvas graph model (local + job.meta.free_graph). */
+/** Free-canvas graph model (local draft + authoritative server CanvasGraph revision). */
 
-export type FreeNodeKind = "gen_image" | "gen_video"
+import { resolveCanvasPorts } from "@/lib/canvasPorts"
+
+export type FreeNodeKind =
+  | "image_asset"
+  | "video_asset"
+  | "gen_image"
+  | "gen_video"
+  | "tts"
+  | "text"
+  | "subtitle"
+  | "bgm"
+  | "timeline"
+  | "remove_background"
+  | "outpaint"
+  | "upscale"
+  | "inpaint"
+  | "media_qa"
+  | "variant_experiment"
+  | "publish_video"
+  | "task"
+
+export type FreeNodeVariant = {
+  id: string
+  status?: "idle" | "running" | "success" | "failed"
+  previewUrl?: string | null
+  previewKind?: "image" | "video" | "audio" | null
+  outputUri?: string | null
+  remoteUrl?: string | null
+  artifactId?: string | null
+  prompt?: string
+}
+
+export type CameraControl = {
+  horizontalAngle: number
+  verticalAngle: number
+  distance: number
+  preset?: string
+}
+
+export type TimelineClipEdit = {
+  trim_start_sec?: number
+  trim_end_sec?: number
+}
+
+/**
+ * One renderable timeline instance. Multiple segments may share the same
+ * upstream `source_id` after slicing a clip at the playhead.
+ */
+export type TimelineSegment = {
+  id: string
+  source_id: string
+  trim_start_sec?: number
+  trim_end_sec?: number
+}
+
+export type TimelineAudioSegment = {
+  id: string
+  source_id: string
+  start_time_sec?: number
+  trim_start_sec?: number
+  trim_end_sec?: number
+  volume?: number
+  fade_in_sec?: number
+  fade_out_sec?: number
+}
+
+/** Overlay video track segment (track 2+), positioned on the output timeline. */
+export type TimelineOverlaySegment = {
+  id: string
+  source_id: string
+  track: number
+  start_time_sec: number
+  trim_start_sec?: number
+  trim_end_sec?: number
+  volume?: number
+}
+
+export type FreeNodeOperationConfig = {
+  /** TTS provider parameters, persisted with the node and sent at execution. */
+  tts_speed?: number
+  tts_volume?: number
+  tts_pitch?: number
+  tts_emotion?: string
+  tts_emotion_intensity?: number
+  bgm_volume?: number
+  video_muted?: boolean
+  burn_subtitles?: boolean
+  target_duration_sec?: number
+  scale_factor?: 2 | 4
+  expand_pixels?: number
+  fill_mode?: "blur" | "transparent"
+  background_threshold?: number
+  repair_radius?: number
+  max_scenes?: number
+  default_shot_size?: string
+  default_camera_motion?: string
+  expected_aspect_ratio?: string
+  require_audio?: boolean
+  min_duration_sec?: number
+  max_duration_sec?: number
+  objective_metric?: string
+  direction?: "maximize" | "minimize"
+  variables?: Record<string, unknown>
+  metrics?: Record<string, unknown>
+  target?: "project_download"
+  /** Preferred ordered segments (supports multi-cut from one source). */
+  timeline_segments?: TimelineSegment[]
+  audio_segments?: TimelineAudioSegment[]
+  /** Overlay video tracks (track 2+). */
+  overlay_segments?: TimelineOverlaySegment[]
+  /** Legacy source order; still written for older readers. */
+  clip_order?: string[]
+  clip_edits?: Record<string, TimelineClipEdit>
+  excluded_clip_ids?: string[]
+}
+
+export const DEFAULT_CAMERA_CONTROL: CameraControl = {
+  horizontalAngle: 0,
+  verticalAngle: 0,
+  distance: 0.6,
+  preset: "front",
+}
+
+export const CAMERA_PRESETS = [
+  { id: "front", label: "正面", horizontalAngle: 0, verticalAngle: 0, distance: 0.6 },
+  { id: "left-front", label: "左前 45°", horizontalAngle: -45, verticalAngle: 0, distance: 0.55 },
+  { id: "right-front", label: "右前 45°", horizontalAngle: 45, verticalAngle: 0, distance: 0.55 },
+  { id: "side", label: "侧面", horizontalAngle: 90, verticalAngle: 0, distance: 0.65 },
+  { id: "close-up", label: "特写", horizontalAngle: 0, verticalAngle: 0, distance: 0.25 },
+  { id: "full-body", label: "全身", horizontalAngle: 0, verticalAngle: 0, distance: 0.9 },
+] as const
 
 export type FreeNode = {
   id: string
@@ -8,35 +138,196 @@ export type FreeNode = {
   title: string
   x: number
   y: number
+  /**
+   * Optional rendered size. Currently used by text nodes so long copy can be
+   * read without opening the inspector; other kinds keep fixed card metrics.
+   */
+  width?: number
+  height?: number
   prompt: string
+  /** Text-node body; unlike prompt, this is the actual readable content. */
+  content?: string
+  /** Agent task nodes: workflow_plan task id (e.g. breakdown_script) */
+  taskName?: string
+  subtitle?: string
   /** Model endpoint id */
   model?: string
+  /** Media model channel, selected independently from the model id. */
+  modelProvider?: string
   /** e.g. 9:16 */
   aspectRatio?: string
+  /** Image only: pixel size e.g. "1440x2560" */
+  imageSize?: string
+  /** Video only: resolution e.g. "720p" | "1080p" */
+  videoResolution?: string
+  /** Video only: i2v mode e.g. "first_frame" | "last_frame" */
+  videoMode?: string
+  /** Virtual camera composition controls, persisted per node. */
+  cameraControl?: CameraControl
+  /** Additional image references uploaded in the video inspector. */
+  referenceUris?: string[]
+  styleLock?: string
+  referenceRole?: string
   /** Video only 4–15 */
   durationSec?: number
+  /** Number of candidates generated by one run; defaults to one. */
+  variantCount?: number
+  /** Candidate results retained on this node. */
+  variants?: FreeNodeVariant[]
+  /** Candidate used as the node's primary output and downstream input. */
+  selectedVariantId?: string
+  /** TTS or material-processing provider, e.g. "tencent" or "runninghub". */
+  provider?: string
+  /** TTS only: voice id e.g. "101001" */
+  voice?: string
+  /** Local professional-editing options; never contains provider credentials. */
+  operationConfig?: FreeNodeOperationConfig
   status?: "idle" | "running" | "success" | "failed"
   message?: string
   artifactIds?: string[]
   previewUrl?: string | null
-  previewKind?: "image" | "video" | null
+  previewKind?: "image" | "video" | "audio" | null
   outputUri?: string | null
   remoteUrl?: string | null
+  /** Provenance for stills extracted from a video node. */
+  sourceNodeId?: string
+  sourceTimestampSec?: number
 }
 
 export type FreeEdge = {
   id: string
   from: string
   to: string
+  /** Resolved typed ports; omitted only in legacy local snapshots. */
+  fromPort?: string
+  toPort?: string
 }
 
 export type FreeGraph = {
   nodes: FreeNode[]
   edges: FreeEdge[]
+  styleLock?: string
 }
 
-export const FREE_NODE_W = 200
-export const FREE_NODE_H = 268
+export function cameraSummary(camera?: CameraControl): string {
+  if (!camera) return "镜头"
+  const side =
+    Math.abs(camera.horizontalAngle) < 8
+      ? "正面"
+      : camera.horizontalAngle > 0
+        ? "右侧"
+        : "左侧"
+  const height =
+    camera.verticalAngle > 8
+      ? "俯拍"
+      : camera.verticalAngle < -8
+        ? "仰拍"
+        : "平视"
+  const distance =
+    camera.distance < 0.35
+      ? "特写"
+      : camera.distance < 0.7
+        ? "中近景"
+        : "中远景"
+  return `${side} · ${height} · ${distance}`
+}
+
+/** Rendered FreeNodeCard dimensions; ports sit at each side's vertical center. */
+export const FREE_NODE_W = 208
+export const FREE_NODE_H = 277
+/** TTS nodes use a landscape audio-player plate in both empty and ready states. */
+export const FREE_TTS_NODE_W = 315
+export const FREE_TTS_NODE_H = 140
+/** Timeline/edit nodes are wide filmstrip editors embedded on the canvas. */
+export const FREE_TIMELINE_NODE_W = 720
+/** Text nodes default slightly shorter; users can resize for long copy. */
+export const FREE_TEXT_NODE_DEFAULT_H = 200
+export const FREE_TEXT_NODE_MIN_W = 160
+export const FREE_TEXT_NODE_MIN_H = 120
+export const FREE_TEXT_NODE_MAX_W = 560
+export const FREE_TEXT_NODE_MAX_H = 720
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+export function clampTextNodeWidth(width: number): number {
+  return clamp(Math.round(width), FREE_TEXT_NODE_MIN_W, FREE_TEXT_NODE_MAX_W)
+}
+
+export function clampTextNodeHeight(height: number): number {
+  return clamp(Math.round(height), FREE_TEXT_NODE_MIN_H, FREE_TEXT_NODE_MAX_H)
+}
+
+type NodeSizeFields = {
+  kind?: FreeNodeKind | string | null
+  width?: number | null
+  height?: number | null
+}
+
+type NodeSizeSource = FreeNodeKind | string | null | undefined | NodeSizeFields
+
+function nodeKindOf(kindOrNode: NodeSizeSource): string {
+  if (kindOrNode && typeof kindOrNode === "object") {
+    return String(kindOrNode.kind || "")
+  }
+  return String(kindOrNode || "")
+}
+
+export function freeNodeWidth(kindOrNode: NodeSizeSource): number {
+  if (kindOrNode && typeof kindOrNode === "object") {
+    const kind = String(kindOrNode.kind || "")
+    if (kind === "timeline") return FREE_TIMELINE_NODE_W
+    if (kind === "tts") return FREE_TTS_NODE_W
+    if (
+      kind === "text" &&
+      typeof kindOrNode.width === "number" &&
+      Number.isFinite(kindOrNode.width)
+    ) {
+      return clampTextNodeWidth(kindOrNode.width)
+    }
+    return FREE_NODE_W
+  }
+  if (kindOrNode === "timeline") return FREE_TIMELINE_NODE_W
+  return kindOrNode === "tts" ? FREE_TTS_NODE_W : FREE_NODE_W
+}
+
+export function freeNodeHeight(
+  kindOrNode: NodeSizeSource,
+  measuredHeight?: number,
+): number {
+  if (kindOrNode && typeof kindOrNode === "object") {
+    const kind = String(kindOrNode.kind || "")
+    if (kind === "tts") return FREE_TTS_NODE_H
+    if (
+      kind === "text" &&
+      typeof kindOrNode.height === "number" &&
+      Number.isFinite(kindOrNode.height)
+    ) {
+      return clampTextNodeHeight(kindOrNode.height)
+    }
+    if (kind === "text") {
+      return measuredHeight ?? FREE_TEXT_NODE_DEFAULT_H
+    }
+  } else if (nodeKindOf(kindOrNode) === "text") {
+    return measuredHeight ?? FREE_TEXT_NODE_DEFAULT_H
+  }
+  if (nodeKindOf(kindOrNode) === "tts") return FREE_TTS_NODE_H
+  return measuredHeight ?? FREE_NODE_H
+}
+
+export function freeNodePortPosition(
+  node: Pick<FreeNode, "x" | "y"> & NodeSizeFields,
+  measuredHeight: number | undefined,
+  side: "in" | "out",
+) {
+  const width = freeNodeWidth(node)
+  const height = freeNodeHeight(node, measuredHeight)
+  return {
+    x: node.x + (side === "out" ? width : 0),
+    y: node.y + height / 2,
+  }
+}
 
 export const ASPECT_OPTIONS = [
   { id: "9:16", label: "9:16 竖屏" },
@@ -49,17 +340,64 @@ export const ASPECT_OPTIONS = [
 export const DURATION_OPTIONS = [5, 8, 10, 12, 15] as const
 
 export function freeNodeLabel(kind: FreeNodeKind): string {
-  return kind === "gen_image" ? "生图" : "生成视频"
+  return {
+    image_asset: "图片素材",
+    video_asset: "视频素材",
+    gen_image: "生图",
+    gen_video: "生视频",
+    text: "文本",
+    tts: "TTS",
+    subtitle: "字幕",
+    bgm: "BGM",
+    timeline: "时间线成片",
+    remove_background: "抠图",
+    outpaint: "扩图",
+    upscale: "超分",
+    inpaint: "局部重绘",
+    media_qa: "媒体质检",
+    variant_experiment: "变体实验",
+    publish_video: "发布交付",
+    task: "Agent 任务",
+  }[kind]
 }
 
 export function newFreeNodeId(): string {
   return `fn_${Math.random().toString(36).slice(2, 9)}`
 }
 
+export function isMediaAssetNode(
+  kind: FreeNodeKind,
+): kind is "image_asset" | "video_asset" {
+  return kind === "image_asset" || kind === "video_asset"
+}
+
+export function isDocumentNodeKind(
+  kind: FreeNodeKind,
+): kind is
+  | "media_qa"
+  | "variant_experiment" {
+  return ["media_qa", "variant_experiment"].includes(kind)
+}
+
+export function isProfessionalVideoNode(kind: FreeNodeKind): boolean {
+  return isDocumentNodeKind(kind) || kind === "publish_video"
+}
+
+export type FreeNodeDefaults = {
+  imageModel?: string
+  videoModel?: string
+  imageProvider?: string
+  videoProvider?: string
+  videoResolution?: string
+  durationSec?: number
+  aspectRatio?: string
+  videoMode?: string
+}
+
 export function createFreeNode(
   kind: FreeNodeKind,
   pos: { x: number; y: number },
-  defaults?: { imageModel?: string; videoModel?: string },
+  defaults?: FreeNodeDefaults,
 ): FreeNode {
   return {
     id: newFreeNodeId(),
@@ -68,41 +406,314 @@ export function createFreeNode(
     x: pos.x,
     y: pos.y,
     prompt: "",
+    content:
+      kind === "text" || kind === "subtitle" || isDocumentNodeKind(kind)
+        ? ""
+        : undefined,
     model:
       kind === "gen_image"
         ? defaults?.imageModel || "doubao-seedream-5-0-lite-260128"
-        : defaults?.videoModel || "doubao-seedance-2-0-mini-260615",
-    aspectRatio: "9:16",
-    durationSec: kind === "gen_video" ? 10 : undefined,
+        : kind === "gen_video"
+          ? defaults?.videoModel || "doubao-seedance-2-0-mini-260615"
+          : undefined,
+    modelProvider:
+      kind === "gen_image"
+        ? defaults?.imageProvider || "volcengine"
+        : kind === "gen_video"
+          ? defaults?.videoProvider || "volcengine"
+          : undefined,
+    aspectRatio:
+      kind === "tts" ||
+      kind === "text" ||
+      isMediaAssetNode(kind) ||
+      isProfessionalVideoNode(kind)
+        ? undefined
+        : kind === "gen_video"
+          ? defaults && Object.hasOwn(defaults, "aspectRatio")
+            ? defaults.aspectRatio
+            : "9:16"
+          : "9:16",
+    imageSize: kind === "gen_image" ? "1440x2560" : undefined,
+    videoResolution:
+      kind === "gen_video" ? defaults?.videoResolution || "720p" : undefined,
+    videoMode:
+      kind === "gen_video" ? defaults?.videoMode || "first_frame" : undefined,
+    durationSec:
+      kind === "gen_video" ? defaults?.durationSec || 10 : undefined,
+    variantCount: kind === "gen_image" || kind === "gen_video" ? 1 : undefined,
+    cameraControl:
+      kind === "gen_image" || kind === "gen_video"
+        ? { ...DEFAULT_CAMERA_CONTROL }
+        : undefined,
+    provider:
+      kind === "tts"
+        ? "tencent"
+        : ["remove_background", "outpaint", "upscale", "inpaint"].includes(kind)
+          ? "local"
+          : undefined,
+    voice: kind === "tts" ? "101001" : undefined,
+    operationConfig:
+      kind === "timeline"
+        ? {
+            bgm_volume: 0.2,
+            burn_subtitles: true,
+          }
+        : kind === "remove_background"
+          ? { background_threshold: 36 }
+          : kind === "outpaint"
+            ? { expand_pixels: 256, fill_mode: "blur" }
+            : kind === "upscale"
+              ? { scale_factor: 2 }
+              : kind === "inpaint"
+                ? { repair_radius: 24 }
+                : kind === "bgm"
+                  ? { bgm_volume: 0.2 }
+                    : kind === "media_qa"
+                        ? {
+                            expected_aspect_ratio: "9:16",
+                            require_audio: false,
+                            min_duration_sec: 4,
+                            max_duration_sec: 60,
+                          }
+                        : kind === "variant_experiment"
+                          ? {
+                              objective_metric: "conversion_rate",
+                              direction: "maximize",
+                              variables: {},
+                              metrics: {},
+                            }
+                          : kind === "publish_video"
+                            ? { target: "project_download" }
+                            : undefined,
     status: "idle",
   }
+}
+
+export function createContextNode(
+  source: FreeNode,
+  kind: FreeNodeKind,
+  nodes: FreeNode[],
+  edges: FreeEdge[],
+  defaults?: FreeNodeDefaults,
+): { node: FreeNode; edge: FreeEdge | null } {
+  const sourceW = freeNodeWidth(source.kind)
+  const nodeW = freeNodeWidth(kind)
+  const x = source.x + sourceW + 72
+  let y = source.y
+  while (
+    nodes.some(
+      (item) =>
+        Math.abs(item.x - x) < Math.max(nodeW, freeNodeWidth(item.kind)) + 24 &&
+        Math.abs(item.y - y) < FREE_NODE_H + 24,
+    )
+  ) {
+    y += FREE_NODE_H + 40
+  }
+
+  const node = createFreeNode(kind, { x, y }, defaults)
+  const connection = resolveCanvasPorts(
+    source.kind,
+    node.kind,
+    edges,
+    node.id,
+  )
+  return {
+    node,
+    edge: connection
+      ? {
+          id: `fe_${source.id}_${node.id}_${Date.now()}`,
+          from: source.id,
+          to: node.id,
+          fromPort: connection.fromPort.name,
+          toPort: connection.toPort.name,
+        }
+      : null,
+  }
+}
+
+export function createImportedMediaNode(
+  media: {
+    uri: string
+    url: string
+    kind: "image" | "video"
+    name: string
+  },
+  pos: { x: number; y: number },
+  defaults?: {
+    imageModel?: string
+    videoModel?: string
+    imageProvider?: string
+    videoProvider?: string
+  },
+): FreeNode {
+  const kind = media.kind === "video" ? "video_asset" : "image_asset"
+  return {
+    ...createFreeNode(kind, pos, defaults),
+    title:
+      media.name.replace(/\.[^.]+$/, "") ||
+      (kind === "video_asset" ? "视频素材" : "图片素材"),
+    status: "success",
+    message: "已导入素材",
+    previewUrl: media.url,
+    previewKind: media.kind,
+    outputUri: media.uri,
+    remoteUrl: media.url,
+  }
+}
+
+export function createImportedAudioNode(
+  media: { uri: string; url: string; name: string },
+  pos: { x: number; y: number },
+): FreeNode {
+  return {
+    ...createFreeNode("bgm", pos),
+    title: media.name.replace(/\.[^.]+$/, "") || "音频素材",
+    status: "success",
+    message: "已导入音频素材",
+    previewUrl: media.url,
+    previewKind: "audio",
+    outputUri: media.uri,
+    remoteUrl: media.url,
+  };
+}
+
+export function createKeyframeMediaNodes(
+  source: FreeNode,
+  frames: Array<{
+    uri: string
+    url: string
+    kind: "image"
+    name: string
+    timestamp_sec: number
+  }>,
+  existingNodes: FreeNode[],
+): FreeNode[] {
+  const created: FreeNode[] = []
+  for (const [index, frame] of frames.entries()) {
+    const column = index % 3
+    const row = Math.floor(index / 3)
+    const x = source.x + FREE_NODE_W + 72 + column * (FREE_NODE_W + 40)
+    let y = source.y + row * (FREE_NODE_H + 40)
+    while (
+      [...existingNodes, ...created].some(
+        (node) =>
+          Math.abs(node.x - x) < FREE_NODE_W + 24 &&
+          Math.abs(node.y - y) < FREE_NODE_H + 24,
+      )
+    ) {
+      y += FREE_NODE_H + 40
+    }
+    created.push({
+      ...createImportedMediaNode(frame, { x, y }),
+      sourceNodeId: source.id,
+      sourceTimestampSec: frame.timestamp_sec,
+    })
+  }
+  return created
 }
 
 export function emptyFreeGraph(): FreeGraph {
   return { nodes: [], edges: [] }
 }
 
+/** Client-side fill for UGC master_prompt_en placeholders (Path B). */
+export function fillUgcMasterPrompt(
+  master: string,
+  slots: {
+    productName?: string
+    painPoint?: string
+    mainBenefit?: string
+    setting?: string
+    creatorType?: string
+    task?: string
+    useCase?: string
+    fitnessGoal?: string
+    timePeriod?: string
+  } = {},
+): string {
+  const product = (slots.productName || "this product").trim() || "this product"
+  const pain = (slots.painPoint || "this problem").trim() || "this problem"
+  const benefit =
+    (slots.mainBenefit || "this benefit").trim() || "this benefit"
+  const map: Record<string, string> = {
+    "product name": product,
+    "product_name": product,
+    "app name": product,
+    "gadget name": product,
+    "pain point": pain,
+    pain_point: pain,
+    problem: pain,
+    "main benefit": benefit,
+    "product benefit": benefit,
+    benefit,
+    main_benefit: benefit,
+    task: (slots.task || benefit).trim() || benefit,
+    "use case": (slots.useCase || benefit).trim() || benefit,
+    use_case: (slots.useCase || benefit).trim() || benefit,
+    "fitness goal": (slots.fitnessGoal || benefit).trim() || benefit,
+    fitness_goal: (slots.fitnessGoal || benefit).trim() || benefit,
+    "time period": (slots.timePeriod || "a while").trim() || "a while",
+    time_period: (slots.timePeriod || "a while").trim() || "a while",
+    setting: (slots.setting || "at home").trim() || "at home",
+    "creator type": (slots.creatorType || "everyday creator").trim() || "everyday creator",
+    creator_type: (slots.creatorType || "everyday creator").trim() || "everyday creator",
+  }
+  let out = master
+  for (const [key, value] of Object.entries(map)) {
+    out = out.split(`{${key}}`).join(value)
+    out = out.split(`[${key}]`).join(value)
+  }
+  return out
+}
+
 export function parentIds(graph: FreeGraph, nodeId: string): string[] {
   return graph.edges.filter((e) => e.to === nodeId).map((e) => e.from)
+}
+
+export function nodeAuthoredText(
+  node: Pick<FreeNode, "kind" | "content" | "prompt"> | undefined,
+): string {
+  if (!node) return ""
+  if (node.kind === "text" || node.kind === "subtitle") {
+    return String(node.content || node.prompt || "").trim()
+  }
+  return String(node.prompt || node.content || "").trim()
+}
+
+export function wiredUpstreamText(
+  nodes: FreeNode[],
+  edges: Array<{ from: string; to: string }>,
+  nodeId: string,
+): string {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  for (const edge of edges) {
+    if (edge.to !== nodeId) continue
+    const text = nodeAuthoredText(byId.get(edge.from))
+    if (text) return text
+  }
+  return ""
 }
 
 export function childIds(graph: FreeGraph, nodeId: string): string[] {
   return graph.edges.filter((e) => e.from === nodeId).map((e) => e.to)
 }
 
-export function canConnect(
+/** Human-readable reason when a free-canvas edge cannot be created. */
+export function connectBlockedReason(
   graph: FreeGraph,
   from: string,
   to: string,
-): boolean {
-  if (from === to) return false
-  if (graph.edges.some((e) => e.from === from && e.to === to)) return false
+): string | null {
+  if (from === to) return "不能连接到自身"
+  if (graph.edges.some((e) => e.from === from && e.to === to)) {
+    return "这两节点已经连过了"
+  }
   const seen = new Set<string>([to])
   const q = [to]
   while (q.length) {
     const cur = q.pop()!
     for (const c of childIds(graph, cur)) {
-      if (c === from) return false
+      if (c === from) return "不能形成循环依赖"
       if (!seen.has(c)) {
         seen.add(c)
         q.push(c)
@@ -111,17 +722,29 @@ export function canConnect(
   }
   const a = graph.nodes.find((n) => n.id === from)
   const b = graph.nodes.find((n) => n.id === to)
-  if (!a || !b) return false
-  if (b.kind === "gen_video" && a.kind !== "gen_image") return false
-  return true
+  if (!a || !b) return "目标节点不存在"
+  if (
+    !resolveCanvasPorts(a.kind, b.kind, graph.edges, to, undefined, undefined)
+  ) {
+    return `「${a.title}」无法连接到「${b.title}」（类型不兼容或输入已占满）`
+  }
+  return null
+}
+
+export function canConnect(
+  graph: FreeGraph,
+  from: string,
+  to: string,
+): boolean {
+  return connectBlockedReason(graph, from, to) === null
 }
 
 export function freeCanvasSize(graph: FreeGraph) {
   let maxX = 720
   let maxY = 480
   for (const n of graph.nodes) {
-    maxX = Math.max(maxX, n.x + FREE_NODE_W + 100)
-    maxY = Math.max(maxY, n.y + FREE_NODE_H + 140)
+    maxX = Math.max(maxX, n.x + freeNodeWidth(n) + 100)
+    maxY = Math.max(maxY, n.y + freeNodeHeight(n) + 140)
   }
   return { width: maxX, height: maxY }
 }

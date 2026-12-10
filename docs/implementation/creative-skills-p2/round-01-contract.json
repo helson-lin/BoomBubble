@@ -1,0 +1,71 @@
+{
+  "round": 1,
+  "goal": "Deliver the private Creative Skill authoring, validation and immutable publishing API without touching Agent runtime behavior.",
+  "ownedTasks": [
+    "P2-01",
+    "P2-02",
+    "P2-03",
+    "P2-04",
+    "P2-05",
+    "P2-06",
+    "P2-07",
+    "P2-08"
+  ],
+  "deliverables": [
+    "Alembic 016 and ORM models for private Skills and immutable versions.",
+    "Strict manifest schemas and deterministic validation/summary service.",
+    "Authenticated private CRUD, validate, publish, duplicate, disable and soft-delete endpoints.",
+    "Asset, model, cost-policy, ownership, audit and OpenAPI regression tests."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "A manifest accepts only stable capability IDs, registered node kinds, provider-qualified model defaults and Asset UUID references.",
+      "howToCheck": "Schema/service tests reject internal tool names, unknown node kinds, extra fields, URI references, invalid provider/model pairs and relaxed cost limits.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Published versions are immutable and monotonically numbered while the editable draft remains separate.",
+      "howToCheck": "Migration/model/API tests cover draft revision conflict, row-locked publish and unchanged version JSON/hash after later draft edits.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Every operation is private to the current owner and rechecks referenced assets at validate, publish and duplicate time.",
+      "howToCheck": "API/service tests return 404 for cross-user IDs and 422 for missing, deleted or unauthorized assets.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Validation preview is deterministic and side-effect free.",
+      "howToCheck": "Response reports will_execute=false and media_tasks_created=0; tests assert no AgentRun, JobTask, Outbox or provider invocation path exists.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Existing Agent, canvas and Dashboard behavior remains green and Alembic head advances from 015 to 016.",
+      "howToCheck": "Run focused tests, full pytest, dashboard test/build/lint, ruff, OpenAPI coverage and migration head checks.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "Binding a Skill to a conversation.",
+    "Injecting Skill content into ReAct.",
+    "Adding a Skill node or a second Agent.",
+    "Calling an LLM for preview.",
+    "Building the Dashboard management UI."
+  ],
+  "handoffPaths": [
+    "alembic/versions/016_private_creative_skills.py",
+    "boombuble/db/models.py",
+    "boombuble/schemas/creative_skills.py",
+    "boombuble/creative_skills.py",
+    "boombuble/api/routes_skills.py",
+    "boombuble/api/main.py",
+    "boombuble/api/openapi.py",
+    "tests/test_creative_skill_manifest.py",
+    "tests/test_creative_skill_api.py",
+    "tests/test_creative_skill_migration.py",
+    "tests/test_openapi.py"
+  ],
+  "notes": [
+    "The evaluator handshake is recorded through the read-only backend and test reviewers because protocol_request and agent_workspace_import are unavailable in this runtime.",
+    "Conversation bindings use explicit versions in P2-B; publishing does not silently upgrade a bound session."
+  ]
+}

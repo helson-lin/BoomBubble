@@ -12,11 +12,11 @@ const badgeVariants = cva(
         secondary: "border-transparent bg-secondary text-secondary-foreground",
         outline: "text-foreground",
         success:
-          "border-transparent bg-[color:oklch(0.72_0.12_155/0.2)] text-[color:oklch(0.82_0.1_155)]",
+          "border-transparent bg-[color:var(--success)]/15 text-[color:var(--success)]",
         warning:
-          "border-transparent bg-[color:oklch(0.78_0.12_85/0.2)] text-[color:oklch(0.88_0.08_85)]",
+          "border-transparent bg-[color:var(--warning)]/15 text-[color:var(--warning)]",
         danger:
-          "border-transparent bg-[color:oklch(0.62_0.18_25/0.22)] text-[color:oklch(0.78_0.12_25)]",
+          "border-transparent bg-destructive/15 text-destructive",
         muted: "border-transparent bg-muted text-muted-foreground",
       },
     },
@@ -34,4 +34,4 @@ function Badge({
   return <div className={cn(badgeVariants({ variant }), className)} {...props} />
 }
 
-export { Badge, badgeVariants }
+export { Badge }

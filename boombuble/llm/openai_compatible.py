@@ -1,4 +1,4 @@
-"""OpenAI-compatible Chat Completions client (Volcengine Ark / OpenAI / etc.)."""
+"""OpenAI-compatible multimodal Chat Completions client."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from boombuble.llm.base import ChatMessage, LLMClient, LLMResponse
+from boombuble.llm.json_util import strip_think_content
 from boombuble.logging_setup import get_logger
 
 log = get_logger(__name__)
@@ -76,6 +77,12 @@ def _normalize_completion_payload(data: Any, raw_text: str) -> dict[str, Any]:
     """Accept standard JSON completion or SSE stream body."""
     if isinstance(data, dict) and data.get("choices") is not None:
         return data
+    # APIMart keeps the OpenAI completion object inside a success envelope.
+    # Unwrap only when the nested value is itself completion-shaped so other
+    # OpenAI-compatible gateways keep their existing behavior.
+    nested = data.get("data") if isinstance(data, dict) else None
+    if isinstance(nested, dict) and nested.get("choices") is not None:
+        return nested
 
     text = ""
     if isinstance(data, dict) and "raw_text" in data:
@@ -101,11 +108,13 @@ class OpenAICompatibleClient(LLMClient):
         api_key: str,
         model: str,
         provider: str = "openai_compatible",
+        supports_multimodal: bool = True,
         timeout_sec: float = 180.0,
         default_temperature: float = 0.4,
         max_http_retries: int = 3,
     ) -> None:
         self.provider = provider
+        self.supports_multimodal = supports_multimodal
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
@@ -129,13 +138,13 @@ class OpenAICompatibleClient(LLMClient):
         if not self.api_key:
             raise RuntimeError(
                 f"LLM API key missing for provider={self.provider}. "
-                "Set VOLC_LLM_API_KEY / LLM_API_KEY in .env"
+                "Set the provider-specific *_LLM_API_KEY (or LLM_API_KEY) in .env"
             )
         use_model = model or self.model
         if not use_model:
             raise RuntimeError(
                 f"LLM model missing for provider={self.provider}. "
-                "Set VOLC_LLM_MODEL (方舟接入点 ep-xxx) / LLM_MODEL in .env"
+                "Set the provider-specific *_LLM_MODEL (or LLM_MODEL) in .env"
             )
 
         payload: dict[str, Any] = {
@@ -180,7 +189,10 @@ class OpenAICompatibleClient(LLMClient):
                         )
                         if retryable and attempt < self.max_http_retries:
                             # 524/504: wait longer before retry
-                            delay = min(20.0, 1.5 * attempt + (4.0 if resp.status_code == 524 else 0))
+                            delay = min(
+                                20.0,
+                                1.5 * attempt + (4.0 if resp.status_code == 524 else 0),
+                            )
                             log.warning(
                                 "llm_http_retry",
                                 status=resp.status_code,
@@ -216,9 +228,13 @@ class OpenAICompatibleClient(LLMClient):
 
             content = ""
             try:
-                content = data["choices"][0]["message"]["content"] or ""
+                message = data["choices"][0]["message"] or {}
+                content = message.get("content") or ""
             except (KeyError, IndexError, TypeError) as exc:
                 raise RuntimeError(f"Unexpected LLM response shape: {data}") from exc
+            # Reasoning models (MiniMax-M2, DeepSeek-R1) may put <think> in
+            # content. Never fall back to reasoning_content for the visible reply.
+            content = strip_think_content(str(content))
 
             if not str(content).strip():
                 # Empty body after 200 is also flaky — retry

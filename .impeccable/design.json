@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-08-04T02:56:30.923219+00:00",
+  "generatedAt": "2026-08-22T21:18:00+08:00",
   "title": "Design System: BoomBuble — Obsidian Studio",
   "extensions": {
     "colorMeta": {
@@ -109,17 +109,31 @@
         "name": "The Media Leads Rule",
         "body": "Covers and final video own the eye.",
         "section": "layout"
+      },
+      {
+        "name": "The Radius Ceiling Rule",
+        "body": "Card and panel corners stop at 16px; use 12px for containers, 8px for controls, and 6px for compact items.",
+        "section": "shapes"
+      },
+      {
+        "name": "The Node Contrast Rule",
+        "body": "Canvas nodes use dedicated foreground and muted tokens; content text stays at least 11px/10px and media overlays use chrome colors plus a scrim.",
+        "section": "typography"
       }
     ],
     "dos": [
       "Do use Studio Black under media",
       "Do reserve champagne for primary actions",
-      "Do apply .glass to sidebar/composer/inspector"
+      "Do apply .glass to sidebar/composer/inspector",
+      "Do keep card and panel radii at or below 16px",
+      "Do use dedicated node text tokens for canvas content"
     ],
     "donts": [
       "Don't use light SaaS purple-blue defaults",
       "Don't neon glow borders",
-      "Don't blur every list row"
+      "Don't blur every list row",
+      "Don't use rounded-2xl or 20px+ corners for ordinary cards",
+      "Don't place gray muted text directly over image or video pixels"
     ]
   }
 }

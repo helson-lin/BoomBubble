@@ -1,0 +1,76 @@
+{
+  "round": 2,
+  "goal": "Make project canvas persistence authoritative, versioned, conflict-safe and recoverable after refresh without losing local edits.",
+  "ownedTasks": ["P0-02", "P0-04-refresh"],
+  "deliverables": [
+    "Migration 007 backfills one normalized head per legacy free/agent project and adds revision reason/audit metadata.",
+    "CanvasService reads the project head as authority, supports immutable version reads, guarded saves and guarded restores.",
+    "Dashboard persistence state machine exposes unsaved/saving/saved/failed/conflict, retains dirty drafts and supports retry or explicit conflict resolution.",
+    "Backend, migration and dashboard persistence tests."
+  ],
+  "verificationPlan": [
+    {
+      "criterion": "A normalized project has one authoritative monotonically increasing head shared by every job; legacy JSON is fallback/mirror only.",
+      "howToCheck": "Backend tests create two jobs in one project, save through one and read identical graph/revision through the other; migration test backfills only projects without normalized rows.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Save requires the exact base revision after bootstrap; identical graphs deduplicate; stale saves return structured 409 without mutating the head.",
+      "howToCheck": "Service and route tests assert 422 for omitted base, exact 409 payload, unchanged version/content after conflict and no Agent records.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Version metadata and immutable graph content are readable; restore requires a current base revision and creates a new reason=restore head while preserving source and prior head.",
+      "howToCheck": "Version list/read/restore tests assert newest-first history retained by MAX_GRAPH_REVISIONS=30, stale restore rejection, transient running normalization, and that the restore source and prior head survive creation/pruning when within the newest 30.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Autosave immediately stores a dirty project draft, visibly progresses through states and retains both local and server graphs on failure or conflict.",
+      "howToCheck": "Vitest covers debounce, offline retry, equal-base refresh retry, older-base conflict, explicit load-server/keep-local actions and project-key isolation.",
+      "hardFail": true
+    },
+    {
+      "criterion": "A conflict never overwrites local nodes or edges before an explicit user decision.",
+      "howToCheck": "apps/dashboard/src/lib/canvasPersistence.test.ts asserts save 409 and dirty-stale refresh enter conflict with byte-equivalent local graph plus separate server graph; only loadServer replaces local, while keepLocal rebases and retries against the server revision.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Migration 007 records revision reason and optional creator audit metadata while preserving legacy JSON across upgrade and downgrade.",
+      "howToCheck": "tests/test_canvas_revision_migration.py asserts reason and created_by_user_id columns, one deterministic backfilled head, existing normalized projects skipped, and video_jobs.metadata.free_graph unchanged through 006→007→006→007.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Read/write permission roles are enforced and a manual free canvas needs no Agent prerequisite.",
+      "howToCheck": "Route tests cover owner/admin/editor/operator/viewer and cross-project 404; no Conversation, Message or AgentRun fixtures are created.",
+      "hardFail": true
+    },
+    {
+      "criterion": "Round 2 verification gates exit zero.",
+      "howToCheck": "Run `uv run --extra dev pytest -q tests/test_canvas.py tests/test_canvas_p0.py tests/test_canvas_revisions.py tests/test_canvas_revision_api.py tests/test_canvas_revision_migration.py`; `npm --prefix apps/dashboard run test -- --run`; `npm --prefix apps/dashboard run build`; `npm --prefix apps/dashboard run lint`; and the fixture chain `uv run alembic upgrade 006`, `uv run alembic upgrade 007`, `uv run alembic downgrade 006`, `uv run alembic upgrade 007`. Every command exits 0.",
+      "hardFail": true
+    }
+  ],
+  "nonGoals": [
+    "Real-time multi-user collaborative merge.",
+    "Typed graph ports.",
+    "Execution snapshot/cache redesign."
+  ],
+  "handoffPaths": [
+    "alembic/versions/007_canvas_revisions.py",
+    "boombuble/orchestrator/canvas.py",
+    "boombuble/api/routes_jobs.py",
+    "boombuble/schemas/api.py",
+    "apps/dashboard/src/lib/canvasPersistence.ts",
+    "apps/dashboard/src/App.tsx",
+    "apps/dashboard/src/components/canvas/CanvasP0Controls.tsx",
+    "tests/test_canvas_revisions.py",
+    "tests/test_canvas_revision_api.py",
+    "tests/test_canvas_revision_migration.py"
+    ,"apps/dashboard/src/lib/canvasPersistence.test.ts"
+  ],
+  "notes": [
+    "Restore and conflict paths must not discard dirty local nodes or edges.",
+    "Runtime pending/running state is not historical editable content.",
+    "The named retention constant is MAX_GRAPH_REVISIONS=30."
+  ]
+}

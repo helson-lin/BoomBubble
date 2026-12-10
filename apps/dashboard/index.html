@@ -1,13 +1,43 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>BoomBuble MVP Console</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+    <head>
+        <meta charset="UTF-8" />
+        <link rel="icon" type="image/png" href="/assets/boombuble-icon.png" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="color-scheme" content="dark light" />
+        <title>BoomBubble</title>
+        <script>
+          // Prevent FOUC: apply stored / system theme before React mounts.
+          (function () {
+            try {
+              var key = "boombuble.theme";
+              var pref = localStorage.getItem(key) || "dark";
+              if (pref !== "dark" && pref !== "light" && pref !== "system") pref = "dark";
+              var resolved =
+                pref === "system"
+                  ? window.matchMedia("(prefers-color-scheme: dark)").matches
+                    ? "dark"
+                    : "light"
+                  : pref;
+              var root = document.documentElement;
+              // Keep theme classes mutually exclusive even when a cached shell
+              // or a previous render left a stale class on <html>.
+              root.classList.remove("dark", "light");
+              root.classList.add(resolved);
+              root.dataset.theme = resolved;
+              root.style.colorScheme = resolved;
+            } catch (e) {
+              var root = document.documentElement;
+              root.classList.remove("dark", "light");
+              root.classList.add("dark");
+              root.dataset.theme = "dark";
+              root.style.colorScheme = "dark";
+            }
+          })();
+        </script>
+    </head>
+    <body>
+        <div id="root"></div>
+        <script type="module" src="/src/main.tsx"></script>
+    </body>
 </html>

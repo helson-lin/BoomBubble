@@ -1,0 +1,140 @@
+# Single-host production stack:
+#   web/admin (nginx) → api (uvicorn) + worker (arq) + postgres + redis
+#
+# From repo root:
+#   cp infra/docker/compose.env.example infra/docker/compose.env
+#   # edit secrets in compose.env
+#   docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/compose.env up -d --build
+#
+# App: http://localhost:${WEB_PORT:-8080}
+# Admin: http://127.0.0.1:${ADMIN_PORT:-5667} (reverse proxy only)
+
+name: boombuble
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-boombuble}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in compose.env}
+      POSTGRES_DB: ${POSTGRES_DB:-boombuble}
+    volumes:
+      - boombuble_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - internal
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - boombuble_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - internal
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile
+    restart: unless-stopped
+    command: ["api"]
+    env_file:
+      - compose.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-boombuble}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-boombuble}
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_LOCAL_ROOT: /data/storage
+    volumes:
+      - boombuble_storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 40s
+    networks:
+      - internal
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile
+    restart: unless-stopped
+    command: ["worker"]
+    env_file:
+      - compose.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-boombuble}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-boombuble}
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_LOCAL_ROOT: /data/storage
+    volumes:
+      - boombuble_storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.web
+      args:
+        VITE_TURNSTILE_SITE_KEY: ${VITE_TURNSTILE_SITE_KEY:-}
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+
+  admin:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.admin
+      args:
+        VITE_TURNSTILE_SITE_KEY: ${VITE_TURNSTILE_SITE_KEY:-}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-5667}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/admin-healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+volumes:
+  boombuble_pg:
+  boombuble_redis:
+  boombuble_storage:
+
+networks:
+  internal:
+    driver: bridge

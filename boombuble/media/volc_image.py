@@ -52,7 +52,10 @@ class VolcArkImageClient:
         extra: dict[str, Any] | None = None,
     ) -> ImageGenResult:
         if not self.api_key:
-            raise RuntimeError("Volc Ark image API key missing (VOLC_ARK_API_KEY / VOLC_LLM_API_KEY)")
+            raise RuntimeError(
+                "Volc Ark image API key missing "
+                "(VOLC_ARK_API_KEY / VOLC_LLM_API_KEY)"
+            )
         if not prompt.strip():
             raise ValueError("empty image prompt")
 

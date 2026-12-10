@@ -1,7 +1,9 @@
-"""UGC template resolve: storyboard recipes + script beats + camera presets.
+"""UGC template resolve.
 
-Template selection lives at job/storyboard layer; video/image agents only execute
-per-shot fidelity/camera fields produced here.
+Primary (Path B): master_prompt_en as free-canvas gen_video prompt presets.
+Secondary: storyboard recipes (script_beats / shots) for multi-shot pipelines.
+
+Video/image agents only execute the prompt + specs on the free node they receive.
 """
 
 from __future__ import annotations
@@ -30,7 +32,6 @@ def load_ugc_config() -> dict[str, Any]:
 
 def list_templates() -> list[dict[str, Any]]:
     cfg = load_ugc_config()
-    hooks = cfg.get("hooks") or {}
     out: list[dict[str, Any]] = []
     for t in cfg.get("templates") or []:
         out.append(
@@ -42,6 +43,8 @@ def list_templates() -> list[dict[str, Any]]:
                 "shot_count": len(t.get("shots") or []),
                 "script_beats": list(t.get("script_beats") or []),
                 "compliance_flags": list(t.get("compliance_flags") or []),
+                # Path B: free-canvas gen_video prompt preset (unfilled placeholders)
+                "master_prompt_en": str(t.get("master_prompt_en") or ""),
             }
         )
     return out
@@ -132,10 +135,40 @@ def fill_template(text: str, slots: dict[str, str]) -> str:
         "use case": slots.get("use_case", ""),
         "app name": slots.get("product_name", "商品"),
         "gadget name": slots.get("product_name", "商品"),
+        "benefit": slots.get("main_benefit", ""),
     }
     for k, v in aliases.items():
         out = out.replace("[" + k + "]", v)
     return out
+
+
+def instantiate_master_prompt(
+    brief: dict[str, Any] | None = None,
+    *,
+    template_id: str | None = None,
+) -> dict[str, Any]:
+    """Path B: fill master_prompt_en for free-canvas gen_video presets.
+
+    Does not create storyboard nodes — returns a single ready-to-edit prompt.
+    """
+    brief = dict(brief or {})
+    if template_id:
+        brief["template_id"] = template_id
+    spec = resolve_template(brief)
+    raw = get_template_raw(str(spec.get("template_id") or ""))
+    master = str(raw.get("master_prompt_en") or "").strip()
+    slots = dict(spec.get("slots") or {})
+    filled = fill_template(master, slots) if master else ""
+    return {
+        "template_id": spec.get("template_id"),
+        "label": spec.get("label") or spec.get("template_id"),
+        "best_use": spec.get("best_use") or "",
+        "aspect_ratio": spec.get("aspect_ratio") or "9:16",
+        "master_prompt_en": master,
+        "prompt": filled,
+        "slots": slots,
+        "compliance_flags": list(spec.get("compliance_flags") or []),
+    }
 
 
 def resolve_template_id(brief: dict[str, Any] | None) -> str:
@@ -216,6 +249,7 @@ def resolve_template(brief: dict[str, Any] | None) -> dict[str, Any]:
             }
         )
 
+    master = str(raw.get("master_prompt_en") or "").strip()
     return {
         "template_id": tid,
         "label": raw.get("label") or tid,
@@ -228,6 +262,8 @@ def resolve_template(brief: dict[str, Any] | None) -> dict[str, Any]:
         "compliance_flags": list(raw.get("compliance_flags") or []),
         "shots": shots_spec,
         "aspect_ratio": str((cfg.get("meta") or {}).get("aspect_ratio") or "9:16"),
+        "master_prompt_en": master,
+        "master_prompt": fill_template(master, slots) if master else "",
     }
 
 

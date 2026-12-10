@@ -106,14 +106,104 @@ async def probe_duration_sec(path: Path | str) -> float | None:
     # Fallback: parse `ffmpeg -i` stderr (works with imageio-ffmpeg binary).
     # Exit code is non-zero when no output is specified — expected.
     ffmpeg = find_ffmpeg()
-    _code, _out, err = await _run(
-        [ffmpeg, "-i", str(p)], label="ffmpeg-i", expect_ok=False
-    )
+    _code, _out, err = await _run([ffmpeg, "-i", str(p)], label="ffmpeg-i", expect_ok=False)
     m = _DURATION_RE.search(err or "")
     if not m:
         return None
     h, mi, sec = int(m.group(1)), int(m.group(2)), float(m.group(3))
     return h * 3600 + mi * 60 + sec
+
+
+async def trim_video_clip(
+    input_path: Path,
+    output_path: Path,
+    *,
+    start_sec: float,
+    end_sec: float,
+) -> Path:
+    """Precisely trim one timeline clip and normalize it for concatenation."""
+
+    start = max(0.0, float(start_sec))
+    end = float(end_sec)
+    if end - start < 0.2:
+        raise ValueError("timeline clip must retain at least 0.2 seconds")
+    source = Path(input_path)
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = find_ffmpeg()
+    code, _, err = await _run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(source),
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{end - start:.3f}",
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-avoid_negative_ts",
+            "make_zero",
+            "-movflags",
+            "+faststart",
+            str(target),
+        ],
+        label="timeline-trim",
+    )
+    if code != 0 or not target.is_file() or target.stat().st_size == 0:
+        raise RuntimeError(f"ffmpeg timeline trim failed: {(err or '')[-600:]}")
+    return target
+
+
+async def edit_timeline_audio(
+    input_path: Path,
+    output_path: Path,
+    *,
+    start_sec: float = 0,
+    end_sec: float | None = None,
+    timeline_start_sec: float = 0,
+    volume: float = 1,
+    fade_in_sec: float = 0,
+    fade_out_sec: float = 0,
+) -> Path:
+    """Trim and place one audio clip on the composed timeline."""
+    start = max(0.0, float(start_sec))
+    filters = [f"volume={max(0.0, min(2.0, float(volume))):.4f}"]
+    if fade_in_sec > 0:
+        filters.append(f"afade=t=in:st=0:d={max(0.01, float(fade_in_sec)):.4f}")
+    if fade_out_sec > 0 and end_sec is not None:
+        length = max(0.01, float(end_sec) - start)
+        fade_out_start = max(0, length - float(fade_out_sec))
+        fade_out_len = max(0.01, float(fade_out_sec))
+        filters.append(f"afade=t=out:st={fade_out_start:.4f}:d={fade_out_len:.4f}")
+    if timeline_start_sec > 0:
+        delay = int(round(float(timeline_start_sec) * 1000))
+        filters.append(f"adelay={delay}:all=1")
+    args = [find_ffmpeg(), "-y", "-i", str(input_path), "-af", ",".join(filters)]
+    if end_sec is not None:
+        args[4:4] = ["-ss", f"{start:.4f}", "-to", f"{float(end_sec):.4f}"]
+    elif start > 0:
+        args[4:4] = ["-ss", f"{start:.4f}"]
+    args += ["-ac", "2", "-ar", "48000", str(output_path)]
+    code, _, err = await _run(args, label="timeline-audio-edit")
+    if code != 0:
+        raise RuntimeError(f"ffmpeg audio edit failed: {(err or '')[-600:]}")
+    return output_path
 
 
 @dataclass
@@ -124,6 +214,152 @@ class ComposeResult:
     has_voice: bool
     method: str
     meta: dict[str, Any] = field(default_factory=dict)
+
+
+def _srt_seconds(value: str) -> float:
+    hours, minutes, rest = value.replace(",", ".").split(":")
+    return int(hours) * 3600 + int(minutes) * 60 + float(rest)
+
+
+async def _video_size(path: Path) -> tuple[int, int]:
+    ffprobe = find_ffprobe()
+    if ffprobe:
+        code, out, _ = await _run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "json",
+                str(path),
+            ],
+            label="ffprobe-size",
+        )
+        if code == 0:
+            try:
+                stream = (json.loads(out).get("streams") or [])[0]
+                return int(stream["width"]), int(stream["height"])
+            except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+                pass
+    return 720, 1280
+
+
+async def _subtitle_cards(
+    subtitle_path: Path, directory: Path, video_path: Path
+) -> list[tuple[Path, float, float]]:
+    """Render SRT cues as transparent PNGs for FFmpeg builds without libass."""
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    width, height = await _video_size(video_path)
+    raw = subtitle_path.read_text(encoding="utf-8-sig")
+    pattern = re.compile(
+        r"(?:^|\n)(?:\d+\n)?(\d{2}:\d{2}:\d{2}[,.]\d{3})\s+-->\s+"
+        r"(\d{2}:\d{2}:\d{2}[,.]\d{3})\n(.+?)(?=\n\n|\Z)",
+        re.DOTALL,
+    )
+    font_size = max(18, min(52, width // 24))
+    font = None
+    for candidate in (
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ):
+        if Path(candidate).is_file():
+            font = ImageFont.truetype(candidate, font_size)
+            break
+    font = font or ImageFont.load_default()
+    cards: list[tuple[Path, float, float]] = []
+    for index, match in enumerate(pattern.finditer(raw)):
+        text = "\n".join(line.strip() for line in match.group(3).splitlines()).strip()
+        if not text:
+            continue
+        image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        box = draw.multiline_textbbox((0, 0), text, font=font, align="center", spacing=6)
+        text_width = box[2] - box[0]
+        text_height = box[3] - box[1]
+        x = max(16, (width - text_width) // 2)
+        y = max(16, height - text_height - max(28, height // 16))
+        padding = max(8, font_size // 3)
+        draw.rounded_rectangle(
+            (x - padding, y - padding, x + text_width + padding, y + text_height + padding),
+            radius=padding,
+            fill=(0, 0, 0, 165),
+        )
+        draw.multiline_text((x, y), text, font=font, fill="white", align="center", spacing=6)
+        card = directory / f"subtitle_{index}.png"
+        image.save(card, format="PNG")
+        cards.append((card, _srt_seconds(match.group(1)), _srt_seconds(match.group(2))))
+    return cards
+
+
+async def _apply_timeline_layers(
+    video_path: Path,
+    output_path: Path,
+    *,
+    bgm_path: Path | None = None,
+    bgm_volume: float = 0.2,
+    subtitle_path: Path | None = None,
+    has_voice: bool = False,
+) -> None:
+    """Mix optional BGM and burn optional SRT subtitles into a composed video."""
+
+    ffmpeg = find_ffmpeg()
+    with tempfile.TemporaryDirectory(prefix="bb_subtitle_cards_") as tmp:
+        cards = await _subtitle_cards(subtitle_path, Path(tmp), video_path) if subtitle_path else []
+        cmd: list[str] = [ffmpeg, "-y", "-i", str(video_path)]
+        if bgm_path:
+            cmd += ["-stream_loop", "-1", "-i", str(bgm_path)]
+        first_card_input = 2 if bgm_path else 1
+        for card, _start, _end in cards:
+            cmd += ["-loop", "1", "-i", str(card)]
+        filters: list[str] = []
+        volume = max(0.0, min(1.0, float(bgm_volume)))
+        audio_map = "0:a?"
+        if bgm_path and has_voice:
+            filters.append(
+                f"[0:a:0]volume=1[voice];[1:a:0]volume={volume:.3f}[music];"
+                "[voice][music]amix=inputs=2:duration=first:dropout_transition=2[a]"
+            )
+            audio_map = "[a]"
+        elif bgm_path:
+            filters.append(f"[1:a:0]volume={volume:.3f}[a]")
+            audio_map = "[a]"
+        video_map = "0:v:0"
+        previous = "0:v"
+        for index, (_card, start, end) in enumerate(cards):
+            label = f"sub{index}"
+            filters.append(
+                f"[{previous}][{first_card_input + index}:v]overlay=0:0:"
+                f"enable='between(t,{start:.3f},{end:.3f})'[{label}]"
+            )
+            previous = label
+            video_map = f"[{label}]"
+        if filters:
+            cmd += ["-filter_complex", ";".join(filters)]
+        cmd += ["-map", video_map, "-map", audio_map]
+        if cards:
+            cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+        else:
+            cmd += ["-c:v", "copy"]
+        cmd += [
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+        code, _, err = await _run(cmd, label="timeline-layers")
+    if code != 0 or not output_path.is_file() or output_path.stat().st_size == 0:
+        raise RuntimeError(f"ffmpeg timeline layers failed: {(err or '')[-600:]}")
 
 
 async def ken_burns_from_image(
@@ -334,12 +570,82 @@ async def _mux_voice(
         raise RuntimeError(f"ffmpeg mux voice failed: {(err or '')[-600:]}")
 
 
+async def apply_video_overlays(
+    base_path: Path,
+    output_path: Path,
+    overlays: list[dict[str, Any]],
+) -> Path:
+    """Composite overlay video clips (track 2+) on top of the base timeline.
+
+    Each overlay spec: {path, start_sec, trim_start_sec, trim_end_sec}.
+    Specs are layered in list order — later entries render on top.
+    """
+
+    if not overlays:
+        shutil.copy2(base_path, output_path)
+        return output_path
+
+    width, height = await _video_size(base_path)
+    args = [find_ffmpeg(), "-y", "-i", str(base_path)]
+    for overlay in overlays:
+        args += ["-i", str(Path(overlay["path"]))]
+
+    filters: list[str] = []
+    previous = "0:v"
+    for index, overlay in enumerate(overlays, start=1):
+        trim_start = max(0.0, float(overlay.get("trim_start_sec") or 0))
+        trim_end = float(overlay["trim_end_sec"])
+        start = max(0.0, float(overlay.get("start_sec") or 0))
+        length = max(0.2, trim_end - trim_start)
+        end = start + length
+        chain = (
+            f"[{index}:v]"
+            f"trim=start={trim_start:.3f}:end={trim_end:.3f},"
+            f"setpts=PTS-STARTPTS+{start:.3f}/TB,"
+            f"scale={width}:{height},"
+            f"format=yuva420p[ov{index}]"
+        )
+        filters.append(chain)
+        label = f"vstack{index}" if index < len(overlays) else "vout"
+        filters.append(
+            f"[{previous}][ov{index}]"
+            f"overlay=enable='between(t,{start:.3f},{end:.3f})'"
+            f":eof_action=pass[{label}]"
+        )
+        previous = label
+
+    args += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        f"[{previous}]",
+        "-map",
+        "0:a?",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        str(output_path),
+    ]
+    code, _, err = await _run(args, label="timeline-video-overlays")
+    if code != 0 or not output_path.is_file():
+        raise RuntimeError(f"ffmpeg video overlay failed: {(err or '')[-600:]}")
+    return output_path
+
+
 async def compose_final_video(
     clip_paths: list[Path],
     output_path: Path,
     *,
     audio_path: Path | None = None,
     target_duration_sec: float | None = None,
+    mute_video: bool = False,
 ) -> ComposeResult:
     """Build final mp4 from one+ clips, optionally mixed with TTS narration.
 
@@ -388,7 +694,20 @@ async def compose_final_video(
             if cap:
                 method += f"+cap{int(cap)}s"
         else:
-            if cap and video_dur and video_dur > cap + 0.2:
+            if mute_video:
+                ffmpeg = find_ffmpeg()
+                code, _, err = await _run(
+                    [
+                        ffmpeg, "-y", "-i", str(concat_path),
+                        "-map", "0:v:0", "-c:v", "copy", "-an",
+                        str(output_path),
+                    ],
+                    label="mute-video-audio",
+                )
+                if code != 0:
+                    raise RuntimeError(f"ffmpeg mute video failed: {(err or '')[-600:]}")
+                method = "concat_muted"
+            elif cap and video_dur and video_dur > cap + 0.2:
                 ffmpeg = find_ffmpeg()
                 code, _, err = await _run(
                     [
@@ -428,3 +747,68 @@ async def compose_final_video(
                 "capped": bool(cap),
             },
         )
+
+
+async def compose_timeline(
+    clip_paths: list[Path],
+    output_path: Path,
+    *,
+    voice_path: Path | None = None,
+    bgm_path: Path | None = None,
+    subtitle_path: Path | None = None,
+    bgm_volume: float = 0.2,
+    target_duration_sec: float | None = None,
+    mute_video: bool = False,
+    overlay_clips: list[dict[str, Any]] | None = None,
+) -> ComposeResult:
+    """Render the manual timeline with optional voice, BGM, and burned subtitles.
+
+    `overlay_clips` are video-track overlays (track 2+): dicts with
+    {path, start_sec, trim_start_sec, trim_end_sec}, layered in list order.
+    """
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="bb_timeline_") as tmp:
+        base = Path(tmp) / "base.mp4"
+        result = await compose_final_video(
+            clip_paths,
+            base,
+            audio_path=voice_path,
+            target_duration_sec=target_duration_sec,
+            mute_video=mute_video,
+        )
+        current = base
+        if overlay_clips:
+            overlaid = Path(tmp) / "overlaid.mp4"
+            await apply_video_overlays(base, overlaid, overlay_clips)
+            current = overlaid
+        if bgm_path or subtitle_path:
+            await _apply_timeline_layers(
+                current,
+                output_path,
+                bgm_path=bgm_path,
+                bgm_volume=bgm_volume,
+                subtitle_path=subtitle_path,
+                has_voice=bool(voice_path),
+            )
+        else:
+            shutil.copy2(current, output_path)
+    duration = await probe_duration_sec(output_path)
+    layers = ["clips"]
+    if voice_path:
+        layers.append("voice")
+    if overlay_clips:
+        layers.append(f"overlays{len(overlay_clips)}")
+    if bgm_path:
+        layers.append("bgm")
+    if subtitle_path:
+        layers.append("subtitles")
+    return ComposeResult(
+        output_path=output_path,
+        duration_sec=duration or result.duration_sec,
+        clip_count=len(clip_paths),
+        has_voice=bool(voice_path),
+        method="timeline+" + "+".join(layers),
+        meta={**result.meta, "layers": layers, "bgm_volume": bgm_volume},
+    )

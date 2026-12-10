@@ -1,0 +1,46 @@
+{
+  "title": "Agent Reliability P0 and P1",
+  "problem": "The current canvas Agent guesses execution intent and approvals from text, couples execution to a live SSE request, and cannot truthfully persist several waiting, failure, cost and audit states.",
+  "userOutcomes": [
+    "Analyze-only and draft-only requests never mutate or run the canvas.",
+    "Destructive and high-cost actions execute only with a matching structured approval.",
+    "User prompts remain immutable when an Agent run is released, cancelled or fails.",
+    "Private visual assets can be inspected without exposing authenticated internal URLs to model providers.",
+    "Agent run, media task, cost and audit state remain truthful after refresh, disconnect and terminal failure."
+  ],
+  "scope": {
+    "mustHave": [
+      "All P0 items in docs/agent-p0-p1-todo.md.",
+      "All P1 runtime, cost, audit, security and tool-contract items in docs/agent-p0-p1-todo.md.",
+      "Backward-compatible API defaults for existing clients.",
+      "Migration, backend and dashboard verification."
+    ],
+    "shouldHave": [
+      "Reuse existing CanvasTask cancellation, recovery and typed-port infrastructure.",
+      "Keep implementation policies small and deterministic while leaving creative planning to the model."
+    ],
+    "outOfScope": [
+      "Creative Skill CRUD, publishing, templates or marketplace UI.",
+      "Replacing the current LLM provider abstraction.",
+      "A second planner runtime or fixed creative workflow."
+    ]
+  },
+  "acceptanceThemes": [
+    "feature_completeness",
+    "functionality",
+    "ux_or_design_quality",
+    "code_quality"
+  ],
+  "constraints": [
+    "The manual canvas remains primary and independent of Agent messages or Agent runs.",
+    "Existing clients that omit new execution and approval fields continue to work conservatively.",
+    "Pre-existing changes in apps/dashboard/index.html and apps/dashboard/src/lib/canvasP0.ts are user-owned and must not be staged or modified.",
+    "Only task-owned files and hunks are committed."
+  ],
+  "risks": [
+    "Durable Agent continuation can become a second orchestration system if it does not reuse CanvasTask and outbox primitives.",
+    "Provider usage and price metadata are incomplete, so unknown cost must remain first-class.",
+    "Private media conversion must enforce MIME and byte limits.",
+    "Database migrations require PostgreSQL verification in deployment when a local database is unavailable."
+  ]
+}

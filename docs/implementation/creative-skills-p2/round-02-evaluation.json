@@ -1,0 +1,42 @@
+{
+  "round": 2,
+  "scope": "P2-B fixed-version conversation binding and immutable AgentRun snapshots",
+  "status": "pass",
+  "completedTasks": [
+    "P2-09",
+    "P2-10",
+    "P2-11"
+  ],
+  "acceptance": [
+    {
+      "criterion": "Fixed published version binding",
+      "status": "pass",
+      "evidence": "One composite-version binding exists per conversation; publishing a later version does not mutate an existing binding, and rebinding is explicit."
+    },
+    {
+      "criterion": "Atomic turn snapshot and invalid-state safety",
+      "status": "pass",
+      "evidence": "Turn startup locks and revalidates the binding before superseding or creating messages/runs; disabled Skills and unavailable assets return structured SSE errors without a new run."
+    },
+    {
+      "criterion": "Immutable resume source",
+      "status": "pass",
+      "evidence": "AgentRun stores the exact version, content hash and canonical manifest; background resume reads and fences that snapshot rather than current binding state."
+    },
+    {
+      "criterion": "Private ownership and history redaction",
+      "status": "pass",
+      "evidence": "Another user cannot bind the private Skill and sees only opaque private summaries in a shared project session."
+    },
+    {
+      "criterion": "Regression and migration gate",
+      "status": "pass",
+      "evidence": "482 backend tests passed with 5 skipped; 2 real PostgreSQL P2 tests passed; 91 Dashboard tests, production build, lint, Ruff, OpenAPI and diff checks passed; Alembic is at 017 head."
+    }
+  ],
+  "knownBaselineLimitations": [
+    "Repository-wide alembic check still reports pre-existing index and constraint metadata drift outside P2-B tables.",
+    "The Dashboard has typed bind/unbind clients but intentionally has no management or selector UI until P2-E."
+  ],
+  "nextRound": "P2-C: safely inject bounded active_skill context and intersect capabilities, node kinds and defaults"
+}

@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from boombuble.agents.base import AgentContext, AgentResult, BaseAgent
 from boombuble.agents.demo import _put_json, _put_text
-from boombuble.llm.service import chat_structured
+from boombuble.config import get_settings
+from boombuble.llm.service import chat_structured, is_transient_llm_error
+from boombuble.logging_setup import get_logger
 from boombuble.prompts.templates import (
+    BREAKDOWN_SYSTEM,
+    BREAKDOWN_USER,
     COMPLIANCE_SYSTEM,
     COMPLIANCE_USER,
     SCRIPT_SYSTEM,
@@ -18,10 +23,7 @@ from boombuble.prompts.templates import (
     STORYBOARD_SYSTEM,
     STORYBOARD_USER,
 )
-from boombuble.config import get_settings
-from boombuble.logging_setup import get_logger
-from boombuble.llm.service import is_transient_llm_error
-from boombuble.schemas.enums import ArtifactType
+from boombuble.schemas.enums import ArtifactType, TaskName
 from boombuble.schemas.script import ScriptPackage, ScriptSegment
 from boombuble.schemas.storyboard import StoryboardShot, StoryboardTimeline
 from boombuble.templates import (
@@ -162,6 +164,18 @@ def _script_from_ctx(ctx: AgentContext) -> dict[str, Any] | None:
             return out["script_package"]
         if isinstance(out.get("approved_script"), dict):
             return out["approved_script"]
+    # drama path: synthesize a script from the scene breakdown beats
+    bd = prior.get(TaskName.BREAKDOWN_SCRIPT.value) or {}
+    scenes = (bd.get("breakdown") or {}).get("scenes") or bd.get("scenes") or []
+    if scenes:
+        segments = [
+            {"start": 0, "end": 1, "text": str(beat.get("dialogue") or "")}
+            for scene in scenes
+            for beat in (scene.get("beats") or [])
+            if beat.get("dialogue")
+        ]
+        if segments:
+            return {"main_script": segments}
     return None
 
 
@@ -651,9 +665,197 @@ class LLMStoryboardAgent(BaseAgent):
         )
 
 
+def _drama_script_text(ctx: AgentContext) -> str:
+    """Collect the raw script from the conversation (agent messages) or a prior
+    script stage, so drama plans can break down what the user actually wrote."""
+
+    data = ctx.input_data or {}
+    parts: list[str] = []
+    for key in ("agent_messages", "agent_message"):
+        val = data.get(key)
+        if isinstance(val, list):
+            parts.extend(str(m) for m in val if isinstance(m, str) and m.strip())
+        elif isinstance(val, str) and val.strip():
+            parts.append(val)
+    prior = data.get("prior_outputs") or {}
+    for tname in ("generate_script", "compliance_review"):
+        out = prior.get(tname) or {}
+        pkg = out.get("script_package") or out.get("approved_script")
+        if isinstance(pkg, dict):
+            for seg in pkg.get("main_script") or []:
+                if isinstance(seg, dict) and seg.get("text"):
+                    parts.append(str(seg["text"]))
+    seen: set[str] = set()
+    deduped = [p for p in parts if not (p in seen or seen.add(p))]
+    return "\n\n".join(deduped).strip()
+
+
+def _rule_breakdown(text: str, *, duration: int = 60) -> dict[str, Any]:
+    """Deterministic fallback when the LLM gateway is unavailable: split the
+    script on paragraph / sentence boundaries into up to 8 scenes."""
+
+    chunks = [c.strip() for c in re.split(r"\n\s*\n|[。！？!?]", text) if c.strip()]
+    n = max(1, min(len(chunks), 8))
+    chunk_size = max(1, len(chunks) // n)
+    per = round(duration / n, 1)
+    scenes: list[dict[str, Any]] = []
+    for i in range(n):
+        seg = chunks[i * chunk_size : (i + 1) * chunk_size]
+        joined = "".join(seg)
+        scenes.append(
+            {
+                "scene_id": f"s{i + 1}",
+                "title": f"场景 {i + 1}",
+                "location": "",
+                "time": "",
+                "summary": joined[:80],
+                "beats": [
+                    {
+                        "role": "narrator",
+                        "action": "",
+                        "dialogue": joined[:200],
+                        "duration_sec": per,
+                    }
+                ],
+            }
+        )
+    return {
+        "title": "",
+        "logline": text[:80],
+        "characters": [],
+        "scenes": scenes,
+    }
+
+
+class _Character(BaseModel):
+    id: str
+    name: str
+    trait: str = ""
+
+
+class _Beat(BaseModel):
+    role: str
+    action: str = ""
+    dialogue: str = ""
+    duration_sec: float = Field(default=3.0, ge=0.5, le=60)
+
+
+class _Scene(BaseModel):
+    scene_id: str
+    title: str = ""
+    location: str = ""
+    time: str = ""
+    summary: str = ""
+    beats: list[_Beat] = Field(default_factory=list, min_length=1)
+
+
+class _BreakdownLLMOut(BaseModel):
+    title: str = ""
+    logline: str = ""
+    characters: list[_Character] = Field(default_factory=list)
+    scenes: list[_Scene] = Field(default_factory=list, min_length=1)
+    # Drama props / elements the video needs (locations, objects, costumes…)
+    props: list[str] = Field(default_factory=list)
+
+
+class LLMBreakdownAgent(BaseAgent):
+    """Drama/series script breakdown: raw script → scenes / beats / characters."""
+
+    name = "breakdown_agent"
+
+    async def run(self, ctx: AgentContext) -> AgentResult:
+        script_text = _drama_script_text(ctx)
+        if not script_text:
+            return AgentResult(
+                success=False,
+                error="breakdown missing script text from agent message",
+                retryable=False,
+            )
+        duration = int((ctx.product_brief or {}).get("duration_sec") or 60)
+        user = BREAKDOWN_USER.format(
+            duration_sec=duration,
+            script_text=script_text[:6000],
+        )
+        meta: dict[str, Any] = {"provider": "llm", "model": "llm"}
+        degraded = False
+        try:
+            parsed, meta = await chat_structured(
+                system=BREAKDOWN_SYSTEM,
+                user=user,
+                schema=_BreakdownLLMOut,
+            )
+            breakdown = parsed.model_dump(mode="json")
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "breakdown_llm_degraded",
+                error=str(exc)[:240],
+                job_id=str(ctx.job_id),
+            )
+            breakdown = _rule_breakdown(script_text, duration=duration)
+            degraded = True
+            meta = {
+                "provider": "rule_fallback",
+                "model": "rules",
+                "error": str(exc)[:200],
+            }
+
+        scene_count = len(breakdown.get("scenes") or [])
+        uri = await _put_json(ctx, "breakdown.json", breakdown)
+        # Sub-node orchestration: one node per scene + one prop breakdown node,
+        # inserted between 剧本拆解 and 分镜 by the worker after success.
+        scene_nodes: list[dict[str, Any]] = []
+        for i, scene in enumerate(breakdown.get("scenes") or [], 1):
+            beats = scene.get("beats") or []
+            scene_nodes.append(
+                {
+                    "node_id": f"scene_breakdown.s{i}",
+                    "title": scene.get("title") or f"场景 {i}",
+                    "summary": scene.get("summary") or "",
+                    "duration_sec": round(
+                        sum(float(b.get("duration_sec") or 0) for b in beats), 1
+                    ),
+                }
+            )
+        props = [
+            str(p).strip()
+            for p in (breakdown.get("props") or [])
+            if isinstance(p, str) and p.strip()
+        ]
+        out = {
+            "stage": "breakdown_script",
+            "message": (
+                f"{'规则降级' if degraded else 'LLM'} 拆解 · {scene_count} 场景"
+                + (f" · {len(props)} 道具" if props else "")
+            ),
+            "scene_count": scene_count,
+            "scene_nodes": scene_nodes,
+            "props": props,
+            "breakdown": breakdown,
+            "script_text": script_text,
+            "degraded": degraded,
+            "llm": {
+                "provider": meta.get("provider"),
+                "model": meta.get("model"),
+            },
+        }
+        return AgentResult(
+            success=True,
+            output=out,
+            artifacts=[
+                _artifact(
+                    ArtifactType.BREAKDOWN.value,
+                    uri,
+                    summary=f"剧本拆解 · {scene_count} 场景",
+                    preview=breakdown,
+                ),
+            ],
+        )
+
+
 def build_llm_text_registry() -> dict[str, BaseAgent]:
     return {
         "generate_script": LLMScriptAgent(),
         "compliance_review": LLMComplianceAgent(),
         "generate_storyboard": LLMStoryboardAgent(),
+        "breakdown_script": LLMBreakdownAgent(),
     }

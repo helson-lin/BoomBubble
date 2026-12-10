@@ -1,0 +1,49 @@
+{
+  "title": "Private Creative Skills P2",
+  "problem": "Creators cannot persist and safely reuse their own creative methods without copying long prompts. BoomBuble needs a private, declarative Skill registry that can later be selected by the optional canvas Agent without becoming executable code or a second workflow engine.",
+  "userOutcomes": [
+    "A creator can save a private creative method as a validated draft.",
+    "Published versions are immutable and remain explainable after later edits, disablement or soft deletion.",
+    "Capabilities, node kinds, models, assets and cost limits can only narrow platform behavior.",
+    "Validation previews create no Agent run, canvas mutation, media task or hidden provider charge.",
+    "Projects and the manual canvas continue to work without any Skill."
+  ],
+  "scope": {
+    "mustHave": [
+      "P2-A items P2-01 through P2-08 in docs/agent-p2-todo.md.",
+      "Strict manifest v1 with stable capability IDs and explicit allowed node kinds.",
+      "Private ownership, asset re-authorization, immutable published versions and soft deletion.",
+      "Deterministic validation preview and complete OpenAPI metadata."
+    ],
+    "shouldHave": [
+      "Optimistic draft revision checks and row-locked publishing.",
+      "Audit events that expose lifecycle facts without copying creative instructions or asset content."
+    ],
+    "outOfScope": [
+      "Conversation binding or AgentRun Skill snapshots.",
+      "ReAct prompt injection, tool filtering or default application.",
+      "Dashboard Skill management and selection UI.",
+      "LLM pricing and combined LLM/media budget enforcement.",
+      "Team sharing, public marketplace, executable plugins or fixed creative DAGs."
+    ]
+  },
+  "acceptanceThemes": [
+    "feature_completeness",
+    "functionality",
+    "security_and_privacy",
+    "code_quality"
+  ],
+  "constraints": [
+    "Skill data never expands registered platform capabilities or authorization.",
+    "Private Skill APIs never grant administrators implicit access to another user's Skills.",
+    "References are Asset UUIDs, never client-supplied URIs, URLs or filesystem paths.",
+    "The manual canvas remains primary and independent of Agent and Skill state.",
+    "Pre-existing changes in apps/dashboard/index.html and apps/dashboard/src/lib/canvasP0.ts are user-owned and excluded."
+  ],
+  "risks": [
+    "Publishing without a row lock can create duplicate versions or overwrite current_version.",
+    "Validating assets only at draft creation creates a time-of-check/time-of-use authorization gap.",
+    "Persisting internal tool names would couple immutable manifests to replaceable implementation details.",
+    "A preview that invokes an LLM or provider would hide cost and side effects behind validation."
+  ]
+}
