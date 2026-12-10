@@ -17,23 +17,22 @@
 
 ### 自由创作画布与 ReAct Agent
 
-在空白或已有画布中自由编排图片、视频、文本与配音节点，支持有类型端口连接、实时预览与局部重跑；右侧可按需唤起 ReAct 创作 Agent 协同改画布、跑节点与整理产物。
+在空白或已有画布中自由编排文本脚本、角色设定图、生图、生视频、TTS 与时间线节点，支持快捷工具栏添加节点与局部重跑；右侧可按需唤起 ReAct 创作 Agent 协同分析画布、诊断失败原因并驱动执行。
 
-![BoomBuble 创作画布](docs/screenshots/dashboard-canvas.png)
+![BoomBuble 创作画布](docs/screenshots/dashboard-canvas.jpg)
 
-### 项目管理与资产库
+### 项目工作区、资产库与登录页
 
 | 项目工作区 | 资产库 |
 | :---: | :---: |
-| ![BoomBuble 项目工作区](docs/screenshots/dashboard-projects.png) | ![BoomBuble 资产库](docs/screenshots/dashboard-assets.png) |
-| 统一管理所有创作项目，实时查看状态、平台、参考图与最近更新时间 | 集中浏览上传的商品实拍参考图、AI 分镜生图与视频产物，支持多选与全屏预览 |
+| ![BoomBuble 项目工作区](docs/screenshots/dashboard-projects.jpg) | ![BoomBuble 资产库](docs/screenshots/dashboard-assets.jpg) |
+| 统一管理所有创作项目，实时查看状态、封面与最近更新时间 | 集中浏览上传参考图、AI 生成候选图与视频产物，支持筛选、多选与全屏预览 |
 
-### 登录工作台与管理控制台
+### 安全登录与主题切换
 
-| 登录页（支持 Cloudflare Turnstile） | 管理控制台（模型渠道 / 用户 / 权限） |
-| :---: | :---: |
-| ![BoomBuble 登录页](docs/screenshots/dashboard-login.png) | ![BoomBuble 管理控制台](docs/screenshots/admin-providers.png) |
-| 基于安全 Cookie 会话登录，可选开启 Cloudflare Turnstile 人机校验 | 独立 Admin 控制台，统一管理 LLM / 生图 / 生视频 / TTS 渠道、用户角色与项目成员 |
+支持明暗主题切换、安全 Cookie 会话登录以及 Cloudflare Turnstile 人机校验保护。
+
+![BoomBuble 登录页](docs/screenshots/dashboard-login.jpg)
 
 ---
 
