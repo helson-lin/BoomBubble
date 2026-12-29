@@ -15,7 +15,7 @@ from boombuble.logging_setup import get_logger
 log = get_logger(__name__)
 
 _DEFAULT_HEADERS = {
-    "User-Agent": "BoomBuble/0.1 (+https://localhost; media-fetcher)",
+    "User-Agent": "BoomBubble/0.1 (+https://localhost; media-fetcher)",
     "Accept": "*/*",
 }
 _ALLOWED_SCHEMES = {"http", "https"}

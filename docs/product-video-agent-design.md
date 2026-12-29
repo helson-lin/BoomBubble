@@ -1,6 +1,6 @@
 # 商品营销视频 Agent 专业能力蓝图
 
-> **文档状态：专业能力蓝图，不是当前工具清单。** 本文描述 BoomBuble 中“商品营销视频”能力域的目标方案，并标明已经产品化的真实节点；文中其余 Agent/模块命名不代表已注册。当前生产行为、权限、持久化与 10 个 ReAct 工具以 [`agent-runtime.md`](agent-runtime.md) 和 [`agent-tools.md`](agent-tools.md) 为准。
+> **文档状态：专业能力蓝图，不是当前工具清单。** 本文描述 BoomBubble 中“商品营销视频”能力域的目标方案，并标明已经产品化的真实节点；文中其余 Agent/模块命名不代表已注册。当前生产行为、权限、持久化与 10 个 ReAct 工具以 [`agent-runtime.md`](agent-runtime.md) 和 [`agent-tools.md`](agent-tools.md) 为准。
 
 ## 概述
 

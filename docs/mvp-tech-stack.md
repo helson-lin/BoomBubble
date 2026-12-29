@@ -1,6 +1,6 @@
 # 通用图片与视频制作平台技术选型
 
-> 平台定位以 `PRODUCT.md` 为准：BoomBuble 是通用视频与图片制作平台。
+> 平台定位以 `PRODUCT.md` 为准：BoomBubble 是通用视频与图片制作平台。
 > 技术实现优先跑通“用户目标与素材 → Agent 分析与能力调用 → 图片/视频产物 → 持续修改”的最小闭环。商品视频是已有领域实现，不是平台边界；Agent 统一使用 ReAct 工具循环。
 
 本文只做选型与边界，不展开完整实现细节。后续实现以本文冻结的栈为准；若需替换，应先更新本文再改代码。
@@ -263,7 +263,7 @@ ffmpeg / ffprobe    # 宿主机或 render worker 镜像内
 ## 4. 仓库结构（对齐设计文档，MVP 裁剪）
 
 ```text
-BoomBuble/
+BoomBubble/
 ├── apps/
 │   └── api/                 # FastAPI 入口
 ├── services/

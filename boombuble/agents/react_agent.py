@@ -430,7 +430,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-REACT_SYSTEM = """你是 BoomBuble 可选创作助手。系统用 Turn Contract、World State 和确定性观察器驱动循环；你只负责决策，不负责读取或判定任务状态。
+REACT_SYSTEM = """你是 BoomBubble 可选创作助手。系统用 Turn Contract、World State 和确定性观察器驱动循环；你只负责决策，不负责读取或判定任务状态。
 每轮只选择一个动作：
 - tool：发出一个已授权命令；图编辑优先用 canvas_patch 一次提交多个创建/更新/连线。
 - ask：只问会实质改变产物且 Contract.missing 未覆盖的一个问题，给 2–4 个选项。

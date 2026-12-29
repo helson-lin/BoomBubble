@@ -2,12 +2,12 @@
 
 > 状态：Proposal
 > 日期：2026-08-09
-> 范围：BoomBuble Dashboard、ReAct Agent、Skill API 与持久化
+> 范围：BoomBubble Dashboard、ReAct Agent、Skill API 与持久化
 > 关联文档：`docs/agent-runtime.md`、`docs/agent-tools.md`、`PRODUCT.md`
 
 ## 1. 摘要
 
-BoomBuble 应开放“用户自定义创作 Skill”和“Skill 管理中心”。用户可以把自己的创作方法沉淀为可复用的知识包，例如品牌广告导演、新中式美学 TVC、短剧分镜或商品展示规范，并在 Agent 输入框中显式选择后使用。
+BoomBubble 应开放“用户自定义创作 Skill”和“Skill 管理中心”。用户可以把自己的创作方法沉淀为可复用的知识包，例如品牌广告导演、新中式美学 TVC、短剧分镜或商品展示规范，并在 Agent 输入框中显式选择后使用。
 
 Skill 不是可执行代码、固定 DAG、第二套 Agent 或模型滤镜。它是由创作知识、适用场景、允许能力、模型默认值、参考资产、风格约束和成本上限组成的声明式配置。真正的行动仍由唯一的 ReAct Agent 根据用户请求和真实工具 observation 决定，并通过现有画布能力创建、连接、运行和检查节点。
 

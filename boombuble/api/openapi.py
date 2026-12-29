@@ -1,4 +1,4 @@
-"""Central OpenAPI metadata for every public BoomBuble endpoint."""
+"""Central OpenAPI metadata for every public BoomBubble endpoint."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ OPERATIONS: dict[tuple[str, str], dict[str, Any]] = {
     ("GET", "/healthz"): {
         "operation_id": "getHealth",
         "summary": "检查服务健康状态",
-        "description": "返回 API 服务状态和当前 BoomBuble 版本。",
+        "description": "返回 API 服务状态和当前 BoomBubble 版本。",
     },
     ("POST", "/api/v1/auth/login"): {
         "operation_id": "login",
