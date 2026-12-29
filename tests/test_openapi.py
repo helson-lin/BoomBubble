@@ -19,7 +19,7 @@ def test_every_public_api_has_openapi_metadata():
 def test_openapi_schema_exposes_all_documentation_surfaces():
     schema = app.openapi()
 
-    assert schema["info"]["title"] == "BoomBuble API"
+    assert schema["info"]["title"] == "BoomBubble API"
     assert schema["info"]["version"]
     assert {item["name"] for item in schema["tags"]} == {
         "video-jobs",

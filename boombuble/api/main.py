@@ -33,11 +33,11 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="BoomBuble API",
+    title="BoomBubble API",
     summary="通用 AI 图片与视频创作平台 API",
     version=__version__,
     description="""
-BoomBuble 是一个通用 AI 图片与视频创作平台。
+BoomBubble 是一个通用 AI 图片与视频创作平台。
 
 ## API 能力
 
@@ -52,7 +52,7 @@ BoomBuble 是一个通用 AI 图片与视频创作平台。
 生成媒体通常是同步返回当前节点产物；Agent 流式接口使用 `text/event-stream`，
 事件类型包括 `trace`、`tool.call`、`tool.result`、`message.delta`、`question` 和 `done`。
 """,
-    contact={"name": "BoomBuble API Team"},
+    contact={"name": "BoomBubble API Team"},
     license_info={"name": "Internal API"},
     openapi_tags=[
         {
@@ -120,7 +120,7 @@ app.include_router(auth_router)
     "/healthz",
     tags=["system"],
     summary="检查服务健康状态",
-    description="返回 API 服务是否可用以及当前 BoomBuble 版本。",
+    description="返回 API 服务是否可用以及当前 BoomBubble 版本。",
     responses={200: {"description": "服务正常"}},
 )
 async def healthz() -> dict[str, object]:

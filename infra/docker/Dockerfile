@@ -1,4 +1,4 @@
-# BoomBuble API + Worker image (Python 3.12 + ffmpeg)
+# BoomBubble API + Worker image (Python 3.12 + ffmpeg)
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

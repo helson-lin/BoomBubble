@@ -1,4 +1,4 @@
-# BoomBuble
+# BoomBubble
 
 **通用 AI 视频与图片创作工作台** — 以用户可控的自由画布为核心创作界面，可在空项目中直接添加、配置、连接、运行与重跑图片、视频、文本、TTS 与时间线节点；内置按需启用的 ReAct 创作 Agent，可分析目标、调用画布能力并持续迭代。
 
@@ -19,20 +19,20 @@
 
 在空白或已有画布中自由编排文本脚本、角色设定图、生图、生视频、TTS 与时间线节点，支持快捷工具栏添加节点与局部重跑；右侧可按需唤起 ReAct 创作 Agent 协同分析画布、诊断失败原因并驱动执行。
 
-![BoomBuble 创作画布](docs/screenshots/dashboard-canvas.jpg)
+![BoomBubble 创作画布](docs/screenshots/dashboard-canvas.jpg)
 
 ### 项目工作区、资产库与登录页
 
 | 项目工作区 | 资产库 |
 | :---: | :---: |
-| ![BoomBuble 项目工作区](docs/screenshots/dashboard-projects.jpg) | ![BoomBuble 资产库](docs/screenshots/dashboard-assets.jpg) |
+| ![BoomBubble 项目工作区](docs/screenshots/dashboard-projects.jpg) | ![BoomBubble 资产库](docs/screenshots/dashboard-assets.jpg) |
 | 统一管理所有创作项目，实时查看状态、封面与最近更新时间 | 集中浏览上传参考图、AI 生成候选图与视频产物，支持筛选、多选与全屏预览 |
 
 ### 安全登录与主题切换
 
 支持明暗主题切换、安全 Cookie 会话登录以及 Cloudflare Turnstile 人机校验保护。
 
-![BoomBuble 登录页](docs/screenshots/dashboard-login.jpg)
+![BoomBubble 登录页](docs/screenshots/dashboard-login.jpg)
 
 ---
 

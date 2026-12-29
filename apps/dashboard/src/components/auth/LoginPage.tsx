@@ -68,7 +68,7 @@ export function LoginPage() {
     <main className="login-page canvas-dot-grid">
       <div className="login-shell">
         <section className="login-story" aria-labelledby="login-story-title">
-          <div className="login-brand" aria-label="BoomBuble">
+          <div className="login-brand" aria-label="BoomBubble">
             <img
               className="login-mark"
               src="/assets/boombuble-icon.png"
@@ -76,7 +76,7 @@ export function LoginPage() {
               aria-hidden
             />
             <div className="login-brand-text">
-              <span className="login-brand-name">BoomBuble</span>
+              <span className="login-brand-name">BoomBubble</span>
               <span className="login-brand-tag">AI 创作工作室</span>
             </div>
           </div>

@@ -1,6 +1,6 @@
 {
   "title": "Private Creative Skills P2",
-  "problem": "Creators cannot persist and safely reuse their own creative methods without copying long prompts. BoomBuble needs a private, declarative Skill registry that can later be selected by the optional canvas Agent without becoming executable code or a second workflow engine.",
+  "problem": "Creators cannot persist and safely reuse their own creative methods without copying long prompts. BoomBubble needs a private, declarative Skill registry that can later be selected by the optional canvas Agent without becoming executable code or a second workflow engine.",
   "userOutcomes": [
     "A creator can save a private creative method as a validated draft.",
     "Published versions are immutable and remain explainable after later edits, disablement or soft deletion.",

@@ -54,7 +54,7 @@ describe("AppSidebar", () => {
     expect(html).toContain("max-w-0 -translate-x-1 opacity-0")
     expect(html).not.toContain("group-hover/sidebar:opacity-100")
     expect(html).not.toContain("group-focus-within/sidebar:opacity-100")
-    expect(html).toContain("BoomBuble")
+    expect(html).toContain("BoomBubble")
     expect(html).toContain('aria-label="退出"')
   })
 

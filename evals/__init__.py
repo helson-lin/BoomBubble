@@ -1,1 +1,1 @@
-"""Offline evaluation suites for BoomBuble."""
+"""Offline evaluation suites for BoomBubble."""

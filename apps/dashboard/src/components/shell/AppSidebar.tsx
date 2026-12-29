@@ -103,7 +103,7 @@ export function AppSidebar({
               "pl-3 text-sm font-semibold tracking-tight",
             )}
           >
-            BoomBuble
+            BoomBubble
           </span>
         </div>
 

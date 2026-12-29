@@ -1,6 +1,6 @@
-# BoomBuble Dashboard
+# BoomBubble Dashboard
 
-BoomBuble 的 React + TypeScript 创作工作台。产品说明和完整启动流程见仓库根目录的 [`README.md`](../../README.md)。
+BoomBubble 的 React + TypeScript 创作工作台。产品说明和完整启动流程见仓库根目录的 [`README.md`](../../README.md)。
 
 ```bash
 npm install

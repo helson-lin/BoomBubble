@@ -1,5 +1,5 @@
 {
-  "title": "BoomBuble production-readiness tasks 3-6",
+  "title": "BoomBubble production-readiness tasks 3-6",
   "problem": "Close the remaining gap between the reliable internal MVP and a production-verifiable release without weakening the user-controlled canvas path.",
   "userOutcomes": [
     "Operators can verify PostgreSQL, Redis, worker, migration, and authorization invariants against real local services.",

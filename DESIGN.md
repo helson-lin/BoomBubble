@@ -1,5 +1,5 @@
 ---
-name: BoomBuble
+name: BoomBubble
 description: Obsidian Studio — near-black operate surface with champagne accent and functional frosted glass
 colors:
   background: "oklch(0.14 0.008 280)"
@@ -70,13 +70,13 @@ components:
     rounded: "{rounded.lg}"
 ---
 
-# Design System: BoomBuble
+# Design System: BoomBubble
 
 ## Overview
 
 **Creative North Star: "Obsidian Studio"**
 
-BoomBuble 的操作台是一间**关了灯的创作工作室**：近黑场吸收干扰，让用户的图片、视频、参考素材与创作节点成为主角。操作控件（侧栏、顶栏、对话条、详情面板）浮在场上，用**磨砂玻璃**表达「半透明工具层」——看得见底下的画布与产物，却不与媒体抢对比。
+BoomBubble 的操作台是一间**关了灯的创作工作室**：近黑场吸收干扰，让用户的图片、视频、参考素材与创作节点成为主角。操作控件（侧栏、顶栏、对话条、详情面板）浮在场上，用**磨砂玻璃**表达「半透明工具层」——看得见底下的画布与产物，却不与媒体抢对比。
 
 高级感来自**克制**：深色面积占主导，香槟金只作主操作与焦点；玻璃只服务浮层，不做满屏滤镜。这是 Operate 面（项目 / 资产 / 智能画布），密度清晰、状态一眼可读，而不是营销落地页。
 
